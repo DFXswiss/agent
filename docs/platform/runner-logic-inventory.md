@@ -2050,7 +2050,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (96), `changes_here` (126), `_place` (153), `_decided` (172)
+  - Where: `src/agent_runner/github/fork.py` `route` (277), `pull_route` (304), `find` (218), `ensure` (343), `_ready` (330), `sync` (370), `may_push` (153), `READY_DELAYS` (59); `src/agent_runner/github/branch_home.py` `writes_here` (104), `changes_here` (134), `_place` (161), `_decided` (180)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
     Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
@@ -2435,7 +2435,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule
   - Where: `src/agent_runner/orchestrator/work.py` `sweep` (289), `revoked` (280); `src/agent_runner/orchestrator/store.py` `forget` (71), `session_ids` (79), `RELAYING` (15)
-  - Decides: That a session with an orchestrator row of any state is never suspended when idle and never checkpointed (a due checkpoint is cleared), and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
+  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
   - Package: WP-13
 - ID: MI-25
   - Risk: medium

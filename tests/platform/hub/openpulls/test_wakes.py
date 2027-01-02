@@ -1100,6 +1100,10 @@ def test_the_record_ends_only_with_a_step_no_agent_has() -> None:
     assert not attention_jobs._differs("pulls_unfinished", None)
     assert attention_jobs._differs("idle", "pull_review_missing")
     assert not attention_jobs._differs("idle", None)
+    # the record of a failed task that does not say it: it begins with a step an agent has
+    assert not any(attention_jobs._differs(attention_jobs._UNSAID, lack) for lack in NO_AGENT_STEP)
+    assert attention_jobs._differs(attention_jobs._UNSAID, "pull_review_missing")
+    assert attention_jobs._differs(attention_jobs._UNSAID, None)
 
 
 @pytest.mark.parametrize("stored", ["none", "outdated"])
@@ -1262,7 +1266,7 @@ def test_a_refused_row_is_told_beyond_the_limit(ops: Ops) -> None:
     assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
 
 
-def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime) -> None:
+def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime, repo: str = REPO) -> None:
     """The mode `coordinator` of the task went off at `at`, after the hub had driven the pull request for it."""
     writer = ops.scene.writer.id
     ops.desk.execute(
@@ -1272,7 +1276,7 @@ def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime) -> None:
         writer,
         at,
         writer,
-        json.dumps({"repo": REPO, "number": NUMBER}),
+        json.dumps({"repo": repo, "number": NUMBER}),
     )
 
 

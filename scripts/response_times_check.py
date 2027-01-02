@@ -21,7 +21,8 @@ A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, 
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
 Every row says the maximum of its endpoint (`max_ms`), and one above the default why (`max_reason`): a row without a
-maximum, or without the reason it needs, does not pass, ignored or not.
+maximum, or without the reason it needs, does not pass, ignored or not. That holds for every row of the file, also one
+without a route, which no measurement is due for.
 
 A duration over the maximum of its own row does not decide this check, but every report names each one with its count. A
 row holds the slowest request of its last fed log. Every endpoint with a request over its maximum in the last log of
@@ -29,8 +30,8 @@ more than one request fed for it (`request-counts.csv` beside the file, when it 
 well, also when a later single measurement was within it. So is every endpoint that was over its maximum in production
 (`production-values.csv` beside the file) or in the volume scenes (`volume-values.csv`), whatever its row holds: a
 faster value of a test VM proves nothing about them, also one that is over the maximum itself. The first line counts
-both beside the rows over their maximum. A row without a route decides nothing either and is named as well;
-`tests/platform/test_response_times.py` refuses it.
+both beside the rows over their maximum. A row without a route decides nothing either, but for its maximum, and is
+named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -99,7 +100,7 @@ class Verdict(NamedTuple):
     now: datetime
     routes: int
     problems: dict[str, list[str]]
-    """The routes of each reason of `REASONS` that holds, sorted."""
+    """The routes of each reason of `REASONS` that holds, sorted; for a maximum the rows without a route after them."""
     oldest: datetime | None
     """The time of the oldest measurement of a route, None when no route has a readable one."""
     over: dict[str, str]
@@ -165,8 +166,6 @@ def judge(
         until, wrong = times.ignored(row.ignored_until, now) if row is not None else (None, "")
         if wrong:
             problems[wrong].append(name)
-        if row is not None and (unfit := times.maximum_problem(row)):
-            problems[unfit].append(name)
         if until:
             ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
         elif reason:
@@ -175,13 +174,18 @@ def judge(
             measured.append(row.measured_at)
             if not times.within(row):
                 over[name] = f"{row.duration_ms} ms, maximum {row.maximum:g} ms"
+    others = sorted(rows.keys() - set(wanted))
+    # the maximum of every row the file holds, whichever of them is due: a row without a route is one as well
+    for name in (*wanted, *others):
+        if rows.get(name) is not None and (unfit := times.maximum_problem(rows[name])):
+            problems[unfit].append(name)
     return Verdict(
         now=now,
         routes=len(wanted),
         problems={reason: names for reason, names in problems.items() if names},
         oldest=min(measured, default=None),
         over=over,
-        others=sorted(rows.keys() - set(wanted)),
+        others=others,
         ignored=ignored,
         logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
         production={name: production[name] for name in wanted if name in production},
