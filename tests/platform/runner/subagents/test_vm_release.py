@@ -992,6 +992,42 @@ def test_the_work_vms_keep_the_hold_before_anything_is_stopped(
     run(rig, body)
 
 
+def test_a_job_below_a_child_reported_while_the_hold_is_written_keeps_the_child(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-093 addendum PR-5764: the hub's word on a job below the child on another device arrives while the rows of the
+    work VMs take the hold. Nothing is stopped, the parent is told nothing and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        told, release = found.ops.kit.session_env, found.controller.turns.release
+        work = _Vms(env, monkeypatch)
+        mark = records.mark
+
+        async def told_meanwhile(db: Any, task_id: str, session_ids: Any) -> None:
+            await mark(db, task_id, session_ids)
+            told.desired = {"sessions": [{"session_id": child, "jobs_below": True}]}
+
+        monkeypatch.setattr(records, "mark", told_meanwhile)
+        calls, pinged = len(controls(found)), len(found.pinged)
+        assert await release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert controls(found)[calls:] == []
+        assert len(found.pinged) == pinged
+        assert work.vms.ending == {}
+        assert any(f"release_kept child_session_id={child} vm_id={vm_id} reason=job" in line for line in found.lines)
+        assert not any(f"released child_session_id={child}" in line for line in found.lines)
+
+        monkeypatch.setattr(records, "mark", mark)
+        told.desired = {"sessions": [{"session_id": child}]}
+        assert await release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("stays", [False, True])
 @pytest.mark.parametrize("reread", ["fails", "is_cancelled"])
 def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_that_it_stays(

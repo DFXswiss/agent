@@ -920,12 +920,15 @@ The addendum PR-5608 left these gaps.
    It is the mark a deletion already left: `delete_reason` `session_ended` on a row that is not being deleted.
    The live session VMs of the sessions that end and the VM of their task get it, here or on another device.
    When it cannot be written, nothing is stopped.
+   The hub's word on a job below the child (`jobs_below`) is read again once it is written, directly before the stop: a job reported meanwhile keeps the child.
    The slot pass takes it off as before, but not while a session of the task ends for a move.
    Both write one after the other, so the pass never takes off the mark of an end that began after its look.
 2. **The job list names every running job before the ended ones** (`workvm-job list`, helper version 12).
    It still holds 50 jobs at most, so an older runner reads it as well.
    A list full of running jobs may leave one out, and so may a full list of an older helper.
    After a restart both count as a job of the daemon before, until the VM says otherwise or runs no more (`WorkVms._runs_unknown`).
+   Both count as a running job as well when the device asks before it ends a session, releases a task, lets an idle VM give way or deletes a VM only without a job (`WorkVms._busy`).
+   The end after the idle time goes by the jobs the list names, here and on another device: a full list of an older helper stays full, and the VM would never end.
 3. **Each tick of the subagents looks which VMs of the daemon before still run** while it knows one, also when no placed child is left or each has a job of its own (`Remote.report_jobs`).
 4. **A session VM needs no lock when the hold of an ended session goes.**
    Only the answer that its own session ended keeps the hold, and that answer is final.
@@ -944,6 +947,7 @@ The addendum PR-5608 left these gaps.
 ### Consequences
 - After an end that did not begin, the mark stays on the VMs until the next slot pass.
   The ordinary end of the last session within that minute asks for a job first.
-- A VM of an older work image with 50 jobs or more counts as running a job after a restart, until it is stopped for idleness or ends.
+- A VM of an older work image with 50 jobs or more counts as running a job, until it is stopped for idleness or ends.
+  Until then it holds a resting child and a move of its task, and it does not give way to another VM.
 - The job helper reads the state of every job for a list, one small file per job.
 - Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_placed_source.py`, `tests/platform/images/test_workvm_job_end.py`.

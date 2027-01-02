@@ -1394,7 +1394,35 @@ def test_a_job_list_that_may_leave_a_running_job_out_counts_as_one(
         runs={job["job_id"]: run_of(SESSION, "wvm-own") for job in running},
         deps=SimpleNamespace(shell_for=lambda _vm: shell),
     )
-    assert asyncio.run(vms._runs_unknown(SimpleNamespace(id="wvm-own"))) is found
+    own: Any = SimpleNamespace(id="wvm-own", state="running", remote_placement=None)
+    assert asyncio.run(vms._runs_unknown(own)) is found
+    # the question before an end counts every running job, also one of this daemon, and such a list as one
+    assert asyncio.run(vms.jobs_running([own])) is (found or known > 0)
+    # the end after the idle time goes by the jobs the list names
+    assert asyncio.run(vms._in_use(own, "idle")) is (known > 0)
+
+
+@pytest.mark.parametrize("by", ["slot_pass", "teardown"])
+def test_a_full_list_of_an_older_helper_keeps_the_vm_after_an_end_for_a_move(world: World, by: str) -> None:
+    """ADR-093 addendum PR-5764: the guarded deletion leaves a VM whose list may leave a running job out. It goes once
+    the list names every running job and none runs."""
+    add_session(world, CHILD, TASK, "stopped")
+
+    async def body(vms: WorkVms) -> None:
+        ident = (await vms.request(session(), {"cpus": 4}))["workvm_id"]
+        for at in range(LISTED):
+            world.helper.jobs[f"j-{at:012x}"] = Job(command="true", state="exited", exit_code=0)
+        world.helper_fail["version"] = jobs.ShellResult(0, b"%d\n" % (jobs.LIST_HELPER - 1), False)
+        vms.end_begins(TASK, {CHILD})
+        if by == "teardown":
+            await vms.session_ended(session(CHILD))
+        assert await vms.slot_pass() == []
+        assert reasons_of(world) == [("running", "session_ended")]
+        del world.helper_fail["version"]
+        assert await vms.slot_pass() == [ident]
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
 
 
 @pytest.mark.parametrize("by", ["slot_pass", "teardown"])

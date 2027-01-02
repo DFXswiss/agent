@@ -1011,7 +1011,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-66  When the end of a resting child for a move is held back for a job
-- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `end_marks`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `_runs_unknown`, `OLDER_AGAIN_SECONDS`
+- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `end_marks`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `_runs_unknown`, `_leaves_out`, `_busy`, `OLDER_AGAIN_SECONDS`
 - names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with, agent_runner.workvm.manager:OLDER_AGAIN_SECONDS, agent_runner.workvm.manager:WorkVms.older_job
 - kind: local-state, threshold
 - decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.

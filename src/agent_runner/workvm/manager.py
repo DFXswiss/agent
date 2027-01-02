@@ -4656,8 +4656,11 @@ class WorkVms:
         """Whether a deletion with `unless_busy` leaves the VM as it is (called under the VM's lock): it neither runs
         nor is stopped, a call or a job is in progress, or - the idle end of a VM on another device (`placed_source`) -
         a call used it since the pass looked, also one that ended already; `_last_use` is read after the look at the
-        jobs, which takes a call to that device."""
-        if vm.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(vm):
+        jobs, which takes a call to that device. The idle end goes by the jobs the list names, as `idle_pass` does for
+        a VM of this device: a full list of an older helper stays full, so the VM would never end otherwise."""
+        if vm.state not in ("running", "stopped") or self.calls[vm.id]:
+            return True
+        if await self._busy(vm, listed=reason == "idle"):
             return True
         if reason != "idle" or vm.remote_placement is None:
             return False
@@ -5024,14 +5027,20 @@ class WorkVms:
             self.older.pop(one.vm.id, None)
 
     async def _runs_unknown(self, vm: WorkVm) -> bool:
-        """Whether a job this daemon does not know runs in the VM. A list may leave one out when it is full of running
-        jobs, or full at all from a helper before `jobs.LIST_HELPER`: both count as such a job."""
+        """Whether a job this daemon does not know runs in the VM; a list that may leave one out (`_leaves_out`) counts
+        as such a job."""
         found = await self._jobs(vm)
-        running = [job["job_id"] for job in found if job["state"] == "running"]
-        if any(job_id not in self.runs for job_id in running) or len(running) >= jobs.LISTED:
+        if any(job["state"] == "running" and job["job_id"] not in self.runs for job in found):
             return True
+        return await self._leaves_out(vm, found)
+
+    async def _leaves_out(self, vm: WorkVm, found: Sequence[Mapping[str, Any]]) -> bool:
+        """Whether the job list `found` of the VM may leave a running job out: it is full of running jobs, or full at
+        all from a helper before `jobs.LIST_HELPER`."""
         if len(found) < jobs.LISTED:
             return False
+        if all(job["state"] == "running" for job in found):
+            return True
         answer = await self.deps.shell_for(vm)(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
         version = jobs.helper_version(answer)
         return version is None or version < jobs.LIST_HELPER
@@ -5192,12 +5201,17 @@ class WorkVms:
                 stopped.append(vm.id)
         return stopped
 
-    async def _busy(self, vm: WorkVm) -> bool:
-        """A job runs in the running VM (an unreadable answer counts as busy: nothing is stopped on a guess)."""
+    async def _busy(self, vm: WorkVm, *, listed: bool = False) -> bool:
+        """A job runs in the running VM. An unreadable answer and a job list that may leave a running job out
+        (`_leaves_out`) count as busy: nothing is stopped on a guess. With `listed` only a job the list names counts,
+        for an end after the idle time (`_in_use`)."""
         if vm.state != "running":
             return False
         try:
-            return any(job["state"] == "running" for job in await self._jobs(vm))
+            found = await self._jobs(vm)
+            if any(job["state"] == "running" for job in found):
+                return True
+            return not listed and await self._leaves_out(vm, found)
         except WorkVmError:
             return True
 
@@ -7114,7 +7128,8 @@ class WorkVms:
 
     async def jobs_running(self, vms: Sequence[WorkVm]) -> bool:
         """A job runs in one of the running VMs - also one started with `wait_seconds` 0 after its turn (`_busy`: an
-        unreadable answer counts as running). All VMs are asked at once: callers bound the whole question."""
+        unreadable answer and a list that may leave a job out count as running). All VMs are asked at once: callers
+        bound the whole question."""
         return any(await asyncio.gather(*(self._busy(vm) for vm in vms)))
 
     async def withdraw(self, task_id: str, session_ids: Collection[str]) -> list[Waiter]:

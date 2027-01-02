@@ -1119,10 +1119,10 @@ def test_a_placed_vm_used_since_the_pass_looked_does_not_end_idle(
         idle = timedelta(seconds=vms.deps.settings.idle_seconds + 1)
         real_busy, used = vms._busy, [True]
 
-        async def busy(current: WorkVm) -> bool:
+        async def busy(current: WorkVm, *, listed: bool = False) -> bool:
             if used and used.pop():
                 vms.last_call[current.id] = world.now  # a whole call while the jobs are looked at
-            return await real_busy(current)
+            return await real_busy(current, listed=listed)
 
         monkeypatch.setattr(vms, "_busy", busy)
         world.now += idle
