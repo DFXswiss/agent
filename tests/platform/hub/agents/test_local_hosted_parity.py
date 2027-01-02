@@ -141,7 +141,7 @@ person's computer, and the tool refuses `--click` and `--from-kas` to every agen
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
 ORIGIN_PREDICATE = re.compile(
-    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_personal)\("
+    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_owners)\("
     r"|attributes\.get\(\"(in_session|orchestrator)\"\)"
     r"|hub\.agent\b[^\"\n]*\bsession_id\b|\bsession_id\b[^\"\n]*hub\.agent\b"
 )
@@ -187,9 +187,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " confirmation, another session's agent not (E-72)",
     ),
     "hostbridge/routes.py": (
-        3,
-        "open work, ADR-4749 D4 (ADR-904 section 4): taking and answering the bridge's requests admits the agent on "
-        "the person's computer today; the switch and the release admit the hosted orchestrator (ADR-5429)",
+        5,
+        "the laptop bridge admits the agent on the person's computer and the hosted orchestrator alike: the switch and "
+        "the release (ADR-5429), taking and answering a request (ADR-5552); a session rule (E-72) for every other agent",
     ),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),

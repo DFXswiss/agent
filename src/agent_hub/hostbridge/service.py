@@ -361,18 +361,11 @@ def personal(connection: Connection, user: UUID, agent: UUID) -> bool | None:
     return None if row is None else row[0] is True
 
 
-def require_personal(connection: Connection, user: UUID, agent: UUID) -> None:
-    """The agent is the user's personal agent tool, else `403 forbidden` with `personal_agent_only` (`routes` module
-    docstring)."""
-    if personal(connection, user, agent) is not True:
-        raise HubError("forbidden", detail=PERSONAL_ONLY)
-
-
 def require_owners(connection: Connection, user: UUID, agent: UUID) -> bool:
-    """The agent may set the user's bridge: the user's personal agent tool (True), or the user's hosted orchestrator,
-    which has full access (False: the caller completes the act with `agent_hub.agents.ownact.acted` after its writes,
-    ADR-5429). Every other agent paired to a session is `403 forbidden` with `personal_agent_only`, before anything is
-    written."""
+    """The agent may set and serve the user's bridge: the user's personal agent tool (True), or the user's hosted
+    orchestrator, which has full access (False: the caller completes the act with `agent_hub.agents.ownact.acted` after
+    its writes, ADR-5429 and ADR-5552). Every other agent paired to a session is `403 forbidden` with
+    `personal_agent_only`, before anything is written (`routes` module docstring)."""
     found = personal(connection, user, agent)
     if found is None or (not found and fullaccess.kind_of(connection, agent) != ACCESS_FULL):
         raise HubError("forbidden", detail=PERSONAL_ONLY)

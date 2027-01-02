@@ -1057,11 +1057,10 @@ def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, 
     refused(client.delete(f"/v1/me/agents/{agent.agent_id}"), 403, "forbidden")
     refused(client.post(f"/v1/sessions/{scene.session}/orchestrator", json={}), 403, "forbidden")
     refused(client.post("/v1/me/credentials/rotate", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
-    # serving the laptop bridge from the orchestrator is open work (ADR-4749 section 4, D4): it takes and answers none
-    # of its requests today (ADR-904 section 4); the switch and the release are its person's and its own (ADR-5429,
-    # tests/platform/hub/agents/test_bridge_of_the_hosted_orchestrator.py)
+    # the laptop bridge is its person's and its own: the switch, the release (ADR-5429) and the requests it takes and
+    # answers on its own computer (ADR-5552, tests/platform/hub/agents/test_bridge_of_the_hosted_orchestrator.py)
     polled = client.post("/v1/me/host/poll", json={}, extensions=NOT_CONTRACT)
-    refused(polled, 403, "forbidden", "personal_agent_only")
+    assert (polled.status_code, polled.json()) == (200, {"enabled": False, "request": None})
     # the person's approvals of a vault item and a mailbox: neither confirmed nor switched off by the orchestrator
     item = new_id()
     for path in (

@@ -66,6 +66,8 @@ The hosted orchestrator of a person could neither switch the laptop bridge nor r
    - opening and using a screen from the hosted orchestrator (D3): the relay of a session carries single requests and no WebSocket yet, and the guest has no viewer yet;
    - serving the laptop bridge from the hosted orchestrator, `POST /v1/me/host/poll` and `POST /v1/me/host/answer` (D4);
    - setting the gate of a bridge from the hosted orchestrator, `host confirm`, `host allow` and `host revoke` (D4).
+
+   Amended by [ADR-5552](5552-the-hosted-orchestrator-serves-the-bridge-of-its-own-computer.md): serving is built there, and `host on` in the session serves (section 4 point 2 as amended).
 4. Neither is a rule that the step stays closed: the rule of ADR-4749 has no exception, and a step counts as opened only when the agent carries it out end to end.
 
 ## Who does not gain

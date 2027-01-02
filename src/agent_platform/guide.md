@@ -2476,9 +2476,12 @@ agent-platform host revoke --task <task_id>     # end its standing permissions (
 ```
 
 Your hosted orchestrator runs `host on`, `host off`, `host release` and `host status` from its session too (ADR-5429):
-there they set and read the switch and the release at the hub.
-Serving the bridge and setting its gate (`confirm`, `allow`, `revoke`) run on your computer today.
-From the hosted orchestrator they are open work (ADR-4749 section 4, D4).
+there they set and read the switch and the release at the hub, and `host on` serves the bridge of the orchestrator's
+own computer (ADR-5552). A session's `host.exec` and `host.file` then run there without a question, in an account of
+their own with one work directory of 1 GiB that stays (`~/` is that directory), without network and without sight of
+the orchestrator's tool and key; every other operation type is answered `failed` there.
+Setting the gate (`confirm`, `allow`, `revoke`) runs on your computer; from the hosted orchestrator it is open work
+(ADR-4749 section 4, D4).
 
 With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
 account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)

@@ -39,7 +39,12 @@ HOST_SWITCH = "host_switch"
 HOST_RELEASE = "host_release"
 """The release of the person's laptop bridge to a workgroup (`PUT /v1/workgroups/{wg}/host`) by the hosted
 orchestrator."""
-ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, HOST_SWITCH, HOST_RELEASE})
+HOST_TAKE = "host_take"
+"""A request of the person's bridge taken by the hosted orchestrator (`POST /v1/me/host/poll`, ADR-5552); the target
+is the operation."""
+HOST_ANSWER = "host_answer"
+"""The hosted orchestrator's recorded answer to a request it took (`POST /v1/me/host/answer`, ADR-5552)."""
+ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, HOST_SWITCH, HOST_RELEASE, HOST_TAKE, HOST_ANSWER})
 
 
 def acted(

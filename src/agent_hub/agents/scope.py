@@ -117,10 +117,9 @@ needs the person's passkey or authenticator, guards the account's security, or i
 for the hosted orchestrator and for a main orchestrator made from a session alike (`session_paired`), so the agent
 tool's generic `api` in a session reaches none of them. Everything else its user may call, such an agent calls for the
 user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
-their handler decides. The switch and the release admit the hosted orchestrator (`agent_hub.hostbridge.routes`,
-ADR-5429); taking and answering the laptop's requests admits the agent on the person's computer today
-(`agent_hub.hostbridge.service.require_personal`, `403 forbidden` `personal_agent_only`, ADR-904 section 4), and is
-open work for the hosted orchestrator (ADR-4749 section 4, D4)."""
+their handler decides. It admits the agent on the person's computer and the person's hosted orchestrator
+(`agent_hub.hostbridge.service.require_owners`): the switch and the release (ADR-5429), taking and answering a request
+(ADR-5552). The agent of every other session is `403 forbidden` with `personal_agent_only` (ADR-904 section 4)."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:

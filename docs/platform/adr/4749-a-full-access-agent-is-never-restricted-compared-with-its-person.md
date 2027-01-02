@@ -232,13 +232,15 @@ The working rules on who merges into `main` without an order stay as they are (s
   The pass to a screen and joining a screen the person opened (formerly D1 and D2) are open since [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md).
   The agent on a computer of the person opens a screen there as the person does (`agent-platform vnc`, ADR-106 section 3b).
   Open work, not yet opened: the way of the hosted orchestrator, a tunnel through the relay of its session and a viewer without a display, which a pull request after ADR-5429 builds.
-- **D4, serving the laptop bridge and setting its gate from the hosted orchestrator.**
-  Place: `hostbridge/service.py` (`require_personal`): `POST /v1/me/host/poll` and `POST /v1/me/host/answer`; in its session the commands `host confirm`, `host allow` and `host revoke` (`src/agent_platform/relay.py`).
-  Blocks: the hosted orchestrator takes and answers no request of a bridge and sets no gate.
+- **D4, setting the gate of a laptop from the hosted orchestrator.**
+  Place: in its session the commands `host confirm`, `host allow` and `host revoke` (`src/agent_platform/relay.py`).
+  Blocks: the hosted orchestrator sets no gate of a bridge that runs on a computer of the person.
   Set by: ADR-904 section 4, ADR-1528 section 3.
-  Open work, not yet opened: a pull request after ADR-5429 builds both.
+  Open work, not yet opened: a pull request after ADR-5552 builds it.
   The agent on a computer of the person does all of it there as the person does, with the same commands and without a question.
   The switch, the release and the view are open to the hosted orchestrator since ADR-5429 (`host on`, `off`, `release` and `status` in its session; `PUT /v1/me/host`, `PUT /v1/workgroups/{wg}/host`).
+  Serving is open to it since [ADR-5552](5552-the-hosted-orchestrator-serves-the-bridge-of-its-own-computer.md): `host on` in its session serves the bridge of its own computer, and `POST /v1/me/host/poll` and `POST /v1/me/host/answer` answer it.
+  Open work of that bridge: an operation there has no network yet.
 - **D5, showing the password of the organization's mail provider login.**
   Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
   Blocks: `POST /v1/orgs/{org}/kas/reveal` for every agent with an identity of its own.

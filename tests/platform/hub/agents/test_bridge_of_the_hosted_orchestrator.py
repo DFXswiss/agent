@@ -3,8 +3,8 @@
 The hosted orchestrator is the person's agent with full access: it switches the person's bridge and releases it to a
 workgroup as the person does through the agent on the laptop. Each act is decided once more after its rows are locked,
 audited `agent.proof` with the agent and the person, and told to the person. A revoked agent, another user's agent and
-the agent of an ordinary session change nothing. Serving the bridge from the orchestrator is open work, not yet opened
-(ADR-4749 section 4, D4): it takes and answers none of the bridge's requests today.
+the agent of an ordinary session change nothing. The orchestrator also takes and answers the requests of the bridge it
+serves on its own computer (ADR-5552), each taking and each recorded answer its own act.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.hostbridge import service
+from agent_hub.hostbridge import routes, service
 from tests.platform.hub.agents.route_parity_stage import Stage, staged
 
 PERSONAL_ONLY = {"error": "forbidden", "detail": {"reason": "personal_agent_only"}}
@@ -100,21 +100,93 @@ def test_the_agent_on_the_persons_computer_writes_no_proof() -> None:
         assert told(stage) == []
 
 
-def test_the_hosted_orchestrator_serves_no_bridge() -> None:
-    """Today's state of the open work D4 (ADR-4749 section 4): the orchestrator takes and answers no request of the
-    laptop, also while the bridge is on. The pull request that builds serving replaces this test."""
+OPERATION = "01930060-0000-7000-8000-000000000401"
+HANDED = {"operation_id": OPERATION, "attempt": 1, "type": "host.exec"}
+
+
+def test_the_hosted_orchestrator_takes_and_answers_a_request_of_its_persons_bridge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-5552: the two writes of a bridge that serves. A poll that takes nothing writes no row; the taking and the
+    recorded answer are each the agent's own act, told to the person. A revoked agent of the person, another user's
+    agent and the agent of an ordinary session send every request first, and none of them passes."""
+    monkeypatch.setattr(routes, "HOLD", 0.0)
+    with staged("writer", "hosted", others=True) as stage:
+        others = stage.client.others
+        assert others is not None
+        others.session_refused = True
+        client, agent = stage.actor.browser, stage.agent.id
+        assert client.put("/v1/me/host", json={"enabled": True}).status_code == 200
+        idle = client.post("/v1/me/host/poll", json={"relay": True})
+        assert (idle.status_code, idle.json()) == (200, {"enabled": True, "request": None})
+        assert proofs(stage) == [proof(stage, "host_switch", stage.person.id)]
+        assert rows(stage, "SELECT agent_id::text FROM hub.host_bridge WHERE user_id = %s", stage.person.id) == [
+            (agent,)
+        ]
+        # a request waits: what the store hands over and records is its own test (tests/platform/hub/hostbridge)
+        monkeypatch.setattr(service, "poll", lambda *args, **kwargs: {"enabled": True, "request": dict(HANDED)})
+        monkeypatch.setattr(service, "handed", lambda found: None)
+        taken = client.post("/v1/me/host/poll", json={"relay": True})
+        assert (taken.status_code, taken.json()["request"]) == (200, HANDED)
+        monkeypatch.setattr(service, "answer", lambda *args, **kwargs: {"recorded": True})
+        body = {"operation_id": OPERATION, "attempt": 1, "reason": "failed"}
+        answered = client.post("/v1/me/host/answer", json=body)
+        assert (answered.status_code, answered.json()) == (200, {"recorded": True})
+        # an answer the store did not record is no act
+        monkeypatch.setattr(service, "answer", lambda *args, **kwargs: {"recorded": False})
+        assert client.post("/v1/me/host/answer", json=body).json() == {"recorded": False}
+        assert others.passed == []
+        assert proofs(stage)[1:] == [proof(stage, "host_take", OPERATION), proof(stage, "host_answer", OPERATION)]
+        assert told(stage) == [
+            f"agent_act:{agent}:host_answer:{OPERATION}",
+            f"agent_act:{agent}:host_switch:{stage.person.id}",
+            f"agent_act:{agent}:host_take:{OPERATION}",
+        ]
+
+
+def test_the_agent_of_an_ordinary_session_serves_no_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the person's own agents serve: the agent of an ordinary session takes and answers nothing, before anything
+    is read or written."""
+    monkeypatch.setattr(routes, "HOLD", 0.0)
+    with staged("writer", "session") as stage:
+        client = stage.actor.browser
+        polled = client.post("/v1/me/host/poll", json={"relay": True})
+        assert (polled.status_code, polled.json()) == (403, PERSONAL_ONLY)
+        answered = client.post("/v1/me/host/answer", json={"operation_id": OPERATION, "attempt": 1, "reason": "denied"})
+        assert (answered.status_code, answered.json()) == (403, PERSONAL_ONLY)
+        assert rows(stage, "SELECT count(*) FROM hub.host_bridge") == [(0,)]
+        assert proofs(stage) == []
+        assert told(stage) == []
+
+
+@pytest.mark.parametrize("step", ["poll", "answer"])
+def test_an_orchestrator_revoked_while_it_takes_or_answers_changes_nothing(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The revocation arrives after the gate admitted the request and before the act is decided: `key_revoked`, the
+    taking is rolled back - the request's parameters are not handed on - and no row or notice is left."""
+    monkeypatch.setattr(routes, "HOLD", 0.0)
     with staged("writer", "hosted") as stage:
         client = stage.actor.browser
         assert client.put("/v1/me/host", json={"enabled": True}).status_code == 200
-        polled = client.post("/v1/me/host/poll", json={"relay": True})
-        assert (polled.status_code, polled.json()) == (403, PERSONAL_ONLY)
-        body = {"operation_id": "01930060-0000-7000-8000-000000000401", "attempt": 1, "reason": "denied"}
-        answered = client.post("/v1/me/host/answer", json=body)
-        assert (answered.status_code, answered.json()) == (403, PERSONAL_ONLY)
-        assert rows(stage, "SELECT seen_at IS NOT NULL FROM hub.host_bridge WHERE user_id = %s", stage.person.id) == [
-            (True,)  # from the switch alone
-        ]
-        assert rows(stage, "SELECT count(*) FROM hub.audit WHERE action = 'host.use'") == [(0,)]
+        before = (proofs(stage), told(stage))
+        handed: list[Any] = []
+
+        def revoked_meanwhile(*args: Any, **kwargs: Any) -> Any:
+            with stage.hub.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s",
+                    (stage.hub.clock(), stage.agent.id),
+                )
+            return {"enabled": True, "request": dict(HANDED)} if step == "poll" else {"recorded": True}
+
+        monkeypatch.setattr(service, step, revoked_meanwhile)
+        monkeypatch.setattr(service, "handed", handed.append)
+        body = {"relay": True} if step == "poll" else {"operation_id": OPERATION, "attempt": 1, "reason": "failed"}
+        answer = client.post(f"/v1/me/host/{step}", json=body)
+        assert (answer.status_code, answer.json()["error"]) == (401, "key_revoked")
+        assert handed == []
+        assert (proofs(stage), told(stage)) == before
 
 
 @pytest.mark.parametrize("path", ["/v1/me/host", "/v1/workgroups/{wg}/host"])
