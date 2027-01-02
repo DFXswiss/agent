@@ -1,13 +1,13 @@
 # ADR-5880: A runner device manages its Lima VMs and nothing inside them
 
-Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-110](../KONZEPT.md#e-110)).
+Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-113](../KONZEPT.md#e-113)).
 This record draws the boundary between a runner device and its VMs and orders the steps that reach it; it builds nothing, and each step after the first is a later pull request.
 It sharpens [ADR-820](820-a-device-decides-nothing.md) (section 3, the last lock) and [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (the launcher) by naming the one subject of a device.
 It narrows decision 9 of [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) to the start of a VM.
 It amends section 8 of [ADR-819](819-one-load-score-per-device.md): of the refusals kept there, `turn` and the room check of `vm.room` leave the device with steps 4 and 5.
 Each of them carries its note of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
 
-- [KONZEPT](../KONZEPT.md): [E-110](../KONZEPT.md#e-110), [E-76](../KONZEPT.md#e-76), [E-96](../KONZEPT.md#e-96), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-71](../KONZEPT.md#e-71), [E-84](../KONZEPT.md#e-84), [E-109](../KONZEPT.md#e-109)
+- [KONZEPT](../KONZEPT.md): [E-113](../KONZEPT.md#e-113), [E-76](../KONZEPT.md#e-76), [E-96](../KONZEPT.md#e-96), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-71](../KONZEPT.md#e-71), [E-84](../KONZEPT.md#e-84), [E-109](../KONZEPT.md#e-109)
 - Deviates from DESIGN.md: no
 - Summary: The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs for the hub and reports them.
   Which VM a session runs in and whether a VM has room for it is decided by the hub and known inside the VM, never on the device; for want of room the device refuses only the start of a VM for which memory or disk is short; the licence limit of macOS VMs and the CPU answer for a VM that is no session VM stay as limits of the VM.
@@ -99,7 +99,7 @@ It holds no row about a session: it names no session in a choice, in a judgement
 Each step is a pull request of its own or several, and none is built behind a feature switch.
 
 1. **The rule texts.**
-   Pull request #5880: rule E-110, this record, the requirement row and the notes in the records it sharpens.
+   Pull request #5880: rule E-113, this record, the requirement row and the notes in the records it sharpens.
 2. **The rules documents.**
    A pull request of its own adds the rule to `CONTRIBUTING.md` and `REVIEW.md` ([E-108](../KONZEPT.md#e-108)): a device-side check, choice or hold that names a session is a review finding.
 3. **The hub names the VM, and the device stops choosing.**

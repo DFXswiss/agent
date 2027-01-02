@@ -39,6 +39,9 @@ Rule [E-109](../KONZEPT.md#e-109) (2027-01-02, [ADR-5806](5806-an-agent-ends-wit
 Such a passage describes the built state until the step of ADR-5806 that changes it is merged, and it is no permission for new code to let an agent rest.
 The ADRs that state the old rule themselves carry an amendment of 2027-01-02.
 
-Rule [E-110](../KONZEPT.md#e-110) (2027-01-02, [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)) amends every ADR that lets the software on the operating system of a runner device choose the VM of a session, judge the room of a VM for a session, or admit, refuse, defer or move a session.
+Rule [E-112](../KONZEPT.md#e-112) (2027-01-02, [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)) amends every ADR that keeps a stopped VM or its disk on a device, lets a work VM outlive its work without an express order, or lets the local files of a session be lost with its VM.
+Such a passage describes the built state until the step of ADR-5898 that changes it is merged, and it is no permission for new code to keep something of a VM on a device.
+ADR-059, ADR-072, ADR-111 and ADR-5806 carry an amendment of 2027-01-02.
+Rule [E-113](../KONZEPT.md#e-113) (2027-01-02, [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)) amends every ADR that lets the software on the operating system of a runner device choose the VM of a session, judge the room of a VM for a session, or admit, refuse, defer or move a session.
 Such a passage describes the built state until the step of ADR-5880 that changes it is merged, and it is no permission for new code on the device to name a session in a choice, a judgement or a refusal.
 A refusal of the device to start a VM for which memory or disk is short is not affected, nor are the licence limit of macOS VMs and the CPU answer for a VM that is no session VM, nor is its refusal of an incomplete order or of one that fails the checks against a dishonest hub.

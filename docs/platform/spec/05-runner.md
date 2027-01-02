@@ -694,11 +694,13 @@ Steps (each idempotent):
   They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` keeps the former numbers of all that moved, and behind the range they stand in the order of these).
-  The later items of the range whose order counts stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
+  The later items of the range whose order counts and that the hub does not have yet stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and of these items the newest state of a session, an operation or a VM stays the last one.
+  A later item the hub has already keeps its number, so the moved one reaches the hub after it, a state as well as the first running time of a Mac.
   Up to the hub's position the hub compares each of them first, so none it has already goes again under another number, and one that is foreign follows by itself.
   That push holds a second item no hub can take, so nothing of it is ever stored: a hub restored to right before such an item names its position instead of taking the item before the one it has to follow, and the item moves as well.
   Those behind the hub's position the hub does not have: they move at once (`item_moved … others=…`), also when it is restored to before them later (`range_again … others=…`).
   The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
+  A `usage` item also replaces the context fill, the provider and the cost basis the hub shows for its session: after a foreign one moved these may be the older ones until the session's next item, which is accepted because every moved item risks being charged twice.
   The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
   The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
@@ -734,6 +736,20 @@ Steps (each idempotent):
   A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
   Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
   A fourth one is the running time of a Mac that moved because the hub was restored to before it: a push still under way under its former number that reaches the hub right when it expects that number is charged as well.
+  Two more come from an event that waits for its key or its seal, when the store has no range open:
+  - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number, and the items behind it, which the hub has under lower ones, go under theirs.
+  - The store loses only the sealed bytes of an event the hub has: sealed anew they differ; without the key the event leaves its number to the items behind it, which then go under lower ones than the hub has them.
+  In both the hub's answer to each number decides what follows, for the event as well as for every item behind it:
+  - The receipt is gone: the item is `replayed` and not charged again, also when the hub has another item there and never got this one.
+    So an event whose wait was lost can get lost itself, and so can an item written later that gets a number the hub has given already; no line names it when the runner knows of no conflict.
+  - The receipt is there, and the hub has another body: that is a conflict, and when it is repaired like a lost tail, the item and all behind it get new numbers, and the running time among them that the hub has is charged twice.
+  - The hub does not have the number yet: it takes the item, which is charged twice when it is running time the hub has under another number.
+  With a range open in the store, an event of the range is settled as in the table, and no running time of the range moves because the event moves or waits.
+  Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
+  When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all that has a number up to there at that moment counts as acknowledged.
+  Running time that has a number behind it then is still to be sent, under that number or a lower one it gets later, and is charged twice when the hub has it already.
+  The sealed bytes and the numbers are stored before anything is sent, so all of these need a power cut that takes confirmed commits.
+  The event itself is not stored twice: the hub knows it by its ID and refuses other bytes under that ID alone.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.
@@ -745,6 +761,8 @@ Steps (each idempotent):
   When the process ends before that push and the receipt goes too, no later process knows of the conflict, and the item stays uncharged.
   When only the confirmation of the commit that divides an item is lost, the store says whether it happened: the item goes on as a divided one, or is asked for again.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
+  The log names the item (`runtime_undivided`).
+  When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless the store still has an open range, a conflict of several items or a question (`outbox_unproven`, `outbox_narrowed`, `outbox_asked`) that covers it.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -1033,8 +1051,14 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
-- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
-  (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
+  A suspended session and one being resumed are left alone; every other session of the VM that has not ended fails `guest_unreachable`.
+  An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
+  The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
+  When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
+  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile suspends them as after every device restart.
+  A VM left `stopped` is started again by that prompt or instruction.
+  For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
   never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`).
   It stays `stopped`
@@ -1701,6 +1725,9 @@ Without a request such a VM
 stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
+
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
 
 Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
@@ -2938,6 +2965,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
 > This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
+>
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): the local files of a session are synchronized to the central store during the work, each once and with a reference for what git holds, and a restored session gets them back.
+> This section changes with the pull requests of steps 8, 9 and 10 of ADR-5898 and describes today's state until each of them is merged.
 
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
@@ -7551,8 +7581,11 @@ The mark is written with the pairing, and for a takeover (§17.7) before the new
 It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
 Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
 An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
-A session at rest is reported without waiting for a request from before the pairing, which is never taken.
-A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
+The same check drops an export that ends after the wipe of its task: the session's row is gone, so nothing of it is stored again.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken, and always as `unknown`: an answer about its workspace from before the pairing does not count.
+The pairing writes the session's row in `runner.context_session` where it has none, so a session paired before its first request is reported too.
+Once the mark is committed the export loop runs at once, so a session at rest is reported then and not at the loop's next poll.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8).
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

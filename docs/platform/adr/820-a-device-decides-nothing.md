@@ -8,7 +8,7 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the split "the hub decides, the device carries out" holds for execution only; coordination the hub decides and carries out itself (sections 4 and 7; the branch keeper's round leaves the runner as a whole).
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the physical necessities of section 3 stay in the launcher of ADR-2020 or inside a VM, never in a further program on the macOS of a runner device.
 Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): the hub names shorter idle times of sessions and session VMs while other sessions wait for room.
-Sharpened by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (2027-01-02, rule [E-110](../KONZEPT.md#e-110)): the last lock of section 3 refuses only an order about a VM that the hardware cannot hold; the device chooses, judges and refuses nothing about a session.
+Sharpened by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (2027-01-02, rule [E-113](../KONZEPT.md#e-113)): the last lock of section 3 refuses only an order about a VM that the hardware cannot hold; the device chooses, judges and refuses nothing about a session.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
