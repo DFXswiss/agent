@@ -221,7 +221,7 @@ GROUP = 200
 """The links of the one large pull request."""
 ONE_GROUP = "contexts.link_states_one_group"
 """The row `WORK contexts.link_states_one_group` of the response times (`measured-work.csv` names the test)."""
-STATEMENTS = 21
+STATEMENTS = 19
 """The statements of `linkstates.refresh` for one pull request asked by one of its links, at most: those that plan the
 batch, the snapshot with its facts and what its rows show, and the write with the figures."""
 
@@ -238,9 +238,7 @@ class Named(Timed):
         return super().execute(*values, **named)
 
 
-def test_one_pull_request_of_200_links_takes_the_statements_of_one_of_two(
-    checkpoints: Checkpoints, large: int
-) -> None:
+def test_one_pull_request_of_200_links_takes_the_statements_of_one_of_two(checkpoints: Checkpoints, large: int) -> None:
     """Two links marked as one pull request and `GROUP` links marked as another, each worked out by
     `linkstates.refresh` as a pass of the job does it: asked by one link when its rows change and when nothing changes,
     then asked by every link. The large pull request runs exactly the statements of the small one, so none of them runs
@@ -262,13 +260,17 @@ def test_one_pull_request_of_200_links_takes_the_statements_of_one_of_two(
     def worked_out(asked: Sequence[str], what: str) -> tuple[int, list[str]]:
         """The rows `refresh` changed for the links `asked`, and its statements."""
         with hub.pool.connection() as connection:
-            job = Named(connection)
+            job: Any = Named(connection)
             keys = [(1, link) for link in asked]
             changed, _ends = linkstates.refresh(job, wg, keys, now, CONFIG.device_online_seconds)
-        print(f"{what}: {len(job.texts)} statements, {sum(job.seconds) * 1000:.1f} ms, {changed} rows changed")
+        texts: list[str] = job.texts
+        print(f"{what}: {len(texts)} statements, {sum(job.seconds) * 1000:.1f} ms, {changed} rows changed")
+        slow = sorted(zip(job.seconds, texts, strict=True), reverse=True)[:3]
+        print("  the slowest:", [(round(seconds * 1000, 1), text[:70]) for seconds, text in slow])
         if asked[0] == group[0]:
-            measured(ONE_GROUP, max(job.seconds), f"{what}: the slowest of {len(job.texts)} statements")
-        return changed, job.texts
+            seconds, text = slow[0]
+            measured(ONE_GROUP, seconds, f"{what}: the slowest of {len(texts)} statements, {text[:60]!r}")
+        return int(changed), texts
 
     # asked by one link: the rows change, the pull request counts once from now on
     few, small = worked_out(pair[:1], "a pull request of 2 links, asked by one")
