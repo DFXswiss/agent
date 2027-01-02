@@ -533,11 +533,11 @@ def test_a_vm_the_hub_placed_here_ends_with_its_placement(world: World) -> None:
     assert any(line.endswith("reason=idle unsaved=owned") for line in world.logs)
 
 
-def test_unsaved_work_keeps_a_vm_of_this_device_beside_one_on_another_device(
+def test_without_credit_a_vm_of_this_device_and_one_on_another_device_end_without_a_look(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without credit both stop in one pass (ML-18): the VM of this device is looked through and keeps its disk, the one
-    on another device ends without that look."""
+    """Without credit both end in one pass (ML-18). ADR-5782: neither is kept stopped, so nothing looks through the VM
+    of this device for unsaved work, and what it holds goes with it."""
     hub = HubSide()
     looked: list[str] = []
 
@@ -555,15 +555,15 @@ def test_unsaved_work_keeps_a_vm_of_this_device_beside_one_on_another_device(
         _pack(FILES | {"a.txt": b"edited in the VM"})(world)
         world.exhausted.add(ORG)
         assert sorted(await reconcile.credit_pass(vms)) == sorted([vm.id, placed.id])
-        assert (looked, vms.nothing_unsaved) == ([vm.id], set())
-        [kept] = await records.live(vms.deps.db)
-        assert (kept.id, kept.state) == (vm.id, "stopped")
-        assert await records.delete_reason(vms.deps.db, placed.id) == "credit_exhausted"
+        assert (looked, vms.nothing_unsaved) == ([], set())
+        assert await records.live(vms.deps.db) == []
+        for gone in (vm, placed):
+            assert await records.delete_reason(vms.deps.db, gone.id) == "credit_exhausted"
         state(world, "suspended")
         assert await vms.give_back_pass() == []
 
     world.run(body)
-    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
     assert any(line.endswith("reason=credit_exhausted unsaved=changed_files") for line in world.logs)
 
 

@@ -8,9 +8,9 @@ On every desired state of the hub:
 - **closed tasks**: a session listed with `task_closed: true` names a closed task; every VM of that task (task,
   session, run and browser VMs) is deleted at once with the reason `task_closed`, and its test runs end `cancelled`.
   A VM the hub placed on this device goes with its placement, which the hub ends with the task.
-- **credit**: on a platform device every running work VM of an organization whose credit is used up is stopped at
-  once (`credit_exhausted`: no RAM, no runtime billed); running test runs end `cancelled` within one poll
-  (`testrun.TestRuns`). The VM is deleted after the idle time unless the resumed session uses it again.
+- **credit**: on a platform device every running work VM of an organization whose credit is used up is deleted at
+  once (`credit_exhausted`: no RAM, no runtime billed, no disk kept; ADR-5782); running test runs end `cancelled`
+  within one poll (`testrun.TestRuns`). A resumed session gets a new VM with its next call.
 - **platform browser** (KOR-44): the browser sessions of a closed task close (`task_closed`) and those of an
   organization without credit close (`credit_exhausted`); their VMs go with them (`browser.Browsers`).
 

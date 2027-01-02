@@ -119,7 +119,8 @@ def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World)
 def test_after_a_restart_a_vm_idle_before_it_gives_its_slot_to_a_new_request_at_once(world: World) -> None:
     """Every slot is held by a VM the restart took up; both were last used long before it. A new request gets a slot
     at once: the least recently used VM gives way and is deleted (`idle`, ADR-5782). Red before: the restart gave
-    both VMs another 10 minutes (`last_used_at` = the restart) and no idle VM gave a slot back - the request timed out."""
+    both VMs another 10 minutes (`last_used_at` = the restart) and no idle VM gave a slot back - the request timed
+    out."""
     working(world, TASK, TASK_B, TASK_C)
 
     async def body(vms: WorkVms) -> list[Any]:

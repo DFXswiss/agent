@@ -4555,7 +4555,8 @@ class WorkVms:
         VM's lock before it is marked `deleting`, and the calls again after, as `stop` does; else `InUse` and the VM
         stays as it was. With `unless_called` (the idle end of a VM, `retire`) only a call in progress keeps it, looked
         at the same two times: its jobs were asked by the pass. A job still running ends with the VM and keeps why
-        (`lost_jobs`; `by`: the releasing session). `keep_for` (a release, `release`): what holds the VM for another session (`_held_by`) is looked at
+        (`lost_jobs`; `by`: the releasing session). `keep_for` (a release, `release`): what holds the VM for another
+        session (`_held_by`) is looked at
         under the VM's lock before the VM is marked, and the calls again after; whatever holds it goes into `holders`,
         the VM stays as it was and the answer is False. With `saved_for` (`give_back_pass`: the suspended
         sessions, `records.suspended_users`, whose checkpoints hold what is in it) only a VM goes that is still stopped
@@ -5885,7 +5886,8 @@ class WorkVms:
         progress, measured in the runner, not by CPU - (`retire`, reason `idle`: the next call or request gets a new
         VM; the VM of a placement here is stopped and its disk stays for the hub), and delete every VM that is stopped
         (`idle`, ADR-5782: without a keep time); run and browser VMs belong to their run or browser session. Returns
-        the IDs of both. Nothing while the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
+        the IDs of both. Nothing while the volume of the slot homes is away (`volume_away`); a VM whose job list cannot
+        be read is ended only after
         a fresh look at it, and not when a look found it away since the list was asked for (`volume_gone`). A stopped VM
         is kept while the network boundary does not hold: no session can fetch its files then (`guard_pass`). One a call
         started again or whose keep time the guard renewed since this pass read it stays too (`delete`, `claim`)."""

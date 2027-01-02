@@ -1573,11 +1573,13 @@ def test_a_stopped_vm_is_kept_while_the_boundary_does_not_hold(world: World) -> 
 
 
 async def expired(world: World, vms: WorkVms) -> WorkVm:
-    """The VM of the session, stopped with its disk: the next idle pass takes it (ADR-5782: no keep time)."""
+    """The VM of the session, stopped with its disk a minute ago: the next idle pass takes it (ADR-5782: no keep
+    time), unless it was stopped anew since the pass read it."""
     await vms.request(session(), {"cpus": 4})
     [vm] = await records.live(vms.deps.db, "running")
     await vms.stop(vm, reason="session_paused")
     [vm] = await records.live(vms.deps.db, "stopped")
+    world.now += timedelta(minutes=1)
     return vm
 
 
