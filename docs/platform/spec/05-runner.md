@@ -1056,7 +1056,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
   The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
   When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
-  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile suspends them as after every device restart.
+  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile ends them as after every device restart (a main session is suspended, a child with an open instruction fails).
   A VM left `stopped` is started again by that prompt or instruction.
   For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
@@ -2869,6 +2869,11 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   Its next prompt, or a conflict notice of the hub's pull request watch, then starts a new main session restored from the task's newest context checkpoint (ADR-072).
   A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
   No other wake-up starts one yet; the addendum lists the kinds that are open.
+  A child session left in such a VM is not suspended, because nothing continues its cut-off turn: a `working` or `idle` one whose handed-over instruction has not ended fails `guest_unreachable`, and one in `agent_starting` or `prompt_delivering` fails `device_shutdown`.
+  Its parent gets the `subagent.finished` ping.
+  Without an open instruction an `idle` child stays as it is, and so does a `working` one whose newest instruction has ended (a turn typed into its pane was cut off): its parent still reads the answer of that instruction.
+  A `working` child whose parent could read no answer fails `guest_unreachable` as well: a later instruction waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088.
+  This holds for a parent on this device and for one on another device, whose waiting instructions the hub lists (`child_prompts`).
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness

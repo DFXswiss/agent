@@ -820,12 +820,34 @@ class Remote:
 
     async def _under_way(self, operation_id: str) -> bool:
         """Whether this device answered the instruction and the hub has not acknowledged the answer yet."""
+        if operation_id not in self.answered:
+            return False
+        async with store_session(self.env.db) as conn:
+            return await self._unacknowledged(conn, operation_id)
+
+    async def _unacknowledged(self, conn: AsyncConnection[Any], operation_id: str) -> bool:
+        """`_under_way`, read on the caller's connection."""
         position = self.answered.get(operation_id)
         if position is None:
             return False
-        async with store_session(self.env.db) as conn:
-            pushed = await outbox.pushed_origin_seq(conn)
+        pushed = await outbox.pushed_origin_seq(conn)
         return pushed is None or pushed < position
+
+    async def instruction_waits(self, conn: AsyncConnection[Any], child_id: str) -> bool:
+        """On the child's device: whether an instruction of a parent on another device waits for its hand-over to the
+        child (`_deliver`), for `sessions.service.SessionService.vms_stopped`. The hub's list decides, as for
+        `_deliver`: an instruction is here without an operation row, and its own row stays undelivered also after this
+        device refused it for good or its operation ended, when nobody waits for it any more. One this device answered
+        (`_unacknowledged`) or handed over waits no longer, although the hub may still list it."""
+        if child_id not in listed_here(self.env.desired, apart=True):
+            return False
+        for prompt in placed(self.env.desired).get(child_id, []):
+            if await self._unacknowledged(conn, prompt.operation_id):
+                continue
+            row = await instructions.get(conn, prompt.operation_id)
+            if row is None or row.delivered_at is None:
+                return True
+        return False
 
     # -- the parent's device --------------------------------------------------------------------------------------
 

@@ -201,8 +201,10 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    The hub decides what follows: a turn the stop cut off gets the hub's attempt (ADR-371, addendum of 2026-12-04), which also takes a prompt that waits, and a session whose turn had ended leaves the task waiting until its next prompt or a conflict notice of its pull request starts a new main session restored from the newest checkpoint (ADR-076, addendum of 2026-12-14).
    A due run of the task's monitor starts one as well while the mode `monitor` is on (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    Sessions
-   with a running start or stop task, child sessions (the subagent area owns them) and sessions in a deleted VM
+   with a running start or stop task and sessions in a deleted VM
    (`vms_lost`, ADR-087 section 3.7) are left alone.
+   A child session is not suspended: nothing continues its cut-off turn, so `vms_stopped` fails it `guest_unreachable` (`device_shutdown` in a start state) and its parent is told.
+   A child whose newest instruction has ended is left alone, also while a turn typed into its pane was running, so its parent still reads that answer (RUN-04 item 24 names the exact rule).
    A session without a Claude session ID yet is treated the same way.
 
 6. **Tests.**

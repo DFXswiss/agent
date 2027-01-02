@@ -581,6 +581,48 @@ def test_an_idle_child_is_suspended_and_resumed_by_its_next_instruction(rig: Rig
     run(rig, body)
 
 
+def test_the_children_of_a_stopped_vm_end_and_their_parent_is_told_while_a_finished_answer_stays(rig: Rig) -> None:
+    """A stopped VM took the agents: a child in its turn and an idle one that had not accepted its instruction yet fail
+    (nothing would ever continue them), and the parent is told; one whose turn had ended keeps its answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, answered, first = await full_child(found)
+        await found.output(answered, "Answer.", "msg_a")
+        await turn_ends(found, answered)
+        _, waiting, _ = await full_child(found, parent)
+        await found.output(waiting, "First answer.", "msg_b")
+        await turn_ends(found, waiting)
+        await settle_turn(found)
+        assert (await instruct(found, parent, waiting)).state == "succeeded"  # registered, never accepted
+        _, working, _ = await full_child(found, parent)
+        found.pinged.clear()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        assert (await found.stored(waiting)).state == "idle"
+        assert await found.service.vms_stopped() == 3  # with the parent, which is suspended
+        assert (await found.stored(parent)).state == "suspended"
+        for child in (waiting, working):
+            ended = await found.stored(child)
+            assert (ended.state, ended.failure_reason) == ("failed", "guest_unreachable")
+        await settle_turn(found)
+        assert {(ping.parent_session_id, ping.child_session_id) for ping in found.pinged} == {
+            (parent, waiting),
+            (parent, working),
+        }
+        caller = await found.stored(parent)
+        for child in (waiting, working):
+            view = await found.controller.view(caller, child)
+            assert view is not None
+            assert view["state"] == "failed"
+        kept = await found.controller.view(caller, answered)
+        assert kept is not None
+        assert (kept["state"], kept["final_text"], kept["instruction_id"]) == ("idle", "Answer.", first)
+        assert await found.service.vms_stopped() == 0
+
+    run(rig, body)
+
+
 def test_a_suspension_waits_for_a_pending_instruction_and_a_refusing_or_unreachable_guest(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -990,6 +1032,46 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
         stale = dataclasses.replace(newest, turn_floor=None, turn_ceiling=None, result_message=None)
         await turns_of._turn_ended(await found.stored(child), stale, key)
         assert turns_of.texts[key] == "Answer."
+        # the VM stops under the typed turn: the child is no failure, its instruction was answered before
+        found.pinged.clear()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        assert await found.service.vms_stopped() == 1  # the parent, which is suspended
+        assert (await found.stored(child)).state == "working"
+        await settle_turn(found)
+        assert found.pinged == []
+        turns_of.texts.clear()
+        kept = await found.controller.view(await found.stored(parent), child)
+        assert kept is not None
+        assert (kept["state"], kept["final_text"], kept["instruction_id"]) == ("idle", "Answer.", first)
+
+    run(rig, body)
+
+
+def test_an_instruction_that_waits_for_a_typed_turn_ends_with_the_stopped_vm(rig: Rig) -> None:
+    """A typed turn runs when the VM stops: an instruction that waits for its end would wait for ever, so the child
+    fails, the instruction is refused and the parent is told."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await found.output(child, "Answer.", "msg_a", turn=1)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))
+        assert (await found.stored(child)).state == "working"
+        found.pinged.clear()
+        handed = asyncio.ensure_future(instruct(found, parent, child))
+        await until(lambda: _count(found, child, 2), "the instruction")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        assert await found.service.vms_stopped() == 2  # with the parent, which is suspended
+        ended = await found.stored(child)
+        assert (ended.state, ended.failure_reason) == ("failed", "guest_unreachable")
+        op = await handed
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        await settle_turn(found)
+        assert [(ping.parent_session_id, ping.child_session_id) for ping in found.pinged] == [(parent, child)]
 
     run(rig, body)
 

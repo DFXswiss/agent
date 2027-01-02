@@ -15,7 +15,8 @@ of `sessions.extensions`.
     workgroup is no longer assigned (reason `unassigned`) are stopped;
   * a local session left in a start state before `agent_starting` without a start task (the daemon restarted during
     its start) fails with `device_shutdown`;
-  * subagent sessions (depth > 0) belong to RUN-11 and are left alone.
+  * subagent sessions (depth > 0) belong to RUN-11 and are left alone here; only `vms_stopped`, which ends this step,
+    fails those left in a stopped VM.
 - `vm_unreachable(row)` (VM-02 health pass: the guest of a running VM failed its probes, and the VM manager stops
   the VM and starts it again right after this call): a `suspended` session and one being resumed right now
   (`resuming`), of any depth, are left as they are; every other session of the VM that has not ended fails
@@ -46,9 +47,19 @@ of `sessions.extensions`.
   A due run of the task's monitor starts it as well (ADR-940 section 3), unless a person stopped the session or the
   monitor itself had started it; no other wake-up starts it yet (ADR-076, addendum of 2026-12-14).
   A start cut off after `agent_starting` (the hub does not lead a start state back) fails
-  `device_shutdown` like an earlier interrupted start, so the next follow-up starts a new main session. Sessions with
+  `device_shutdown` like an earlier interrupted start, so the next follow-up starts a new main session.
+  A child (depth > 0) is never suspended here: nothing continues its cut-off turn, and its parent would wait for it
+  for ever. One in a start state after `agent_starting` fails `device_shutdown`; a `working` or `idle` one whose
+  handed-over instruction has not ended (cut off, not accepted yet, or a refused turn that waits for its next try)
+  fails `guest_unreachable`; the subagent controller then tells the parent. Without such an instruction an `idle`
+  child rests like a `suspended` one, and a `working` one ran a turn a person typed into its pane after its newest
+  instruction had ended (KONZEPT E-56): both are left alone, so the parent still reads the answer of that instruction.
+  A `working` child without an answer its parent could read fails `guest_unreachable` as well: a later instruction
+  waits for the end of its turn - of a parent here, or of one on another device as the hub lists it (ADR-631 section
+  7) -, no instruction of it is recorded, or its guest is older than ADR-088, whose children
+  answer only with their end. Sessions with
   a start or stop task are left to it, and those of an unhealthy VM being handled to `vm_unreachable`. That handling
-  is known in memory only: after a restart of the daemon in the middle of it, its sessions are suspended here.
+  is known in memory only: after a restart of the daemon in the middle of it, its sessions are ended here.
 - `run_journals(stopping)` (task `guestlink`): one journal loop (`consume.VmJournal`) per running VM, started when a
   VM becomes running (at the latest after `POLL_S`, at once for a session start) and cancelled when it no longer
   runs; a loop that fails is restarted with backoff (1 s doubling to 30 s).
@@ -78,6 +89,8 @@ from agent_runner.sessions.gate import QueueState
 from agent_runner.sessions.start import Starter, StartReport
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import Lent
+from agent_runner.subagents import instructions
+from agent_runner.subagents.guest_features import current_guest
 from agent_runner.sync.outbox import order_lock
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
@@ -93,7 +106,8 @@ INTERRUPTED = frozenset({"requested", "vm_assigning", "vm_ready", "sandbox_ready
 RESTING = frozenset({"idle", "suspended"})
 """Session states that run nothing in their VM (`vms_lost` leaves them alone)."""
 STRANDED = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
-"""States of a main session that need its agent process: in a `stopped` VM they end (`vms_stopped`)."""
+"""States of a session that need its agent process: in a `stopped` VM they end (`vms_stopped`), except a child whose
+parent still reads the answer of its ended instruction."""
 STRANDED_START = frozenset({"agent_starting", "prompt_delivering"})
 """Of those, the start states: the hub's state machine leads them only forward (`agent_hub.sessions.derive.step`)."""
 DEVICE_RESTART = "device_restart"
@@ -350,12 +364,12 @@ class SessionService:
         return len(lost)
 
     async def vms_stopped(self) -> int:
-        """Suspend (or, in a start state, fail) the main sessions left running in a stopped VM (module docstring); their
-        number."""
+        """Suspend (or, in a start state, fail) the main sessions left running in a stopped VM and fail the children
+        whose parent would wait for an answer for ever (module docstring); their number."""
         env = self.env
         ended: list[tuple[str, str]] = []
         async for conn, session in self._each():
-            if session.depth != 0 or session.vm_id is None or session.state not in STRANDED:
+            if session.vm_id is None or session.state not in STRANDED:
                 continue
             if session.id in self.tasks:
                 continue
@@ -364,6 +378,11 @@ class SessionService:
                 continue
             # asked after the row: the handling that stopped the VM runs still, or its last report is done
             if env.vms.handles_unhealthy(row.id):
+                continue
+            if session.depth > 0:
+                reason = await self._child_stranded(conn, session)
+                if reason is not None and await fail(conn, env.outbox, session.id, reason, at=env.at()):
+                    ended.append((session.id, f"failed reason={reason}"))
                 continue
             if session.state in STRANDED_START:
                 if await fail(conn, env.outbox, session.id, "device_shutdown", at=env.at()):
@@ -376,6 +395,36 @@ class SessionService:
         for session_id, outcome in ended:
             env.line(f"vm_stopped session_id={session_id} state={outcome}")
         return len(ended)
+
+    async def _child_stranded(self, conn: Any, seen: records.LocalSession) -> str | None:
+        """The reason the child `seen` in a stopped VM fails with, None when it is left as it is (module docstring). It
+        is read again under its row lock, which the change then holds: one that was stopped, ended its turn, was
+        suspended or moved to another VM since is judged by what it is now."""
+        await order_lock(conn)  # before the row lock, as `records.advance` takes them
+        child = await records.get(conn, seen.id, lock=True)
+        if child is None or child.vm_id != seen.vm_id or child.state not in STRANDED or child.id in self.tasks:
+            return None
+        if child.state in STRANDED_START:
+            return "device_shutdown"
+        if await instructions.open_delivered(conn, [child.id]):
+            return "guest_unreachable"
+        if child.state == "idle":
+            return None  # it rests: the answer of its last turn stays readable for its parent
+        # a typed turn was cut off: the parent reads the answer of the newest instruction only when that one ended,
+        # and only on a guest that knows instructions (`turns.Turns.view`)
+        newest = (await instructions.newest(conn, [child.id])).get(child.id)
+        answered = newest is not None and newest.ended_at is not None and await current_guest(conn, child.vm_id)
+        if not answered or await self._instruction_waits(conn, child.id):
+            return "guest_unreachable"
+        return None
+
+    async def _instruction_waits(self, conn: Any, child_id: str) -> bool:
+        """An instruction of a parent on another device waits for the child's turn to end: `instructions.newest` passes
+        it over, as its operation is not in this store (`remote.Remote.instruction_waits`)."""
+        from agent_runner.subagents.controller import existing  # noqa: PLC0415 - its area imports this service's
+
+        controller = existing(self.env.context)
+        return controller is not None and await controller.remote.instruction_waits(conn, child_id)
 
     # -- journal loops -------------------------------------------------------------------------------------------
 
