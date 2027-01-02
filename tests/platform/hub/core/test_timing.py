@@ -587,9 +587,11 @@ def test_the_waits_of_a_slow_request_add_up(
     timing.route_found("/v1/test/timing/{item}", "plain")
     timing.pool_waited(0.25)
     timing.waited(clock.owner, "thread", 0.125)
-    timing.turn_waited(0.75)
+    turn = timing.turn_waiting()
     with timing.outbound_call():
         now[0] = 0.5
+    now[0] = 0.75
+    turn.ended()
     now[0] = 2.0
     clock.started(503)
     clock.sent()
@@ -609,6 +611,35 @@ def test_the_waits_of_a_slow_request_add_up(
     assert fields(slow_lines(lines)[0])["kind"] == "stream"
 
 
+def test_a_wait_for_a_turn_that_still_runs_is_in_the_line_and_counts_once(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """A request that ends, also cancelled, while its kept work still waits for its turn names the wait it had so far;
+    the turn it gets later adds only the rest, and a wait ends once."""
+    now = [0.0]
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    first, second = timing.turn_waiting(), timing.turn_waiting()  # a push may wait for a turn again
+    now[0] = 0.5
+    first.ended()
+    now[0] = 2.0
+    clock.finish()  # no response start: the client is gone
+    [line] = slow_lines(lines)
+    found = fields(line)
+    assert (found["status"], found["ms"], found["turn_wait_ms"]) == ("499", "2000.0", "2500.0")
+    clock.owner.turn_waits_so_far(2.0)  # counted up to there: nothing is added
+    assert clock.owner.turn_wait_seconds == 2.5
+    now[0] = 3.0
+    second.ended()
+    assert clock.owner.turn_wait_seconds == 3.5  # 0.5 of the first, 3.0 of the second
+    first.ended()
+    second.ended()
+    clock.owner.turn_waits_so_far(9.0)
+    assert clock.owner.turn_wait_seconds == 3.5
+    assert figures.failures == 0
+
+
 def test_the_bound_of_a_slow_request_is_above_zero(slow_bound: None) -> None:
     timing.configure(slow_seconds=0.25)
     assert timing.SLOW_SECONDS == 0.25
@@ -622,7 +653,7 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     """A wait without an owner counts nowhere; an unknown wait and a failing context are counted as failures of the
     measurement and never stop the work."""
     timing.pool_waited(1.0)
-    timing.turn_waited(1.0)
+    timing.turn_waiting().ended()
     timing.waited(None, "pool", 1.0)
     with timing.outbound_call():
         pass
@@ -634,7 +665,7 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     assert figures.failures == 1
     monkeypatch.setattr(timing, "CURRENT", Broken())
     timing.pool_waited(1.0)
-    timing.turn_waited(1.0)
+    timing.turn_waiting().ended()
     ran = []
     with timing.outbound_call():
         ran.append(True)
@@ -772,6 +803,9 @@ def test_which_work_is_report_work() -> None:
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
     assert timing.report_work(timing.Owner("POST", "/v1/device/operations"))
+    for route in timing.WRITER_ROUTES:  # the other writers behind the audit lock; the reads of these routes are none
+        assert timing.report_work(timing.Owner("POST", route))
+        assert not timing.report_work(timing.Owner("GET", route))
     assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/workgroups/{wg}/operations"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix

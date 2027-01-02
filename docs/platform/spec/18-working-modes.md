@@ -46,7 +46,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 - In a workgroup whose setting `hub_leads` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addenda "The hub leads every pull request" and "Whether the hub leads is a setting of the workgroup").
   An admin of the organization switches the setting on the workgroup's settings page, with `agent-platform wg hub-leads --wg <wg_id> --on|--off` or with `PUT /v1/workgroups/{wg}/hub-leads` (03-api.md); without a row it is off.
-  Switched off, the hub switches no further mode on there, and the modes it switched on stay on until a person switches them off.
+  Switched off, the hub switches no further mode on there and switches the ones it switched on itself (way `hub`) off again (reason `hub_leads_off`, actor the hub, job `coordinator.withdraw`); a mode a person chose stays on.
+  The main session of such a task is told with the notice of [ADR-1517](../adr/1517-no-open-pull-request-without-a-working-session.md) that it leads its pull request itself again, unless the hub leads it on for another open task in the mode (ADR-1417, addendum "The way back").
+  When the mode comes on again after the hub ended it itself (`hub_leads_off`, `chooser_left`), the hub goes on from the kept driver state; after every other switch-off a mode starts afresh.
   It then drives every open pull request of the task by that pull request's own facts and in parallel ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.

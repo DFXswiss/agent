@@ -42,7 +42,7 @@ from agent_hub.openpulls.store import (
 from agent_hub.orgs import rights
 from agent_hub.pulls import tasks
 from agent_hub.redrepair import settings
-from agent_hub.redrepair.case import DEVELOP, Attempt, Case, Connection, Hub
+from agent_hub.redrepair.case import DEVELOP, WATCHED, Attempt, Case, Connection, Hub
 from agent_hub.sessions import failover, rows
 from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.prompts import REPAIR_REASON
@@ -119,11 +119,21 @@ _TAKERS: LiteralString = (
     " ON p.id = o.repair_id CROSS JOIN LATERAL (SELECT n.device_id, n.state FROM hub.session n"
     " WHERE n.task_id = o.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) s"
     " WHERE o.task_id = ANY(%s) AND o.delivered_at IS NULL AND o.failed_at IS NULL"
-    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt))"
+    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt AND EXISTS (SELECT 1"
+    " FROM hub.core_branch_red_cause c JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b"
+    " ON b.id = e.branch_id JOIN hub.core_repo r ON r.id = b.repo_id WHERE c.id = p.cause_id AND c.ended_at IS NULL"
+    f" AND {WATCHED})))"
     " AND s.state = ANY(%s) AND s.device_id IS NOT NULL"
 )
 """The devices of the tasks' sessions that can take a message now, as `agent_hub.notices.repair` lists it; by the index
 `core_branch_repair_order_open`, which holds only the few messages nobody took yet."""
+_WAITED: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_branch_repair p JOIN hub.core_branch_repair_order o"
+    " ON o.repair_id = p.id AND o.kind = 'order' AND o.attempt = p.attempt"
+    " WHERE p.ended_at IS NULL AND p.state = 'ordered' AND p.reason = %s AND o.task_id = ANY(%s))"
+)
+"""Whether an open repair still names the wait for the start of a session of these tasks, also after the session took
+the order; from the open repairs (`core_branch_repair_open`), which are few."""
 
 
 @dataclass(frozen=True)
@@ -374,3 +384,8 @@ def session_device(connection: Connection, task_id: UUID) -> UUID | None:
 def takers(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
     """The devices to tell that a session of one of these tasks can take its message now (`_TAKERS`)."""
     return [row[0] for row in connection.execute(_TAKERS, (list(task_ids), list(TAKES))).fetchall()]
+
+
+def waited(connection: Connection, task_ids: Sequence[UUID]) -> bool:
+    """Whether a repair names the wait for the start of one of these tasks' sessions (`_WAITED`)."""
+    return cast(tuple[bool], connection.execute(_WAITED, (WAITS_FOR_START, list(task_ids))).fetchone())[0]

@@ -118,7 +118,7 @@ It rests on searches over every package named below and on reading the code of t
   - Person: starts the release review or the security review of a release pull request when they hold a live grant for `main`.
   - Effect: an agent asked to start a review of a release cannot do it, and the person has to click in the web page.
   - Verdict: `kept for the person today, to be opened`, group B (B6); **repaired** at the hub by #4749 in `tasks/service.py` `_check_review`, which refuses only an agent that acts as a session.
-  - What is left: the tool has no command of its own for it yet, only `api POST /v1/tasks`.
+  - The tool's commands, **repaired** by #5506: `release reviews` shows the state and `release review-start` starts a review.
 - `tasks/service.py:595` `_canary_of` (`POST /v1/tasks` with `release_request`)
   - Agent: only an agent that acts as a session is refused; a connected agent creates the canary once the approval of the person exists.
   - Verdict: `not full access`.

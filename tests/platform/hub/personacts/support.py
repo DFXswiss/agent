@@ -129,6 +129,17 @@ def right(checkpoints: Checkpoints, role: str, account: int = ACCOUNT, *, name: 
     )
 
 
+def reached(checkpoints: Checkpoints, *names: str, org: str | None = None) -> None:
+    """GitHub named `names` as the repositories the installation of `org` (the scene's) reaches."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+        org or checkpoints.outbox.desk.org,
+        list(names),
+        checkpoints.outbox.hub.clock(),
+    )
+
+
 def conditions_of(checkpoints: Checkpoints, blockers: Sequence[str], *, state: str | None = "clean") -> None:
     """What the hub keeps of the head of `NUMBER`: the platform's own conditions and GitHub's word on the merge."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()

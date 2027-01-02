@@ -210,7 +210,6 @@ KEPT: tuple[Kept, ...] = (
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
 ELSEWHERE: Mapping[str, str] = {
-    "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
     "D7": "the tool alone",

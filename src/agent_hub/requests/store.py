@@ -191,6 +191,7 @@ REQUEST_KINDS = frozenset(
         "credential.check",
         "mailbox.check",
         "vnc.open",
+        "browser.operate",
         "mac.restore",
         "process.profile",
         "terminal.attach",

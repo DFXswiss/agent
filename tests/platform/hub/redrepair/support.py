@@ -11,8 +11,10 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import redrepair
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import runner
 from agent_hub.pulls.redbranch import store as branches
 from agent_hub.redrepair import jobs, settings, store
 from agent_hub.redrepair.case import Hub
@@ -167,6 +169,11 @@ class Red(World):
         """One pass of the job `seconds` later; the steps it made."""
         self.clock.advance(seconds)
         return (passes or self.passes).run(self.context())
+
+    @staticmethod
+    def wakes() -> int:
+        """How often an event woke the job so far; without one only its timer begins a pass."""
+        return runner.wakes(redrepair.JOB)
 
     def context(self) -> Any:
         config = self.ops.hub.app.state.hub.config

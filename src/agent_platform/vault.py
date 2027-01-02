@@ -8,7 +8,9 @@ and routing metadata. The body is `{name, purpose?, tags?, fields}` (`contracts/
 the kind's values (`FIELDS`), read as one JSON object from stdin and never printed - no command of this module puts a
 plain value into its output, a log or an error (ADR-101 decision 5).
 
-- `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1).
+- `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1). With
+  `--generate [--username] [--url] [--length] [--without]... [--symbols]` a `login` whose password is made here
+  (ADR-5285): stdin is not read and the answer is the item's ID alone. `browser type --item` types it on that site.
 - `vault list [--wg|--org]`: every item of the collection (`listed`: page by page along the hub's cursor), opened
   and checked (the header names the item, its collection and kind; the author is a writer of the collection - for
   a personal item the user, the actor or another active agent of the user, never a device (04-crypto.md section
@@ -64,9 +66,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import string
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -396,10 +400,55 @@ def _seal_put(
 # --- commands ---
 
 
+CLASSES = {
+    "lower": string.ascii_lowercase,
+    "upper": string.ascii_uppercase,
+    "digits": string.digits,
+    "symbols": "!#$%&*+-.:;<=>?@_~",
+}
+"""The kinds of characters of a generated password; the symbols are those most sites accept (`--symbols` names others).
+"""
+LENGTH_DEFAULT, LENGTH_MIN, LENGTH_MAX = 24, 12, 256
+
+
+def generated(length: int, without: Sequence[str], symbols: str | None) -> str:
+    """A random password of `length` characters that holds at least one of every kind not left out. Every password of
+    that form is equally likely: one that misses a kind is drawn again."""
+    kinds = {name: text for name, text in CLASSES.items() if name not in without}
+    if symbols is not None:
+        special = "".join(sorted(set(symbols)))
+        if "symbols" not in kinds or not special or any(not "!" <= char <= "~" or char.isalnum() for char in special):
+            raise PlatformError("invalid_argument", reason="generate")
+        kinds["symbols"] = special
+    if not kinds or not LENGTH_MIN <= length <= LENGTH_MAX:
+        raise PlatformError("invalid_argument", reason="generate")
+    alphabet = "".join(kinds.values())
+    while True:
+        found = "".join(secrets.choice(alphabet) for _ in range(length))
+        if all(set(found) & set(text) for text in kinds.values()):
+            return found
+
+
+def _new_fields(args: Any, context: Context) -> object:
+    """The fields of a new item: of stdin, or with `--generate` a password made here with the username and address of
+    the options; stdin is not read then, and the password is never shown."""
+    named = {name: value for name, value in (("username", args.username), ("url", args.url)) if value is not None}
+    ruled = args.length is not None or args.without or args.symbols is not None
+    if not args.generate:
+        if named or ruled:
+            raise PlatformError("invalid_argument", reason="generate")
+        return _fields(context)
+    if args.kind != "login":
+        raise PlatformError("invalid_argument", reason="generate")
+    length = LENGTH_DEFAULT if args.length is None else args.length
+    return {**named, "password": generated(length, args.without or (), args.symbols)}
+
+
 def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`vault add`: a new item; with `--generate` the answer is its ID alone."""
     found = collection(account, args)
     expires = _expiry(args.expires)
-    body: dict[str, Any] = {"name": args.name, "fields": _fields(context)}
+    body: dict[str, Any] = {"name": args.name, "fields": _new_fields(args, context)}
     if args.purpose is not None:
         body["purpose"] = args.purpose
     if args.tag:
@@ -411,6 +460,8 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     body.clear()
     if stored is None:
         raise PlatformError("hub_refused", hub_error="version_conflict")
+    if args.generate:
+        return {"item_id": stored["item_id"]}
     return {**stored, "kind": args.kind, "name": args.name, "scope": found.scope, "scope_id": found.scope_id}
 
 
@@ -744,6 +795,36 @@ def _collection_options(sub: Any) -> None:
     sub.add_argument("--org", help="the collection of this organization")
 
 
+def _register_add(tree: Tree, group: Any) -> None:
+    sub = tree.command(
+        group,
+        "add",
+        add,
+        "add an item; its fields as one JSON object on stdin, or a login whose password is made here and never shown",
+        writes=True,
+        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>",
+        words="tresor geheimnis hinzufügen speichern zugang passwort erzeugen generieren vault add secret item store "
+        "password generate random",
+        then="agent-platform browser type --session <session_id> --target <ref> --item <item_id>",
+    )
+    sub.add_argument("--generate", action="store_true", help="make the password of a login; prints only the item's ID")
+    sub.add_argument("--username", help="with --generate: the login's user name")
+    sub.add_argument("--url", help="with --generate: the site (https); the browser types the password only there")
+    sub.add_argument(
+        "--length", type=int, help=f"with --generate: {LENGTH_MIN}-{LENGTH_MAX} characters (default {LENGTH_DEFAULT})"
+    )
+    sub.add_argument(
+        "--without", action="append", choices=tuple(CLASSES), help="with --generate: none of this kind (repeatable)"
+    )
+    sub.add_argument("--symbols", help="with --generate: only these symbols")
+    sub.add_argument("--kind", required=True, choices=KINDS)
+    sub.add_argument("--name", required=True, help="1 to 120 printable characters")
+    sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
+    sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
+    sub.add_argument("--expires", help="when it expires (YYYY-MM-DDTHH:MM:SS.mmmZ)")
+    _collection_options(sub)
+
+
 def register(tree: Tree) -> None:
     group = tree.group("vault", "the agent vault: items sessions use without seeing them (never a plain value)")
     sub = tree.command(
@@ -755,21 +836,7 @@ def register(tree: Tree) -> None:
         words="tresor geheimnisse zugänge auflisten vault secrets items list overview",
     )
     _collection_options(sub)
-    sub = tree.command(
-        group,
-        "add",
-        add,
-        "add an item; its fields as one JSON object on stdin (never on the command line)",
-        writes=True,
-        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>",
-        words="tresor geheimnis hinzufügen speichern zugang vault add secret item store",
-    )
-    sub.add_argument("--kind", required=True, choices=KINDS)
-    sub.add_argument("--name", required=True, help="1 to 120 printable characters")
-    sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
-    sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
-    sub.add_argument("--expires", help="when it expires (YYYY-MM-DDTHH:MM:SS.mmmZ)")
-    _collection_options(sub)
+    _register_add(tree, group)
     sub = tree.command(
         group,
         "rotate",

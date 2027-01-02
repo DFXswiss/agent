@@ -125,13 +125,15 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "terminal.attach": "window",
     "github.release_review": "text",
     "github.person_act": "",
+    "browser.operate": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
 releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
-one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726)."""
+one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726); so is a
+`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285)."""
 
 
 def expiry(kind: str) -> float:

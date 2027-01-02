@@ -87,7 +87,7 @@
   "auto-merge.account.other": "Ein Firmenkonto, das für diese Arbeitsgruppe nicht angeboten wird",
   "auto-merge.account.hint": "Ein Firmenkonto der Organisation, damit Autor, Reviewer und der, der merget, getrennt bleiben.",
   "hub-leads.title": "Hub führt Pull Requests",
-  "hub-leads.intro": "An: Der Hub schaltet die Arbeitsweise „Koordinator“ für den Task jedes offenen Pull Requests dieser Arbeitsgruppe ein und führt ihn bis zum Merge. Aus: Der Hub schaltet die Arbeitsweise für keinen Task ein; wo sie schon an ist, bleibt sie an, bis eine Person sie ausschaltet. Eine Person kann die Arbeitsweise für einen einzelnen Task jederzeit ausschalten. Sie ist aus, bis ein Admin sie einschaltet.",
+  "hub-leads.intro": "An: Der Hub schaltet die Arbeitsweise „Koordinator“ für den Task jedes offenen Pull Requests dieser Arbeitsgruppe ein und führt ihn bis zum Merge. Aus: Der Hub schaltet die Arbeitsweise für keinen Task ein und schaltet sie dort wieder aus, wo er sie selbst eingeschaltet hat; diese Sessions führen ihre Pull Requests dann wieder selbst. Wo eine Person die Arbeitsweise gewählt hat, bleibt sie an. Eine Person kann die Arbeitsweise für einen einzelnen Task jederzeit ausschalten. Sie ist aus, bis ein Admin sie einschaltet.",
   "hub-leads.loading": "Die Einstellung wird geladen…",
   "hub-leads.on": "An seit {since}: Der Hub führt die offenen Pull Requests dieser Arbeitsgruppe.",
   "hub-leads.on-untimed": "An: Der Hub führt die offenen Pull Requests dieser Arbeitsgruppe.",

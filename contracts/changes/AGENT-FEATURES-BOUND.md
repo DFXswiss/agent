@@ -32,3 +32,5 @@ No new route, no new field, no new audit action, no new error code, and no featu
 - The stored fleet answer keeps its form as before.
 - With `github.person_act_agent` (ADR-4749) a fully configured device announces 81, and 88 leaves room for seven.
   A hub of 80 cuts `work.placed` of such a device until it is updated.
+- With `browser.operate` (ADR-5285) a fully configured device announces 82, and 88 leaves room for six.
+  A hub of 80 cuts `wait.self_pull` beside `work.placed` of such a device until it is updated.

@@ -73,6 +73,10 @@ FAILURE_CODES = frozenset(
         "forbidden",
         "no_screen",
         "no_terminal",
+        "screen_gone",
+        "screen_unreachable",
+        "screen_not_started",
+        "no_session",
     }
 )
 NOT_STORED, NOT_USABLE = "login_not_stored", "login_not_usable"
@@ -153,6 +157,9 @@ TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broke
 TERMINAL_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,1023}")
 """A path of a file in the session's sandbox (`terminal.attach` `files.paths`): typed into the pane as it is, so no
 space, quote or control character."""
+OPERATE_KIND = "browser.operate"
+OPERATE_REASONS = frozenset({"closed", "idle", "unpaired", "timeout", "broken", "unreachable"})
+"""Why a conversation with a session's browser ended (`browser.operate` `done.reason`, ADR-5285)."""
 MAX_TERMINAL_FILES = 10
 """At most this many files per follow-up (`agent_runner.crypto.attachment.MAX_ATTACHMENTS`)."""
 
@@ -289,6 +296,14 @@ def _terminal(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
 
 
+def _operate(body: dict[str, Any]) -> bool:
+    """A response to `browser.operate` (ADR-5285): the key of the conversation's tunnel, or why it ended. The steps and
+    their answers go through the tunnel, never through the hub's store."""
+    if body.get("step") == "operate":
+        return _keys(body, {"step", "key"}) and _match(body.get("key"), VNC_KEY_RE)
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in OPERATE_REASONS
+
+
 def _mac_restore(body: dict[str, Any]) -> bool:
     """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
     problem = body.get("problem")
@@ -353,6 +368,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
     TERMINAL_KIND: _terminal,
+    OPERATE_KIND: _operate,
     LINK_KIND: _telegram_link,
 }
 
