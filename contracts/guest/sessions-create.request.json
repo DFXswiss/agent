@@ -150,7 +150,7 @@
           "type": "integer",
           "minimum": 100000,
           "maximum": 10000000,
-          "description": "the hub's number for an earlier compaction of the conversation (ADR-5798): CLAUDE_CODE_AUTO_COMPACT_WINDOW of the first program, model_auto_compact_token_limit in the configuration of the second; the third program has no setting and ignores it; absent: nothing is set. Only to a guest with the change EARLY-COMPACTION"
+          "description": "the hub's number for an earlier compaction of the conversation (ADR-5798), which the guest puts where the session's agent program reads it; a program without a setting ignores it; absent: nothing is set. Only to a guest with the change EARLY-COMPACTION"
         }
       },
       "required": [

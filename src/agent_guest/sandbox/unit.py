@@ -329,13 +329,13 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     env.update(HOME=f"{base}/home", PLATFORM_SESSION_TOKEN=spec.token)
     if spec.agent == "claude":
         env.update(CLAUDE_CONFIG_DIR=f"{base}/home/.claude", ANTHROPIC_AUTH_TOKEN=spec.token)
+        if spec.compact_tokens is not None:
+            env[COMPACT_VARIABLE] = str(spec.compact_tokens)
     elif spec.agent == "codex":
         env["CODEX_HOME"] = codex_home(spec.session_id)
     else:
         # ADR-1027: API-key mode towards the gateway, the session token as the key; never a provider key
         env.update(GOOGLE_GEMINI_BASE_URL=AGY_GATEWAY, GEMINI_API_KEY=spec.token)
-    if spec.agent == "claude" and spec.compact_tokens is not None:
-        env[COMPACT_VARIABLE] = str(spec.compact_tokens)
     return sorted(env.items())
 
 

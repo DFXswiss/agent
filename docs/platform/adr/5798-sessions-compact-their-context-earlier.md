@@ -143,7 +143,8 @@ Off means that nothing is sent, and the program does what it does by itself:
   - Its list of changes says that `agy acp`, the mode the guest starts, ignores the variable until 1.5.32 [R].
   - The task row says so with the reason `program`, and the forms and the tab "Details" of the web client say it in words, the tab with the stored choice beside it.
   - Before a task exists, a form reads it from the row of the agent it offers: `early_compaction` of `agent_combinations`.
-    That table is the hub's own fixed list (`agent_hub.agents.combinations.ALLOWED`), and the field is served with its other fixed facts from `SETTINGS`.
+    That table is the hub's own fixed list (`agent_hub.agents.combinations.ALLOWED`), and the field is served with its other fixed facts from `compaction.setting_of`.
+    Which further program has a setting stands in the table of programs (`PROGRAM_TOOLS` of `agent_hub.agents.programs`, `compacts_at_limit`), and the number in `compaction.py` alone.
     So no database row is derived on asking, and the client names no program.
 
 The hub compares the window of the model with the threshold first: at or below 250,000 it sends nothing (reason `window`).
@@ -223,7 +224,7 @@ The handling changes only while no main session runs (ADR-1012), so there the ne
 Nothing was built for them here:
 
 - The pin of the third program has to be at least 1.5.32 before its variable can be used.
-  `SETTINGS` in `compaction.py` is then the place that gives it a number, and the guest the place that sets it.
+  Its row of `PROGRAM_TOOLS` in `agent_hub/agents/programs.py` is then the place that says so, `setting_of` in `compaction.py` the one that gives it a number, and the guest the place that sets it.
 - The audit list returns the rows of `session.context_fact` empty, so the compactions of a period cannot be counted.
 
 ## Alternatives considered

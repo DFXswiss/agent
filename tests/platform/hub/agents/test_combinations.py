@@ -150,7 +150,8 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
     }
     # the program without a setting to compact a conversation early, as the one rule holds it (ADR-5798)
     without = {row["agent_program"] for row in found if not row["early_compaction"]}
-    assert without == {name for name, setting in compaction.SETTINGS.items() if setting is None} == {"antigravity-cli"}
+    assert without == {item.program for item in ALLOWED if compaction.setting_of(item.program) is None}
+    assert without == {"antigravity-cli"}
     assert found[5]["held"] == "owner_decision_open"
     # held exactly where the hub refuses the combination (`OPEN`), from the one table
     held = {(row["agent_program"], row["provider_family"], row["access_kind"]) for row in found if row["held"]}

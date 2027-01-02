@@ -189,8 +189,8 @@
   whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
   that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
 - `compact_tokens` on a session that compacts its conversation early (ADR-5798, `agent_hub.sessions.compaction`, the one
-  rule): the number its agent program is given for it (`compaction.SETTINGS`). Left out otherwise - its program compacts
-  where it does by itself.
+  rule): the number its agent program is given for it (`compaction.setting_of`). Left out otherwise - its program
+  compacts where it does by itself.
   The runner hands it to every start and resume; an older runner reads past it. `child_compaction` (always true): this
   hub takes `child_compaction` in the registration of a `subagent.request`.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of

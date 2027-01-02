@@ -1751,7 +1751,7 @@ def main_model(
     `chosen`: the task's model, `default`: its owner's; `bound`: the family and the model the session or the one it
     continues is bound to; `pinned`: the program, family and access kind of the task's combination."""
     program, family, kind = pinned
-    if family is not None and program in programs.PROGRAM_TOOLS:
+    if family is not None and programs.further(program) is not None:
         return programs.session_model(family, chosen, kind=kind)
     held, model = bound
     if held is not None:

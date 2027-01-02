@@ -253,8 +253,8 @@ def published() -> list[dict[str, Any]]:
     """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs,
     whether it runs through the relay, `held` - why it cannot be chosen now (`owner_decision_open` for a
     combination of `OPEN`, else null) - and `early_compaction`, whether its program has a setting to compact a
-    conversation early (ADR-5798, `agent_hub.sessions.compaction.SETTINGS`): the client shows what the hub holds and
-    keeps no list of its own."""
+    conversation early (ADR-5798, `agent_hub.sessions.compaction.setting_of`): the client shows what the hub holds
+    and keeps no list of its own."""
     from agent_hub.sessions import compaction  # noqa: PLC0415 - its rule reads the handling, which reads this module
 
     return [

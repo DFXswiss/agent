@@ -87,8 +87,7 @@ def test_the_trigger_point_is_the_window_less_the_reserve_and_the_program_takes_
 
 
 def test_each_further_program_is_given_what_its_setting_means() -> None:
-    assert set(compaction.SETTINGS) == set(programs.PROGRAM_TOOLS)
-    given = {name: compaction.decide(_facts(), None, name) for name in ("claude-code", *compaction.SETTINGS)}
+    given = {name: compaction.decide(_facts(), None, name) for name in ("claude-code", *programs.PROGRAM_TOOLS)}
     assert given == {
         "claude-code": Decision(EARLY_COMPACTION_TOKENS, None, EARLY_COMPACTION_WINDOW),
         programs.CODEX_APP_SERVER: Decision(EARLY_COMPACTION_TOKENS, None, EARLY_COMPACTION_TOKENS),

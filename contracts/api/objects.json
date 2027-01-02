@@ -409,7 +409,7 @@
                   "type": "null"
                 }
               ],
-              "description": "at how many tokens of context it does, for the first agent program about; null while it does not"
+              "description": "at about how many tokens of context it does; null while it does not"
             },
             "reason": {
               "enum": [

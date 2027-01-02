@@ -14,7 +14,8 @@ guest carry the number over.
 - Any other main session follows the choice stored with its task.
 - A subagent follows its own order where its request named one, else the choice stored with its task.
 - The third agent program has no setting at its pinned version that the platform's way of running it obeys, so its
-  sessions get nothing and the choice has no effect for them (`PROGRAM`, `SETTINGS`).
+  sessions get nothing and the choice has no effect for them (`PROGRAM`). Which program has a setting is a fact of the
+  table of programs (`agent_hub.agents.programs.PROGRAM_TOOLS`); what it is given for it is said here (`setting_of`).
 - A model whose window is not larger than the threshold gets nothing (`WINDOW`): the program compacts below that window
   by itself.
 
@@ -41,21 +42,14 @@ COMPACTION_RESERVE = 33_000
 2027-01-02 (ADR-5798, same section); to be measured again when the version changes."""
 EARLY_COMPACTION_TOKENS = EARLY_COMPACTION_WINDOW - COMPACTION_RESERVE
 """At how many tokens of context a session that compacts early does so, with either program."""
-SETTINGS: dict[str, int | None] = {
-    programs.CODEX_APP_SERVER: EARLY_COMPACTION_TOKENS,
-    programs.ANTIGRAVITY_CLI: None,
-}
-"""The number each further agent program is given: the second one compacts exactly at its limit and takes no reserve off
-it; the third one has no setting that works (module docstring). Every other session runs the first program, which is
-given the window."""
 
 COORDINATOR = "coordinator"
 """The working mode of `agent_hub.modes.store`, named here as that module stores the decision of this one."""
 FIELD = "early_compaction"
 """The choice in `POST /v1/tasks`, and the column of `hub.task` and `hub.session` that keeps it."""
 STATE_FIELD = "compact_tokens"
-"""The number of `SETTINGS` in an entry of `sessions` of the device state; left out for a session that does not compact
-early."""
+"""The number of `setting_of` in an entry of `sessions` of the device state; left out for a session that does not
+compact early."""
 TAKES = "child_compaction"
 """The field of the device state that says this hub takes `child_compaction` in the registration of a
 `subagent.request`: a runner names it only to such a hub."""
@@ -91,7 +85,7 @@ class Decision:
     reason: str | None
     """Why it does not compact early (`HOSTED` and the others), None while it does."""
     setting: int | None = None
-    """What its agent program is given for it (`SETTINGS`), None for nothing."""
+    """What its agent program is given for it (`setting_of`), None for nothing."""
 
 
 def orchestrating(facts: Facts) -> str | None:
@@ -104,9 +98,13 @@ def orchestrating(facts: Facts) -> str | None:
 
 
 def setting_of(program: str | None) -> int | None:
-    """What `program` is given to compact early, None for one that has no setting for it; None and every program that is
-    not among `SETTINGS` is the first one."""
-    return EARLY_COMPACTION_WINDOW if program is None else SETTINGS.get(program, EARLY_COMPACTION_WINDOW)
+    """What `program` is given to compact early, None for one that has no setting for it. A further program
+    (`programs.further`) that compacts exactly at its limit takes no reserve off it, so it is given the trigger point;
+    every other session runs the first program, which is given the window."""
+    further = programs.further(program)
+    if further is None:
+        return EARLY_COMPACTION_WINDOW
+    return EARLY_COMPACTION_TOKENS if further.compacts_at_limit else None
 
 
 def decide(facts: Facts, window: int | None = None, program: str | None = None) -> Decision:
