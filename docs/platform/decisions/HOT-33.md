@@ -106,6 +106,7 @@ The App was used only where a session named it as `github_identity`.
     Outside the core repositories the mirror of ADR-2032 names the repository of the head of an open pull request, so the branch goes on exactly there; while the mirror does not know it, the operation is refused.
     A branch of a listed core repository is there after its last delivered push and gone after its deletion (`hub.core_branch_place`).
     A write of a task counts only until such a deletion, so a name that is used again in a fork alone is not taken for the repository's.
+    When somebody makes the branch again after it, the branch is there, but it is not the task's: work the task has in its fork stays there until the task itself writes the branch in the repository again (#5535).
     The device names the event of the task's last write of the branch (`wrote`), so the hub compares its time with the deletion too.
     Both are compared with GitHub's time of the deletion, so one delivered late takes no later write away.
     A write in the hub's record counts from the time its operation began.
@@ -147,6 +148,8 @@ The App was used only where a session named it as `github_identity`.
     The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
     It is the platform's own App, where its installation reaches the repository as the hub keeps it.
     An installation that may not write contents and pull requests there counts as none: a branch whose pull request the App may not open would be the next dead end.
+    The right counts only when GitHub's last answer said it; where it did not, the operation is refused until the hub knows it (#5535).
+    When GitHub tells of a change of an installation, the hub asks again at once, so an organization that accepts the permissions waits for no timer (KONZEPT E-105).
     The hub keeps no installation of another App or of another organization (E-93), so it does not name such a record by itself: the operation is refused and the session names that account as `github_identity`.
     The answer says in one field, `home`, where the branch lives: `repository`, `fork` or null where the hub decides nothing or no branch is written (#5535).
     One function of the hub decides it (`device_writer._home`), and the device concludes it from nothing else, neither from the reason nor from what a fork holds.

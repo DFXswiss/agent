@@ -8078,7 +8078,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     It is unknown as well while the deliveries do not prove whether the last push or the last deletion was later (`present` NULL); a write since the latest time of a deletion counts all the same (`deleted_until`).
     A write of a task in the hub's record (`hub.core_head_write`) proves the branch from the time its operation began, while no deletion and no such lost push followed; one the hub heard of only after a deletion leaves the place unknown.
     After `fork=1` with `wrote` a later write of the task in the repository counts.
-    An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`).
+    A later push brings the branch back, not the task's claim to it: a write from before the last deletion or lost push takes no branch out of a fork.
+    An App is named only where GitHub's last answer said that its installation may write contents and pull requests of the repository (`hub.installation_reach.writable`); where it did not say so the reason is `unread`, where it may only read `no_writer`.
     One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
     A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
     Read audit `read.device.core_writer`

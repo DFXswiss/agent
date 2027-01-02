@@ -593,8 +593,9 @@ class Estate:
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
-                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
-                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+                "INSERT INTO hub.installation_reach (org_id, repos, writable, read_at, writes_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], ["dfxswiss/agent"], now, now),
             ),
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"

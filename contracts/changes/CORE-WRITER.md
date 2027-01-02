@@ -6,6 +6,7 @@ The hub now decides which account writes instead, and the device carries the ans
 Additive contract change (ADR-027 section 3), without a feature switch.
 Hub migration `20270101060000_core_branch_place` adds the table the answer reads the state of a branch from, and `20270101150500_core_branch_place_unknown` lets it say that the state is not known.
 Hub migration `20270102005500_core_branch_place_bounds` keeps the last push and the last deletion of a branch apart (#5535).
+Hub migration `20270102015000_core_head_write_newest` adds the indexes of the newest write of a branch and of a task in it, and `20270102015100_installation_reach_writable` the repositories an installation is known to be allowed to write (#5535).
 
 ## Added
 
@@ -30,7 +31,10 @@ Hub migration `20270102005500_core_branch_place_bounds` keeps the last push and 
 - It keeps it also when the rest of the hand-off fails and while the repository is not listed; after a push GitHub lists and the hub never stored the kept place counts as unknown.
 - A write in the hub's record counts from the time its operation began, and not once such a lost push followed it; one the hub heard of only after a deletion leaves the place unknown.
 - After `fork=1` with `wrote` the branch goes on in the repository where the hub's record names a later write of the task there.
+- A push after the deletion, or after the lost push, says that the branch is there, not that it is the task's: only a write since then takes the branch out of the fork (#5535).
 - An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`, hub migration `20270102001700_installation_reach_read_only`).
+- It is named only where GitHub's last answer itself said that it may (`writable`); an answer that did not say it, as one a hub of before kept, is `unread` until the next one (#5535).
+- A delivery that says that an installation changed makes the hub ask GitHub again at once, so accepted permissions count without the wait for the ask every 300 seconds (#5535).
 - The place of a branch counts the characters of its name, as the operations do (hub migration `20270102001800_core_branch_place_characters`).
 
 ## Runner

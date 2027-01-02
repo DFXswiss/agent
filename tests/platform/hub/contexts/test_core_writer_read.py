@@ -68,11 +68,13 @@ def record(ops: Ops, *, app: int | None = APP.app_id, slug: str = APP.slug, enab
 
 
 def reach(ops: Ops, *repos: str) -> None:
-    """GitHub's last answer to what the organization's installation reaches."""
+    """GitHub's last answer to what the organization's installation reaches, all of which it may write."""
     ops.desk.execute(
-        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, now())"
-        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+        "INSERT INTO hub.installation_reach (org_id, repos, writable, read_at, writes_at)"
+        " VALUES (%s, %s, %s, now(), now()) ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos,"
+        " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at",
         ops.scene.org,
+        list(repos),
         list(repos),
     )
 
@@ -173,7 +175,7 @@ def test_an_app_whose_installation_the_hub_does_not_know_is_a_gap_and_named_nowh
         "INSERT INTO hub.installation_reach (org_id, repos, failed_at) VALUES (%s, '{}', now())", ops.scene.org
     )
     assert error(client.get(ask)) == none("unread")  # asked, and no answer yet
-    ops.desk.execute("UPDATE hub.installation_reach SET read_at = now()")
+    ops.desk.execute("UPDATE hub.installation_reach SET read_at = now(), writes_at = now()")
     assert error(client.get(ask)) == none("no_writer")  # it does not reach the repository
     assert error(client.get(f"{ask}&chosen=1")) == none("no_writer")
     record(ops, app=OTHER_APP, slug="other-app")
@@ -502,13 +504,12 @@ def test_a_push_without_githubs_time_takes_no_proven_write_away(ops: Ops, core_o
     client = ops.fleet.client(ops.device)
     task, session = ops.session()
     now = ops.hub.clock()
-    ask = path(session, act="pull", branch="feature")
-    wrote(ops, repo_id, task, at=11)
     deliveries = ((False, 10, now + timedelta(seconds=10)), (True, 20, None))
-    for order in (deliveries, deliveries[::-1]):
-        ops.desk.execute("DELETE FROM hub.core_branch_place")
+    for branch, order in (("feature", deliveries), ("other", deliveries[::-1])):
+        ask = path(session, act="pull", branch=branch)
+        wrote(ops, repo_id, task, branch, at=11)
         for present, at, pushed in order:
-            place = {"full_name": REPO.lower(), "name": "feature", "present": present, "pushed": pushed}
+            place = {"full_name": REPO.lower(), "name": branch, "present": present, "pushed": pushed}
             with storing(ops.hub.pool) as connection:
                 connection.execute(handoff.PLACE, {**place, "received": now + timedelta(seconds=at)})
         assert error(client.get(ask)) == named(writer)
@@ -668,8 +669,71 @@ def test_an_app_that_may_only_read_the_repository_is_not_named(ops: Ops, core_or
     assert [error(client.get(ask)) for ask in asked] == [named(writer)] * 2
     ops.desk.execute("UPDATE hub.installation_reach SET read_only = %s", ["example-org/other"])
     assert [error(client.get(ask)) for ask in asked] == [named(writer)] * 2
-    ops.desk.execute("UPDATE hub.installation_reach SET read_only = %s", [REPO.lower()])
+    ops.desk.execute("UPDATE hub.installation_reach SET read_only = %s, writable = '{}'", [REPO.lower()])
     assert [error(client.get(ask)) for ask in asked] == [none("no_writer"), none("no_writer", "repository")]
+
+
+def test_an_app_whose_right_to_write_the_kept_answer_does_not_say_is_a_gap(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5300: a row of a hub of before the rights, one that hub answered again since, and a repository the
+    answer said nothing about. None of them is taken for a right."""
+    core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    ask = path(session)
+    assert error(client.get(ask)) == named(writer)
+    for change in (
+        "writes_at = NULL, writable = '{}'",  # kept before the migration
+        "writes_at = now(), read_at = now() + interval '1 second', writable = repos",  # the hub of before, later
+        "writes_at = now(), read_at = now(), writable = '{}'",  # nothing said of the repository
+    ):
+        ops.desk.execute(f"UPDATE hub.installation_reach SET {change}")
+        assert error(client.get(ask)) == none("unread"), change
+    ops.desk.execute("UPDATE hub.installation_reach SET read_at = now(), writes_at = now(), writable = repos")
+    assert error(client.get(ask)) == named(writer)
+
+
+@pytest.mark.parametrize("cause", ["a deletion", "a lost push"])
+def test_a_branch_somebody_else_made_again_is_not_the_tasks(ops: Ops, core_org: CoreOrg, cause: str) -> None:
+    """Review 2 of #5300: written by the task in its fork at 10 and in the repository at 20, deleted there at 30, and
+    made again at 40 by somebody else. The branch is there, and the task's write of 20 is not the one that made it: the
+    task goes on in its fork until it writes the branch in the repository again. Red before: the push at 40 brought the
+    write of 20 back."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    now = ops.hub.clock()
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+
+    def delivered(present: bool, at: int) -> None:
+        when = now + timedelta(seconds=at)
+        place = {"full_name": REPO.lower(), "name": "feature", "present": present, "pushed": when, "received": when}
+        with storing(ops.hub.pool) as connection:
+            connection.execute(handoff.PLACE, place)
+
+    ask = path(session, branch="feature", login="someone")
+    forked = f"{ask}&fork=1&wrote={written(ops, 10)}"
+    here = f"{ask}&here=1&wrote={written(ops, 20)}"
+    wrote(ops, repo_id, task, at=20)
+    assert error(client.get(forked)) == named(writer)
+    if cause == "a deletion":
+        delivered(present=False, at=30)
+    else:
+        lost(ops, 70, "push", at=30)
+    assert error(client.get(forked)) == none("fork")
+    delivered(present=True, at=40)
+    assert error(client.get(forked)) == none("fork")
+    assert error(client.get(forked.replace("act=branch", "act=pull"))) == none("fork")
+    assert error(client.get(ask)) == named(writer)  # nothing of the task's is in a fork: the branch is there
+    pulled(ops, repo_id, fork=True)
+    for asked in (ask, here):  # the open pull request from the fork: no write since holds the branch here
+        assert error(client.get(asked)) == none("fork")
+    wrote(ops, repo_id, new_id(), at=45)  # another task's own
+    assert error(client.get(forked)) == none("fork")
+    wrote(ops, repo_id, task, at=50)
+    for asked in (forked, ask, here.replace(str(written(ops, 20)), str(written(ops, 50)))):
+        assert error(client.get(asked)) == named(writer)
 
 
 def test_a_request_reads_no_file_of_the_app(ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch) -> None:

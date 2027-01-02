@@ -33,7 +33,7 @@ from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.dfx_app.provider import RepositoryFacts
+from agent_hub.dfx_app.provider import Listed, RepositoryFacts
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
@@ -2680,17 +2680,15 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
     kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
 
     def keep(answers: int, repos: set[str], answered: datetime | None, failed: datetime | None) -> None:
-        scope = SimpleNamespace(
-            org_id=ops.scene.org,
-            answers=answers,
+        answer = github_access.Answer(
             installed=frozenset(repos),
+            answers=answers,
             answered_on=None if answered is None else answered.timestamp(),
             failed_on=None if failed is None else failed.timestamp(),
-            facts=dict,
         )
         linked.STATE.kept = (0, 0)
         with transaction(ops.hub.pool) as connection:
-            linked.keep_installed(connection, scope)  # type: ignore[arg-type]
+            linked.keep_installed(connection, ops.scene.org, answer)
 
     newer = at(ops).replace(microsecond=0)
     older = newer - timedelta(seconds=60)
@@ -2702,10 +2700,12 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), newer, newer)]
 
 
-def test_the_repositories_an_installation_may_only_read_are_kept_with_its_answer(ops: Ops, core_org: CoreOrg) -> None:
+def test_the_rights_an_installation_has_in_its_repositories_are_kept_with_its_answer(
+    ops: Ops, core_org: CoreOrg
+) -> None:
     """Review 2 of #4995: an installation with less than the right to write contents and pull requests lists the same
-    repositories (`RepositoryFacts.writes`). One whose grant nobody said is not called read only, and the next answer
-    replaces the list."""
+    repositories (`RepositoryFacts.writes`). One whose grant nobody said is neither called read only nor writable, nor
+    is any by the facts of an earlier answer (Review 2 of #5300), and the next answer replaces both lists."""
     core_org(ops.scene.org)
     repos = {"example-org/reads", "example-org/writes", "example-org/unsaid", "example-org/without"}
     fact = RepositoryFacts(1, False, False, "main")
@@ -2716,23 +2716,62 @@ def test_the_repositories_an_installation_may_only_read_are_kept_with_its_answer
         "example-org/gone": replace(fact, writes=False),  # of an earlier answer
     }
 
-    def keep(facts: dict[str, RepositoryFacts], seconds: int) -> list[str]:
-        scope = SimpleNamespace(
-            org_id=ops.scene.org,
-            answers=1,
-            installed=frozenset(repos),
-            answered_on=at(ops).timestamp() + seconds,
-            failed_on=None,
-            facts=lambda: facts,
+    def keep(facts: dict[str, RepositoryFacts], seconds: int, facts_seconds: int | None = None) -> tuple[Any, ...]:
+        now = at(ops).timestamp()
+        said_on = now + (seconds if facts_seconds is None else facts_seconds)
+        answer = github_access.Answer(
+            installed=frozenset(repos), answers=1, answered_on=now + seconds, facts=facts, facts_on=said_on
         )
         linked.STATE.kept = (0, 0)
         with transaction(ops.hub.pool) as connection:
-            linked.keep_installed(connection, scope)  # type: ignore[arg-type]
-        found: list[str] = ops.desk.rows("SELECT read_only FROM hub.installation_reach")[0][0]
-        return found
+            linked.keep_installed(connection, ops.scene.org, answer)
+        kept = "SELECT read_only, writable, writes_at = read_at FROM hub.installation_reach"
+        return tuple(ops.desk.rows(kept)[0])
 
-    assert keep(said, 0) == ["example-org/reads"]
-    assert keep({**said, "example-org/reads": replace(fact, writes=True)}, 60) == []
+    assert keep(said, 0) == (["example-org/reads"], ["example-org/writes"], True)
+    both = ["example-org/reads", "example-org/writes"]
+    assert keep({**said, "example-org/reads": replace(fact, writes=True)}, 60) == ([], both, True)
+    assert keep(said, 120, facts_seconds=60) == ([], [], True)
+
+
+def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5300: an organization accepts the right to write. GitHub's delivery makes the next pass verify the
+    installation again and ask it at once; a check GitHub gave no definite answer to is made again by the pass after
+    it. Red before: the row kept the old right until the ask of every 300 seconds."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main")
+    granted = {"writes": False}
+    definite = [False, True]
+    renewed: list[bool] = []
+
+    def renew() -> bool:
+        renewed.append(definite.pop(0))
+        if renewed[-1]:
+            granted["writes"] = True
+        return renewed[-1]
+
+    scope = github_access.Scope(
+        ops.scene.org,
+        lambda: Listed({NAME: replace(fact, writes=granted["writes"])}),
+        clock=lambda: 0.0,
+        wall=wall_of(ops),
+        renew=renew,
+    )
+    kept = "SELECT read_only, writable FROM hub.installation_reach"
+    linked.TOLD.clear()
+    for told, expected, asked in (
+        (False, [([NAME], [])], []),
+        (False, [([NAME], [])], []),  # not due: nothing is asked
+        (True, [([NAME], [])], [False]),  # GitHub did not answer
+        (False, [([], [NAME])], [False, True]),
+        (False, [([], [NAME])], [False, True]),
+    ):
+        ops.hub.clock.advance(1)
+        if told:
+            linked.installation_told()
+        job(ops, GitHub(), scope)
+        assert (ops.desk.rows(kept), renewed) == (expected, asked)
+    assert not linked.TOLD.is_set()
 
 
 STEPS = (

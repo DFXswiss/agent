@@ -200,6 +200,7 @@ from agent_hub import github_access
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.jobs import wake as wake_job
 from agent_hub.pulls import etag_figures, held
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.metrics import FAILURE_CODES
@@ -1228,6 +1229,18 @@ class _State:
 
 
 STATE = _State()
+JOB = "pulls.linked"
+TOLD = threading.Event()
+"""GitHub told of a change of an installation since the last ask (`installation_told`)."""
+
+
+def installation_told() -> None:
+    """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
+    changed - an organization accepted further permissions, chose other repositories, suspended or removed it. The
+    delivery decides nothing itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the
+    answer is kept, and when the delivery is lost, the timed ask is the safety net (KONZEPT E-105)."""
+    TOLD.set()
+    wake_job(JOB)
 
 
 def app_of(context: Any) -> GitHubApp | None:
@@ -1246,14 +1259,16 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
 
 
 _ANSWERED: LiteralString = (
-    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, read_at, failed_at) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, writable, read_at, writes_at, failed_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_only = EXCLUDED.read_only,"
-    " read_at = EXCLUDED.read_at, failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
+    " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at,"
+    " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
     " WHERE r.read_at IS NULL OR r.read_at < EXCLUDED.read_at"
 )
-"""Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep
-an older answer later): the list, those of it the installation may only read, and its time; a failed ask keeps its
-newest time."""
+"""Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep an
+older answer later): the list, those of it the installation may only read and those it may write, and its time; a failed
+ask keeps its newest time."""
 _FAILED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
@@ -1265,24 +1280,27 @@ def _on(seconds: float | None) -> datetime | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
 
 
-def keep_installed(connection: Connection, scope: github_access.Scope) -> None:
+def keep_installed(connection: Connection, org_id: str, answer: github_access.Answer) -> None:
     """Keep what the installation reaches as GitHub last answered in `hub.installation_reach` (migration
     `20261222193000_pr_link_pull`), the table `GET /v1/device/core-repos` answers from (KONZEPT E-93: the API answers
     from the database, only the synchronizer asks GitHub): a new answer replaces the list and its time unless a newer
     answer is kept already (`_ANSWERED`), a failed ask records only its time and keeps the last answer. The times are
     those of GitHub's answer and of the failed ask (`Scope.answered_on`, `Scope.failed_on`), never the time of the pass
     that keeps them, so an answer kept late is no fresher than it is, and a failed ask after an answer this pass keeps
-    too stays recorded. Beside the list stand the repositories of it whose installation lacks the right to write
-    contents or pull requests (`RepositoryFacts.writes` false, hub migration
-    `20270102001700_installation_reach_read_only`): the hub names no account to write them
-    (`agent_hub.pulls.device_writer`)."""
-    if scope.answers > STATE.kept[0]:
-        facts = scope.facts()
-        read_only = sorted(name for name in scope.installed if getattr(facts.get(name), "writes", None) is False)
-        answer = (sorted(scope.installed), read_only, _on(scope.answered_on), _on(scope.failed_on))
-        connection.execute(_ANSWERED, (scope.org_id, *answer))
+    too stays recorded. Beside the list stand the repositories of it whose installation may write contents and pull
+    requests, and those where it lacks that right (`RepositoryFacts.writes`, hub migrations
+    `20270102001700_installation_reach_read_only` and `20270102015100_installation_reach_writable`): the hub names its
+    App only to write one of the first (`agent_hub.pulls.device_writer`). Both only where this very answer said it, so a
+    repository of neither is one whose rights nobody knows, and `writes_at` repeats the time of the answer: a hub of
+    before moves `read_at` alone. `answer` is one value, so names, rights and times are of one answer."""
+    if answer.answers > STATE.kept[0]:
+        facts = answer.facts if answer.facts_on == answer.answered_on else {}
+        said = {name: getattr(facts.get(name), "writes", None) for name in sorted(answer.installed)}
+        rights = ([name for name in said if said[name] is False], [name for name in said if said[name] is True])
+        at = _on(answer.answered_on)
+        connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, _on(answer.failed_on)))
     else:  # the caller keeps only what changed: no new answer, so a new failed ask
-        connection.execute(_FAILED, (scope.org_id, _on(scope.failed_on)))
+        connection.execute(_FAILED, (org_id, _on(answer.failed_on)))
 
 
 def delivery_orgs(connection: Connection, repo: str) -> list[UUID]:
@@ -1384,11 +1402,15 @@ def read_pass(
             work = claim(connection, scope.org_id, now, mark=mark)
             hold_reads(connection, scope.org_id, work, app, now, mark=mark, causes=causes)
         return 0
-    scope.refresh_installed()  # GitHub's word on the installation, outside every transaction (ADR-1778)
-    counts = (scope.answers, scope.failures)  # read before the rest: an answer that arrives meanwhile is kept next pass
+    anew = TOLD.is_set()
+    TOLD.clear()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
+    if not scope.refresh_installed(anew=anew):  # GitHub's word, outside every transaction (ADR-1778)
+        TOLD.set()
+    answer = scope.answered()  # one value: an answer that arrives meanwhile is kept next pass
+    counts = (answer.answers, answer.failures)
     if counts != STATE.kept:
         with transaction(context.pool) as connection:
-            keep_installed(connection, scope)
+            keep_installed(connection, scope.org_id, answer)
         STATE.kept = counts
     if not scope.known:  # before GitHub has answered once no repository is known to be out of reach: no answer yet
         with recording(context.pool, causes, news, clock=context.clock) as connection:

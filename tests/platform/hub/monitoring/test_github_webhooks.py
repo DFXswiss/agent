@@ -31,6 +31,7 @@ from agent_hub.github_budgets import store as budget_store
 from agent_hub.http import timing
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
+from agent_hub.pulls import linked
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
@@ -499,6 +500,26 @@ def test_an_app_hook_s_delivery_is_stored_only_with_the_owner_it_names(watch: Wa
     both = installation_event("installation", BOUND, "Installed-Org")
     both["account"] = {"login": "Other-Org", "id": 10}
     assert deliveries.installation_account(both) == "installed-org"
+
+
+def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5300: the delivery that says an organization accepted further permissions, or chose other
+    repositories, wakes the job that keeps them, also through an `app` hook whose deliveries nobody else is handed. Red
+    before: the answer came with the ask of every 300 seconds."""
+    woken: list[str] = []
+    monkeypatch.setattr(linked, "wake_job", woken.append)
+    linked.TOLD.clear()
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
+    assert (relayed(watch), woken, linked.TOLD.is_set()) == (1, [], False)
+    accepted = installation_event("installation", BOUND, "DFX-Org")
+    accepted["action"] = "new_permissions_accepted"
+    assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
+    assert (relayed(watch), woken, linked.TOLD.is_set()) == (1, ["pulls.linked"], True)
+    linked.TOLD.clear()
 
 
 @pytest.mark.parametrize("value", [2**63, True, 0, -1, "4242", None])

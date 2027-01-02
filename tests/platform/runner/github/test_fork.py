@@ -34,6 +34,7 @@ from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.subagents import guest_features
 
+from ..operations import kit
 from ..sync.fakehub import CONTRACTS
 from . import run10_kit
 from .conftest import PUBLIC, REPO, GitHub
@@ -271,7 +272,7 @@ def test_an_identity_with_the_right_to_push_writes_to_the_repository_as_before(
 
 
 def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repository(
-    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The head branch is a branch of the repository (someone with the right made it), as the hub knows: the pull
     request stays there, and the fork says nothing."""
@@ -279,6 +280,7 @@ def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repo
     mine = github.double.world.repo("octo-user", "hello-mine")
     assert mine is not None
     del mine.refs["refs/heads/topic"]  # the fork was made before the branch
+    monkeypatch.setattr(kit, "PULLS_HOME", "repository")
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -624,10 +626,11 @@ def test_the_pull_request_route_needs_a_fork_with_the_head() -> None:
 
     async def body() -> None:
         forks = ("GET", f"/repos/{REPO}/forks")
-        for answers, missing in (
+        cases: list[tuple[dict[tuple[str, str], Answer | list[Answer]], str]] = [
             ({USER: LOGIN, forks: (200, [])}, "that account has no fork of it"),
             ({USER: LOGIN, own: (200, A_FORK)}, f"{FORK} has no branch of that name"),
-        ):
+        ]
+        for answers, missing in cases:
             async with client(answers) as made:
                 with pytest.raises(CheckFailed) as caught:
                     await fork.pull_route(made, REPO, READ_ONLY, "work")
