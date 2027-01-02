@@ -342,8 +342,8 @@ CHECK_ENDED: LiteralString = (
     " WHERE id = %(id)s AND head_sha = %(head)s AND state = 'open'"
     " AND (read_due_at > GREATEST(%(now)s, read_at + %(fast)s) OR read_due_at <= %(now)s)"
 )
-"""A delivery of GitHub named a check that ended at the head (`outside_checks`), by the row's primary key: the row is due
-for the reader's next pass, never sooner than `outside_read.READ_SECONDS` after its last read, as of
+"""A delivery of GitHub named a check that ended at the head (`outside_checks`), by the row's primary key: the row is
+due for the reader's next pass, never sooner than `outside_read.READ_SECONDS` after its last read, as of
 `outside_ready.DUE_NOW`. A row due already gets the time of this order, so a read that runs now and may have asked
 GitHub before the check ended is followed by another one (`outside_read._ORDERED`). Only `read_due_at` changes, which
 keeps no version of the row and makes no build old."""
