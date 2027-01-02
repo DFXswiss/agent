@@ -87,7 +87,8 @@
 
 ### CT-01  When a checkpoint becomes due (triggers and period)
 - where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-- names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`, `agent_runner.contexts.store:mark_ended`, `agent_runner.contexts.final_archive:ENDS`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
+- names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`,
+  `agent_runner.contexts.store:mark_ended`, `agent_runner.contexts.final_archive:ENDS`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
 - kind: schedule, threshold, local-state
 - decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
   Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
@@ -240,7 +241,8 @@
 
 ### CT-12  Reading the hub's upload refusals (retry, expired, refused for good)
 - where: `src/agent_runner/contexts/checkpoint.py` `_expired` (254), `Checkpointer.upload` (648), `Checkpointer._expired` (698), `_retry` (731), `upload_round` (738); `src/agent_runner/contexts/store.py` `uploads` (538)
-- names: `agent_runner.contexts.checkpoint:UPLOAD_RETRY_CODES`, `agent_runner.contexts.checkpoint:EXPIRED_POINTERS`, `agent_runner.contexts.checkpoint:_expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload`, `agent_runner.contexts.checkpoint:Checkpointer._expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload_round`, `agent_runner.contexts.store:uploads`, `agent_runner.contexts.store:finish_object`
+- names: `agent_runner.contexts.checkpoint:UPLOAD_RETRY_CODES`, `agent_runner.contexts.checkpoint:EXPIRED_POINTERS`, `agent_runner.contexts.checkpoint:_expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload`, `agent_runner.contexts.checkpoint:Checkpointer._expired`,
+  `agent_runner.contexts.checkpoint:Checkpointer.upload_round`, `agent_runner.contexts.store:uploads`, `agent_runner.contexts.store:finish_object`
 - kind: retry-policy, fallback
 - decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
   Since #5835 the checkpoints of main sessions go before the archives of subagents, and the queue is read again before each archive; an expired archive of a subagent is sealed again from the cache, since its guest may be gone.

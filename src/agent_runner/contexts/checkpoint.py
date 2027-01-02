@@ -494,7 +494,7 @@ class Checkpointer:
             if sealed is None:
                 return False
             hashes.append(crypto.chunk_hash(sealed))
-        return crypto.digest_of_hashes(hashes) == obj.manifest["digest"]
+        return crypto.digest_of_hashes(hashes) == str(obj.manifest["digest"])
 
     async def _exportable(self, sid: str) -> tuple[records.LocalSession, vm_records.VmRow]:
         """The session and its running VM; `_Stop` when nothing can be exported now."""
@@ -1112,7 +1112,6 @@ class Checkpointer:
         """Upload every pending object whose backoff passed; returns their number. Before each archive of a subagent the
         queue is read again: a main session's checkpoint sealed since the round began goes first, so it waits for at
         most the one archive that is being sent."""
-        env = self.env
         sent: set[str] = set()
         for obj in await self._pending():
             if obj.child:

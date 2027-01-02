@@ -82,7 +82,7 @@
             "$ref": "../common.json#/$defs/session_state"
           },
           "state": {
-            "description": "taken: the device sealed the archive and sends it; complete: the hub committed the upload; none: no archive was taken (reason); refused: the hub refused the sealed archive for good (reason), its copy stays on the device; null: no device reported about this session",
+            "description": "taken: the device sealed the archive and sends it; complete: the hub committed the upload; none: no archive was taken (reason); refused: the hub refused the sealed archive for good (reason), its copy stays on the device; null: the session's device did not report yet, or for good when its runner is older, and the hub did not end the session itself",
             "anyOf": [
               {
                 "type": "string",
@@ -99,7 +99,7 @@
             ]
           },
           "reason": {
-            "description": "the device's reason of none or refused: one token of codes and key=value joined by colons, never a path or a name",
+            "description": "the reason of none or refused, the device's or, when the hub ended the session itself, the hub's (never_placed or ended_by_hub with the reason of the end): one token of codes and key=value joined by colons, never a path or a name",
             "anyOf": [
               {
                 "type": "string",

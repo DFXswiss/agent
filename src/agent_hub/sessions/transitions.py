@@ -27,8 +27,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    `agent_hub.sessions.device_state`;
    a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
    `agent_hub.operations.remote.stopping_children`; a subagent the hub ends itself gets the archive state `none` with
-   the reason unless a device reported one, ADR-5806 step 4, `_UNARCHIVED`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
-   transition with
+   the reason unless a device reported one, ADR-5806 step 4, `_UNARCHIVED`;
+   the model-quota wait, KOR-50, ADR-081 section 4: a `suspended` transition with
    `model_quota_exhausted` stores the reported `wait_until` and `dfx_choice`, leaving such a pause or ending the
    session clears them, every other transition keeps a wait the item `session_wait` set; `wait_at` is the device
    time of the change), writes the audit row `session.<state>` and derives the task (`refresh_task`); the same
