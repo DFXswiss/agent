@@ -4806,9 +4806,10 @@ class WorkVms:
         return vm.placement is not None and self._beyond(vm) and not self._retired(vm)
 
     def _expired(self, vm: WorkVm) -> bool:
-        """Whether the stopped VM goes by its age: it was kept for its whole time (`_kept_whole`), the disk of a
-        placement for the hub's (`_kept_for_hub`)."""
-        return self._kept_whole(vm) if vm.placement is None else not self._kept_for_hub(vm)
+        """Whether the stopped VM goes now: always (ADR-5782: no work VM is kept stopped, so the idle pass deletes one
+        that still exists without a keep time), the disk of a placement once the hub no longer keeps it
+        (`_kept_for_hub`)."""
+        return vm.placement is None or not self._kept_for_hub(vm)
 
     def _kept_whole(self, vm: WorkVm) -> bool:
         """Whether the VM is stopped for the device's whole keep time (`decisions.idle.workvm_keep_stopped_s`)."""
@@ -5247,7 +5248,11 @@ class WorkVms:
         return await records.working_sessions(self.deps.db, vm.task_id, session_id=vm.session_id) == 0
 
     async def stop(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
-        """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
+        """End a running VM that is not needed now (its jobs end and are recorded `lost`); False when it does not run.
+        A VM of this device is deleted, never kept stopped with its disk, whatever the look for unsaved work finds
+        (ADR-5782; log `stop_deleted`): what follows on a stop that keeps the disk holds only for the VM of a placement
+        here, whose disk goes on the hub's word. A VM on another device ends with its placement (`_stop_placed`). A
+        stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
         of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
@@ -5278,10 +5283,19 @@ class WorkVms:
                 await records.update(self.deps.db, vm.id, state="running")
                 return False
             open_runs = {job_id: run for job_id, run in self.runs.items() if run.workvm_id == vm.id}
-            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
+            ended_as = "deleted" if current.placement is None else "stopped"
+            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, ended_as, reason))
             await self.wait_captures(vm.id)
             asked = ask(vm.lima_name)
             kept_for = "owned" if current.scope in OWNED_SCOPES | {PLACED_SCOPE} else await self._unsaved(current)
+            if current.placement is None:
+                # a work VM works or is deleted (ADR-5782): none is kept stopped with its disk, whatever it holds. A
+                # deletion Lima fails leaves the row `deleting` for the sweep
+                await self._remove(current, reason=reason)
+                self.deps.log(
+                    f"runner.workvm stop_deleted workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}"
+                )
+                return True
             try:
                 # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
                 await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
@@ -5334,29 +5348,15 @@ class WorkVms:
         return True
 
     async def _stop_placed(self, vm: WorkVm, *, reason: str, unless_busy: bool) -> bool:
-        """The stop of a VM on another device (`stop`): it stops and its target keeps the disk (`keep_placed`), or it
-        ends when no disk is kept; False when it does not run, is in use or the hub gave no word yet (its row stays
-        `stopping`, and the pass tells the hub again). A VM of `OWNED_SCOPES` ends with the reason of the stop."""
-        if vm.scope in OWNED_SCOPES or self.deps.placed is None:
-            current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state != "running":
-                return False
-            try:
-                return await self.delete(vm, reason=reason, unless_busy=unless_busy)
-            except InUse:
-                return False
-        async with self._lock(vm.id):
-            current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state != "running" or (unless_busy and await self._in_use(current, reason)):
-                return False
-            await records.update(self.deps.db, vm.id, state="stopping")
-            if unless_busy and self.calls[vm.id]:
-                # a call began while the state changed: it saw `running`, so the VM stays
-                await records.update(self.deps.db, vm.id, state="running")
-                return False
-            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
-            await self.wait_captures(vm.id)
-            return await self.keep_placed(current, reason=reason)
+        """The stop of a VM on another device (`stop`): it ends with the reason of the stop and its placement with it,
+        so its target keeps no disk (ADR-5782); False when it does not run or is in use."""
+        current = await records.get(self.deps.db, vm.id)
+        if current is None or current.state != "running":
+            return False
+        try:
+            return await self.delete(vm, reason=reason, unless_busy=unless_busy)
+        except InUse:
+            return False
 
     async def keep_placed(self, vm: WorkVm, *, reason: str) -> bool:
         """Under the VM's lock: the hub stops the VM on its device and keeps the disk there (`placed_source`), and the

@@ -1712,6 +1712,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   600–2592000).
 - **Freed at once** when the task is closed (reconcile step `workvm`, `task_closed`) or the session ends (observer of
   `session.state`, `session_ended`; the task VM when no session of the task is active any more).
+- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without the keep time.
 - **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
   task or session VM with no tool call for `decisions.idle.workvm_s`, no running job (`workvm-job list`) and no call in
   progress.
