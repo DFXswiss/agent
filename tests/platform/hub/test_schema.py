@@ -855,6 +855,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "event_contents_2026_12",
         "prune_event_contents",
         "context_archive_expired",
+        "context_use_count",  # migration 20270102140412_context_use
+        "context_use_fold",
         "event_expired",
         "prune_context_archive",
         "prune_expired_events",

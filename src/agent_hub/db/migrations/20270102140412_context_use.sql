@@ -10,8 +10,9 @@
 -- `archive` false those of its main sessions (`hub.session.depth` 0, also an object whose session is unknown), true
 -- those of its subagents. The statement triggers below only ever add a row with the change, with the owner's rights, in
 -- the transaction that changes the objects: the upload of a chunk, the pruning of a commit, the expiry of an upload, the
--- retention of a closed task, a cascade from a deleted task and the previous hub code all pass through them. ENABLE
--- ALWAYS: also while a restore inserts the objects, which fills the table again.
+-- retention of a closed task and the previous hub code all pass through them (the hub deletes no session and no task, so
+-- the depth of an object's session is there when the object goes). ENABLE ALWAYS: also while a restore inserts the
+-- objects, which fills the table again.
 --
 -- `context_use_fold` answers the sum and puts the rows into one once there are more than 32. Only the check of a chunk
 -- calls it, under the advisory lock of the organization and kind, so two folds never meet. No writer changes or waits
@@ -52,16 +53,16 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION hub.context_use_count() FROM PUBLIC;
-CREATE TRIGGER context_use_insert AFTER INSERT ON hub.context_object
+CREATE TRIGGER context_object_use_insert AFTER INSERT ON hub.context_object
   REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION hub.context_use_count();
-CREATE TRIGGER context_use_update AFTER UPDATE ON hub.context_object
+CREATE TRIGGER context_object_use_update AFTER UPDATE ON hub.context_object
   REFERENCING OLD TABLE AS before_rows NEW TABLE AS after_rows FOR EACH STATEMENT
   EXECUTE FUNCTION hub.context_use_count();
-CREATE TRIGGER context_use_delete AFTER DELETE ON hub.context_object
+CREATE TRIGGER context_object_use_delete AFTER DELETE ON hub.context_object
   REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION hub.context_use_count();
-ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_use_insert;
-ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_use_update;
-ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_use_delete;
+ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_object_use_insert;
+ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_object_use_update;
+ALTER TABLE hub.context_object ENABLE ALWAYS TRIGGER context_object_use_delete;
 
 INSERT INTO hub.context_use (org_id, archive, bytes)
   SELECT o.org_id, COALESCE(s.depth, 0) <> 0, sum(o.size) FROM hub.context_object o

@@ -34,9 +34,9 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "archived": true,
   "triggers": [
-    ["context_use_insert", "A", ["insert"], "context_use_count"],
-    ["context_use_update", "A", ["update"], "context_use_count"],
-    ["context_use_delete", "A", ["delete"], "context_use_count"]
+    ["context_object_use_insert", "A", ["insert"], "context_use_count"],
+    ["context_object_use_update", "A", ["update"], "context_use_count"],
+    ["context_object_use_delete", "A", ["delete"], "context_use_count"]
   ],
   "notes": {
     "columns": [

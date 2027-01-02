@@ -984,6 +984,7 @@ While the first is greater, or the report names none (an older runner), the hub 
 What became of the final archive of a subagent's session (ADR-5806 step 4, hub migration `20270102132700_session_archive`, outbox audit `session.archive {state, reason?, unsaved?, object_id?}` and the commit of the upload, `agent_hub.contexts.archives`):
 `session.archive_state` text NULL is `taken` (the device sealed the archive and sends it), `complete` (the hub committed it), `none` (no archive was taken) or `refused` (the hub refused the sealed archive for good).
 `session.archive_reason` text NULL is the device's reason of `none` or `refused`, one token of codes of at most 200 characters, `archive_unsaved` bigint NULL the number of files git did not hold at the export, `archive_object_id` uuid NULL the object of `hub.context_object` the state is about, and `archive_at` timestamptz NULL when the hub wrote the state.
+The row history does not keep the reason a later state clears: every reported state is an audit row `session.archive` with its reason.
 All five are NULL for a main session and for a subagent no device reported about; none has a default, a CHECK or a foreign key, and the migration only adds them.
 The archive itself is the row of `hub.context_object` with the subagent's `session_id`: one task holds the checkpoints of its main sessions, kept per task, and beside them `AGENT_HUB_CONTEXT_KEEP` complete archives per subagent session.
 On the runner, `runner.context_object.child` boolean NOT NULL DEFAULT false (runner migration `20270102132600_archive_object`) marks the sealed object of a subagent.
@@ -1131,7 +1132,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     The quota of an organization is checked against `context_use`
 - Table: `context_use` (ADR-5806 step 4, hub migration `20270102140412_context_use`)
   - Columns: `id` bigint identity PK, `org_id`, `archive` boolean (index on both), `bytes` bigint; the sum of `bytes` is the sum of `size` of the live `context_object` rows of kind `context` of the organization, `archive` false for its main sessions, true for its subagents.
-  - Written only by the statement triggers `context_use_insert`, `context_use_update` and `context_use_delete` of `context_object` (`hub.context_use_count()`, owner's rights, enabled always), in the transaction that changes the objects; every writer, a cascade and a restore pass through them.
+  - Written only by the statement triggers `context_object_use_insert`, `context_object_use_update` and `context_object_use_delete` of `context_object` (`hub.context_use_count()`, owner's rights, enabled always), in the transaction that changes the objects; every writer and a restore pass through them.
     They only add a row with the change, so no commit or removal makes an upload wait.
   - `hub.context_use_fold(org, of_archives)` (owner's rights) answers the sum and puts the rows into one once there are more than 32; only the check of a chunk calls it, under the lock of the organization and kind.
   - So the check costs the same with any number of objects, and the archives of subagents never take the room of a checkpoint.
