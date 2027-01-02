@@ -471,6 +471,14 @@ def covered_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any)
     return row
 
 
+UNANSWERED: Json = {
+    **{"base": "unknown", "head": "unknown", "read_at": None},
+    **{"mergeable": None, "mergeable_current": False},
+}
+"""What the hub answers of a covered pull request it does not know to be open, whatever it stored before
+(`agent_hub.pulls.states`): `covered_pull(..., **UNANSWERED)`."""
+
+
 def install_states(
     hub: HubFake,
     _place: Callable[[Request, str, bool], tuple[int, Json] | None],

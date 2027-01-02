@@ -69,6 +69,7 @@ NEVER: dict[str, Any] = {
     [
         ({"state": "not_installed", **UNREAD}, NEVER, "ok", "not_installed"),
         ({"state": "not_installed", "read_failure": "not_configured", **UNREAD}, NEVER, "not_configured", None),
+        ({"state": "not_installed", "read_failure": "not_configured"}, {}, "not_configured", None),
         ({"state": "forbidden", "read_error": "forbidden"}, {}, "ok", "forbidden"),
         ({"state": "archived"}, {}, "failing", None),
         ({"read_failure": "rate_limited", **UNREAD}, NEVER, "throttled", None),
@@ -117,6 +118,12 @@ def test_one_whose_state_is_unknown_is_in_no_figure_and_shown_with_the_reason(
     assert sorted(names(answer["pulls"])) == [(FREE, 1), ("third-org/known", 7)]
     [shown_repo] = [one for one in answer["repos"] if one["repo"] == FREE]
     assert (shown_repo["reader"], shown_repo["read_error"]) == (reader, error)
+    # the row itself says that the hub does not know it, in the one form both clients read, whatever was read before
+    answered = {pull["repo"]: [pull[field] is None for field in ("read_at", "mergeable")] for pull in answer["pulls"]}
+    assert answered[FREE] == [True, True]
+    assert answered["third-org/known"][0] is False
+    [unknown] = [one for one in answer["pulls"] if one["repo"] == FREE]
+    assert (unknown["base"], unknown["head"], unknown["mergeable_current"]) == (created.UNREAD, created.UNREAD, False)
     # its merge, whoever reports it: in no answer any more
     ended = "UPDATE hub.covered_pull SET state = 'merged', closed_at = %(at)s WHERE repo_id = %(repo)s"
     seed.run(ended, {"at": seed.now, "repo": kept})
@@ -153,6 +160,7 @@ def test_one_github_answered_for_counts_while_a_later_read_is_missing(
     assert get(desk, counts_path(desk) + "?show=uncounted")["repos"] == []
     answer = ask(desk, "states")
     assert names(answer["pulls"]) == [(FREE, 1)]
+    assert answer["pulls"][0]["head"] != created.UNREAD  # it counts, so the states show it with its last answer
     assert [(one["repo"], one["reader"], one["read_error"]) for one in answer["repos"]] == [(FREE, reader, None)]
 
 

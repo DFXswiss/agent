@@ -25,9 +25,9 @@ for the core repositories of its organization and keeps every pull request of th
   `no_row` unless its link has an `outcome`.
   An open pull request the platform created is among those rows in every repository, whether or not its owner has a
   webhook and the hub can read it (ADR-4675). The route says `open` of each of them, but where GitHub never answered for
-  it or the hub cannot read its repository nobody knows whether it still is (`state_known`): then its state and its
-  `merge_state` are `unknown`, `status_error` and `state_line` name the reason, and it is in none of these two lists but
-  in `ShownStates.state_unknown`.
+  it or the hub cannot read its repository the hub does not know whether it still is, and the form of the row says so
+  (`state_known`): then its state and its `merge_state` are `unknown`, `status_error` and `state_line` name the reason,
+  and it is in none of these two lists but in `ShownStates.state_unknown`.
   `not_kept` is left for any other pull request of a repository that is neither; the hub names a covered one it cannot
   read, or not yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and
   `ShownStates.totals` says how many there are.
@@ -82,7 +82,12 @@ MERGEABLE = (None, "clean", "conflict")
 UNKNOWN = "unknown"
 """The state of a pull request the hub does not know (`state_known`), and what its row says as its branches until GitHub
 answered for it."""
-MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean", UNKNOWN)
+UNKNOWN_WORDS = (
+    "the hub has no current answer of GitHub for it (never read yet, or its repository is archived or closed to the"
+    " hub): whether the pull request is still open is unknown"
+)
+"""What `state_line` says of a pull request whose `open` is no fact, after the reader and the repository's reason."""
+MERGE_STATES = ("merged","closed", "checking", "conflict", "clean", UNKNOWN)
 NOT_KEPT, NO_ROW = "not_kept", "no_row"
 STATUS_ERRORS = (
     NOT_KEPT,
@@ -212,19 +217,12 @@ def merge_state(pull: dict[str, Any]) -> str:
     return str(pull["mergeable"])
 
 
-def unanswered(pull: dict[str, Any]) -> bool:
-    """Whether the row is the one the hub made for a pull request the platform created before GitHub said anything of
-    it (`agent_hub.pulls.covered.created.KEEP_PULL`)."""
-    return pull.get("read_at") is None and pull["head"] == pull.get("base") == UNKNOWN
-
-
-def state_known(repo: Repo | None, pull: dict[str, Any]) -> bool:
-    """Whether the `open` of a row of the states route is a fact: always of a core repository's, and of any other one
-    where GitHub answered for it and the hub can read its repository (`repo`, None where the hub names none)."""
-    if pull.get("display_only") is not True or pull["state"] != "open":
-        return True
-    refused = repo is not None and (repo["read_error"] is not None or repo["reader"] == "not_configured")
-    return not refused and not unanswered(pull)
+def state_known(pull: dict[str, Any]) -> bool:
+    """Whether the `open` of a row of the states route is a fact. The hub decides it by the rule of its own counts and
+    says so in the row: one it does not know names no time of a read and no branches (`agent_hub.pulls.states`). The web
+    client reads the same form (`web/src/core/pulls/hubState.ts` `fromStates`)."""
+    unanswered = pull.get("read_at") is None and pull["head"] == pull.get("base") == UNKNOWN
+    return not (pull.get("display_only") is True and pull["state"] == "open" and unanswered)
 
 
 def fixable(pull: dict[str, Any] | None) -> bool:
@@ -259,14 +257,8 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
     if pull is None:
         return f"{words}, the hub holds no row of {name}#{number} (no such pull request, or not read yet)"
     if pull["state"] == UNKNOWN:
-        return f"{words}, {_unknown_words(pull)}"
+        return f"{words}, {UNKNOWN_WORDS}"
     return f"{words}, read at {pull.get('read_at')}" + ("" if code is None else " (the hub's last read)")
-
-
-def _unknown_words(pull: dict[str, Any]) -> str:
-    """Why nobody knows whether the pull request is open (`state_known`)."""
-    read = "never read" if unanswered(pull) else f"last read at {pull.get('read_at')}"
-    return f"{read}: whether the pull request is still open is unknown"
 
 
 def _status_error(repo: Repo | None, pull: dict[str, Any] | None) -> str | None:
@@ -481,11 +473,10 @@ class ShownStates:
 
     def _listed(self, org: str, *, known: bool) -> list[tuple[int, dict[str, Any]]]:
         """The rows of the states route with their number: those the hub knows to be open, or those it does not."""
-        found = self.states(org)
         return [
             (number, pull)
-            for (name, number), pull in found.pulls.items()
-            if pull["state"] == "open" and state_known(found.repos.get(name), pull) is known
+            for (_name, number), pull in self.states(org).pulls.items()
+            if pull["state"] == "open" and state_known(pull) is known
         ]
 
     def unread(self, org: str) -> list[dict[str, Any]]:
@@ -522,14 +513,14 @@ class ShownStates:
         hides an unreadable one from whoever is no admin) is shown without the reader."""
         found = self.states(org)
         kept, pull = found.repos.get(repo.lower()), found.pulls.get((repo.lower(), number))
-        if pull is not None and not state_known(kept, pull):
+        if pull is not None and not state_known(pull):
             pull = {**pull, "state": UNKNOWN}
         if kept is not None:
             return answer(repo, number, kept, pull)
         if pull is None:
             return outside(repo, number)
         unknown = pull["state"] == UNKNOWN
-        line = f"state_source: hub, {_unknown_words(pull) if unknown else f'read at {pull.get("read_at")}'}"
+        line = f"state_source: hub, {UNKNOWN_WORDS if unknown else f'read at {pull.get("read_at")}'}"
         code = NOT_READ_YET if unknown else None
         return {**answer(repo, number, None, pull), "status_error": code, "state_line": line}
 

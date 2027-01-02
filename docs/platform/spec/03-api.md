@@ -6570,7 +6570,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Its repository is then in `repos` for every member, with the reader `failing` for an archived one.
     The reader is `not_configured` and `read_error` null where another organization than the one this hub reads for named an installation of its own; `unreadable` does not name such a repository.
     Until GitHub answered for it, `read_at` is null, `title` says that it is not read yet, `author`, `base` and `head` are `unknown`, and `head_sha` is the registered head or 40 zeros.
-    The `open` of such a row, and of one whose repository has a `read_error` or the reader `not_configured`, says only that the hub knows no end: a client shows that pull request as unknown with the reason and counts it nowhere as open.
+    The same form (`read_at` null, `base` and `head` `unknown`, `mergeable` null) has every such pull request whose repository the hub cannot read, archived ones included, also when GitHub answered for it before: these are exactly the ones its counts leave out (ADR-4675 section 4).
+    The `open` of a `display_only` row of that form says only that the hub knows no end: a client shows that pull request as unknown with the reason of its repository and counts it nowhere as open.
     `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
     The pull requests of a repository that is left out stay on the pages, so a caller that gets 500 repositories takes one the list lacks neither for one the hub does not keep nor for one without that pull request.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.

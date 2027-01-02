@@ -4130,6 +4130,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
   One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  One they list without knowing whether it is open (`read_at` null, `base` and `head` `unknown`, [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) section 4) has no state either, and its reason is the repository's: `read_error`, `no_row_not_configured`, `no_row_throttled`, `no_row_failing` for one whose read failed or that is archived, else `no_row`.
   A row of such a repository is that of the read before: it carries the reader `failing`, and the row says so in one
   sentence, as it does for a reader that is `throttled` or `not_configured` (`pulls.reader.failing`).
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads

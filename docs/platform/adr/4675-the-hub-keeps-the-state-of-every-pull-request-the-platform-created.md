@@ -125,6 +125,7 @@ A failed ask moves only `asked_at`, which is written before GitHub is asked; eve
   Outside the organization of the hub's installation no name of a link is stored in the clear, so the link is found by the tag of the operation that registered the pull request.
 - A device reports the end of each pull request it opened, also after its task ended.
   It reads one of an ended task at GitHub only where the hub's list of repositories does not name the repository, because the hub reads the others itself.
+  Each of these is read at most once an hour, and at most 5 of them in a round of 300 seconds.
 - Every member sees the repository's name with the reason, because the pull request itself is shown to every member.
   Any other unreadable repository stays named to admins only ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)).
 
@@ -137,7 +138,9 @@ Such a stored `open` is no fact, so a pull request that ended long ago counted a
 - Every other one is unknown and in no number, list or course of the open pull requests, whatever its row says.
   It counts again from the next answer of GitHub on.
 - A short failure of the reader or the budget changes nothing: the repository stays `covered`, and the last answer holds.
-- `GET /v1/orgs/{org}/pulls/states` still answers its row with the reason of its repository; the clients show it as unknown, apart from the open ones (`state_known` in `src/agent_platform/pullstate.py`).
+- `GET /v1/orgs/{org}/pulls/states` still answers its row, in the form of one GitHub never answered for (`read_at` null, `base` and `head` `unknown`, no merge state), with the reason of its repository.
+  The hub alone decides this, by the rule of its counts.
+  The command line (`state_known` in `src/agent_platform/pullstate.py`) and the web client (`fromStates` in `web/src/core/pulls/hubState.ts`) read that form and show the pull request as unknown, apart from the open ones.
 - The rule is applied when the counts are worked out, so the first pass after a release corrects what was stored before, and no migration is needed.
 
 **Another organization.**

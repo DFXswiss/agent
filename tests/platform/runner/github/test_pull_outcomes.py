@@ -217,12 +217,12 @@ def test_one_that_ends_after_its_task_is_read_and_reported(
         op_id = await opened(r, sid)
         await ended_task(r, op_id, "open")
         env = contexts(r, hub, tmp_path)
-        assert await outcomes.round(env) == 0  # still open at GitHub: read again after `RECHECK` alone
+        assert await outcomes.round(env) == 0  # still open at GitHub: read again after `ENDED_RECHECK` alone
         assert await outcomes.round(env) == 0
         assert reads(github) == 1
         merge(github, merged=merged)
         async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '16 minutes'")
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '61 minutes'")
         assert await outcomes.round(env) == 1
         said = "merged" if merged else "closed"
         assert [item["outcome"] for sent in hub.sent for item in sent["items"]] == [said]
@@ -809,6 +809,23 @@ def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
     assert [item.number for item in outcomes.due([after, *items], now)] == [2, 3, 1, 7]
     many = [pull(n) for n in range(100)]
     assert len(outcomes.due(many, now)) == outcomes.READS_PER_ROUND
+
+
+def test_the_open_ones_of_ended_tasks_cost_a_bounded_number_of_reads() -> None:
+    """One that is never closed is read for as long as it is open: seldom, a few a round, and never in the place of one
+    whose task goes on."""
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+    def pull(n: int, minutes: int | None, *, ended: bool = True) -> outcomes.Pull:
+        checked = None if minutes is None else now - timedelta(minutes=minutes)
+        found = outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, "open", None, checked, None, None, busy=False)
+        return replace(found, task_ended=ended)
+
+    assert [item.number for item in outcomes.due([pull(1, 59), pull(2, 61), pull(3, None)], now)] == [3, 2]
+    ended = [pull(n, 100 + n) for n in range(30)]
+    assert [item.number for item in outcomes.due(ended, now)] == [29, 28, 27, 26, 25]
+    going = [pull(100 + n, 20, ended=False) for n in range(18)]
+    assert [item.number for item in outcomes.due([*ended, *going], now)][-3:] == [117, 29, 28]
 
 
 def test_the_state_of_an_answer() -> None:

@@ -190,6 +190,7 @@
     "pulls.fork": "state",
     "pulls.fork-checks": "action",
     "pulls.hub.no_row": "state",
+    "pulls.hub.no_row_failing": "error",
     "pulls.hub.no_row_not_configured": "error",
     "pulls.hub.no_row_throttled": "state",
     "pulls.hub.not_kept": "state",

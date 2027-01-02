@@ -13,7 +13,8 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    yet (`runner.pr_outcome`), and those of a task answered `completed` or `closed` that are not known to have ended or
    whose own end the hub did not find yet: a task can end, closed by a person for example, before its pull requests do;
 2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; one of an ended
-   task only in a repository the hub cannot read itself (`_left_to_device`), after all others; an open or
+   task only in a repository the hub cannot read itself (`_left_to_device`), after all others, at most every
+   `ENDED_RECHECK` and at most `ENDED_PER_ROUND` per round; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
    operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
@@ -93,6 +94,10 @@ TARGET = "/v1/device/pr-outcomes"
 ROUND_S = 300.0
 RECHECK = timedelta(minutes=15)
 READS_PER_ROUND = 20
+ENDED_RECHECK = timedelta(hours=1)
+ENDED_PER_ROUND = 5
+"""The bounds of the pull requests of ended tasks: nobody works on one any more, and one that is never closed is read
+for as long as it is open. So all of them together cost at most 60 reads an hour."""
 PAGE = 50
 READ_TYPE = "github.get_pull_request"
 NIL = "00000000-0000-0000-0000-000000000000"
@@ -168,10 +173,13 @@ def due(pulls: Sequence[Pull], now: datetime) -> list[Pull]:
     waiting = [
         pull
         for pull in pulls
-        if pull.outcome not in FINAL and not pull.busy and (pull.checked_at is None or pull.checked_at <= now - RECHECK)
+        if pull.outcome not in FINAL
+        and not pull.busy
+        and (pull.checked_at is None or pull.checked_at <= now - (ENDED_RECHECK if pull.task_ended else RECHECK))
     ]
-    waiting.sort(key=lambda pull: (pull.task_ended, pull.checked_at is not None, pull.checked_at or now))
-    return waiting[:READS_PER_ROUND]
+    waiting.sort(key=lambda pull: (pull.checked_at is not None, pull.checked_at or now))
+    ended = [pull for pull in waiting if pull.task_ended]
+    return [*(pull for pull in waiting if not pull.task_ended), *ended[:ENDED_PER_ROUND]][:READS_PER_ROUND]
 
 
 async def _left_to_device(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:

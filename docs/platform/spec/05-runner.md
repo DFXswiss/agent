@@ -3177,6 +3177,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task for each pull request whose own end the hub found.
   One of such a task that is still open, or whose end was not reported yet, stays in the work, because a task can end before its pull requests do.
   The device reads such an open one at GitHub only in a repository the hub's list (`GET /v1/device/core-repos`) does not name, since the hub reads the others itself, and after all others of the round.
+  It reads each of them at most once an hour and at most 5 per round, so all of them together cost at most 60 reads an hour, however long they stay open.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   Any other due pull request of a repository the hub lists as a core one is asked of the hub by its name first (`github.hubpull.outcome`, `GET /v1/device/core-pulls/{owner}/{name}/{number}` with the session and the operation that opened it, ADR-2032 S11).
   The hub's state, GitHub's time of its end, and for the review facts the merged head and base are taken while the hub keeps them current; every other answer is read at GitHub.
