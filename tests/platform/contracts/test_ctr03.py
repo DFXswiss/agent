@@ -52,6 +52,7 @@ SPEC_SSE_FRAMES = (
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
+    " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
