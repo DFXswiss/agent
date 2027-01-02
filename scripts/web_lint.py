@@ -4,8 +4,8 @@
 
 `WEB_BASE` in the environment names the commit to compare with: the merge base with develop, which the part `web` of
 `platform-pr-check.yml` has asked for. Both programs judge each file by its own text, the configuration and their own
-version: no rule of `web/eslint.config.js` reads types or another file (`tests/platform/test_web_lint.py`). So a file the
-branch did not change gives the result it gave at the base, and only the changed ones are read.
+version: no rule of `web/eslint.config.js` reads types or another file (`tests/platform/test_light_consistency.py`). So
+a file the branch did not change gives the result it gave at the base, and only the changed ones are read.
 
 Everything is read, as `npm run lint` does, when
 
@@ -44,6 +44,8 @@ SETTINGS = frozenset(
     }
 )
 """The names of files that decide for others, in any folder: Prettier looks for its own in every folder above a file."""
+OTHER_SETTINGS = (".prettierrc.", "prettier.config.", "eslint.config.")
+"""How the other names start under which the two programs find a configuration."""
 FOLDERS = ("web/eslint/", "Makefile", "scripts/web_lint.py", ".github/workflows/platform-pr-check.yml")
 """The own rules of ESLint, and what starts the two programs."""
 
@@ -59,7 +61,8 @@ def changed(root: Path, base: str) -> list[str] | None:
 
 def decides(file: str) -> bool:
     """Whether a change of `file` can change what the programs say of other files."""
-    return PurePosixPath(file).name in SETTINGS or file.startswith(FOLDERS)
+    name = PurePosixPath(file).name
+    return name in SETTINGS or name.startswith(OTHER_SETTINGS) or file.startswith(FOLDERS)
 
 
 def chosen(program: str, root: Path, files: Sequence[str] | None) -> list[str] | None:
