@@ -3243,8 +3243,9 @@ told), `credentials delete-kas` removes the login it read (`version_conflict` wh
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).
 In a session the hub decides: your user's hosted orchestrator runs all of it like your user, and the agent of any
-other session gets nothing of the organization's KAS login (`403 forbidden`, `human_only`). Only `--from-kas` is
-refused in every session (`not_in_session`): it calls the mail provider from the computer the tool runs on.
+other session gets nothing of the organization's KAS login (`403 forbidden`, `human_only`).
+Only `--from-kas` is refused in every session (`not_in_session`): it calls the mail provider from the computer the
+tool runs on.
 Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
 org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
 admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and

@@ -244,7 +244,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Set by: ADR-904 section 4, ADR-1528 section 3.
 - **D6, taking mailboxes over from the organization's mail provider login inside the hosted orchestrator's session.**
   Place: `src/agent_platform/relay.py`, `LOCAL_OPTIONS`.
-  Blocks: the option `--from-kas` of `subscriptions mailbox` in a session. The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone.
+  Blocks: the option `--from-kas` of `subscriptions mailbox` in a session.
+  The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone.
   Everything else of D6 and all of D5 is opened by [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md).
   Set by: [ADR-418](418-subscription-mailboxes-from-kas.md), "Never to a session"; ADR-1750 names it as open.
 - **D8, the terminal of a session.**
