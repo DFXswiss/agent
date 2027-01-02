@@ -622,6 +622,7 @@ def test_a_row_of_another_pull_request_reaches_an_ended_link_only_when_it_may_ch
     checkpoints: Checkpoints,
     fleet: Fleet,
     owing: tuple[str, Callable[[float], list[Any]]],
+    *,
     operation: str,
     role: str,
     all_of_them: bool,
