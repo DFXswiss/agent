@@ -168,15 +168,19 @@ nothing: the row's time then lies after it (`Ended`). Where the row has no time 
 the row was written counts, whatever its time."""
 END_APART = (
     "UPDATE hub.core_check k SET status = 'completed', conclusion = g.conclusion, completed_at = g.at,"
-    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s, g.came), name = g.name"
+    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s, g.came), name = g.name,"
+    " counted_at = CASE WHEN k.name = g.name THEN k.counted_at END,"
+    " known_at = CASE WHEN k.name = g.name THEN k.known_at END,"
+    " paired_at = CASE WHEN k.name = g.name THEN k.paired_at END"
     " FROM unnest(%(rows)s::uuid[], %(names)s::text[], %(conclusions)s::text[], %(ends)s::timestamptz[],"
     " %(came)s::timestamptz[]) g(row, name, conclusion, at, came) WHERE k.id = g.row"
 )
 """Write the end of each of the `rows` as `ENDS_APART` read it: the proof was judged on that one, and the mirror's own
 writer, which takes no lock of the head, may have stored a later one since. The row of a run that did not
 pass dates from when the mirror got the end (`came`), so a read that asked GitHub before that still counts it; that of a
-pass does not, since it would supersede an older failure GitHub names. A row takes the name the end gives the run; no
-other row can have that key after `SPARE`, since the workflow is the run's."""
+pass does not, since it would supersede an older failure GitHub names. A row takes the name the end gives the run, and
+under another name than before it loses its marks (`agent_hub.pulls.store._marks`), which say nothing of its place
+there; no other row can have that key after `SPARE`, since the workflow is the run's."""
 SPARE = (
     "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
     " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
@@ -232,15 +236,16 @@ def own_displays(connection: Any, repo_id: UUID, head_sha: str, runs: Collection
 
 PROVE = (
     "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-    " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at)"
+    " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at, paired_at)"
     " SELECT %(id)s, k.org_id, k.repo_id, k.head_sha, k.kind, %(workflow)s, k.name, k.status, k.conclusion,"
-    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at, k.counted_at, k.known_at"
+    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at, k.counted_at, k.known_at, k.paired_at"
     " FROM hub.core_check k WHERE k.id = %(row)s"
     " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
     " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
     " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
     " counted_at = GREATEST(EXCLUDED.counted_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END),"
-    " known_at = LEAST(EXCLUDED.known_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END)"
+    " known_at = LEAST(EXCLUDED.known_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END),"
+    " paired_at = GREATEST(EXCLUDED.paired_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.paired_at END)"
     " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
 )
 """Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and

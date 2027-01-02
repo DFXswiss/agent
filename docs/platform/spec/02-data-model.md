@@ -2993,9 +2993,9 @@ The backup exports none of them: a restored hub projects its audit again.
     Written `delivery` by the webhook route (`agent_hub.pulls.handoff`, ADR-1137 section 3) from a `pull_request` payload whose `updated_at` is not older than the stored one, and when a check or a push of a listed base changes its CI or merge state; `class`, `counted`, `merge_ready`, `release` and the `on_head` flags are computed again with every write (`agent_hub.pulls.derive`).
     Every real class change is a `core_pull_change` row.
 - Table: `core_check` **(new, ADR-1137)**
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`, `counted_at` NULL, `known_at` NULL
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`, `counted_at` NULL, `known_at` NULL, `paired_at` NULL
   - Keys: UNIQUE (`repo_id`, `head_sha`, `kind`, `workflow`, `name`)
-  - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `counted_at`, `known_at`).
+  - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `counted_at`, `known_at`, `paired_at`).
     `heavy` is written no more and a new row has its default, false: no heavy suite runs in the CI (ADR-4554).
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
     A check run whose App contradicts itself or that names no App's ID, except one that names the slug of the hub's App alone (ADR-3794), has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
@@ -3020,10 +3020,10 @@ The backup exports none of them: a restored hub projects its audit again.
     The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
     Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
     A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.
-    It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first; both migration `20270101163500_core_check_counted_at`).
-    A run that stands apart gets `known_at` never, and `counted_at` only where the answer names another run of its name beside it: of the runs one answer named so, none supersedes another once the end of the run proves it.
-    A run of that name the answer leaves out gets no `counted_at` there: it may only count because the run apart has its place, and then that one is its re-run.
-    A delivery about the same run and its end from the mirror keep both marks, also in the row it moves to when its App is proven, but not under another name nor in a row apart; another run that takes the row loses them.
+    It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first).
+    It marks each run its answer names beside another run of the same name as paired (`paired_at`, the newest; all three migration `20270101163500_core_check_counted_at`): of the runs one answer paired none supersedes another in a read that asked earlier.
+    A run that stands apart gets `paired_at` alone, which counts once its end proves it: a run of its name that the answer leaves out may only count because the run apart has its place, and then that one is its re-run.
+    A delivery about the same run and its end from the mirror keep the marks, also in the row it moves to when its App is proven, but not under another name, also where GitHub's answer gives it, nor in a row apart; another run that takes the row loses them.
     `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
     And a run without a known workflow that no read has known, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.

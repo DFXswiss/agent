@@ -1761,7 +1761,7 @@ def test_a_run_one_answer_named_apart_beside_another_of_its_name_hides_no_failur
     named = (failed, running) if apart == 41 else (running, replace(passed, workflow="CI"))
     read_head(writer, repo, first, named=named, now=FIXED_NOW + timedelta(seconds=9))
     asked = FIXED_NOW + timedelta(seconds=9)
-    assert marks(writer, apart) == [(asked, None)]
+    assert (marks(writer, apart), paired(writer, apart)) == ([(None, None)], [(asked,)])
     conclusion = "success" if apart == 41 else "failure"
     if by == "delivery":
         deliver(writer, 3, apart, conclusion, VENDOR, at=1300, later=11, suite=500 if apart == 41 else None)
@@ -1770,7 +1770,28 @@ def test_a_run_one_answer_named_apart_beside_another_of_its_name_hides_no_failur
         writer.execute("UPDATE hub.gh_check_run SET suite_id = 500 WHERE id = 41")
     read_head(writer, repo, last, named=(), now=FIXED_NOW + timedelta(seconds=3))
     assert stored_ci(writer, last) == ("failure", {"failure": 1, "success": 1})
-    assert marks(writer, apart) == [(asked, None)]
+    assert paired(writer, apart) == [(asked,)]
+
+
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull"), ("branch", "branch")])
+def test_a_pass_a_read_counted_beside_a_pair_hides_no_failure_of_it(writer: Connection, first: str, last: str) -> None:
+    """Review 2 of #5233 at d2160b0e: the read that asked at 7 names the failed 39 and the passed 40, which stands
+    apart, and counts the pass 41 of `Nightly` a delivery brought at 8. Only 39 and 40 are a pair, but it counted 39
+    and 41 beside each other too. The read that asked at 1 names none and is written last; 41 superseded 39 there, and
+    the head turned green."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("Nightly", "Vendor", "success", 501), kind="check_suite")
+    deliver(writer, 2, 40, "success", TORN, at=1100, later=4)
+    passed = graphql.Check("check_run", "build", "CI", "completed", "success", 40, None, None)
+    asked = FIXED_NOW + timedelta(seconds=7)
+    deliver(writer, 3, 41, "success", VENDOR, at=1200, later=8, suite=501)
+    for kind, named, now in ((first, (NAMELESS_39, passed), asked), (last, (), FIXED_NOW + timedelta(seconds=1))):
+        read_head(writer, repo, kind, named=named, now=now)
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 2})
+    assert [(marks(writer, run), paired(writer, run)) for run in (40, 41)] == [
+        ([(None, None)], [(asked,)]),
+        ([(asked, None)], [(None,)]),
+    ]
 
 
 @pytest.mark.parametrize(("workflow", "by"), [("", "mirror"), ("", "delivery"), ("CI", "delivery")])
@@ -1951,6 +1972,11 @@ def marks(writer: Connection, ident: int) -> list[tuple[datetime | None, datetim
     return writer.execute("SELECT counted_at, known_at FROM hub.core_check WHERE github_id = %s", (ident,)).fetchall()
 
 
+def paired(writer: Connection, ident: int) -> list[tuple[datetime | None]]:
+    """The `paired_at` of the rows of the run `ident`."""
+    return writer.execute("SELECT paired_at FROM hub.core_check WHERE github_id = %s", (ident,)).fetchall()
+
+
 def test_a_run_keeps_its_newest_count_and_its_first_time_known_and_a_superseded_one_is_not_counted(
     writer: Connection,
 ) -> None:
@@ -1979,6 +2005,30 @@ def test_a_run_the_mirror_proves_takes_no_mark_of_the_run_it_replaces(writer: Co
     assert (marks(writer, 39), marks(writer, 41)) == ([], [(None, None)])
 
 
+@pytest.mark.parametrize("app", [VENDOR, TORN], ids=["proven", "apart"])
+@pytest.mark.parametrize("by", ["pull", "branch", "mirror"])
+def test_a_run_with_another_name_loses_its_marks(writer: Connection, by: str, app: dict[str, Any]) -> None:
+    """Review 2 of #5233: one answer named 39 and 41 as `lint`; then GitHub's answer, or the end in the mirror, called
+    41 `build`, which kept what the first read had said of its place beside 39."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN if by == "mirror" else app, at=1100, name="lint")
+    older = graphql.Check("check_run", "lint", "Nightly", "completed", "failure", 39, None, None)
+    running = graphql.Check("check_run", "lint", "CI", "in_progress", None, 41, at(1100), None)
+    first, then = (FIXED_NOW + timedelta(seconds=seconds) for seconds in (3, 5))
+    kind = "pull" if by == "mirror" else by
+    read_head(writer, repo, kind, named=(older, running), now=first)
+    assert paired(writer, 41) == paired(writer, 39) == [(first,)]
+    if by == "mirror":
+        mirrored_end(writer, "success", app)
+        sync.end_apart(writer, repo, HEAD, then, besides=())
+        known = None
+    else:
+        read_head(writer, repo, kind, ended_at=at(1200), now=then)
+        known = then if app is VENDOR else None
+    assert [item[3] for item in checks(writer) if item[6] == 41] == ["build"]
+    assert (marks(writer, 41), paired(writer, 41)) == ([(known, known)], [(None,)])
+
+
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_read_marks_a_run_it_counts_although_its_answer_leaves_it_out(writer: Connection, kind: str) -> None:
     """Run 42, which stands apart, has the place of 41; of the two only 41 has a place of its own to mark."""
@@ -2004,14 +2054,21 @@ def test_a_read_marks_a_run_it_counts_although_its_answer_leaves_it_out(writer: 
         (None, (5, 5), False),
         ((None, 1), (5, 1), False),
         ((2, 1), (1, 1), False),
+        # when one answer paired them: both, since counted alone or not; at other times; before the read asked
+        ((None, None, 5), (None, None, 5), True),
+        ((6, 1, 5), (None, None, 5), True),
+        ((None, None, 5), (None, None, 4), False),
+        ((5, 5, None), (None, None, 5), False),
+        ((None, None, 2), (None, None, 2), False),
     ],
 )
 def test_two_runs_stand_beside_each_other_where_a_read_knew_both(
-    older: tuple[int | None, int | None] | None, newer: tuple[int | None, int | None] | None, beside: bool
+    older: tuple[int | None, ...] | None, newer: tuple[int | None, ...] | None, beside: bool
 ) -> None:
-    def stored(times: tuple[int | None, int | None] | None) -> tuple[Any, ...] | None:
+    def stored(times: tuple[int | None, ...] | None) -> tuple[Any, ...] | None:
         if times is None:
             return None
+        times = (*times, None)[:3]
         return (*[None] * 11, *(None if time is None else FIXED_NOW + timedelta(seconds=time) for time in times))
 
     assert pull_store._beside(stored(older), stored(newer), FIXED_NOW + timedelta(seconds=3)) is beside
