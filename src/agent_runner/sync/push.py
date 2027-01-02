@@ -127,7 +127,8 @@ Answer handling:
   lost its receipt long before and counts as acknowledged, and so does one of any other form; the log names each
   (`item_unproven`), since a stop behind it no longer does. An item `replayed` without a conflict that this runner saw
   counts as acknowledged too: a missing receipt alone is no proof against it, since the hub's clock may have been set
-  forward and back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
+  forward and back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing
+  since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
   asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
   with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one
