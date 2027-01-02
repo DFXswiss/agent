@@ -71,8 +71,8 @@ def watch(
 
 
 def real_end(options: argparse.Namespace, ready: float) -> float:
-    """When the real time cuts a trial that was `ready` then, on the clock of `time.perf_counter`: after `--minutes`, and
-    never later than `--until`, however late it began."""
+    """When the real time cuts a trial that was `ready` then, on the clock of `time.perf_counter`: after `--minutes`,
+    and never later than `--until`, however late it began."""
     own: float = ready + options.minutes * 60
     if options.until is None:
         return own
