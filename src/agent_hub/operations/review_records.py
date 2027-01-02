@@ -149,6 +149,8 @@ and by the reads its background synchronizer makes anyway (`_outside_head`, `_co
   verdict's head, named later than every registration and read the row knows, the verdict waits for nothing
   (`outside.told_at`, one statement by keys), and an accepted one takes the head into the row (`outside.told`). It is
   GitHub's word and no device's, so it also outweighs an older observation that would answer `stale_head`.
+  Known limit: a registration of an older push that reaches the hub after GitHub's time of the newer head, but before
+  its verdict, is newer than that time, so the verdict waits as for a head the hub has not seen. That is the safe side.
 - Outside the core repositories the registration may name a finished `github.get_pull_request` of the session's task
   that showed the verdict's head (`RecordFacts.read`). The hub proves by its own rows that it was a read of exactly this
   pull request and when it accepted it (`outside.READ`); the head is the word of the device, as the head of a registered
