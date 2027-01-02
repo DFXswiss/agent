@@ -459,6 +459,36 @@ def test_the_ageing_step_alone_marks_a_view_outside_the_batch_and_lets_no_merge_
     assert found == decide.Decision("unknown", None, ("facts",))
 
 
+def test_looks_beside_every_step_change_no_decision_and_mark_every_view(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5392: a look on a connection of its own beside each decision stores the same as a sweep
+    without one, and marks the view that aged."""
+    repo, clock = _many(owner, hub_pool), FixedClock(NOW)
+    clock.advance(1)
+    old, beside, original = NOW - timedelta(seconds=hubfacts.MAX_AGE_S), list[str](), decide._beside
+    for table, column in (("core_pull_facts", "built_at"), ("core_pull_decision", "shown_facts_built_at")):
+        update = sql.SQL("UPDATE hub.{} SET {} = %s WHERE repo_id = %s AND number = %s")
+        owner.execute(update.format(sql.Identifier(table), sql.Identifier(column)), (old, repo, LAST))
+    alone = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    before = {number: row[:4] for number, row in _rows(owner, repo).items()}
+    decide._after[0] = decide.FIRST
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = jsonb_set(shown_rules, '{refreshing}', 'false')")
+
+    def counted(look: Any, work: Any) -> Any:
+        beside.append("step")
+        return original(look, work)
+
+    monkeypatch.setattr(decide, "_beside", counted)
+    monkeypatch.setattr(decide, "_passed", lambda: True)
+    found = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    alone.pop(decide.ENDED)  # the first sweep ended it for good
+    assert found == alone
+    assert len(beside) >= decide.BATCH
+    assert {number: row[:4] for number, row in _rows(owner, repo).items()} == before
+    assert [number for number, marked in _marks(owner).items() if marked] == [LAST]
+
+
 def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_own(
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:
