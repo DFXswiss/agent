@@ -247,3 +247,5 @@ Rejected: a statement for every agent of the account at once, because the agent 
 - `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the list behind the step confirmation, holds only steps of the groups B and C of ADR-4749 section 4 and the removal of an approval key, which the agent proves itself, and only gets shorter.
 - The switch `step_confirmation` decides nothing any more for the steps opened here.
 - The web client keeps the words of the opened steps, because stored confirmations still name them.
+- The migrations `20270101062213_agent_confirmed_by` and `20270101132200_agent_key_forms` change `hub.agent`, `hub.ceremony` and `hub.step_confirmation`, which a running hub uses.
+  The lock step `20270101060003_agent_tables_lock_order` takes these three together with the tables of the other pending migrations before the first of them, in the order of their names, so the migrations run beside a hub of the release before and neither waits for the other (`tests/platform/hub/db/test_release_lock_step.py`).
