@@ -33,13 +33,17 @@ wakes the job; its pass begins at once, and a burst of wakes is one pass every `
 - a time the row names has passed (`due_at`: the earliest release of a used-up quota or end of a deferral among its
   `until`, and the day a model is retired): the pass asks its loop for its next pass at the earliest such time of all
   rows (`agent_hub.jobs.next_pass`, one wait of the loop, no polling), so the state that follows is computed at that
-  moment. The wait is what is left of that time when the pass ends (`Named._timer`), and a pass of the sweep that
-  stores a row with an earlier time than the one the named job waits for wakes it (`ARMED`), so the moment never
-  depends on the period of either job.
+  moment. The wait is what is left of that time when the pass ends (`Named._timer`), and the sweep wakes the named
+  job at the commit of a row that names an earlier time than the one that job waits for (`ARMED_AT`), before the
+  pause and the pairs that follow, so the moment depends neither on the period of a job nor on the length of a pass.
 
-What was named while a pass did not get through its pairs waits as a batch of its own (`Named.waiting`): the batch in
-flight keeps its names and the time they were taken at until a pass finds no more of it, so a row it computed is never
-due again because other names arrived, and what waits is bounded as the names nobody took are (`listnames.MOST_KEPT`).
+What a pass takes is a batch of its own (`Batch`, `Named.batches`): it keeps its names and the time they were taken
+at until a pass finds no more of it, so a row it computed is never due again because other names arrived. A pass
+asks for the youngest batch first, with half of the pairs it may still take, and for the oldest with the rest: what
+was named last is computed by the next pass, whatever an older batch still needs. A pass in which rows are named
+ends after the pair it computes, and the next one begins at once and takes them, so a new name waits for one pair
+and not for a pass. There are at most `MOST_BATCHES` batches, and what waits behind the oldest is bounded as the
+names nobody took are (`listnames.MOST_KEPT`).
 
 In a hub process that runs no jobs the names go to the processes that do, over the PostgreSQL bus (`listnames`).
 ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
@@ -519,12 +523,17 @@ class Pass:
             self.everyone = False
             return 0
         shared = shared_at(context, now)
-        named: list[datetime] = []
+        woken: datetime | None = None
         for org, user, computed, reason in pairs:
             kept = _stored(context, org, user, shared, self.failed)
             if kept is not None:
                 stored += 1
-                named.extend(() if kept.due is None else (kept.due,))
+                waited = [moment for moment in (ARMED_AT[0], woken) if moment is not None]
+                if kept.due is not None and all(kept.due < moment for moment in waited):
+                    # the row names a time before the one the named job waits for: that job is woken at the commit
+                    # of the row, before the pause and the pairs that follow, and its pass waits for that time instead
+                    wake(NAMED_NAME)
+                    woken = kept.due
                 if kept.missed and reason == OLD and computed is not None:
                     # the safety net found what no event named: a defect of the event path (KONZEPT E-105 point 6)
                     age = int((now - computed).total_seconds())
@@ -534,10 +543,6 @@ class Pass:
             if at - marked >= EVERY:  # a pass that takes long still says that the job lives
                 _alive(context, at)
                 marked = at
-        armed = ARMED_AT[0]
-        if named and (armed is None or min(named) < armed):
-            # a row names a time before the one the named job waits for: its pass now waits for that time instead
-            wake(NAMED_NAME)
         full = len(pairs) >= PAIRS
         if full:
             next_pass(NAME, 0.0)  # more may be due: the next pass goes on at once
@@ -547,6 +552,21 @@ class Pass:
         return stored
 
 
+@dataclass
+class Batch:
+    """What one pass of the named job took (`Named`)."""
+
+    names: Names
+    asked: datetime
+    """The hub clock of the pass that took the names: a row computed since is not due for them again."""
+    begun: bool = False
+    """Whether a pass found a row of it: from then on it takes no further name, which would need a new time."""
+
+
+MOST_BATCHES = 4
+"""The most batches of the named job at a time: each is one statement of a pass."""
+
+
 class Named:
     """The job `models.lists_named` (module docstring): the rows a committed write named, a kept change of a person
     concerns or whose time has passed, at once. What was named, the time it was taken at and the failures of the last
@@ -554,38 +574,56 @@ class Named:
 
     def __init__(self) -> None:
         self.failed: Failed = {}
-        self.names = Names()
-        """The batch in flight: what was named, until a pass finds no more of it."""
-        self.asked: datetime | None = None
-        """The hub clock of the pass that took the batch in flight: a row computed since is not due for it again."""
-        self.waiting = Names()
-        """What was named while a batch is in flight: the next batch, begun when that one is through."""
-        self.waiting_asked: datetime | None = None
-        """The hub clock of the pass that last took something for the waiting batch."""
+        self.batches: list[Batch] = []
+        """What was named and is not through yet, the oldest batch first: each keeps its names and the time they
+        were taken at until a pass finds no more of it."""
 
-    def _take(self, now: datetime) -> tuple[Names, Names]:
-        """Take what was named since the last pass: it is the batch in flight when there is none, else it joins the
-        waiting one, which a batch in flight never grows by. What was taken, and the batch it went to."""
+    @property
+    def names(self) -> Names:
+        """The names of the oldest batch in flight."""
+        return self.batches[0].names if self.batches else Names()
+
+    @property
+    def asked(self) -> datetime | None:
+        """The hub clock of the pass that took the oldest batch in flight."""
+        return self.batches[0].asked if self.batches else None
+
+    @property
+    def waiting(self) -> Names:
+        """What was named behind the oldest batch in flight."""
+        found = Names()
+        for batch in self.batches[1:]:
+            found.add(batch.names)
+        return found
+
+    def _take(self, now: datetime) -> tuple[Names, Batch | None]:
+        """Take what was named since the last pass, as a batch of its own with the time of this pass: a batch that a
+        pass found rows of never grows, so none of its rows is due again because other names arrived. A batch no pass
+        found a row of yet takes the names and the time instead, which resets nothing. Beyond `MOST_BATCHES` the
+        youngest batch takes them with the time of this pass, and its rows are computed once more. What was taken,
+        and the batch it went to."""
         taken = ASKED.take()
         if not taken:
-            return taken, self.names
+            return taken, None
         taken.users |= {owner for owner in map(_own_owner, taken.keys) if owner is not None}
-        if not self.names:
-            self.names, self.asked = taken, now
-            return taken, self.names
-        self.waiting.add(taken)
-        self.waiting_asked = now
-        return taken, self.waiting
+        last = self.batches[-1] if self.batches else None
+        if last is not None and (not last.begun or len(self.batches) >= MOST_BATCHES):
+            last.names.add(taken)
+            last.asked, last.begun = now, False
+            return taken, last
+        self.batches.append(Batch(taken, now))
+        return taken, self.batches[-1]
 
     def _bound(self) -> None:
-        """What waits stays bounded as the names nobody took are: beyond `listnames.MOST_KEPT` every row stands for
-        it, which the sweep computes."""
-        if self.waiting.count() > listnames.MOST_KEPT:
-            self.waiting = Names()
+        """What waits behind the oldest batch stays bounded as the names nobody took are: beyond
+        `listnames.MOST_KEPT` every row stands for it, which the sweep computes."""
+        if sum(batch.names.count() for batch in self.batches[1:]) > listnames.MOST_KEPT:
+            del self.batches[1:]
             listnames.named(everyone=True)
 
-    def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID, datetime | None]]:
-        """The pairs of this pass with the time of the row each has (`NAMED`). A named platform device stands for
+    def _due(self, context: Any, now: datetime) -> tuple[list[tuple[UUID, UUID, datetime | None]], list[Batch]]:
+        """The pairs of this pass with the time of the row each has (`NAMED`, one statement per batch), and the
+        batches it takes every row that is left of. A named platform device stands for
         every row as well: the central executors among them serve the model traffic of every organization, so what
         one of them announces, and whether it is certified, decides what the devices of any organization open
         (`shared.TAKES_OWN`, `RELAY_ADMITS`, `model_credentials.store.has_usable`). The job asks its own database for
@@ -602,29 +640,52 @@ class Named:
         measurement that names another account for that login is reported under it."""
         taken, batch = self._take(now)
         records = [UUID(key) for key in taken.keys if _is_record(key)]
-        if taken.devices or records:
+        if batch is not None and (taken.devices or records):
             with context.pool.connection() as connection, connection.transaction():
                 devices = list(taken.devices)
                 row = connection.execute(PLATFORM_DEVICE, (devices,)).fetchone() if devices else None
                 found = store.keys_of(connection, records) if records else set()
-            batch.keys |= found
-            batch.users |= {owner for owner in map(_own_owner, found) if owner is not None}
+            batch.names.keys |= found
+            batch.names.users |= {owner for owner in map(_own_owner, found) if owner is not None}
             if row is not None and row[0]:
                 listnames.named(everyone=True)
         self._bound()
-        named = {
-            "now": now,
-            "asked": self.asked,
-            "orgs": list(self.names.orgs),
-            "users": list(self.names.users),
-            "keys": sorted(self.names.keys),
-            "devices": list(self.names.devices),
-            "margin": MARGIN,
-            "failed": [f"{org}/{user}" for org, user in self.failed],
-            "count": PAIRS,
-        }
-        with context.pool.connection() as connection, connection.transaction():
-            return [(org, user, computed) for org, user, computed in connection.execute(NAMED, named).fetchall()]
+        pairs: list[tuple[UUID, UUID, datetime | None]] = []
+        through: list[Batch] = []
+        seen: set[tuple[UUID, UUID]] = set()
+        # the youngest batch first, each with half of what the pass may still take and the oldest with the rest: what
+        # was named last is computed by the next pass, and a batch that needs many passes still goes on in each
+        order: list[Batch | None] = list(reversed(self.batches))
+        if not order:
+            order.append(None)  # nothing is named: the rows whose time has passed and the kept changes alone
+        for place, asked in enumerate(order):
+            left = PAIRS - len(pairs)
+            if left <= 0:
+                break
+            count = left if place == len(order) - 1 else max(1, left // 2)
+            names = Names() if asked is None else asked.names
+            named = {
+                "now": now,
+                "asked": None if asked is None else asked.asked,
+                "orgs": list(names.orgs),
+                "users": list(names.users),
+                "keys": sorted(names.keys),
+                "devices": list(names.devices),
+                "margin": MARGIN,
+                "failed": [f"{org}/{user}" for org, user in self.failed],
+                "count": count,
+            }
+            with context.pool.connection() as connection, connection.transaction():
+                rows = connection.execute(NAMED, named).fetchall()
+            if asked is not None:
+                asked.begun = asked.begun or bool(rows)
+                if len(rows) < count:  # the pass takes every row that is left of it
+                    through.append(asked)
+            for org, user, computed in rows:
+                if (org, user) not in seen:
+                    seen.add((org, user))
+                    pairs.append((org, user, computed))
+        return pairs, through
 
     def _timer(self, context: Any, now: datetime, *, again: bool) -> None:
         """Ask the loop for the next pass at the earliest time a stored row names: the state that follows is computed
@@ -651,20 +712,21 @@ class Named:
         now, stored = context.clock(), 0
         ARMED_AT[0] = None  # until this pass has asked for its next one, a time the sweep stores wakes the job
         self.failed = _lasting(self.failed, now)
-        pairs = self._due(context, now)
+        pairs, through = self._due(context, now)
+        cut = False
         if pairs:
             shared = shared_at(context, now)
-            for org, user, _computed in pairs:
+            for place, (org, user, _computed) in enumerate(pairs):
                 stored += _stored(context, org, user, shared, self.failed) is not None
                 sleep(PAUSE_SECONDS)
-        if len(pairs) >= PAIRS:
-            next_pass(NAMED_NAME, 0.0)  # the batch in flight is kept: the next pass goes on at once
-            return stored
-        # the pass got through the batch in flight: what waited is the next one, with the time it was taken at
-        self.names, self.asked = self.waiting, self.waiting_asked or self.asked
-        self.waiting, self.waiting_asked = Names(), None
-        if self.names:
-            next_pass(NAMED_NAME, 0.0)
+                if place + 1 < len(pairs) and ASKED.waits():
+                    # rows were named meanwhile: the pass ends here, and the next one takes them first (KONZEPT E-105)
+                    cut = True
+                    break
+        if not cut:  # a pass that ended early did not compute every row it found: its batches stay
+            self.batches = [batch for batch in self.batches if all(batch is not done for done in through)]
+        if cut or self.batches or len(pairs) >= PAIRS:
+            next_pass(NAMED_NAME, 0.0)  # more is due: the next pass goes on at once
             return stored
         self._timer(context, now, again=bool(pairs))
         return stored

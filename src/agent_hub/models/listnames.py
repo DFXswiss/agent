@@ -100,6 +100,11 @@ class Asked:
             found, self._names = self._names, Names()
         return found
 
+    def waits(self) -> bool:
+        """Whether rows were named that no job took yet; nothing is taken."""
+        with self._lock:
+            return bool(self._names)
+
     def take_everyone(self) -> bool:
         """Whether every row was named, which is forgotten with it (the job `SWEEP`)."""
         with self._lock:
