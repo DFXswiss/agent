@@ -12,7 +12,7 @@ import pytest
 
 from agent_hub.notices import repair as notices
 from agent_hub.notices.routes import NOTICE_HINT
-from agent_hub.redrepair import settings
+from agent_hub.redrepair import orders, settings
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -105,6 +105,39 @@ def test_a_late_report_does_not_deliver_the_order_of_a_failed_attempt(red: Red) 
     assert red.report(notice, session) == (200, {"state": "open"})
     assert red.orders() == [("order", 1, task, False, "not_picked_up")]
     assert [step for step, _reason in red.steps()] == ["ordered", "paused"]
+
+
+def test_a_task_that_reports_its_order_after_the_end_is_told_that_it_is_over(red: Red) -> None:
+    """Red before: the end found no delivery and told nobody, and the task worked on without a word."""
+    task = _ordered(red)
+    session = red.started(task)
+    [notice] = red.notices()
+    red.move(session, "working")
+    red.repaired("d", "c")
+    assert red.pass_() == {"ended": 1}
+    assert [row[0] for row in red.orders()] == ["order"]
+    for _ in range(2):
+        assert red.report(notice, session) == (200, {"state": "delivered"})
+        assert red.orders() == [("order", 1, task, True, None), ("ended", 1, task, False, None)]
+    red.move(session, "idle")
+    assert [item["line"] for item in red.notices()] == [notices.LINE_ENDED]
+
+
+@pytest.mark.parametrize("over", ["cause", "list", "coordination"])
+def test_an_order_is_not_handed_once_its_cause_is_over_or_nobody_watches_the_branch(red: Red, over: str) -> None:
+    """Also in the time before the next pass takes it back."""
+    task = _ordered(red)
+    red.started(task)
+    assert len(red.notices()) == 1
+    if over == "cause":
+        red.repaired("d", "c")
+    elif over == "list":
+        red.unlisted(judged=False)
+    else:
+        red.coordinated(on=False)
+    assert red.notices() == []
+    with red.ops.hub.pool.connection() as connection:
+        assert orders.takers(connection, [UUID(task)]) == []
 
 
 def test_names_of_github_stay_data() -> None:

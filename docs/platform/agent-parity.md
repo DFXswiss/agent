@@ -980,11 +980,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-browser
   - Screen: screens/session (tab Browser: the ten newest entries of the action record as text, `/o/:org/t/:task/sessions/:session/record`: every one, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
-  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
+  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live); `browser open`, `browser close`, `browser run` and one command per action operate it ([ADR-5285](adr/5285-a-persons-agent-operates-a-sandbox-browser.md))
   - State: done
 - Action: screen-take-over
   - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
-  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b)
+  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -2829,4 +2829,28 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:org_admin
   - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
+  - Kind: built
+- Step: next:browser_failed
+  - Way without a person: `browser snapshot --session`, then the command again (the browser is the sandbox's, which the agent operates itself; ADR-5285)
+  - Kind: built
+- Step: next:action_failed
+  - Way without a person: `browser snapshot --session`, then the corrected step, or `browser run --session` with the steps that are left
+  - Kind: built
+- Step: next:no_browser
+  - Way without a person: `browser open`, or `browser open --session` in the same session
+  - Kind: built
+- Step: next:step_invalid
+  - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
+  - Kind: built
+- Step: next:not_offered
+  - Way without a person: `session show --session`, then the command again
+  - Kind: built
+- Step: next:conversation_ended
+  - Way without a person: `browser snapshot --session`, then the step again when it did not run
+  - Kind: built
+- Step: next:session_not_started
+  - Way without a person: `quotas` (which models the account reaches), then `browser open` again
+  - Kind: built
+- Step: next:steps
+  - Way without a person: `browser run --session` with a JSON list on stdin
   - Kind: built

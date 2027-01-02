@@ -135,7 +135,10 @@ Decision:
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
 4. A push with an item whose kind may append an audit row, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
-   At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
+   At most two such pushes and six registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations.
+   The registrations had three turns until 2027-01-02 (#5533): that let about 86 a minute through, as many as arrived, so a queue never ended.
+   Five reports of a device have two turns of their own since 2027-01-02 (#5504, `agent_hub.http.timing.WRITER_ROUTES`): the involvement in a pull request, its link, its watch, its outcome and the commit of a context.
+   Every other device call that takes this lock has no turn and waits for it with its thread and its connection.
    Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
    It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
    The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
@@ -176,6 +179,8 @@ Decision:
 4. The hub knows a step again by session, state, device time and device.
    The second copy changes nothing; once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
    So a lost answer never turns into a confirmation of a session the hub ended meanwhile.
+   Nor does a late one: once the device state or a refusal names the end of the session, no `ok` confirms it, in whichever order they come.
+   After a `replayed` an `ok` counts only once the device state was read since then; a read that fails leaves the start waiting.
 5. Such a step is marked (`hub.session_transition.ahead`).
    The hub measures how far a device's reports run behind by its newest transition, and a step on time would hide the delay.
 6. The hub names `starts_ahead` in the device state, and a runner sends nothing ahead to a hub that does not.
@@ -189,6 +194,31 @@ Rejected:
 - An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
 - Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
 - Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.
+
+## Amendment: the session transitions of a part derive their tasks together
+
+2027-01-01, the repair of the time a push waits for its turn (PR #5148); it extends decision 5 of "events and reports share a part" to the session transitions.
+
+Context: two pushes run at a time, but both need the one audit lock, so they run nearly one after the other.
+A push kept that lock for the derivation of a task and its attention record after every session transition, and the longest statement of a push is the one that reads what the record is derived from.
+So the pushes behind it waited, and each of them had more items to store when its turn came.
+
+Decision:
+
+1. The tasks of the session transitions of a part are derived together with those of its operation steps, each task once, after the last item (`agent_hub.sessions.taskstate.settle_all`).
+   The writes and reads of all of them go out in one pipeline.
+2. No state a transition brought is skipped.
+   Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
+   So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
+3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
+4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
+   A start sent ahead does so as well.
+
+Rejected:
+
+- More places for pushes: they would wait for the audit lock instead, each with a thread and a connection.
+- Deriving the tasks after the commit: another call could read a session at rest in a task that works.
+- Each task once per part whatever its sessions did: the end of a short turn would reach nobody.
 
 ## Amendment: more connections for the device calls
 

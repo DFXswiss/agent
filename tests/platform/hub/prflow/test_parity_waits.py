@@ -723,6 +723,18 @@ def test_a_job_no_session_got_yet_is_told_once() -> None:
     assert drive.unclear == ()
 
 
+def test_the_row_of_the_mode_s_end_is_no_job_and_leaves_the_end_the_last_word() -> None:
+    """The hub ends the mode itself (`coordinator.store.hub_ended`): that row has the time of the end, and it names no
+    number of the task's newest pull request, whose later rows without one would be nobody's then."""
+    end: tuple[float, str, dict[str, Any]] = (10, OFF, {})
+    on = (20, "review_1", {"reason": "review_running"})
+    drive = _of((5, "review_1", JOB), (10, "observe", {"head": HEAD}), end, on)
+    assert _told(drive) == [(5, "review_1", "review_1"), (10, OFF, None), (20, "review_1", "review_running")]
+    assert drive.jobs == (("review_1", HEAD, NOW + 5 * MINUTE),)
+    numbered = _of((5, "review_1", JOB), (10, "observe", {"head": HEAD, "number": 7}), end, on)
+    assert _told(numbered) == [(5, "review_1", "review_1"), (10, OFF, None)]
+
+
 BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})
 
 

@@ -40,7 +40,7 @@ It stays a draft, without a review comment, Ready or merge, until the lower pull
 Its own change is written and pushed as usual; once only its closing process is left, the work on it stops with a note that the pull request waits for `<repo>#<n>`, and resumes once the lower one is merged.
 After the lower pull request's (squash) merge the upper branch is brought over by merging the base branch into it with a signed merge commit (on agent.dfx.swiss `github.merge_base`), never by a rebase; in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
-A task that only reads or researches opens no pull request.
+A task that only reads or researches opens no pull request, except in `DFXswiss/agent` when it looks for the cause of a red test run: there the draft comes first ([a38.md](a38.md#draft-and-lifecycle)).
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
 Waiting for the first commit is not enough: sessions that committed late wrote code for 30 to 60 minutes without a pull request (observed 2026-12-02), so the draft comes first.

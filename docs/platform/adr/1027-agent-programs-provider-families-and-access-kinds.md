@@ -226,6 +226,7 @@ The accesses of the first and of the second agent program are treated the same: 
   A captured task without a session does not count.
   The choices of tasks that start at the same time are made one after the other under an advisory lock (`CHOICE_LOCK`), each until its task is stored.
   A subagent's choice counts the tasks stored so far without that lock, because its registration already holds the audit lock.
+  The same holds for the task the hub creates to repair a red branch ([ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md)): it misses a creation that chose and did not store its task yet, so at worst two equal accesses get their tasks unevenly.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
   `hub.task_combination.model_by_default` says whether the task's model came from the admin-set default, so a repeated request without a model stays the same request after the default changed.

@@ -79,7 +79,9 @@ session adopted again, now marked adopted; audited `session.pr_resealed {epoch}`
 stay. A tag a person linked before
 is **replaced** by the device's link (the creating task is the true origin, ADR-084 section 1): the row takes the
 device's task, session and body, loses `linked_by` and gets the new time, audited `pr.linked {epoch, replaced: true}`;
-a new device link is audited `session.pr_linked {epoch}` as before.
+a new device link is audited `session.pr_linked {epoch}` as before. A link an adoption made (a session that found the
+pull request open) becomes the creating session's once that one registers its creation (`take_adopted`), audited the
+same way as a replaced one.
 
 A person links a pull request by its address (`link_by_user`, `wg:write` checked by the route) with
 `{epoch, tag, sealed, task_id}`: the task must lie in the workgroup (`400 request_invalid` at `/task_id`) and the
@@ -740,6 +742,62 @@ def new_link(
     return True
 
 
+def _moved(
+    connection: Connection, session: SessionRow, device: UUID, before: UUID, *, epoch: int, tag: str, now: datetime
+) -> None:
+    """A link of the task `before` became the session's: audited `pr.linked {epoch, replaced: true}`. What another task
+    was told is not this task's; after the audit (audit lock before the watch row, the lock order of the conflict
+    watch's report)."""
+    _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+    if str(before) != str(session.task_id):
+        watch.forget_task(connection, session.wg_id, epoch, tag)
+
+
+_ROLE_OF_HOLDER = (
+    "EXISTS (SELECT 1 FROM hub.pr_involvement i WHERE i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag"
+    " AND i.session_id = l.session_id AND i.role = '{role}')"
+)
+_ADOPTED_LINK = (
+    "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s AND l.session_id <> %s"
+    f" AND {_ROLE_OF_HOLDER.format(role='adopted')} AND NOT {_ROLE_OF_HOLDER.format(role='created')}"
+)
+"""The link of a tag while it is another session's that only took the pull request over (`take_adopted`), by the keys
+of `hub.pr_link` and `pr_involvement_pull`."""
+
+
+def take_adopted(
+    connection: Connection,
+    session: SessionRow,
+    device: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    sealed: str,
+    now: datetime,
+    effects: Effects | None,
+) -> bool:
+    """Give the session that created a pull request the link an adoption made before its registration came
+    (`involvement.register`, role `created`): task, session and sealed body become the creator's, the link keeps its
+    time and facts, and both tasks get their attention record and their `task` frame. False where nothing links the tag
+    by an adoption: a person's link, and one of another creator or of a session that only worked on it, stay. The
+    caller holds the workgroup's lock of `same` and the link's row."""
+    found = connection.execute(_ADOPTED_LINK, (session.wg_id, epoch, tag, session.session_id)).fetchone()
+    if found is None:
+        return False
+    connection.execute(
+        "UPDATE hub.pr_link SET task_id = %s, session_id = %s, sealed = %s"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (session.task_id, session.session_id, sealed, session.wg_id, epoch, tag),
+    )
+    _moved(connection, session, device, found[0], epoch=epoch, tag=tag, now=now)
+    from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+    both = list(dict.fromkeys((session.task_id, found[0])))
+    attention.refresh_all(connection, both, now, effects or Effects())
+    mark_frames(connection, effects, both)
+    return True
+
+
 def link_pr(
     connection: Connection,
     view: DeviceView,
@@ -810,11 +868,7 @@ def _link_pr(
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
-        _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
-        if str(found[3]) != str(session.task_id):
-            # what the other task was told is not this task's; after the audit (audit lock before the watch row, the
-            # lock order of the conflict watch's report)
-            watch.forget_task(connection, session.wg_id, epoch, tag)
+        _moved(connection, session, device, found[3], epoch=epoch, tag=tag, now=now)
         from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
 
         attention.refresh(connection, session.task_id, now, effects or Effects())
