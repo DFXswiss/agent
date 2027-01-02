@@ -32,8 +32,13 @@ one decision (ADR-1191 section 3). A notice is told to the device of its session
 whose decision fails is logged with its repository and number and its transaction rolled back; the pass goes on with the
 next one. While the switch `pull_supervision` is also on, a head the supervision of ADR-1490 woke or escalated is left
 to it (rule 5 of `store`).
+
+A pull request the hub no longer leads waits for neither job ("Left by the hub" of `store`): the job
+`coordinator.step` calls `owed` for the tasks an event noted (`agent_hub.coordinator.noted`), which decides exactly the
+pull requests whose session is still to be told, by the same `store.step`.
 A decision waits for a lock only for a moment, also for the audit lock an order needs: one left over is rolled back
-whole and comes first in a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7).
+whole and comes first in a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7); for `owed` the caller
+names its tasks again.
 """
 
 from __future__ import annotations
@@ -54,7 +59,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job, wake
-from agent_hub.jobs.turns import REFUSED, WAITS_MS, Turns, bound
+from agent_hub.jobs.turns import REFUSALS, REFUSED, WAITS_MS, Turns, bound
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.pulls import frames
 from agent_hub.pulls.review_source import HOLD_JOB
@@ -62,7 +67,7 @@ from agent_hub.records import kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.completion import RUNNING
 
-from . import noted, store, wakes
+from . import SWEEP_JOB, noted, store, wakes
 
 LOG = logging.getLogger("agent_hub.openpulls")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -72,7 +77,7 @@ _after: list[tuple[UUID, int]] = [store.FIRST]
 fact: a new process starts at the first pull request."""
 _caught_up = [False]
 """Whether the sweep went through every open pull request once in this process (module docstring)."""
-LEFT: Turns[tuple[UUID, int]] = Turns("openpulls.sweep")
+LEFT: Turns[tuple[UUID, int]] = Turns(SWEEP_JOB)
 """The pull requests another transaction's lock left over, or a pass that ended early did not reach. Each pass takes
 them beside its own, since `_after` has gone on past them."""
 NOTED_LEFT: Turns[Key] = Turns(noted.JOB)
@@ -117,7 +122,7 @@ def sweep(context: Any) -> dict[str, int]:
                 if kind in ORDERS:
                     caught.append((repo_id, number))
     noted.DUE.arm(now)
-    _log("openpulls.sweep", counted)
+    _log(SWEEP_JOB, counted)
     if caught and _caught_up[0]:
         LOG.warning(
             "openpulls.sweep caught what no event and no deadline brought (a defect of the event path): %s",
@@ -125,6 +130,45 @@ def sweep(context: Any) -> dict[str, int]:
         )
     _caught_up[0] = _caught_up[0] or whole
     return counted
+
+
+def owed(context: Any, task_ids: Collection[UUID]) -> set[UUID]:
+    """Decide at once every pull request whose session is still to be told that the hub no longer leads it, because of
+    the tasks `task_ids` (`store.owed`, module docstring); the tasks of those another transaction holds or whose lock
+    was not free within a moment, which the caller names again soon. It never raises: a failure is logged, and the
+    jobs decide then."""
+    if not task_ids or not context.config.features.enabled(OPEN_PULL_GUARD):
+        return set()
+    try:
+        with transaction(context.pool) as connection:
+            bound(connection, WAITS_MS[0])
+            pulls, devices = store.owed(connection, task_ids)
+    except REFUSED:
+        return set(task_ids)
+    except Exception:
+        LOG.exception("openpulls.owed reading the pull requests failed")
+        return set()
+    effects = Effects()
+    for device in devices:
+        effects.hint(device, NOTICE_HINT, {})
+    effects.flush()
+    held: set[UUID] = set()
+    refused = 0
+    for (repo_id, number), tasks in pulls.items():
+        if refused >= REFUSALS:  # as a pass of the sweep: the rest waits with them
+            held |= tasks
+            continue
+        try:
+            kind = _decide(context, repo_id, number, context.clock(), WAITS_MS[0])
+        except REFUSED:
+            refused += 1
+            held |= tasks
+            continue
+        if kind == store.BUSY:
+            held |= tasks
+        elif kind in ORDERS:
+            LOG.info("openpulls.owed repo=%s number=%d %s", repo_id, number, kind)
+    return held
 
 
 def _decide(
@@ -298,6 +342,8 @@ def _judged(context: Any, found: Sequence[_Found], now: datetime) -> list[Key]:
             LOG.exception("openpulls.step judging repo=%s number=%d failed", *each.key)
         else:
             orgs |= {decision.tell for decision in changed if decision.tell is not None}
+            for decision in changed:
+                decide.stored(decision, context.clock)  # the job does not know when this view reaches its age
     if orgs:
         frames.send(orgs)  # the job `evaluation.decide` finds no change any more, so the pages are told here
         wake(HOLD_JOB)  # and what holds the merge follows at once (`agent_hub.evaluation.hold`)
@@ -369,6 +415,6 @@ def _guarded(context: Any, found: Sequence[_Found], now: datetime, again: Collec
 
 
 JOBS = (
-    Job("openpulls.sweep", SWEEP_INTERVAL_SECONDS, sweep, wakeable=True),
+    Job(SWEEP_JOB, SWEEP_INTERVAL_SECONDS, sweep, wakeable=True),
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
 )

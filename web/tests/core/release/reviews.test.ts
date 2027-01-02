@@ -4,7 +4,14 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../../src/core/records/sealed';
-import { loadReport, loadReviews, reportOf } from '../../../src/core/release/reviews';
+import {
+  loadFurther,
+  loadRelease,
+  loadReport,
+  NO_RELEASE,
+  type ReleaseReviews,
+  reportOf,
+} from '../../../src/core/release/reviews';
 import { putEvents } from '../../../src/core/store/slices/events';
 import {
   AT,
@@ -23,11 +30,10 @@ import {
   TASK2,
 } from '../records/fixtures';
 import { taskWorld, type TaskWorld } from '../tasks/world';
-import { answer, OUTDATED, review } from './reviews-hub';
+import { answer, MINE, mine, OUTDATED, review } from './reviews-hub';
 
 const REF = { repo: REPO, number: NUMBER };
 const REPORT = 'https://github.com/example-org/reports/blob/main/2026/report.md';
-const route = (t: TaskWorld) => `GET /v1/orgs/${t.org}/release-reviews`;
 
 const rejected = (promise: Promise<unknown>): Promise<unknown> =>
   promise.then(
@@ -35,22 +41,60 @@ const rejected = (promise: Promise<unknown>): Promise<unknown> =>
     (error: unknown) => (error as HubError).code,
   );
 
-describe('loadReviews', () => {
-  it('reads both reviews of the pull request, always in the same order', async () => {
+describe('loadRelease', () => {
+  /** The answer `given` for the one organization of the world, through the core. */
+  const load = async (t: TaskWorld, given: unknown) => {
+    t.client.on(MINE, () => mine([[t.org, given as ReleaseReviews]]));
+    return (await loadRelease(t.context, REF)).reviews.rows;
+  };
+
+  it('reads both reviews of the pull request, always in the same order, and the workgroups of the grants', async () => {
     const t = await taskWorld();
     const given = answer(t.wg, {}, { state: 'passed', findings: 0, at: AT, head_sha: HEAD, record_id: R1 }, OUTDATED);
-    t.client.on(route(t), () => ({ ...given, reviews: [...given.reviews].reverse() }));
-    expect(await loadReviews(t.context, t.org, REF)).toEqual(given);
-    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/release-reviews?repo=DFXswiss%2Fagent&number=${NUMBER}`);
+    t.client.on(MINE, () => mine([[t.org, { ...given, reviews: [...given.reviews].reverse() }]]));
+    expect(await loadRelease(t.context, REF)).toEqual({
+      reviews: { rows: [{ org_id: t.org, ...given }], nextBefore: null, truncated: false, total: 1 },
+      places: { rows: [{ org: t.org, wg: t.wg }], nextBefore: null, truncated: false, total: 1 },
+    });
+    expect(t.client.calls.map(({ target }) => target)).toEqual([
+      `/v1/me/release-reviews?repo=DFXswiss%2Fagent&number=${NUMBER}&limit=10`,
+    ]);
   });
 
-  it('answers null for a pull request that is no release, and hands every other failure on', async () => {
+  it('takes a total the hub counts anew as none', async () => {
     const t = await taskWorld();
-    expect(await loadReviews(t.context, t.org, REF)).toBeNull();
-    t.client.on(route(t), () => {
+    t.client.on(MINE, () => ({ ...mine([[t.org, answer(t.wg)]]), reviews_total: null, places_total: null }));
+    const { reviews, places } = await loadRelease(t.context, REF);
+    expect([reviews.rows.length, reviews.total, places.rows.length, places.total]).toEqual([1, null, 1, null]);
+  });
+
+  it('answers two empty lists for a pull request that is no release, and hands every failure on', async () => {
+    const t = await taskWorld();
+    t.client.on(MINE, () => mine([]));
+    expect(await loadRelease(t.context, REF)).toEqual(NO_RELEASE);
+    t.client.on(MINE, () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await rejected(loadReviews(t.context, t.org, REF))).toBe('unavailable');
+    expect(await rejected(loadRelease(t.context, REF))).toBe('unavailable');
+  });
+
+  it('reads the further pages of one list alone, each row once and none past the end', async () => {
+    const t = await taskWorld();
+    const ids = Array.from({ length: 25 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    const entries = ids.map((org) => [org, answer(t.wg)] as const);
+    t.client.on(MINE, (_body, target) => mine(entries, target));
+    const first = await loadRelease(t.context, REF);
+    expect([first.reviews.rows.length, first.reviews.total, first.places.rows.length]).toEqual([10, 25, 10]);
+    const second = await loadFurther(t.context, REF, first, 'places');
+    expect(second.reviews).toBe(first.reviews);
+    expect(second.places.rows.map(({ org }) => org)).toEqual(ids.slice(0, 20));
+    const whole = await loadRelease(t.context, REF, 'reviews', 9);
+    expect(whole.reviews.rows.map(({ org_id }) => org_id)).toEqual(ids);
+    expect(whole.reviews.nextBefore).toBeNull();
+    expect(whole.places.rows).toHaveLength(10);
+    const calls = t.client.calls.length;
+    expect(await loadFurther(t.context, REF, whole, 'reviews')).toBe(whole);
+    expect(t.client.calls).toHaveLength(calls);
   });
 
   it('takes every value the hub may give', async () => {
@@ -65,8 +109,7 @@ describe('loadReviews', () => {
       answer(t.wg, { start_in: [] }, { from_sha: OLD, builds_on: { task_id: null, head_sha: OLD } }),
     ];
     for (const given of good) {
-      t.client.on(route(t), () => given);
-      expect(await loadReviews(t.context, t.org, REF)).toEqual(given);
+      expect(await load(t, given)).toEqual([{ org_id: t.org, ...given }]);
     }
   });
 
@@ -78,8 +121,7 @@ describe('loadReviews', () => {
       reviews: [{ ...review('release_review'), ...changes }, review('security_review')],
     });
     const bad: unknown[] = [
-      null,
-      [],
+      { ...base, org_id: 'org' },
       { ...base, repo: 1 },
       { ...base, repo: 'dfxswiss/other' },
       { ...base, number: NUMBER + 1 },
@@ -112,8 +154,25 @@ describe('loadReviews', () => {
       one({ state: 'outdated', head_sha: null }),
     ];
     for (const given of bad) {
-      t.client.on(route(t), () => given);
-      expect([given, await rejected(loadReviews(t.context, t.org, REF))]).toEqual([given, 'unavailable']);
+      t.client.on(MINE, () => ({ ...mine([]), reviews: [{ org_id: t.org, ...(given as object) }] }));
+      expect([given, await rejected(loadRelease(t.context, REF))]).toEqual([given, 'unavailable']);
+    }
+    const whole = mine([[t.org, base]]);
+    const badPages: unknown[] = [
+      null,
+      [],
+      { ...whole, reviews: null },
+      { ...whole, reviews: [null] },
+      { ...whole, reviews_total: undefined },
+      { ...whole, reviews_next_before: 7 },
+      { ...whole, places: [{ org_id: t.org }] },
+      { ...whole, places: [null] },
+      { ...whole, places_total: -1 },
+      { ...whole, places_next_before: undefined },
+    ];
+    for (const given of badPages) {
+      t.client.on(MINE, () => given);
+      expect([given, await rejected(loadRelease(t.context, REF))]).toEqual([given, 'unavailable']);
     }
   });
 });

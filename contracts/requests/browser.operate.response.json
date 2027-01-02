@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/browser.operate.response.json",
+  "title": "device response body browser.operate",
+  "description": "Plaintext body of a device response to browser.operate (ADR-5285). operate: the device takes steps; key (32 bytes, base64url without padding) encrypts the tunnel records of GET /v1/vnc/{request}, which the hub relays unopened. done (final): the conversation ended - closed (the client left), idle (no step in time), unpaired (no client joined in time), timeout (the request's time ran out), broken (a record did not open), unreachable (the hub could not be reached). Nothing of a page, a step or a file is ever in a response, because the hub keeps responses. Sealed to the requester like every response.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "operate"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "required": [
+        "step",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "idle",
+            "unpaired",
+            "timeout",
+            "broken",
+            "unreachable"
+          ]
+        }
+      },
+      "required": [
+        "step",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

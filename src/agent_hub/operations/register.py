@@ -2707,7 +2707,9 @@ def _register(
     )
     _check_session(request, session)
     if request.type == SUBAGENT_REQUEST and request.github_identity is not None:
-        identities.require_feature(connection, session.org_id, root_key)
+        # without a lock: the events above hold the organization's row against an append to its log, and a write of its
+        # credentials holds that row while it waits for the audit lock this registration has
+        identities.require_feature(connection, session.org_id, root_key, share=False)
     operation = UUID(request.operation_id)
     inserted = connection.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"

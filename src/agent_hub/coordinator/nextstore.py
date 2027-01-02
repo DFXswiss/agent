@@ -246,8 +246,8 @@ def _page(
 def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
     """Settle the figures of one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
     requests of its core repositories the caller worked out. Whether any of it changed. Once its total is of another
-    slot than before, the course begins to count that one, since it answers no line until then; the slot is that of the
-    time the settlement stored, as a slot can begin between it and the end of the pass."""
+    slot than before, the course begins to count that one, since it answers no line until then; the slot is that of this
+    hub's time at the settlement, as a slot can begin between it and the end of the pass."""
 
     def work(connection: Connection) -> tuple[bool, datetime]:
         now = context.clock()

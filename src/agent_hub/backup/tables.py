@@ -356,6 +356,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    TableRule("core_base_move", ORG_ROWS),  # ADR-3826: the newest move of a branch
     TableRule("core_branch_place", ORG_ROWS),
     # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
@@ -1384,6 +1385,11 @@ EXCLUDED: Mapping[str, str] = {
         "the name of each model of the catalog (migration 20261229060700_model_name), derived from the configuration:"
         " the job models.names fills it before a restored hub serves"
     ),
+    "org_model_list": (
+        "the model list of an organization for each of its members (ADR-5092, migration"
+        " 20270101113202_org_model_list), derived from the model catalog, the settings, the records of model access,"
+        " their readings and limits: a restored hub holds none and its job models.lists computes them"
+    ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
@@ -1432,6 +1438,14 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
+    ),
+    "release_total": (
+        "the totals of the reviews and of the grants of each release per person (KONZEPT E-101, migration"
+        " 20270101203000_release_total), derived from the memberships, the core pull requests and the merge grants: a"
+        " restored hub holds none and its job release.totals counts them"
+    ),
+    "release_total_due": (
+        "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

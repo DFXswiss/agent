@@ -2,10 +2,11 @@
 
 A link (`hub.pr_link`) is the opaque tag of a pull request under one key epoch of its workgroup (04-crypto.md section
 4.11a). A rotation of the workgroup key never re-tags a link (ADR-1905), so after a rotation the same pull request has
-another tag, and a session that registers it again - its `github.create_pull_request` that found it open, its
-`github.merge_base` (`agent_hub.contexts.involvement.LINKING`) - stores a second link under the new epoch. Before this
-module the open list of a workgroup and its figures counted each of those links: the same pull request two or three
-times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11 repeats).
+another tag, and a session that registers it again - its `github.create_pull_request` that found it open (`POST
+/v1/device/pr-links`), its `github.merge_base` (`involvement.LINKING`) - stores a second link under the new epoch.
+Before this module the open list of a workgroup and its figures counted each of those links: the same pull request two
+or three times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11
+repeats).
 
 The hub cannot see from two tags that they name one pull request. A device or client that holds the keys computes the
 tag of the pull request under every epoch it holds, as `pr who` (ADR-930) and the repository overview (ADR-1035) do, and
@@ -53,7 +54,8 @@ Lock order of the writers of a pull request's links (stated here alone):
    writer that marks, re-roots or removes a link, or changes the time of a link that may be counted, takes it before
    it reads the links of the pull request: a device's link (`marked` with `aliases`, else `group`;
    `agent_hub.contexts.store.link_pr`, whose replacement of a person's link gives it a new time, then `settle`), an
-   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`), `POST
+   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`) or of a creation or
+   an adoption (`group`; the creator's takes over the adoption's link, `store.take_adopted`), `POST
    .../pr-links/same` (`record`) and a person's unlink (`hold`, `agent_hub.contexts.store.unlink`). So the set a
    writer reads cannot change before it commits: a link marked or re-rooted by another writer is committed before the
    read, never between the read and the delete or the mark.
@@ -66,9 +68,9 @@ Lock order of the writers of a pull request's links (stated here alone):
 4. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`). The outcome report
    takes it before the rows of its page, as every writer of a task's rows does (`agent_hub.sessions.taskstate`).
 
-A writer that changes no mark takes no workgroup lock: an involvement row without `aliases` (`new_link`), a person's
-new link and the outcome report add an unmarked link or a fact of a link, and never remove a link, change a mark or
-change the time of a stored link, so they cannot break the invariant.
+Any other writer that changes no mark takes no workgroup lock: an involvement row of another role without `aliases`
+(`new_link`), a person's new link and the outcome report add an unmarked link or a fact of a link, and never remove a
+link, change a mark or change the time of a stored link, so they cannot break the invariant.
 """
 
 from __future__ import annotations

@@ -405,6 +405,19 @@ class RepositoryFacts:
     """When the ask of GitHub that said it began, by the hub's clock; None where the reader of the list keeps none. A
     `repository` delivery the hub received later says the newer word of `archived`
     (`agent_hub.pulls.covered.repos`, ADR-4518)."""
+    writes: bool | None = field(default=None, compare=False)
+    """Whether the verification in force when the answer was made grants the installation the right to write contents
+    and pull requests (`may_write`); None where the reader of the list knows no grant."""
+
+
+WRITE_GRANT = (("contents", "write"), ("pull_requests", "write"))
+"""What an installation needs to make a branch and open its pull request (`agent_hub.pulls.device_writer`)."""
+
+
+def may_write(facts: Mapping[str, RepositoryFacts], granted: Mapping[str, str]) -> dict[str, RepositoryFacts]:
+    """`facts` of an installation whose verification shows the permissions `granted`, each with `writes`."""
+    writes = _missing(granted, WRITE_GRANT) is None
+    return {name: replace(fact, writes=writes) for name, fact in facts.items()}
 
 
 def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
@@ -1196,8 +1209,8 @@ class DfxAppProvider:
             further = list(self._further.values())
             facts: dict[str, RepositoryFacts] = {}
             for found in further:
-                facts.update(listed_facts(found.repos))
-            facts.update(listed_facts(own))
+                facts.update(may_write(listed_facts(found.repos), found.permissions))
+            facts.update(may_write(listed_facts(own), self._verified.permissions))
             repos = own.union(*(found.repos for found in further))
             return Reached(repos, self.further_pending(), MappingProxyType(facts))
 
@@ -2074,7 +2087,6 @@ class ScopedClient:
         if recovery is not None:
             if not recovery.fits(method, rest, json):
                 raise DfxAppError("body_refused")
-            self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
         answer = self._sent(
@@ -2126,18 +2138,17 @@ class ScopedClient:
     ) -> Answer:
         """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
         `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
-        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. The write of a `recovery` is sent once
-        more only when the hub's record still names it as pending after the new token is there: the refused request and
-        the mint take time, in which another pass may have kept a newer commit. A request with a `check` is not sent
-        again here: one check allows one send, so its caller judges and orders it anew."""
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. Each send of a `recovery`, the first
+        and the repeated one, goes out only when the hub's record names it as pending once its token is there. A request
+        with a `check` is not sent again here: one check allows one send, so its caller judges and orders it anew."""
         provider = self._provider
-        for again, last in enumerate((check is not None, True)):
+        for last in (check is not None, True):
             try:
                 token = provider._token(self._key)
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
-            if again and recovery is not None:  # the second send of the loop: the one after a `401`
+            if recovery is not None:
                 self._check_pending(recovery)
             if check is not None:
                 check()

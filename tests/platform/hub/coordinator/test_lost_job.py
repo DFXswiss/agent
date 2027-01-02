@@ -36,7 +36,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.coordinator.test_leads import _test_run, _two_pulls, _wrote
 from tests.platform.hub.coordinator.test_leads_machine import led, order_of
-from tests.platform.hub.coordinator.test_machine import NOW, clean, delivered, step
+from tests.platform.hub.coordinator.test_machine import HEAD, LIGHT, NOW, REPO, clean, delivered, step
 from tests.platform.hub.operations.support import Ops
 
 MINUTE = timedelta(minutes=1)
@@ -148,6 +148,42 @@ def test_a_session_that_still_starts_gets_its_time_first(ops: Ops) -> None:
     before = _orders(ops, task)
     _sweep(ops, now + 60 * MINUTE)
     assert [order["id"] for order in _orders(ops, task)] == [order["id"] for order in before]
+    switches = ops.hub.app.state.hub.config.features
+    with transaction(ops.hub.pool) as connection:
+        found = store.facts(connection, UUID(task), switches, now + 60 * MINUTE, leads=True)
+    assert found is not None
+    assert (found[0].starting, found[0].lost, found[0].lost_at) == (True, False, None)
+
+
+@pytest.mark.usefixtures("leads")
+def test_a_start_that_never_ends_holds_the_job_of_its_own_pull_request_no_longer(ops: Ops) -> None:
+    """The task's last job was for the same pull request, so the hub ties the next session to it. Red on the old state:
+    its turn counted as one that runs, and the job never came again."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    given = _driver(ops, task)["order"]
+    assert given["kind"] == "review_1"
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _ended(ops, session, "failed", now + 2 * MINUTE)
+    _successor(ops, session, now + 3 * MINUTE, "requested")
+    within = now + machine.REVIEW_WAIT - 5 * MINUTE
+    _checks(ops, repo, "success", built=within)
+    _sweep(ops, within)
+    assert _driver(ops, task)["order"]["id"] == given["id"]
+    with transaction(ops.hub.pool) as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, within, leads=True)
+    assert found is not None
+    assert (found[0].starting, found[0].turn_ended, found[0].lost_at) == (True, True, None)
+    after = now + machine.REVIEW_WAIT + 5 * MINUTE
+    _checks(ops, repo, "success", built=after)
+    _sweep(ops, after)
+    again = _driver(ops, task)["order"]
+    assert (again["kind"], again.get("delivered_at"), again["id"] != given["id"]) == ("review_1", None, True)
 
 
 def _at(minute: int) -> datetime:
@@ -235,6 +271,27 @@ def test_a_subagent_that_may_be_for_the_lost_job_holds_it_for_a_bounded_time() -
         assert _work(one, asks=False, touches=beside, now=121).lost_at == _at(20)
     # a job that waits for a review is none of them
     assert _work(late, touches=beside).lost_at == _at(20)
+    # 15 minutes after its end, but never past those two hours: then it holds nothing. Red on the old state: minute 130
+    last = _sub(store.ELSEWHERE, 21, reviews=False, ended=115)
+    assert _work(last, asks=False, touches=beside, now=118).lost_at == _at(120)
+    assert _work(last, asks=False, touches=beside, now=121).lost
+
+
+def test_the_list_shows_the_end_of_those_two_hours() -> None:
+    """Red on the old state: 15 minutes after the end of the fix, although the machine orders the job again earlier."""
+    delivered_at = shown.ago(minutes=118)
+    kept = shown.job("fix_review", delivered_at)
+    other = {**shown.job("fix_review", shown.ago(minutes=117)), "number": 8}
+    old = shown.session(state="failed", moved=shown.ago(minutes=116))
+    new = shown.session(
+        shown.SUB, created_at=shown.ago(minutes=115), worked=shown.ago(minutes=113), moved=shown.ago(minutes=90)
+    )
+    fix = shown.session(shown.REVIEW, main=False, created_at=shown.ago(minutes=97), moved=shown.ago(minutes=3))
+    task = nextstep.Task(kept, {store.key_of(shown.REPO, 8): other})
+    task = task.with_work([], {one.id: one for one in (old, new, fix)}, [], [], shown.NOW)
+    around = task.counted(nextstep.Kept(kept), store.key_of(shown.REPO, 7), task.lives(), (False, None))
+    found = nextstep.derive(nextstep.Pull(shown.HEAD), kept, None, shown.NOW, around=around)
+    assert (found.kind, found.step, found.until) == ("idle", "fix_review", delivered_at + machine.FIX_WAIT)
 
 
 def test_a_review_1_that_runs_on_after_its_result_holds_no_lost_review_2() -> None:
@@ -277,6 +334,10 @@ def test_a_lost_review_2_comes_again_beside_the_review_1_that_runs_on(ops: Ops, 
     reviewer = _helper(ops, session, now - 10 * MINUTE)
     _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - 9 * MINUTE, role="read")
     if tests:
+        ops.desk.execute(
+            "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+            *(session, reviewer),
+        )
         _test_run(ops, reviewer, now - 5 * MINUTE)
     _review(ops, repo, 1, "no_defect", comment=None, at=now - MINUTE, record=(task, reviewer))
     _checks(ops, repo, "success", built=now)
@@ -413,9 +474,69 @@ def test_nothing_else_orders_a_job_again_before_it_counts_as_lost() -> None:
         assert (order_of(kept).id, kept.tries) == (order_of(given).id, given.tries)
         again = step(replace(grace, lost=True), given, 26 * MINUTE)
         assert (order_of(again).reoffered, order_of(again).rested, again.tries) == (1, 0, given.tries)
-    # a fix offered often enough is not offered for its loss any more: its growing time decides, as the list shows
+    # a fix offered often enough is not offered for its loss any more: its growing time decides, but not before that
+    # either. Red on the old state: it was ordered a second time beside the session that may go on with it
     often = replace(given, order=replace(order_of(given), reoffered=machine.REOFFERS))
-    assert order_of(step(grace, often, 16 * MINUTE)).rested == 1
+    assert order_of(step(grace, often, 16 * MINUTE)).id == order_of(given).id
+    again = step(replace(grace, lost=True), often, 26 * MINUTE)
+    assert (order_of(again).reoffered, order_of(again).rested) == (machine.REOFFERS, 1)
+
+
+def test_a_question_is_left_to_the_next_session_as_well() -> None:
+    """Only its growing time orders the job `ask` again (`machine._rested`). Red on the old state: it did so 15 minutes
+    after the delivery, while the next session had its first 15 minutes still."""
+    order = machine.Order(id=OLD, kind="ask", head=HEAD, at=NOW, reason="no_push", delivered_at=NOW, leads=True)
+    asked = State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order)
+    grace = led(helpers_read=True, lost_at=NOW + 25 * MINUTE)
+    assert order_of(step(grace, asked, 16 * MINUTE)).id == OLD
+    assert order_of(step(replace(grace, lost=True), asked, 26 * MINUTE)).rested == 1
+
+
+@pytest.mark.parametrize("asks", [True, False], ids=["review", "conflict"])
+def test_a_job_is_left_to_a_session_that_still_starts(asks: bool) -> None:
+    """The task's last job was for another pull request, so the hub ties the next session there. Red on the old state:
+    the job came again 15 minutes after its delivery, for a review as a try, when the start took longer."""
+    last = (store.Touch(OLD, OTHER, _at(20), job=True),)
+    work = _work(asks=asks, main=(NEW, "requested", 25), worked=None, touches=last)
+    assert (work.starting, work.lost, work.lost_at) == (True, False, None)
+    assert (work.operating, work.may_work) == (False, False)  # nothing else holds the job
+    found = led(helpers_read=True, starting=work.starting, mergeable="clean" if asks else "conflict")
+    given = delivered(step(found, State()))
+    for minutes in (16, 200):
+        kept = step(found, given, minutes * MINUTE)
+        assert (order_of(kept).id, kept.tries) == (order_of(given).id, given.tries)
+    longest = machine.REVIEW_WAIT if asks else machine.CHECKS_WAIT
+    assert order_of(step(found, given, longest + MINUTE)).id != order_of(given).id  # not without an end
+    if asks:
+        assert machine._job_ends(found, given, 1, NOW) == [NOW + machine.REVIEW_WAIT]
+    # once it began it has its first 15 minutes, and a session that got the job itself takes no other one's place
+    began = _work(asks=asks, main=(NEW, "working", 40), worked=40, touches=last, now=50)
+    assert (began.starting, began.lost_at) == (False, _at(55))
+    assert not _work(asks=asks, main=(OLD, "requested", 25), worked=None, touches=last).starting
+
+
+def test_the_list_shows_the_start_a_job_is_left_to() -> None:
+    """As the machine counts it. Red on the old state: an idle job whose time had run out."""
+    delivered_at = shown.ago(minutes=50)
+    kept = shown.job("conflict", delivered_at)
+    other = {**shown.job("conflict", shown.ago(minutes=30)), "number": 8}
+    old = shown.session(state="failed", moved=shown.ago(minutes=25))
+    new = shown.session(shown.SUB, "requested", created_at=shown.ago(minutes=24))
+    task = nextstep.Task(kept, {store.key_of(shown.REPO, 8): other})
+    task = task.with_work([], {one.id: one for one in (old, new)}, [], [], shown.NOW)
+    around = task.counted(nextstep.Kept(kept), store.key_of(shown.REPO, 7), task.lives(), (False, None))
+    found = nextstep.derive(nextstep.Pull(shown.HEAD), kept, None, shown.NOW, around=around)
+    assert (found.kind, found.step, found.by, found.id) == ("waiting", "work_running", nextstep.SESSION, shown.SUB)
+    assert found.until == delivered_at + machine.CHECKS_WAIT
+
+
+def test_the_list_leaves_a_job_offered_often_enough_until_it_counts_as_lost() -> None:
+    """Red on the old state: it named 15 minutes after the delivery, when the machine orders nothing any more."""
+    kept, lost_at = shown.job("conflict", shown.ago(minutes=16)), shown.NOW + 9 * MINUTE
+    kept["order"]["reoffered"] = machine.REOFFERS
+    around = nextstep.Around(lost=lost_at)
+    found = nextstep.derive(nextstep.Pull(shown.HEAD), kept, None, shown.NOW, around=around)
+    assert (found.kind, found.step, found.until) == ("idle", "conflict", lost_at)
 
 
 def test_the_wait_for_a_lost_review_ends_with_its_loss() -> None:
@@ -455,6 +576,132 @@ def test_a_lost_rerun_asks_for_no_retry_that_has_shown(end: str) -> None:
     assert order_of(step(passed, offered, over + MINUTE)).kind == "closing"
     fixed = step(failed, offered, over + MINUTE)
     assert (order_of(fixed).kind, fixed.reran) == ("fix_checks", named)  # the head had its one retry
+    # a triage that did not read, or another red check, names no run: that proves no retry. Red on the old state: the
+    # job counted as done, and `fix_checks` took its place
+    unread = replace(red, rerun=())
+    kept = order_of(step(unread, given, over))
+    assert (kept.kind, kept.reoffered, kept.runs) == ("rerun", 1, named)
+    assert order_of(step(unread, offered, over + MINUTE)).id == order_of(offered).id
+
+
+def test_a_lost_retry_that_never_ran_comes_again_after_pending_checks() -> None:
+    """Red on the old state: checks that were pending during the first 15 minutes of the next session moved the head to
+    `checks`, and `fix_checks` took the place of the retry once the same attempt was red again."""
+    red, given = _rerun_given()
+    grace = replace(red, lost_at=NOW + 25 * MINUTE)
+    waiting = step(replace(grace, ci="pending", rerun=()), given, 16 * MINUTE)
+    assert (waiting.step, order_of(waiting).id) == ("checks", order_of(given).id)
+    left = step(grace, waiting, 18 * MINUTE)
+    assert (order_of(left).id, left.wait_until) == (order_of(given).id, NOW + 25 * MINUTE)
+    lost = replace(grace, lost=True)
+    again = step(lost, left, 26 * MINUTE)
+    order = order_of(again)
+    assert (again.step, order.kind, order.reoffered, order.runs) == ("rerun", "rerun", 1, ((5, 1), (6, 1)))
+    assert (order.delivered_at, again.rounds, again.wait_reason) == (None, given.rounds, None)
+    assert State.of(again.json(NOW)) == again
+    # a check run that goes on holds it, as in its own step, and a retry that ran is not repeated
+    held = step(replace(lost, checking=True), left, 26 * MINUTE)
+    assert (order_of(held).id, held.wait_until) == (order_of(given).id, NOW + machine.CHECKS_WAIT)
+    assert order_of(step(replace(lost, rerun=((5, 2),)), left, 26 * MINUTE)).kind == "fix_checks"
+    often = replace(left, order=replace(order_of(left), reoffered=machine.REOFFERS))
+    assert order_of(step(lost, often, 26 * MINUTE)).kind == "fix_checks"
+
+
+def test_a_lost_retry_comes_again_also_from_the_review_it_left_running() -> None:
+    """The head went back to the wait for its Review 1. Red on the old state: `fix_checks` ended that review."""
+    found = led(light=LIGHT, branch="feature", helpers_read=True)
+    red = replace(found, ci="failure", rerun=((5, 1),))
+    given = delivered(step(red, delivered(step(found, State())), 5 * MINUTE))
+    assert (order_of(given).kind, given.running) == ("rerun", 1)
+    grace = replace(red, lost_at=NOW + 25 * MINUTE)
+    back = step(replace(grace, ci="pending", rerun=()), given, 16 * MINUTE)
+    assert (back.step, order_of(back).id) == ("review_1", order_of(given).id)
+    again = step(replace(grace, lost=True), back, 26 * MINUTE)
+    assert (again.step, order_of(again).kind, order_of(again).reoffered) == ("rerun", "rerun", 1)
+    assert (order_of(again).run, again.running, again.tries) == (1, 1, given.tries)
+
+
+def _rerun_given() -> tuple[machine.Facts, State]:
+    """A red head of two runs after both reviews, and its state with the delivered job `rerun` for them."""
+    red = led(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1), (6, 1)), helpers_read=True)
+    return red, delivered(step(red, State()))
+
+
+def test_a_rerun_is_left_to_the_next_session_before_a_fix_takes_its_place() -> None:
+    """Red on the old state: `fix_checks` came 15 minutes after the delivery, and the retry never ran."""
+    red, given = _rerun_given()
+    grace = replace(red, lost_at=NOW + 25 * MINUTE)
+    for found in (grace, replace(grace, rerun=())):  # also while nobody could read the triage
+        kept = step(found, given, 16 * MINUTE)
+        assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+        assert kept.wait_until == NOW + 25 * MINUTE
+    lost = replace(grace, lost=True)
+    again = order_of(step(lost, given, 26 * MINUTE))
+    assert (again.kind, again.reoffered) == ("rerun", 1)
+    assert order_of(step(replace(grace, rerun=((5, 2),)), given, 16 * MINUTE)).kind == "fix_checks"  # it ran and failed
+    # a session that still starts, and a check run that holds the next offer: both with the end of the longest wait
+    latest = NOW + machine.CHECKS_WAIT
+    for found in (replace(red, starting=True), replace(lost, checking=True)):
+        held = step(found, given, 26 * MINUTE)
+        assert (order_of(held).id, held.wait_until) == (order_of(given).id, latest)
+    assert order_of(step(replace(red, starting=True), given, machine.CHECKS_WAIT + MINUTE)).kind == "fix_checks"
+    # offered often enough there is no next offer to wait for
+    often = replace(given, order=replace(order_of(given), reoffered=machine.REOFFERS))
+    assert order_of(step(replace(lost, checking=True), often, 26 * MINUTE)).kind == "fix_checks"
+
+
+@pytest.mark.parametrize("first", ["failure", machine.ROWS_OPEN], ids=["a light check", "the rows"])
+def test_a_job_for_a_red_head_is_left_to_the_next_session_before_one_for_the_other_cause(first: str) -> None:
+    """Red on the old state: the job for the other cause came at once beside the one the next session may go on with."""
+    light = led(review1=clean(1), ci="failure", helpers_read=True)
+    rows = replace(light, ci=machine.ROWS_OPEN, rows_open=True)
+    before, after = (light, rows) if first == "failure" else (rows, light)
+    given = delivered(step(before, State()))
+    reason = None if first == machine.ROWS_OPEN else machine.ROWS_OPEN
+    assert (order_of(given).kind, order_of(given).reason != reason) == ("fix_checks", True)
+    for found in (replace(after, lost_at=NOW + 25 * MINUTE), replace(after, starting=True)):
+        for minutes in (5, 16):
+            assert order_of(step(found, given, minutes * MINUTE)).id == order_of(given).id
+    # not without an end, and without a successor as before
+    for found, later in ((replace(after, starting=True), machine.CHECKS_WAIT + MINUTE), (after, 5 * MINUTE)):
+        other = order_of(step(found, given, later))
+        assert (other.kind, other.reason, other.delivered_at) == ("fix_checks", reason, None)
+
+
+def test_work_of_the_task_keeps_no_lost_job_for_the_cause_that_is_over() -> None:
+    """Nobody works on a job that counts as lost. Red on the old state: an operation of the task kept the job for the
+    rows, which then came again although a light check was red."""
+    rows = led(review1=clean(1), ci=machine.ROWS_OPEN, rows_open=True, helpers_read=True)
+    given = delivered(step(rows, State()))
+    red = replace(rows, ci="failure", rows_open=False, operating=True)
+    assert order_of(step(red, given, 26 * MINUTE)).id == order_of(given).id
+    other = order_of(step(replace(red, lost=True), given, 26 * MINUTE))
+    assert (other.kind, other.reason, other.delivered_at) == ("fix_checks", None, None)
+
+
+def test_a_row_refused_since_is_ordered_also_beside_a_job_left_to_the_next_session() -> None:
+    """As beside a session at work: the job before does not name it, so no session knows of it."""
+    red = led(review1=clean(1), ci="failure", helpers_read=True)
+    given = delivered(step(red, State()))
+    refused = (("suite-one", "no reason"),)
+    found = replace(red, refused=refused, lost_at=NOW + 25 * MINUTE)
+    order = order_of(step(found, given, 5 * MINUTE))
+    assert (order.kind, order.refused, order.delivered_at) == ("fix_checks", refused, None)
+
+
+@pytest.mark.parametrize("minutes", [5, 20], ids=["before the delivery bound", "after it"])
+def test_a_first_rerun_whose_confirmation_was_lost_ends_with_its_result(minutes: int) -> None:
+    """The session got the job and the hub's restart lost the confirmation. Red on the old state: the job was told again
+    and again although its runs had passed."""
+    red, _given = _rerun_given()
+    first = step(red, State())
+    assert (order_of(first).kind, order_of(first).delivered_at, order_of(first).reoffered) == ("rerun", None, 0)
+    passed, failed = replace(red, ci="success", rerun=()), replace(red, rerun=((5, 2),))
+    for found, kind in ((passed, "closing"), (failed, "fix_checks")):
+        over = step(found, first, minutes * MINUTE)
+        assert (order_of(over).kind, over.reran) == (kind, ((5, 1), (6, 1)))  # the head had its one retry
+    for found in (red, replace(red, rerun=()), replace(red, ci="pending", rerun=())):  # nothing proves a retry
+        assert order_of(step(found, first, minutes * MINUTE)).id == order_of(first).id
 
 
 def test_a_lost_conflict_job_comes_again_only_while_the_conflict_stands() -> None:

@@ -15,6 +15,11 @@ ended its turn, does not wait for the next pass: the job `coordinator.step` is w
 the same step for the noted tasks, each once per pass, whatever number of its pull requests changed (`step_noted`,
 ADR-3487). A task it decided less than `REST_S` ago, or whose row another transaction holds, waits until it is due
 (`_waiting`), whatever wakes the job before that. Both jobs record how long their passes take (`passes`).
+
+The same job answers for a pull request the hub no longer leads (ADR-1417, addendum "The way back"). When the mode of a
+noted task is off or the task is closed, the other tasks in the mode that share an open pull request with it are decided
+too, since one of them drives it now. Where nobody in the mode does, the guard of ADR-1517 tells the session that it
+leads the pull request itself (`agent_hub.openpulls.jobs.owed`), before the steps of the pass.
 """
 
 from __future__ import annotations
@@ -29,9 +34,10 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.openpulls import jobs as openpulls
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, failing, figurestore, nextstore, noted, passes, readers, store, writes
+from . import enrol, failing, figurestore, nextstore, noted, passes, readers, store, withdraw, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -74,15 +80,25 @@ _NOTED_TASKS = (
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS n(repo, number)"
     " JOIN hub.core_pull p ON p.repo_id = n.repo AND p.number = n.number AND p.state = 'open'"
     " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number"
-    " WHERE ct.role = 'created' OR ct.source = 'title') ORDER BY tm.task_id"
+    " WHERE ct.role = 'created' OR ct.source = 'title'"
+    " UNION SELECT ot.task_id FROM hub.task_mode gm JOIN hub.task g ON g.id = gm.task_id"
+    " JOIN hub.core_pull_task gt ON gt.task_id = g.id AND (gt.role = 'created' OR gt.source = 'title')"
+    " JOIN hub.core_pull q ON q.repo_id = gt.repo_id AND q.number = gt.number AND q.state = 'open'"
+    " JOIN hub.core_pull_task ot ON ot.repo_id = q.repo_id AND ot.number = q.number AND ot.task_id <> g.id"
+    " AND (ot.role = 'created' OR ot.source = 'title')"
+    " WHERE gm.task_id = ANY(%(tasks)s::uuid[]) AND gm.mode = %(mode)s AND (gm.state = 'off' OR g.state = 'closed'))"
+    " ORDER BY tm.task_id"
 )
-"""Of the noted tasks and those that drive a noted open pull request the ones in the mode, each once."""
-_FREE = "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = %s FOR UPDATE SKIP LOCKED"
-"""The mode's row of the task for the transaction; none while another one holds it."""
+"""Of the noted tasks, of those that drive a noted open pull request and of those that share an open pull request with a
+noted task that left the mode or is closed the ones in the mode, each once."""
+_FREE = "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE SKIP LOCKED"
+"""The mode's row of the task for the transaction, only while the mode is on: whoever switches it on again waits for no
+row that is off. None while another transaction holds it, or when the mode went off since the pass read its tasks."""
 
 
 class _Held(Exception):
-    """Another transaction holds the mode's row of the task."""
+    """Another transaction holds the mode's row of the task, or the mode went off since the pass read its tasks: the
+    next try finds which (`_NOTED_TASKS` names no task whose mode is off)."""
 
 
 def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_event: bool = False) -> bool:
@@ -190,7 +206,8 @@ def step_noted(context: Any) -> int:
     """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
     task whose step fails is logged and left to the sweep, whose next pass takes it only when it is among its at most
     `SWEEP_LIMIT` tasks (`_after`), and when the tasks cannot be read every note is put back and the job woken again
-    (`_retry_later`)."""
+    (`_retry_later`). A pull request another transaction holds while the guard owes its session a word lets its task
+    wait for `HELD_S`."""
     began = _monotonic()
     until = began + EARLY_S
     pulls, tasks = _due(until)
@@ -217,6 +234,7 @@ def step_noted(context: Any) -> int:
     # one that waits for its time already is not tried before it, also when it was noted again
     due = [task_id for task_id in found if task_id not in _stepped and task_id not in _waiting]
     _waiting.update({task_id: _stepped[task_id] + REST_S for task_id in found if task_id in _stepped})
+    _waiting.update(dict.fromkeys(openpulls.owed(context, tasks), _monotonic() + HELD_S))
     for task_id in due:
         try:
             told += _step(context, noted.JOB, task_id, counted, by_event=True)
@@ -238,10 +256,12 @@ JOBS = (
     nextstore.CHANGED_PULLS,
     readers.JOB,
     *writes.JOBS,
+    *withdraw.JOBS,
     figurestore.JOB,
 )
 """The decisions of the machine, all of them and those an event noted, the next step of every open pull request and the
 figures of a setting right after its save and the rows of a pull request right after what holds its merge changed
 (`nextstore`), its figures per person after a change of access (`readers`),
-the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody asked for
-(`figurestore`); the hub discovers jobs only here."""
+the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21), the way back when the hub stops
+leading a workgroup (`withdraw`), and the figures somebody asked for (`figurestore`); the hub discovers jobs only
+here."""

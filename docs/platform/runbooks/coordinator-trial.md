@@ -607,8 +607,16 @@ max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordi
   ```
 
   Two lines at or after `<start>` whose times are at most 10 minutes apart stop the stage; a line before `<start>` does not count.
-- Where nobody can read these lines at once, the raw query of section 6.3 takes their place, with the time since `<start>`, at most `20m`, as `<range>` and `<start + 20m>` as the latest time of the query: 2 or more stops the stage.
-  It can count a pass that ended just before `<start>`, which is the safe side.
+- Where nobody can read these lines at once, the number of long passes since the start of the hub takes their place, read for every minute from `<start>` to `<start + 20m>`:
+
+  ```text
+  sum(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}) - sum(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"})
+  ```
+
+  Each rise by 1 is one long pass, at the minute that first shows it; where the number has no value at `<start>`, it began at 0.
+  Two long passes within 10 minutes stop the stage here too, and two further apart do not.
+  A minute shows a pass up to about two minutes late (section 6.1), so two rises at most 12 minutes apart count as within 10 minutes.
+  A rise right after `<start>` can be a pass that ended just before it; it counts, which is the safe side.
 
 ## 10. Repeat a stage
 

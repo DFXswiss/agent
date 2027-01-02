@@ -679,7 +679,9 @@ def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: De
         assert all(row["open"] is None for row in answer["repos"])
         return [row["repo"] for row in answer["repos"]]
 
-    assert plain(only()) == {"repos": [], "total": None, "uncounted": 0}
+    # no setting: none, and that is a statement (`uncounted_named`), unlike the empty list of a row without marks below
+    assert plain(only()) == {"repos": [], "total": None, "uncounted": 0, "uncounted_named": True}
+    assert "uncounted_named" not in get(desk, counts_path(desk))
     for index, name in enumerate(("app", "lib"), start=1):
         repo = seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now)
         for number in range(1, index + 1):
@@ -688,14 +690,14 @@ def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: De
     # before the first pass no repository of the setting is counted: the save stored each as one of them
     put(desk, setting, counted=False)
     first = only()
-    assert (names(first), first["uncounted"]) == (setting, 4)
+    assert (names(first), first["uncounted"], first["uncounted_named"]) == (setting, 4, True)
     count(desk)
     whole = get(desk, counts_path(desk))
     assert (whole["total"], whole["uncounted"]) == (3, 2)
     found = only()
     assert names(found) == ["example-org/never", "example-org/late"]
     assert len(found["repos"]) == found["uncounted"]
-    assert {**found, "repos": whole["repos"]} == whole
+    assert found == {**whole, "repos": found["repos"], "uncounted_named": True}
     # with `limit` the first of them, and the number of all repositories
     short = only(limit="1")
     assert (names(short), short["repos_total"], short["uncounted"]) == (["example-org/never"], 4, 2)
@@ -708,15 +710,26 @@ def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: De
     count(desk)
     after = only()
     assert (names(after), after["total"], after["uncounted"]) == (["example-org/never"], 4, 1)
-    # a row a hub from before stored marks no entry: the answer names none until the next pass stored the marks
+    # a row a hub from before stored marks no entry, and an old hub can store one again during a deployment: the
+    # answer says that the row names none (`uncounted_named` false), so its empty list beside `uncounted` 1 is no
+    # statement that no repository is without a count (Review 2 of #5076); the next pass stores the marks
     seed.run(
         "UPDATE hub.core_pull_counted SET repos = (SELECT jsonb_agg(e - 'uncounted' ORDER BY n)"
         " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n))",
         {},
     )
-    assert (names(only()), only()["uncounted"]) == ([], 1)
+    old = only()
+    assert (names(old), old["uncounted"], old["uncounted_named"]) == ([], 1, False)
+    assert "uncounted_named" not in get(desk, counts_path(desk))
     count(desk)
-    assert names(only()) == ["example-org/never"]
+    new = only()
+    assert (names(new), new["uncounted"], new["uncounted_named"]) == (["example-org/never"], 1, True)
+    # a real empty result: every repository of the setting has its count, and the answer says that it names them
+    never = seed.repo("example-org/never", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(never, 1)
+    count(desk)
+    none = only()
+    assert (names(none), none["uncounted"], none["uncounted_named"]) == ([], 0, True)
     refused = {"error": "request_invalid", "detail": {"pointers": ["/show"]}}
     for value in ("", "all", "counted", "true"):
         assert only(status=400, show=value) == refused, value

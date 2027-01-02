@@ -30,7 +30,7 @@ from agent_hub.prflow import dispatch, jobs, runs, start, store
 from agent_hub.prflow.assessors import Assessor
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES, TRIES, Assessment
+from agent_hub.prflow.plan import CI_WAIT_SECONDS, LIMITED_TRIES, TRIES, Assessment
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -476,6 +476,29 @@ def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     moved = start.kept(owner, pull)
     assert moved is not None
     assert moved.unchanged is False
+
+
+def test_the_kept_facts_of_a_head_of_result_rows_alone_owe_no_review(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`start.kept`: a head whose whole change is result rows of test runs reads as reviewed without a record, so its
+    light checks start; only by the facts of exactly that head."""
+    rows_only = "UPDATE hub.core_pull_facts SET facts = facts || '{\"rows_only\": true}'::jsonb WHERE repo_id = %s"
+    scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
+    _facts(owner, scene)
+    owed = start.kept(owner, _pull(owner, scene))
+    assert owed is not None
+    assert owed.review1 == "missing"
+    owner.execute(rows_only, (scene.repo,))
+    found = start.kept(owner, _pull(owner, scene))
+    assert found is not None
+    assert (found.review1, found.review2) == ("clean", "clean")
+    _facts(owner, scene, "moved")
+    owner.execute(rows_only, (scene.repo,))
+    earlier = start.kept(owner, _pull(owner, scene))
+    assert earlier is not None
+    assert earlier.review1 == "missing"
 
 
 @pytest.mark.parametrize(
@@ -1048,6 +1071,47 @@ class Refusing(Dispatching):
 
 def _unsent(code: str = "throttled") -> WriteRefused:
     return WriteRefused(code, unsent=True, limited=code == "throttled")
+
+
+def test_a_second_start_github_refused_is_followed_by_the_further_one_only_after_the_wait_for_its_run(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub refuses the second start of a lost workflow for a reason that does not pass by itself, so its workflow
+    stays lost for the first time. Red before: the further start sent it two minutes later; it follows once no run
+    came for `plan.CI_WAIT_SECONDS`, as the recovery of a start without a run, and it is the last one."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Refusing()
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    details = {"not_started": [], "helpers": [], "time_limit": [], "runner": [41], "first_loss": True}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s, proven_at = %s WHERE repo_id = %s",
+        (json.dumps({"check_details": details}), now + timedelta(hours=1), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    dispatcher.answers.append(WriteRefused("github_422"))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
+    assert dispatcher.answers == []  # the second start was sent and refused
+    waited = 150 + CI_WAIT_SECONDS
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=180, last=waited - 30)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=waited, last=3000)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch", "ci_recover"]
 
 
 @pytest.mark.parametrize("repo", [AGENT, WALLET])

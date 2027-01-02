@@ -1546,6 +1546,7 @@ The groups in short; the numbers in brackets are the notes below the table:
    An admin sees every record, and `missing.repos` goes to admins only.
 3. An owner without a repository is no `404` here, so an admin can map a new owner; section 5.7 says what the answer holds.
 4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings` and `/release-reviews`.
+   `/v1/me/release-reviews` takes the same filter in each organization.
    `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.

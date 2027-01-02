@@ -18,6 +18,7 @@ from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
+from agent_hub.models import listnames
 from agent_hub.outbox.handlers_operation import _check_reporter
 from agent_hub.requests import purposes
 from agent_hub.scheduler import load
@@ -69,9 +70,13 @@ def two(desk: Desk) -> tuple[Actor, Actor]:
 def test_the_operator_names_a_central_executor(desk: Desk, two: tuple[Actor, Actor], published: Any) -> None:
     first, second = two
     assert desk.hub.root.get("/v1/platform/central").json() == {"certificates": [], "valid": []}
+    listnames.ASKED.take_everyone()
     answer = post(desk, certificate(desk, first))
     assert answer.json() == {"stored": True}, answer.text
+    # which executors count decides what the devices of every organization open: every stored model list is asked for
+    assert listnames.ASKED.take_everyone() is True
     assert post(desk, certificate(desk, first)).json() == {"stored": False}
+    assert listnames.ASKED.take_everyone() is False
     view = desk.hub.root.get("/v1/platform/central").json()
     assert view["valid"] == [first.id]
     assert [item["cert"]["device"] for item in view["certificates"]] == [first.id]

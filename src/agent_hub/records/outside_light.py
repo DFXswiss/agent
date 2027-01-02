@@ -79,9 +79,13 @@ HELD: LiteralString = (
 )
 """One marked row by its primary key, held to the end of the claim; none while another process holds it."""
 OUTCOME: LiteralString = (
-    "UPDATE hub.pull_record_pull SET light_outcome = %s, updated_at = %s WHERE id = %s AND light_head = %s"
+    "UPDATE hub.pull_record_pull p SET light_outcome = o.name, updated_at = o.at,"
+    " light_at = CASE WHEN o.name = 'done' THEN o.at ELSE p.light_at END"
+    " FROM (SELECT %s::text AS name, %s::timestamptz AS at) o WHERE p.id = %s AND p.light_head = %s"
 )
-"""The outcome of exactly the start the pass read, on the row by its primary key."""
+"""The outcome of exactly the start the pass read, on the row by its primary key. `light_at` of a start that was sent is
+the time of that, so a read before it is told from one after it (`outside_merge._STARTED`); every other one keeps the
+time it was asked for."""
 UNSETTLED = "unsettled"
 """The outcome of a start a stopped hub left `claimed` (`SETTLE`): it may have been sent, so it is never sent again."""
 SETTLE: LiteralString = (
@@ -213,17 +217,22 @@ def _carried_out(row: Any, writer: Dispatches) -> str:
 
 
 def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
-    """Steps 2 and 3 of the module docstring for one marked row; the name it is counted by."""
+    """Steps 2 and 3 of the module docstring for one marked row; the name it is counted by. Each commit that changes
+    what is known of the start wakes the holds at once (`outside_hold.wake`), since it changes what a head lacks: a slow
+    call of this row or of a later one keeps no page waiting (KONZEPT E-105)."""
     try:
         with outside_hold.announced(pool) as connection:
             outcome, row = _claim(connection, pending, now, writer)
             owner = () if row is None else outside_write.owner_of(connection, row[0])
+        if outcome not in (None, WAIT):
+            outside_hold.wake()
         if row is not None:
             outcome = _carried_out(row, writer)
             key = (row[0], row[8])
             with outside_hold.announced(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
                 kept = None if outcome == WAIT else outcome
                 outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now=now, owner=owner)
+            outside_hold.wake()
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"
@@ -235,6 +244,8 @@ def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
         unsettled = len(settled.fetchall())
+    if unsettled:
+        outside_hold.wake()
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
     waits = (WAIT, "locked")
     outside_write.in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
