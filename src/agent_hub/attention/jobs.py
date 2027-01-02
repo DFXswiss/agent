@@ -150,6 +150,11 @@ _RECHECK = (
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE '{PULLS_UNFINISHED[1]}' IN (a.reason, a.need)"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
+    # the device's report that ends such a conflict derives the record itself (`contexts.watch._standstills`); this is
+    # the safety net for one it could not, and for a link that ended or moved otherwise
+    f" UNION SELECT a.task_id, false FROM hub.task_attention a WHERE '{PULLS_UNFINISHED[1]}' IN (a.reason, a.need)"
+    " AND (SELECT true FROM hub.pr_link_watch rw WHERE rw.remind_limit_task = a.task_id LIMIT 1) IS NOT NULL"
+    f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
@@ -162,9 +167,10 @@ Among them the records with active subagents of a task of which nothing works: a
 subagent that had not ended; at most 100 a pass, none once they are derived again. Then the records that say, as their
 reason or of a failed task beside it (`need`), that the wakes of a pull request are used up after that pull request
 ended or somebody moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull
-request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And
-the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`). The look without a lock
-(`store.moved`) decides."""
+request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. The
+same for the used-up reminders of a conflict outside the core repositories once that conflict ended
+(`agent_hub.openpulls.wakes.reminded_out`). And the records of a silent device whose silence ended
+(`agent_hub.openpulls.wakes.silent`). The look without a lock (`store.moved`) decides."""
 TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1], PULLS_UNHEARD[1])
 """The records a look at every device decides nothing of: the waits every change of which writes to the task's record
 (`agent_hub.models.outbox`, `agent_hub.urgency`), and the silent device, whose end a part of its own finds."""

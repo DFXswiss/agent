@@ -61,7 +61,7 @@ from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
 from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, involvement, linkstates, same, store, took_part, watch, who
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
@@ -79,7 +79,7 @@ from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
-from agent_hub.records import contained, device_local_ci, outside, outside_hold
+from agent_hub.records import contained, device_local_ci, kinds, outside, outside_hold
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
@@ -177,6 +177,8 @@ class WatchPull(BaseModel):
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
     text_mark: Annotated[str, StringConstraints(pattern="^[0-9a-f]{64}$")] | None = None
+    head_sha: Annotated[str, StringConstraints(pattern="^[0-9a-f]{40}$")] | None = None
+    """The head the device read the state on, named once the assignment says `pull_heads`."""
 
 
 class WatchItem(BaseModel):
@@ -194,6 +196,8 @@ class WatchItem(BaseModel):
     reason: watch.DeviceReason | None = None
     text: list[watch.TextCode] | None = Field(default=None, max_length=len(watch.TEXT_CODES))
     pull: WatchPull | None = None
+    reminded: str | None = None
+    """The time the assignment's `remind` named (`agent_hub.crypto.encoding.format_time`)."""
 
 
 class WatchRequest(BaseModel):
@@ -544,6 +548,15 @@ async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, A
     )
 
 
+def _reminded(index: int, named: str | None) -> datetime | None:
+    """The time the item `index` of `POST /v1/device/pr-watch` names as the reminder a session took; any other form than
+    the assignment's is refused with its pointer."""
+    try:
+        return None if named is None else parse_time(named)
+    except CryptoError:
+        raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reminded"]}) from None
+
+
 # 100 items with a sealed notice of 21883 characters each are about 2.2 MB: the batch limit, not the default 1 MiB
 @router.post("/v1/device/pr-watch", auth="device", right="device:wg", max_body=EVENT_BATCH_BYTES)
 async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
@@ -562,8 +575,10 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             None if item.text is None else tuple(item.text),
             None if item.pull is None else (item.pull.repo, item.pull.number),
             None if item.pull is None else item.pull.text_mark,
+            _reminded(index, item.reminded),
+            head=None if item.pull is None else item.pull.head_sha,
         )
-        for item in body.items
+        for index, item in enumerate(body.items)
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
@@ -577,6 +592,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
         if item.reason is not None and item.state not in ("conflict", "checking"):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reason"]})
+        if item.reminded is not None and item.state != "conflict":
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reminded"]})
     # the sessions the report starts are placed by the scheduler's worker right after the answer (`watch._start` with
     # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
     scheduler_signals.bind(context)
@@ -606,6 +623,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             renamed=renamed,
             moved=moved,
             core_org=core_org,
+            records=kinds.level(context.config.features, "notice"),
         )
         return found, writelog.append_first(connection, context.read_log, row)
 

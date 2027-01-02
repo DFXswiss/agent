@@ -336,6 +336,27 @@ def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints:
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
 
 
+def test_a_conflict_is_told_once_until_a_clean_report(checkpoints: Checkpoints) -> None:
+    """The told conflict (the pull request on one head: the key names no base tip) stays told however often it is
+    reported, also over `checking`; a report that reads `clean` forgets it, so the same key is a new conflict."""
+    desk = checkpoints.outbox.desk
+    _task, session = scene(checkpoints)
+    state(checkpoints, session, "idle")
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    for _tip in range(3):  # the base moved: GitHub works the merge out again, and the head still conflicts
+        assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})
+        checkpoints.outbox.hub.clock.advance(hub_watch.TELL_AFTER_S)
+        assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("told")]})
+        [entry] = watched(checkpoints)["items"]
+        assert (entry["told_key"], entry["tell"]) == (KEY, False)
+    assert watched(checkpoints)["notices"] == []
+    told = "SELECT told_key, told_at, told_session_id FROM hub.pr_link_watch"
+    assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
+    assert desk.rows(told) == [(None, None, None)]
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("live")]})
+    assert [entry["conflict_key"] for entry in watched(checkpoints)["notices"]] == [KEY]
+
+
 def test_a_notice_that_cannot_be_handed_out_goes_behind_the_others(checkpoints: Checkpoints) -> None:
     """Defect of review 1 round 32: the kept notices of links the device read with its last report come first, so the
     notices of links it cannot read (`checking`: the task owner or the person no longer writes in the workgroup)

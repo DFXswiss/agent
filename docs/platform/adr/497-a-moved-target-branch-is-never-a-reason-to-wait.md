@@ -226,6 +226,9 @@ by whichever reaches the session first.
 Once the task moved the fork's pull request into the repository (`keeper.moved`,
 c92f3ca0), neither tells its conflict again.
 
+Since 2027-01-02 a conflict is the pull request on one head until a clean read, for a fork's pull request as well: a new
+head is told again, and a new tip of the base is not ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+
 ## Amendment (2026-12-19): the merge restriction is deleted
 
 The owner corrected this decision on 2026-12-19 (pull request #1785): a routine update of a pull request's own working

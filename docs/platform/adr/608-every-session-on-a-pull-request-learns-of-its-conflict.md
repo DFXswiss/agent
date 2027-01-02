@@ -32,6 +32,8 @@ Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work pa
 section 2 and the texts below say "through the keeper" or "the keeper's tick"; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): a report of `POST /v1/device/pr-watch` starts at most one task (five until #2638, two until #3005), the first in the order of its items among those whose start the conditions of this decision allow.
 The report decides them before its locks and again under the task's lock, and a refused task takes no place; it creates the sessions waiting for the scheduler's worker, and the notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports.
+Amended 2027-01-02 (#5760): a conflict is the pull request on one head until a clean read, the tip of the base is no part of it, a session gets one prompt per conflict, and the hub orders a reminder of a conflict that stands still.
+Section 7 is the rule; where the texts below bind a conflict, its key or a notice to a base tip, section 7 holds.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -133,18 +135,17 @@ before, `mergeable` false or `dirty` alone was one, and GitHub's answer of an ol
 not exist; `mergeable` null with a `dirty` state is `checking`; a pull request from a fork is merged the same way, read
 in the repository, which holds its head commit, so its files are named too; once the task moved a fork's pull request
 into the repository - a branch of the task there at its head commit, `keeper.moved` - its conflict is `checking` and
-told no more, also not in the states below); its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
+told no more, also not in the states below); its opaque key is an HMAC over head and tag under a key of the workgroup used for
 nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too.
-A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (not computed here, or a fork's row from before c92f3ca0) - gets a
-`conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
-head are the same conflict and are not told again - unless the pull request was read `clean` in between: a fixed
-conflict that comes back is a new one).
+A new conflict (section 7) gets a `conflict` row in `runner.branch_keeper`.
 Files the keeper's merge cannot name are not computed here - a
 merge that needs too many file contents, a tree GitHub lists truncated, or a conflict GitHub reports in two rounds
 of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although that
 merge finds none (a rename on both sides, which it does not detect; a
 single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
 list.
+Where the base moves between the rounds, the third round on the same head confirms it (`MOVING_READS`, 2027-01-02), so a base that never stands still keeps no conflict from being told.
+A round in between that finds GitHub still computing the merge state counts as no report and forgets none; only a clean read and another head begin the count anew.
 It is told:
 
 - **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
@@ -159,10 +160,9 @@ It is told:
   arrives while the guest holds the notice comes after it, in arrival order like two instructions (#498), and the
   agent is told with the first tool answer of the notice's turn to end it, so that prompt follows after one step.
   A
-  session that holds or took a notice of the same conflicting files for an older base tip and the same head gets no
-  second one while it is in a turn (a branch that moved since means it acted, and a notice handed before the pull
-  request was last read `clean` is of a conflict it fixed: told at once) (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
-  conflict is told once the session is idle, if it still conflicts then;
+  session that took the conflict of an earlier head gets no second notice for a new head while it is in a turn (each
+  notice asks it to end its turn, and it may be fixing the conflict): the new head's conflict is told once the session is
+  idle, if it still conflicts then; a new tip of the base is told to nobody (section 7);
 - **failed, stopped**: sealed for the hub with the person of the session's last turn while that person still writes
   in the workgroup, else with none (cause 2, section 3).
 
@@ -190,7 +190,7 @@ keeper notice was not handed over yet (a merge note, findings) is not overwritte
 `github.merge_base` rebuilds what that notice was about.
 A merge that needs more file contents than the keeper reads
 (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`) and a conflict GitHub reports in two rounds
-on the same base tip and head although that merge finds none are told without their file list.
+on the same base tip and head, or in three on a moving base, although that merge finds none are told without their file list.
 A pull request a task only continues without a link of its own (a
 session of the task ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
 never by the keeper, which must not merge into a branch of another task's pull request.
@@ -333,6 +333,95 @@ The watch writes its conflicts into the same rows,
 so a conflict is told once - by whichever of the two reaches the session first - and the hub's `told_key` keeps a
 session started later from being told again a conflict its predecessor took.
 
+### 7. One prompt per conflict, and a reminder when it stands still (2027-01-02)
+
+On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
+238 of the notices and 7 of the hub's orders named 15 pull requests whose heads had not moved: each commit of `develop` made a new conflict of each of them.
+
+1. **What one conflict is.**
+   A conflict is a pull request on one head, from the first read that finds it until a read that finds the pull request clean.
+   A commit of the base is no new conflict: alone it causes no notice, no order and no wake-up, and it starts no time anew.
+   `conflict_key` therefore names the link and the head only.
+2. **What is told again.**
+   A new head that still conflicts is a new conflict, and so is a conflict that returns after a clean read, also on the same head.
+   A new head is told once the session's agent took the notice of the head before, or the hub kept that head as told, and during a turn only when that turn ended (`in_turn`).
+   A clean read ends the conflict in the stores of both sides: the device sets its rows of the pull request to `stale`, and the hub clears `told_key`, `told_at` and `told_session_id`.
+3. **What keeps it.**
+   The device keeps one row per conflict in `runner.branch_keeper`, and the hub keeps the key it was told of.
+   Both survive a restart, and no decision rests on memory.
+   The row keeps the base tip it was first read on, because its prompt ID and its text name that tip.
+   - **What was told counts only for its head** (`told_head`).
+     The report names the head the device read (`pull.head_sha`), once the assignment says `pull_heads`, and the hub keeps that head with the time.
+     Until the next report arrives after a push, the watch row still says told of the head before, and a report may arrive after that push.
+     Neither holds back the guard, auto-fix or the watch at the new head, and neither counts as its prompt.
+     A row or a report without a head counts for the present one, as before; the hub stores the head itself from then on, also for a runner that names none.
+     Only the clock of the task goes on: a reminder is one prompt of the task, so the guard's next one still comes an hour later.
+4. **Notice and order.**
+   A session gets either the notice of this decision or the hub's order of ADR-1088 for one conflict, never both.
+   The device hands both under the same advisory lock of the conflict's row, and the row names the prompt of the order (`order_prompt_id`), so whichever comes second is not handed.
+   The hub makes no order for a conflict it knows as told, and ends one that was not handed yet.
+   - **A prompt of the hub itself** counts as told too: a notice or start of the guard ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md)) and the conflict job of the coordinator mode ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)), made for the present head since the last clean read.
+     The hub reads them from its stored rows (`contexts.watch._guarded`) and names such a conflict `guarded` on the assignment item, so the device hands no notice of its own.
+     The device's first report of it stores the conflict as told by the session that got that prompt, with the time of its order.
+     From then on the watch and auto-fix find it in the watch's own row, also after a restart and after the order was taken back.
+   - A prompt that no session got yet counts for one hour (`REPEAT_AFTER`) and only for the live newest main session, so a device that stays away never silences the conflict for good.
+   - **A pull request the coordinator mode drives** (`coordinator.store.driven`) is `guarded` before that job as well.
+     A task in the mode `coordinator` gets the mode's job `conflict`, and the watch stays silent for its pull request.
+     The reason: the job is a mandatory step of the mode's process ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)), so a notice of the watch before it is always a second prompt.
+     Once the mode is off, or the pull request was handed back, the watch tells its conflict again.
+     A conflict the watch told before the mode was switched on gets the job all the same.
+   - The watch only reads what the guard and the coordinator stored; the rules of the mode are unchanged.
+   - A clean read counts from the link's report before it, on the hub (`clean_at`) and from the start of its round on the device (`Memory.round_at`).
+     A device reports a link once per round, so the report before is older than the assignment the clean read came from, and an order made since that assignment stays the prompt of its conflict.
+     This needs no field of the report and holds for an older runner.
+     An order that takes the row an earlier round wrote counts from its hand-over, so the clean read of a round that began before it ends neither.
+   - What remains: the guard orders its notice in the same round in which the device hands the watch's own one, and the session gets both.
+     The device cannot see it, because that notice reaches it as text without the pull request and the head, and asking the hub before each hand-over is not worth it: the guard orders only ten minutes after a conflict nobody was told of.
+5. **A conflict that stands still.**
+   A conflict that stays on the same head while its task rests is told again 60 minutes after its last prompt, whatever the base does.
+   - For a pull request of a core repository the guard of open pull requests does this with its own interval ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 14).
+   - For every other pull request the hub sets `remind` on the link's assignment item, after the guard's own interval (`openpulls.wakes.REPEAT_AFTER`).
+     The device hands one prompt and reports `reminded` once the session's agent took it, which starts the time anew and is counted in the link's row.
+     Until then the session gets no second reminder.
+     `reminded` is the time `remind` named, and the hub counts it only while that is still the time of the last prompt, so a report that arrives twice counts once.
+     An item whose reminder is not the kept one any more - repeated, or after a clean read or a newer conflict - is older than what the hub stores of the link, so nothing of it is stored; the device's next round reports the link anew.
+     What a reminder named stays in the rows of its conflicts on the device (`reminder_prompt_id`, `reminder_at`) until the hub answered that item.
+     So a restart or a lost report repeats the report and never the prompt, also when the hub names other conflicts by then.
+     A reminder goes only to a resting session: the device reads the session's state again at the hand-over, and one that began to work meanwhile gets none in this round and none is counted.
+     The device holds no interval and decides nothing about it ([KONZEPT E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)).
+   - These reminders end where the guard's wakes end, by the same rule and the same numbers (`openpulls.wakes.used_up`): two on one head and six over all heads.
+     A clean read and a person's input begin both counts anew, and a new head begins the first.
+     An hour after the last one the hub records the limit, and the attention record of the idle task is `blocked/pulls_unfinished`, as for the guard, until one of these happens or the pull request ends.
+   - The report that reads the conflict still standing then writes the limit and the attention record in its one transaction, so the record's event follows the commit ([KONZEPT E-105](../KONZEPT.md#e-105)).
+     A report that ends such a conflict takes the record back the same way.
+     The limit does not come with the last reminder itself: the session has just received it and needs the interval to act on it, as with the guard.
+     A report derives every record it changes, however many: the items of a report (at most 100, `ITEMS_MAX`) bound them, and the heaviest such report is measured.
+     The job `contexts.pr_watch_untold` is only the safety net for a device that reports nothing.
+     It records the limit of a task and derives its attention record in one transaction, so a hub that stops in between leaves neither and the next pass finds the conflict again.
+   - A reminder no session takes is not counted, so the limit would never come.
+     Two hours after the last prompt (`UNTAKEN_AFTER`) the hub records it in the same place and the task is shown the same way, if its newest main session rests, nobody stopped it and no turn of the task ran for an hour.
+     A resume without a turn is no work, because one that fails is tried again in every round.
+     The reminder stays due, and a session that takes it after all ends the record.
+   - The text comes from the hub as well (`remind_text`), with one place for the names of the pull requests.
+     Filling in these names is all that stays on the device: a link outside the core repositories is sealed with the workgroup key, which the hub never has, so the hub cannot name the pull request.
+     Without the text, or with one that has not exactly one such place, the device hands nothing.
+   - **One clock per task**: the told conflicts of a task are due together once the oldest of them is, and one prompt names them all, at most 50.
+     No reminder comes within an hour of the last one a session of the task took (`reminded_at`) or of the guard's last notice of a conflict, so what did not fit waits for the next interval and not for the next round.
+   - A task with conflicts in and outside the core repositories gets one prompt for both: the watch's, because only the device can name the sealed links.
+     It names of the core repositories what the guard would tell now.
+     The guard waits for it ten minutes longer than it is due (`guard_waits`), so a device that hands none keeps nothing back, and it counts that prompt as its own notice of each pull request it named.
+     Not chosen: the guard's notice for both kinds, since the hub cannot name the sealed ones.
+   - Nothing is due while a session or an operation of the task works, or after a person stopped or interrupted the newest main session.
+   - A pull request a task continues without a link of its own (`local_links`, section 1) has no row at the hub and gets no reminder; the task that holds the link does.
+6. **Side by side with older versions.**
+   The hub is deployed first.
+   An older runner still binds its key to the base tip and is served as before, and it ignores `remind`, `remind_text` and `guarded`.
+   A conflict that was told under such a key before the update is not told again: the runner computes the former key for the present base tip and for the tip of its own row and reports the conflict told under the new one.
+   Where the base moved since and the row lies on another device, neither matches, and that conflict is told once more.
+   A conflict told by such a runner outside the core repositories gets no reminder, so it is shown to a person after two hours at rest.
+   A runner sends `reminded` only for a link that carried `remind`, so an older hub never gets the field.
+   It names the head of a pull request only to a hub that says `pull_heads`, since an older one refuses the field.
+
 ## Worst-case delay
 
 There is no event source (cause 6), so detection is a bounded poll: at most one keeper tick (120 s) plus the round,
@@ -460,13 +549,12 @@ The decision is now:
    task whose current key no session of the watching task was told of, when a notice waits for the link or the key is
    untold for 300 seconds (`TELL_AFTER_S`, two device ticks and a margin, since `conflict_at`: the first report of the
    conflict, or of the first key after one a session of the watching task was told of).
-   The key binds the base tip,
-   which `develop` moves within minutes: a newer key of a conflict nobody was told of keeps `conflict_at`, so a
-   moving base never defers `tell` or the bound.
+   The key binds the head (section 7): a newer key of a conflict nobody was told of keeps `conflict_at`, so a
+   head that moves, or the base tip in the key of an older runner, never defers `tell` or the bound.
    With `tell`, the device tells the session itself in every live state: an idle or suspended one too (resumed),
    with the same prompt ID and text as the keeper's notice, so a conflict is still told once.
    A session in a turn that
-   took the same files on the same head stays `in_turn` until its turn ends, as in §2.
+   took the conflict of an earlier head stays `in_turn` until its turn ends, as in §2.
 3. **The device says why (a).**
    A report of `checking` or of an untold `conflict` carries `reason`.
    A link not read

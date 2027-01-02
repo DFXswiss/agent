@@ -174,6 +174,7 @@ ALLOWED: dict[str, str] = {
     "github/quota.py::ResponseCache.fallback": "whether only its age keeps a cached answer of GitHub from being fresh",
     "github/gitobj.py::tree_content": "the entries of a Git tree in Git's order",
     "github/migration_note.py::_renumbered": "the new migration files of a branch in their order",
+    "github/watch.py::remind": "the pull requests one reminder of the hub names, in a stable order of its text",
     "loki/reads.py::task_outside": "the sessions of a task outside the permitted access, in a stable query (ADR-775)",
     "queries/refetch.py::_pull": "the scopes of a read pulled again from the hub, in a stable order",
     "github/merge_base.py::_exported": "the skipped files of a workspace export, listed by path",

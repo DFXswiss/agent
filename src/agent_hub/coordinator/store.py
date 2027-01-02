@@ -228,20 +228,28 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
     )
 
 
-def driven_by_other(*, task: str, repo: str, repo_id: str, number: str) -> str:
+def driven(*, repo: str, repo_id: str, number: str, but: str | None = None) -> str:
     """The SQL condition that the machine drives the open core pull request `(repo_id, number)` (its repository's name
-    `repo`) for another task than `task`: an open task in the mode with a link of `_TASK_LINK` to it that the hub gives
-    its jobs (`left_to_task`) - where there is one, `SOLE` lets one of them drive. The pull request then has its leader,
-    whatever the mode of its responsible task says, so ADR-1517's guard (its rule 2 and the listing of its notices) and
-    the supervision wake no session of `task` for it. The aliases are no aliases of an outer query. Not a format
-    string."""
+    `repo`) for a task, other than `but` where that is given: an open task in the mode with a link of `_TASK_LINK` to
+    it that the hub gives its jobs (`left_to_task`) - where there is one, `SOLE` lets one of them drive. Its job
+    `conflict` is then the prompt of a conflict, so the conflict watch gives none (`agent_hub.contexts.watch`, "Once per
+    conflict"). The aliases are no aliases of an outer query. Not a format string."""
     kept = left_to_task(task="bt.task_id", repo=repo, repo_id=repo_id, number=number)
+    other = "" if but is None else f" AND bt.task_id <> {but}"
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull_task bt JOIN hub.task b ON b.id = bt.task_id"
         f" JOIN hub.task_mode bm ON bm.task_id = bt.task_id AND bm.mode = '{MODE}' AND bm.state = 'on'"
-        f" WHERE bt.repo_id = {repo_id} AND bt.number = {number} AND bt.task_id <> {task}"
+        f" WHERE bt.repo_id = {repo_id} AND bt.number = {number}{other}"
         f" AND (bt.role = 'created' OR bt.source = 'title') AND b.state <> 'closed' AND NOT {kept})"
     )
+
+
+def driven_by_other(*, task: str, repo: str, repo_id: str, number: str) -> str:
+    """The SQL condition that the machine drives the open core pull request `(repo_id, number)` for another task than
+    `task` (`driven`). The pull request then has its leader, whatever the mode of its responsible task says, so
+    ADR-1517's guard (its rule 2 and the listing of its notices) and the supervision wake no session of `task` for
+    it."""
+    return driven(repo=repo, repo_id=repo_id, number=number, but=task)
 
 
 def led(repo_id: str, number: str) -> str:
@@ -792,15 +800,30 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
     return not idle and not any(machine.asks_on(state) for state in kept)
 
 
+_STATE_OF = (
+    "CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
+    f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
+    f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END"
+)
+"""What the driver state `tm.driver_state` keeps of the pull request `hub.core_pull p` of the repository `r`."""
+CONFLICT_JOB = (
+    "SELECT (s.state -> 'order' ->> 'session_id')::uuid AS session,"
+    " (s.state -> 'order' ->> 'at')::timestamptz AS ordered_at,"
+    " (s.state -> 'order' ->> 'delivered_at')::timestamptz AS delivered_at"
+    f" FROM (SELECT {_STATE_OF} AS state FROM hub.task_mode tm"
+    f" WHERE tm.task_id = k.task AND tm.mode = '{MODE}' OFFSET 0) s"
+    f" WHERE s.state -> 'order' ->> 'head' = p.head_sha AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}'"
+)
+"""The conflict job the task `k.task` has for the present head of the pull request `p` of the repository `r`, with the
+session that got it: what the conflict watch counts as a prompt of this conflict (`agent_hub.contexts.watch`). Only the
+kept state is read, by the key of the mode; no rule of the machine is asked."""
 _LEFT_CONFLICTS = (
     "SELECT s.state FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " CROSS JOIN LATERAL (SELECT tm.driver_state FROM (SELECT DISTINCT ct.task_id FROM hub.core_pull_task ct"
     " WHERE ct.repo_id = p.repo_id AND ct.number = p.number) l JOIN hub.task lt ON lt.id = l.task_id"
     f" JOIN hub.task_mode tm ON tm.task_id = l.task_id AND tm.mode = '{MODE}'"
     " WHERE tm.state = 'off' OR lt.state = 'closed' OFFSET 0) tm"
-    " CROSS JOIN LATERAL (SELECT CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
-    f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
-    f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END AS state) s"
+    f" CROSS JOIN LATERAL (SELECT {_STATE_OF} AS state) s"
     " WHERE p.id = %s AND s.state -> 'order' ->> 'head' = p.head_sha"
     f" AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}' AND s.state -> 'order' ->> 'delivered_at' IS NOT NULL"
 )

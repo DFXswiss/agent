@@ -14,15 +14,19 @@
   then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
+  The notices of one session that only name a conflict with the base are one prompt (`_merged`, ADR-1517 section 14),
+  whose text names every pull request (`conflicts`): `id` and `prompt_id` are those of the oldest order, and `covers`
+  names all of them.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
   reported `covers`: the rows of exactly the text the session got, however often the notice was listed since and
   whichever report of it was lost. A report without marks (a runner that no longer remembers the hand-over names the
-  order alone) keeps none, so those rows are told once more. It is audited `pr.unattended` with the step
-  `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
-  `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
-  or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
-  delivered one changes nothing. Only the first `delivered` takes the order's row: an outcome that changes nothing
-  writes nothing, so its commit waits for no flush of the write-ahead log (ADR-1191).
+  order alone) keeps none, so those rows are told once more. The other orders `covers` names (`_COVERED`, of the same
+  session and not delivered yet) are delivered with it, each audited as well. It is audited `pr.unattended` with the
+  step `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt);
+  `held` and `refused` change nothing - the order stays listed while it holds. An order that is not of the session and
+  device, or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered`
+  of a delivered one changes nothing. Only the first `delivered` takes the order's row: an outcome that changes
+  nothing writes nothing, so its commit waits for no flush of the write-ahead log (ADR-1191).
 """
 
 from __future__ import annotations
@@ -33,38 +37,44 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import personwaits
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import driven_by_other, left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
-from agent_hub.openpulls.wakes import BEFORE_REVIEW2, HELD, ordered_session
+from agent_hub.openpulls.wakes import BEFORE_REVIEW2, CONFLICT, HELD, ordered_session
 from agent_hub.records import kinds
 
 KIND = "pull"
 AUDIT = "pr.unattended"
 _DELIVER = (
-    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s, refused = %s,"
+    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s,"
+    " refused = CASE WHEN o.id = %s THEN %s::text[] END,"
     f" session_id = {ordered_session('o')}, retired_session = NULL FROM hub.task t, hub.core_pull p"
-    " WHERE o.id = %s AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id AND p.number = o.number"
-    " RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
+    " WHERE o.id = ANY(%s) AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id"
+    " AND p.number = o.number RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
 )
-"""Mark the order delivered once with the refused rows its text named, and answer what its audit row names (the task's
-place and the hub's row of the pull request). An order retired meanwhile gets its session back: it counts from now on
-(`agent_hub.openpulls.store`, "Retired")."""
+"""Mark the orders of one prompt delivered once, the one the report names with the refused rows its text named, and
+answer what their audit rows name (the task's place and the hub's row of the pull request). An order retired meanwhile
+gets its session back: it counts from now on (`agent_hub.openpulls.store`, "Retired")."""
+_COVERED = (
+    f"SELECT o.id FROM hub.core_pull_order o WHERE o.id = ANY(%s) AND {ordered_session('o')} = %s"
+    " AND o.kind = 'notice' AND o.delivered_at IS NULL ORDER BY o.id FOR UPDATE"
+)
+"""The other orders of the session a prompt carried (`_merged`), taken in one order; a mark of a refused row names
+none. By the primary key."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
+_ONE_PROMPT = (
+    f"CASE WHEN o.kind = 'notice' AND o.next_step = '{CONFLICT}' AND o.review2_model IS NULL"
+    " THEN o.session_id ELSE o.id END"
+)
+"""What the orders of one prompt have in common: the session of those that name a conflict alone (`_merged`), the order
+itself for every other one."""
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
-    " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
-    " AND f.number = o.number AND f.head_sha = o.head_sha),"
-    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
-    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"
-    " EXISTS (SELECT 1 FROM hub.task_mode w"
-    " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off'),"
-    " o.ordered_at, o.repo_id, o.task_id, p.id, p.org_id, p.base FROM hub.session s"
+    "WITH listed AS MATERIALIZED (SELECT o.id, o.ordered_at, " + _ONE_PROMPT + " AS prompt FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.retired_at IS NULL"
     " AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
@@ -79,7 +89,21 @@ _OPEN = (
     + ") AND NOT "
     + driven_by_other(task="o.task_id", repo="r.full_name", repo_id="o.repo_id", number="o.number")
     + " AND s.id =(SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
-    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)),"
+    " begun AS (SELECT id, first_value(ordered_at) OVER oldest AS first_at, first_value(id) OVER oldest AS first_id"
+    " FROM listed WINDOW oldest AS (PARTITION BY prompt ORDER BY ordered_at, id)),"
+    " placed AS (SELECT id, dense_rank() OVER (ORDER BY first_at, first_id) AS place FROM begun)"
+    " SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated,"
+    " o.next_step, (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
+    " AND f.number = o.number AND f.head_sha = o.head_sha),"
+    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
+    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"
+    " EXISTS (SELECT 1 FROM hub.task_mode w"
+    " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off'),"
+    " o.ordered_at, o.repo_id, o.task_id, p.id, p.org_id, p.base FROM placed k"
+    " JOIN hub.core_pull_order o ON o.id = k.id JOIN hub.core_repo r ON r.id = o.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number"
+    " WHERE k.place <= %s ORDER BY k.place, o.ordered_at, o.id"
 )
 """The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
 (module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
@@ -88,7 +112,9 @@ _OPEN = (
 head without a change; read only for a task in the mode), and the hub drives the pull request for no other task
 (`driven_by_other`) - an order that no longer holds is never handed (ADR-1517 section 3).
 Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
-never read (the index `core_pull_order_open` by session)."""
+never read (the index `core_pull_order_open` by session). The limit counts prompts, not orders (`_ONE_PROMPT`): the
+orders are put together first, so the conflicts of a task are never split between two answers; what a notice is made of
+is read only for the orders within it, by their keys."""
 _HANDED = (
     "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
     f" JOIN hub.session s ON s.id = {ordered_session('o')} WHERE o.id = %s AND {ordered_session('o')} = %s"
@@ -255,6 +281,20 @@ def text(
     )
 
 
+def conflicts(pulls: Sequence[tuple[str, int, str]], *, recorded: bool = False) -> str:
+    """The one prompt of several open pull requests of a task, `(repository, number, head)`, whose next step is the
+    conflict with their base (`_merged`)."""
+    named = ", ".join(f"{repo}#{number} (head {head_sha[:12]})" for repo, number, head_sha in pulls)
+    return (
+        f"{len(pulls)} pull requests of this task are open and no session works on them: {named}.\n"
+        "The next step of each: it is in conflict with its base, so take the base in, resolve the conflict and push.\n"
+        "Continue each of them now to its finished state as the repository's rules say; when one is no longer wanted,"
+        f" {CLOSE_RECORDED if recorded else CLOSE}.\n"
+        f"{ALONE}"
+        f"{RULE}"
+    )
+
+
 _WIDTH = 12
 """The columns of `_OPEN` a notice is made of; the rest is what `_holding` asks with."""
 
@@ -286,7 +326,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: d
     rows = _holding(connection, connection.execute(_OPEN, (device, limit)).fetchall(), now, decides=records)
     # `records_decide` acts only on a coordinated repository (`agent_hub.features.RECORDS_DECIDE`)
     deciding = kinds.decides(switches, "notice")
-    return [
+    found = [
         {
             "id": str(order),
             "kind": KIND,
@@ -312,6 +352,38 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: d
             row[:_WIDTH] for row in rows
         )
     ]
+    # a session's conflict that keeps a prompt of its own shares the place of the others: whole notices are cut here
+    return _merged(found, rows, recorded=deciding)[:limit]
+
+
+COVERED_MAX = 100
+"""The orders one notice covers at most, the bound of `covers` in the contract (device-notices.response.json); a
+session with more conflicts gets the rest with the next prompt."""
+
+
+def _merged(found: list[dict[str, Any]], rows: Sequence[Sequence[Any]], *, recorded: bool) -> list[dict[str, Any]]:
+    """The notices `found` of the orders `rows`, with those of one session that only name a conflict as one prompt in
+    the place of the oldest (module docstring). One that says more - a new session, a Review 2 of another model, a
+    refused row, that the hub stopped leading - keeps a prompt of its own."""
+    groups: dict[UUID, list[int]] = {}
+    for place, row in enumerate(rows):
+        plain = row[1] == "notice" and row[8] == CONFLICT and row[6] is None and row[11] is not True
+        if plain and not ignores.refused(row[9]):
+            groups.setdefault(row[2], []).append(place)
+    gone: set[int] = set()
+    for places in groups.values():
+        if len(places) < 2:
+            continue
+        several = [rows[place] for place in places[:COVERED_MAX]]
+        found[places[0]] |= {
+            "text": conflicts(
+                [(str(row[5]), int(row[3]), str(row[4])) for row in several],
+                recorded=recorded and all(row[7] is True for row in several),
+            ),
+            "covers": [str(row[0]) for row in several],
+        }
+        gone.update(places[1:])
+    return [notice for place, notice in enumerate(found) if place not in gone]
 
 
 def _delivered(connection: Any, statement: str, key: UUID, session: UUID, device: UUID) -> bool:
@@ -339,24 +411,30 @@ def outcome(
         unchanged()  # a report of the same order that took the row first has delivered it
         return {"state": "delivered"}
     # the order's row is held and undelivered (`_HANDED_LOCKED`): the update finds it
-    named = sorted({mark.hex for mark in covers[1:]}) or None
-    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, named, key)).fetchone()
-    append_audit(
+    others: list[UUID] = []
+    if covers[1:]:
+        others = [row[0] for row in connection.execute(_COVERED, (covers[1:], session)).fetchall()]
+    named = sorted({mark.hex for mark in covers[1:] if mark not in others}) or None
+    delivered = connection.execute(_DELIVER, (now, device, key, named, [key, *others])).fetchall()
+    append_audits(
         connection,
-        AuditRow(
-            at=now,
-            actor_kind="device",
-            actor_id=device,
-            action=AUDIT,
-            result="ok",
-            org_id=org_id,
-            wg_id=wg_id,
-            task_id=task_id,
-            session_id=session,
-            device_id=device,
-            target_kind="task",
-            target_id=str(task_id),
-            detail={"pull_id": str(pull_id), "number": int(number), "step": "delivered"},
-        ),
+        [
+            AuditRow(
+                at=now,
+                actor_kind="device",
+                actor_id=device,
+                action=AUDIT,
+                result="ok",
+                org_id=org_id,
+                wg_id=wg_id,
+                task_id=task_id,
+                session_id=session,
+                device_id=device,
+                target_kind="task",
+                target_id=str(task_id),
+                detail={"pull_id": str(pull_id), "number": int(number), "step": "delivered"},
+            )
+            for org_id, wg_id, task_id, pull_id, number in delivered
+        ],
     )
     return {"state": "delivered"}

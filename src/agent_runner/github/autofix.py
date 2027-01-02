@@ -22,7 +22,9 @@ text unchanged as priority 1 and reports what happened.
   pause holds the hand-over as it holds a person's prompt; the start states before the agent came up wait. An order
   handed before is handed again under the same prompt ID only to an idle or suspended session, once its `handed_at` is
   `rehand_after_s` old. With the first hand-over to a session the device writes the sealed chat event
-  `pr.fix_instruction` (`EVENT`, `chat`) through its outbox.
+  `pr.fix_instruction` (`EVENT`, `chat`) through its outbox. An order whose conflict a notice of the watch told the
+  session already, or handed to it, is not handed and nothing is reported of it (`watch.claim_order`): the watch reports
+  who was told, and the hub drops the order. A handed order takes the conflict's row, so the watch tells it no more.
 - **Outcome** (`report`, `POST /v1/device/fix-orders/{id}` with `{outcome, session_id, code}`): `handed`, `taken` (its
   platform prompt was accepted), `lost` (the session ended, `stopping` included, before its agent took it - also when
   it was never handed: the hub wakes the task) or `refused` with the guest's code (`guest_unsupported` for a guest
@@ -43,7 +45,7 @@ from typing import Any
 
 from agent_runner.billing import pause as credit
 from agent_runner.errors import RunnerError
-from agent_runner.github import events, fix_instruction
+from agent_runner.github import events, fix_instruction, watch
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orchestrator import gate
@@ -292,10 +294,15 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
         vm = None if current is None else await vm_running(env, current)
         if current is None or vm is None:
             return None
+        conflict = (order.chat.repo, order.chat.number, order.chat.head_sha, order.chat.base_sha)
+        if not await watch.claim_order(env, current, conflict, order.prompt_id):
+            _line(env, f"told_already session_id={session_id} order_id={order.id}")
+            return None
         async with env.transaction() as conn:
             cur = await conn.execute(HAND, (order.prompt_id, session_id, CAUSE, order.priority, order.hold_s))
             written = await cur.fetchone()
         if written is None:
+            await watch.release_order(env, session_id, order.prompt_id)
             _line(env, f"refused session_id={session_id} order_id={order.id} code={REUSED}")
             return REUSED
         try:
@@ -323,6 +330,7 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
 async def _release(env: SessionEnv, order: Order, first_time: bool) -> None:
     async with env.transaction() as conn:
         await conn.execute(RELEASE, (first_time, order.prompt_id, order.session_id))
+    await watch.release_order(env, order.session_id, order.prompt_id)
 
 
 def chat(order: Order) -> dict[str, Any]:

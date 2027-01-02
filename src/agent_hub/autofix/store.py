@@ -33,13 +33,19 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     of the mode or closed, such a job counts only while its session may still work on it (`still_fixing`);
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
-  - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
-    unless one of the same pull request, head and base exists that no clean read cleared (`pr_fix_once`, also against a
-    concurrent decision), one of the same head is open, or - for the same head - the newest one that reached a device
-    (handed, taken or `lost`) was ordered less than `SAME_HEAD_S` ago, or the newest taken one's turn has not ended or
-    the task waits for a person's answer (decision 4). An order not
-    handed yet of another head or base, and a handed one of another head, is `superseded` by the new one, else
-    `outdated`: a pull request never has two open orders.
+  - a conflict a session of the responsible task was told of already, by the conflict watch of its device (ADR-608) or
+    by the guard of open pull requests (ADR-1517) (`_told_otherwise`): no order, and one no device got yet ends
+    `outdated`, so a notice and an order never both reach a session for one conflict;
+  - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`), one per
+    conflict: a conflict is the pull request on one head until a clean read, whatever the tip of its base. So there is
+    none while one of the same pull request and head exists that no clean read cleared; a push to the base makes no new
+    order, and neither ends nor renews the open one, whose session merges the newest base anyway. Of a conflict that
+    came back on the same head a new order waits until the newest one a session took was ordered at least `SAME_HEAD_S`
+    ago, its turn ended and the task waits for no person's answer (decision 4). An open order of another head is
+    `superseded` by the new one, else `outdated`: a pull request never has two open orders. `pr_fix_once`
+    holds one order of a pull request, head and base against a concurrent decision. A conflict that stays
+    although its order was taken is told again by the guard of open pull requests alone (ADR-1517 section 14), never by
+    a second order.
 - A blocked occasion is told once per pull request, head and reason (`pr.conflict_unfixable`, `notify`) to the task's
   assignee, else its owner.
 
@@ -116,8 +122,9 @@ FIX_ENDED_SIGNAL = "pull.fix_ended"
 may wait for it (`agent_hub.merging.signals`)."""
 PRIORITY = 1
 SAME_HEAD_S = 3600
-"""For the same head, a new order only when the newest order that reached a device was ordered at least this long ago
-(decision 4)."""
+"""For a conflict that came back on the same head, a new order only when the newest order a session took was ordered at
+least this long ago (decision 4); and how long a notice of the guard of open pull requests stands for an
+order (`_told_otherwise`)."""
 REHAND_AFTER_S = 300
 """`rehand_after_s` of an order: a device hands a handed order again when its prompt was not taken this long after the
 hand-over (the order's prompt ID makes it the same prompt; ADR-1088 section 13)."""
@@ -328,8 +335,8 @@ def _insert(connection: Connection, pull: port.Pull, values: dict[str, Any], now
 
 def end(decision: Decision, found: Iterable[Order], states: tuple[str, ...], into: str, *, clear: bool = False) -> None:
     """End the orders in `states` as `into` (`outdated`, `superseded`), audited. An order that ends before it was handed
-    (`ordered`) was never sent: it is cleared too (`cleared_at`), so it does not use up the one order per pull request,
-    head and base (`pr_fix_once`, `_may_order`) - after `off` and `on` again, or a task link that came back, the
+    (`ordered`) was never sent: it is cleared too (`cleared_at`), so it does not use up the one order per conflict
+    (`_may_order`, `pr_fix_once`) - after `off` and `on` again, or a task link that came back, the
     conflict that is still open is ordered again. `clear` clears every order it ends (one whose task is no longer the
     responsible one, `_conflict`). Any other order keeps the `cleared_at` stored: `found` may have been read before a
     clean read cleared it in the same transaction (`decide`), so it is never written back."""
@@ -440,34 +447,47 @@ def _turn_ended(connection: Connection, order: Order) -> bool:
 
 
 def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id: UUID, stale: set[UUID]) -> bool:
-    """No repeats (module docstring; decision 4); `stale` are the orders this decision ends anyway. The hour of the same
-    head counts from the newest order of that head that reached a device (`_sent`), so an order that ended `lost`
-    makes no new one with every new base of its head; an order ended before it was handed was never sent, and one a
-    clean read or a change of the responsible task cleared ended its occasion: neither counts."""
+    """No repeats (module docstring; decision 4); `stale` are the orders this decision ends anyway. An order of the head
+    that no clean read and no change of the responsible task cleared is this conflict's one order, in whatever state it
+    is and whatever its base was: an open one, a taken one, and one a device refused or that ended after its hand-over.
+    One ended before it was handed was never sent and is cleared (`end`). After a clean read the conflict is a new one,
+    and the hour of its head counts from the newest order of that head a session took."""
     made = [order for order in found if order.state != BLOCKED and order.id not in stale]
-    key = (pull.head_sha, pull.base_sha)
-    if any((order.head_sha, order.base_sha) == key and order.cleared_at is None for order in made):
-        return False
     same = [order for order in made if order.head_sha == pull.head_sha]
-    if any(order.state in OPEN for order in same):
+    if any(order.cleared_at is None or order.state in OPEN for order in same):
         return False
-    sent = next((order for order in same if _sent(order)), None)
-    if sent is None:
-        return True
     taken = next((order for order in same if order.taken_at is not None), None)
+    if taken is None:
+        return True
     connection = decision.connection
-    if sent.ordered_at > decision.now - timedelta(seconds=SAME_HEAD_S) or (
-        taken is not None and not _turn_ended(connection, taken)
-    ):
+    if taken.ordered_at > decision.now - timedelta(seconds=SAME_HEAD_S) or not _turn_ended(connection, taken):
         return False
-    return taken is None or connection.execute(f"SELECT EXISTS {WAITING_PERSON}", (task_id,)).fetchone() == (False,)
+    return connection.execute(f"SELECT EXISTS {WAITING_PERSON}", (task_id,)).fetchone() == (False,)
 
 
-def _sent(order: Order) -> bool:
-    """The order counts for the hour of its head: it was taken, or it reached a device - handed, or ended `lost`
-    (refused by the device, `undelivered`) - and no clean read or change of the responsible task cleared it since."""
-    reached = order.handed_at is not None or order.state == LOST
-    return order.taken_at is not None or (reached and order.cleared_at is None)
+_TOLD_OTHERWISE = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.pr_link_watch w ON w.repo_id = p.repo_id"
+    " AND w.number = p.number JOIN hub.session s ON s.id = w.told_session_id WHERE p.id = %(pull)s"
+    " AND w.repo_id IS NOT NULL AND w.state = 'conflict' AND w.told_key = w.conflict_key AND s.task_id = %(task)s"
+    " AND COALESCE(w.told_head, p.head_sha) = p.head_sha)"
+    " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_order o ON o.repo_id = p.repo_id"
+    " AND o.number = p.number AND o.head_sha = %(head)s WHERE p.id = %(pull)s AND o.task_id = %(task)s"
+    " AND o.kind IN ('notice', 'start') AND o.next_step = 'conflict' AND o.ordered_at > %(since)s"
+    " AND (o.retired_at IS NULL OR o.delivered_at IS NOT NULL))"
+)
+"""A session of the task was told of the pull request's conflict by the conflict watch of its device, whose report the
+watch row keeps with the head it was told of (`agent_hub.contexts.watch`, "Once per conflict"; a prompt of an earlier
+head tells nothing of this one, `watch.TOLD_HEAD`), or the guard of open pull requests named the conflict
+as the next step of this head since `since` (`agent_hub.openpulls.store`; a notice retired before a device took it told
+nobody). By the primary key of `hub.core_pull` and the indexes `pr_link_watch_pull` and `core_pull_order_head`."""
+
+
+def _told_otherwise(decision: Decision, pull: port.Pull, task_id: UUID) -> bool:
+    """Whether the responsible task knows the conflict already by another way than an order (`_TOLD_OTHERWISE`). The
+    guard's notice counts for `SAME_HEAD_S`, so a conflict that came back after a clean read is ordered again."""
+    since = decision.now - timedelta(seconds=SAME_HEAD_S)
+    named = {"pull": pull.id, "task": task_id, "head": pull.head_sha, "since": since}
+    return bool(cast(tuple[bool], decision.connection.execute(_TOLD_OTHERWISE, named).fetchone())[0])
 
 
 def newest_session(connection: Connection, task_id: UUID) -> tuple[UUID, str, UUID | None] | None:
@@ -637,13 +657,9 @@ def _conflict(
 ) -> None:
     """A consistent conflict of a pull request in effect (module docstring, "Conflict")."""
     connection, now = decision.connection, decision.now
-    # an order of another head is stale whether handed or not (a pull request has one open order), one of another
-    # base of the same head only while not handed (the handed one merges the newest base anyway)
-    stale = {
-        o.id
-        for o in found
-        if (o.state in OPEN and o.head_sha != pull.head_sha) or (o.state == ORDERED and o.base_sha != pull.base_sha)
-    }
+    # an order of another head is stale whether handed or not (a pull request has one open order); one of another base
+    # of the same head is not: it is the same conflict, and its session merges the newest base anyway
+    stale = {o.id for o in found if o.state in OPEN and o.head_sha != pull.head_sha}
     task_id, report = responsible(connection, tasks)
     # an open order of a task that is no longer the responsible one (closed, or another task took over) ends and is
     # cleared: its task no longer fetches it, and it must neither block the responsible task's order nor hold its key
@@ -661,7 +677,10 @@ def _conflict(
         block(decision, pull, task_id or report, reason)
         return
     refused = any(o.state == BLOCKED and o.reason in HEAD_BLOCKED and o.head_sha == pull.head_sha for o in found)
-    may = not refused and _may_order(decision, found, pull, cast(UUID, task_id), stale | moved)
+    told = _told_otherwise(decision, pull, cast(UUID, task_id))
+    if told:  # the session knows this conflict: an order no device got yet is not handed beside it
+        end(decision, [o for o in found if o.id not in stale | moved], (ORDERED,), OUTDATED)
+    may = not (refused or told) and _may_order(decision, found, pull, cast(UUID, task_id), stale | moved)
     into = SUPERSEDED if may else OUTDATED
     end(decision, [o for o in found if o.id in moved], OPEN, into, clear=True)  # cleared before `pr_fix_once`
     order = None

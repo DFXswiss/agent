@@ -60,8 +60,9 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 
 **Again** (the owner's order of 2026-12-19: every open pull request has a session that really works on it). The guard
 does not stop after one try: a notice goes to the same session again once its newest notice or start of this head was
-handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending gets a new start whenever the newest
-start of this head is at least `REPEAT_AFTER` old. Rules 1 to 6 still hold first, and "The next step" and "The limit".
+handed at least `REPEAT_AFTER` ago, and a task whose sessions keep ending gets a new start whenever the newest start of
+this head is at least `REPEAT_AFTER` old. The time counts from the hand-over, whenever the order was made: a device that
+fetches a notice late brings the next one no sooner. Rules 1 to 6 still hold first, and "The next step" and "The limit".
 
 **Own pull requests** (ADR-1517 section 10; `Pull.own`). "Waiting", "Stopped", "The next step", "The limit" and "A
 silent device" hold only for a pull request the platform's App opened (`agent_hub.dfx_app.display.app`), or the
@@ -83,6 +84,27 @@ for it or the hub leads it, it orders nothing either, for at most `REPEAT_AFTER`
 everything else from the first pass that saw exactly this wait at this head (`wakes.seen`, `wakes.began`), and what runs
 longer counts as lost. While the stored next step is outdated it orders nothing as well, for at most `GUARD_AFTER`
 (`wakes.unread`). Else the order keeps the step, and its notice names it.
+
+**A conflict that was told** (section 14; `_conflict_told`). A conflict has a prompt of its own: the order of auto-fix
+(ADR-1088) or the notice of the conflict watch (ADR-608), one per pull request and head until GitHub names it clean. For
+an own pull request whose next step is the conflict that prompt is the first notice: the guard orders none beside it,
+and its own one follows `REPEAT_AFTER` after the prompt reached the task (or was ordered, when no device took it). A
+conflict nobody was told of yet has `GUARD_AFTER` for its prompt. No push to the base moves either time. A notice no
+device took yet is kept back just so once the task got such a prompt after it was made (`on_offer`). Where the guard's
+notice came first, since the session rested when GitHub named the conflict, it is the conflict's own prompt: the watch
+counts it as told and gives none beside it (`agent_hub.contexts.watch`, "Once per conflict").
+
+**One notice for the conflicts of a task** (section 14; `_with_others`). The notice of a conflict also orders, in the
+same transaction and by the same rules, the notices of the task's other own pull requests whose next step is the
+conflict and that are due as well, at most `OTHERS_MAX`; the device gets them as one prompt that names all
+(`agent_hub.notices.pull`). One that becomes due less than `REPEAT_AFTER` after the session was handed such a prompt
+waits for the next one, so a task with many conflicts is told of them once an hour, not once per pull request. The
+others are read before the audit lock, as the pull request of the pass is (`_others_due`); under it the guard asks only
+what another holder of that lock may have changed meanwhile. A conflict outside the core repositories the guard cannot
+name, since the hub knows its link sealed. A task that has one as well gets one prompt all the same: the conflict watch
+names both kinds in its reminder, and the guard waits for that one, at most `GUARD_AFTER` beyond the time it is due
+(`contexts.watch.guard_waits`). It counts the reminder as its own notice of each pull request it named (`reminded`), and
+orders none of a conflict within `REPEAT_AFTER` after any reminder the task took.
 
 **The limit** (section 10). `wakes.MAX_WAKES` notices and starts per state and `wakes.MAX_TOTAL` over all steps; then
 the order `limit` once, audited `pr.unattended` with that step, and the attention record of the task shows it to a
@@ -225,9 +247,11 @@ pass. The row `hub.core_pull_wait` of an own pull request, which only the guard 
 comes before every lock below and is held until the transaction ends. A notice or start writes it once more at the end
 (`wakes.ordered`), under the turn as well, so no other transaction holds it then. It names
 the pull request without a foreign key, so writing it takes no lock on `hub.core_pull`: the registration of a
-review record takes the audit lock first and then that row (`agent_hub.pulls.records.PULL`). The global audit lock
-follows and is waited for, since the order is audited. That wait, and every other one of a step, is bounded,
-and a refused one comes first in a pass that follows soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
+review record takes the audit lock first and then that row (`agent_hub.pulls.records.PULL`). Where the pass may order
+the notice of a conflict, the turns of the task's other conflicts come next, and their lock of the supervision (below),
+each tried and never waited for (`_others_due`). The global audit lock follows and is waited for, since the order is
+audited. That wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows
+soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
 comes after it, so that no writer of a prompt waits behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`),
 then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds is decided by
 the next pass (ADR-1191 section 3; one still owed after an event is tried again after
@@ -253,7 +277,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.attention.derive import CREDIT_EMPTY, MODEL_QUOTA, QUOTA_CHOICE, QUOTA_WAIT, SUSPENDED, URGENCY_HOLD
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits, hold, wait_audit_lock
 from agent_hub.automerge import ignores, owners
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -269,7 +293,7 @@ from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, audit_row, lock_task, read_tasks, write_state
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit_row, lock_task, read_tasks, write_state
 from agent_hub.supervision.facts import HEAD_ROLES, pull_lock
 from agent_hub.tasks.completion import RUNNING
 
@@ -507,6 +531,8 @@ class Pull:
     """Whether the platform's App or a merge owner's own account opened it (module docstring, "Own pull requests")."""
     known: wakes.Known | None = None
     """The stored next step of an own pull request, dated by this pass (`wakes.seen`), None for one of others."""
+    supervision: bool = False
+    """Whether the switch `pull_supervision` is on, for the other pull requests of a notice (`_with_others`)."""
 
 
 NOTICE_CODES = {"notice": "told", "start": "started", "gave_up": "gave_up", "waits": "waits_for_person"}
@@ -700,14 +726,15 @@ def prompt_lock(connection: Connection, task_id: UUID) -> bool:
 
 
 _NEWEST_ORDER = (
-    "SELECT ordered_at, delivered_at IS NOT NULL FROM hub.core_pull_order WHERE repo_id = %s AND number = %s"
+    "SELECT GREATEST(ordered_at, delivered_at), delivered_at IS NOT NULL FROM hub.core_pull_order"
+    " WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s AND kind = ANY(%s) AND (%s::uuid IS NULL"
     " OR (session_id = %s::uuid AND (retired_at IS NULL OR delivered_at IS NOT NULL)))"
     " AND (%s::uuid IS NULL OR task_id = %s::uuid) ORDER BY ordered_at DESC, id DESC LIMIT 1"
 )
 """The newest order of the given kinds for the pull request's head (and of a given task), by the index
-`core_pull_order_head`; of a given session the newest one that was not retired before its device took it (module
-docstring, "Retired")."""
+`core_pull_order_head`, with the time its session took it, or of the order while none did ("Again"); of a given session
+the newest one that was not retired before its device took it (module docstring, "Retired")."""
 
 
 def _newest_order(
@@ -718,8 +745,8 @@ def _newest_order(
     *,
     task: UUID | None = None,
 ) -> tuple[datetime, bool] | None:
-    """`(ordered_at, delivered)` of the newest order of `kinds` for the pull request's head (and `session` or `task`,
-    when given), None without one."""
+    """`(at, delivered)` of the newest order of `kinds` for the pull request's head (and `session` or `task`, when
+    given), `at` when its session took it, or when it was ordered while none did; None without one."""
     place = (pull.repo_id, pull.number, pull.head_sha, list(kinds), session, session, task, task)
     found = connection.execute(_NEWEST_ORDER, place).fetchone()
     return None if found is None else (cast(datetime, found[0]), bool(found[1]))
@@ -753,7 +780,8 @@ def _ordered(connection: Connection, pull: Pull, kind: str, session: UUID | None
 
 def _due(found: tuple[datetime, bool] | None, now: datetime, *, delivered: bool = False) -> bool:
     """Whether a new order may follow the newest one `found` (module docstring, "Again"): none yet, or it is at least
-    `REPEAT_AFTER` old (and, with `delivered`, its notice was handed: an undelivered one is still listed)."""
+    `REPEAT_AFTER` old, counted from its hand-over (and, with `delivered`, its notice was handed: an undelivered one is
+    still listed)."""
     if found is None:
         return True
     return found[0] <= now - REPEAT_AFTER and (found[1] or not delivered)
@@ -770,8 +798,10 @@ def _order(
     review2_model: str | None = None,
     next_step: str | None = None,
     silent_since: datetime | None = None,
+    audited: list[AuditRow] | None = None,
 ) -> None:
-    """Store the order and audit it on the task (module docstring); `review2_model` the model its notice names for a
+    """Store the order and audit it on the task (module docstring), or leave its row to the caller's one append of
+    several (`audited`, `_with_others`); `review2_model` the model its notice names for a
     new Review 2 ("Review 2 of another model"), `next_step` the open step ("The next step"), `silent_since` the
     beginning of the silence of an `unheard` ("A silent device"). A notice or start keeps the head's refused rows
     ("Refused rows"). An order of an own pull request whose open step the hub does not know keeps `wakes.UNKNOWN`, which
@@ -791,7 +821,79 @@ def _order(
     detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     if next_step is not None:
         detail["next_step"] = next_step
-    audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
+    row = audit_row(HUB, AUDIT, task, now, detail=detail, session_id=session)
+    if audited is None:
+        append_audit(connection, row)
+    else:
+        audited.append(row)
+
+
+@dataclass(frozen=True)
+class Reminded:
+    """A core pull request whose conflict a reminder of the conflict watch named, and who took it (`reminded`)."""
+
+    repo_id: UUID
+    number: int
+    task_id: UUID
+    session_id: UUID
+    head_sha: str | None
+    """The head the reminder was for; None: it names none, which counts as the present one."""
+
+
+_REMINDED = (
+    "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+    " delivered_at, delivered_by, next_step) SELECT k.id, p.org_id, p.repo_id, p.number, p.head_sha, k.task,"
+    f" '{NOTICE}', k.session, %(now)s, %(now)s, %(device)s, '{wakes.CONFLICT}'"
+    " FROM unnest(%(ids)s::uuid[], %(repos)s::uuid[], %(numbers)s::int[], %(tasks)s::uuid[], %(sessions)s::uuid[],"
+    " %(heads)s::text[]) k(id, repo, number, task, session, head)"
+    " JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number"
+    " AND p.state = 'open' AND COALESCE(k.head, p.head_sha) = p.head_sha ORDER BY k.id RETURNING id, head_sha,"
+    " (SELECT q.id FROM hub.core_pull q WHERE q.repo_id = core_pull_order.repo_id"
+    " AND q.number = core_pull_order.number)"
+)
+"""The orders of `reminded`, each with the head and the hub's row of its pull request; none for a reminder of a head the
+pull request left since: it would count as a prompt of the new head, which nobody was told of."""
+
+
+def reminded(connection: Connection, taken: Sequence[Reminded], device: UUID, now: datetime, *, records: str) -> bool:
+    """A session took a reminder of the conflict watch that names these conflicts (module docstring, "One notice for
+    the conflicts of a task"): each is a notice of the guard at the head it was for, ordered and handed now, so it
+    counts for "Again" and "The limit" while that is the present head, and is none otherwise; audited `pr.unattended`
+    and recorded as every notice is; once for a pull request that several links name. In the report's transaction, which
+    holds the audit lock and keeps the rows for its one append; whether there was one."""
+    orders = {UUID(uuid7()): one for one in dict.fromkeys(taken)}
+    if not orders:
+        return False
+    named = {
+        "now": now,
+        "device": device,
+        "ids": list(orders),
+        "repos": [one.repo_id for one in orders.values()],
+        "numbers": [one.number for one in orders.values()],
+        "tasks": [one.task_id for one in orders.values()],
+        "sessions": [one.session_id for one in orders.values()],
+        "heads": [one.head_sha for one in orders.values()],
+    }
+    found = connection.execute(_REMINDED, named).fetchall()
+    task_rows = read_tasks(connection, {one.task_id for one in orders.values()})
+    for order, head, pull_id in found:
+        one = orders[order]
+        detail = {"pull_id": str(pull_id), "number": one.number, "step": NOTICE, "next_step": wakes.CONFLICT}
+        hold(
+            connection,
+            audit_row(HUB, AUDIT, task_rows[one.task_id], now, detail=detail, session_id=one.session_id),
+        )
+        if records != kinds.OFF:
+            hub_records.notice(
+                connection,
+                task=one.task_id,
+                repo=one.repo_id,
+                number=one.number,
+                head=head,
+                codes=[NOTICE_CODES[NOTICE]],
+                at=now,
+            )
+    return bool(found)
 
 
 def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Step:
@@ -1134,11 +1236,52 @@ _LEFT = (
 agent of the task works (rule 3)."""
 
 
+_CONFLICT_TOLD = (
+    "SELECT k.key, max(x.until) FROM unnest(%(keys)s::uuid[], %(pulls)s::uuid[], %(tasks)s::uuid[],"
+    " %(after)s::timestamptz[]) AS k(key, pull, task, after) JOIN hub.core_pull p ON p.id = k.pull CROSS JOIN LATERAL"
+    " (SELECT coalesce(f.taken_at, 'infinity'::timestamptz) AS at,"
+    " coalesce(f.taken_at, f.ordered_at) + %(again)s AS until FROM hub.pr_fix f"
+    " WHERE f.pull_id = p.id AND f.head_sha = p.head_sha AND f.task_id = k.task"
+    " AND f.state IN ('ordered', 'handed', 'taken') AND f.cleared_at IS NULL"
+    " UNION ALL SELECT t.told_at, coalesce(t.told_at + %(again)s, w.conflict_at + %(first)s)"
+    " FROM hub.pr_link_watch w LEFT JOIN LATERAL (SELECT w.told_at FROM hub.session s WHERE s.id = w.told_session_id"
+    f" AND s.task_id = k.task AND w.told_key = w.conflict_key AND {watch.TOLD_HEAD}) t ON true"
+    " WHERE w.repo_id = p.repo_id AND w.number = p.number AND w.repo_id IS NOT NULL AND w.state = 'conflict') x"
+    " WHERE x.until > %(now)s AND (k.after IS NULL OR x.at > k.after) GROUP BY k.key"
+)
+"""Until when the conflict of each pull request is told by its own prompt (module docstring, "A conflict that was
+told"): `again` after auto-fix's order of the head was taken, or ordered while nobody took it, and after the watch told
+a session of the task (of this head, `watch.TOLD_HEAD`), or `first` after the watch first saw a conflict nobody of the
+task was told of; of a prompt given after `after`, where one is named; an open order is still to come, whatever its
+time. A conflict nobody was told of is no prompt, so it never holds back a notice that was ordered already: that notice
+is the conflict's first one, and the watch counts it as told (`contexts.watch`, "Once per conflict"). By the indexes
+`pr_fix_pull` and `pr_link_watch_pull` and the primary keys."""
+
+
+def _conflict_told(
+    connection: Connection, asked: Sequence[tuple[UUID, UUID, UUID | None, datetime | None]], now: datetime
+) -> dict[UUID, datetime]:
+    """`_CONFLICT_TOLD` for each `(key, pull, task, after)` by its key, the ones that are not told left out."""
+    if not asked:
+        return {}
+    named = {
+        "keys": [one[0] for one in asked],
+        "pulls": [one[1] for one in asked],
+        "tasks": [one[2] for one in asked],
+        "after": [one[3] for one in asked],
+        "again": REPEAT_AFTER,
+        "first": GUARD_AFTER,
+        "now": now,
+    }
+    return dict(connection.execute(_CONFLICT_TOLD, named).fetchall())
+
+
 def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> set[UUID]:
     """The ones of the orders that still hold as the next pass of the guard would judge them (module docstring,
-    "Retired"), read in three statements and one more for an order that names a model; nothing is written, since a
-    request asks. An order is never judged as of a time before it was made. The word that the hub stopped leading
-    (`_word`) holds whoever has the step, as long as the guard does not leave its task alone."""
+    "Retired"), read in three statements, one more for an order that names a model and one for all that name a conflict
+    (`_conflict_told`); nothing is written, since a request asks. An order is never judged as of a time before it was
+    made. The word that the hub stopped leading (`_word`) holds whoever has the step, as long as the guard does not
+    leave its task alone."""
     if not offered:
         return set()
     asked = {
@@ -1151,9 +1294,20 @@ def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) 
     times = {one.order: max(now, one.ordered_at) for one in offered}
     known = wakes.look(connection, {one.pull.pull_id: times[one.order] for one in offered})
     words = {order for (order,) in connection.execute(_WORDS, ([one.order for one in offered],)).fetchall()}
+    told = _conflict_told(
+        connection,
+        [
+            (one.order, one.pull.pull_id, one.pull.task_id, one.ordered_at)
+            for one in offered
+            if one.word == wakes.CONFLICT and one.order not in words
+        ],
+        now,
+    )
     found: set[UUID] = set()
     for one in offered:
-        if one.session in left or (one.model is not None and review2_due(connection, one.pull) != one.model):
+        if one.order in told or one.session in left:
+            continue
+        if one.model is not None and review2_due(connection, one.pull) != one.model:
             continue
         if one.order in words:
             found.add(one.order)
@@ -1355,11 +1509,14 @@ def _notice(
     *,
     effects: Effects,
     review2_model: str | None = None,
+    others: Others | None = None,
 ) -> Step:
     """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
     its notice already (its `start` order). Again (module docstring, "Again") once the newest notice or start of this
     head to this session was handed and is at least `REPEAT_AFTER` old, or at once for a refused row it was not told of
-    or a pull request the hub stopped leading (`_told_at_once`), unless the pull request rests (`_rests`)."""
+    or a pull request the hub stopped leading (`_told_at_once`), unless the pull request rests (`_rests`) or its
+    conflict was told (`_conflict_rests`); the notice of a conflict brings those of the task's others
+    (`_with_others`, `others` as `_others_due` read them)."""
     at_once = _told_at_once(connection, pull, newest)
     order = None if at_once else _newest_order(connection, pull, (NOTICE, START), newest[0])
     if order is not None and not _due(order, now, delivered=True):
@@ -1372,9 +1529,12 @@ def _notice(
     found = _known(pull, review2_model)
     # the word that the hub stopped leading waits for no step either ("Left by the hub")
     left = at_once and _left_by_hub(connection, pull)
-    rests = None if left else _rests(connection, pull, task, now, found=found, effects=effects, beyond=at_once)
+    rests = None if at_once else _conflict_rests(connection, pull, task, newest[0], now, found=found)
+    if rests is None and not left:
+        rests = _rests(connection, pull, task, now, found=found, effects=effects, beyond=at_once)
     if rests is not None:
         return rests
+    word = wakes.step(found)
     _order(
         connection,
         pull,
@@ -1383,9 +1543,138 @@ def _notice(
         session=newest[0],
         now=now,
         review2_model=review2_model,
-        next_step=wakes.step(found),
+        next_step=word,
     )
+    if others is not None and others.session == newest[0] and review2_model is None and not at_once:
+        _with_others(connection, others, task, newest, now, effects=effects)
     return Step(NOTICE, device=newest[2], due=now + REPEAT_AFTER)
+
+
+_CONFLICTS_HANDED = (
+    "SELECT max(o.delivered_at) FROM (SELECT DISTINCT ct.repo_id, ct.number FROM hub.core_pull_task ct"
+    " WHERE ct.task_id = %(task)s) k JOIN hub.core_pull_order o ON o.repo_id = k.repo_id AND o.number = k.number"
+    " WHERE o.session_id = %(session)s AND o.kind = 'notice' AND o.next_step = 'conflict'"
+    " AND o.delivered_at > %(since)s AND (o.repo_id, o.number) <> (%(repo)s, %(number)s)"
+)
+"""When the session was last handed a notice of a conflict of another pull request of its task since `since`, by the
+index of `hub.core_pull_task` on the task and the index `core_pull_order_head`."""
+
+
+def _conflict_rests(
+    connection: Connection, pull: Pull, task: TaskRow, session: UUID, now: datetime, *, found: wakes.Known | None
+) -> Step | None:
+    """Why no notice of an own pull request's conflict is given now: the conflict has its own prompt (`_conflict_told`),
+    the session was handed a notice of other conflicts of its task less than `REPEAT_AFTER` ago, or the conflict watch
+    reminded the task of them or is about to (`watch.guard_waits`; module docstring, "One notice for the conflicts of a
+    task"). None for every other step."""
+    if not pull.own or wakes.step(found) != wakes.CONFLICT:
+        return None
+    until = _conflict_told(connection, [(pull.pull_id, pull.pull_id, task.id, None)], now).get(pull.pull_id)
+    if until is None:
+        named = {"task": task.id, "session": session, "repo": pull.repo_id, "number": pull.number}
+        row = connection.execute(_CONFLICTS_HANDED, {**named, "since": now - REPEAT_AFTER}).fetchone()
+        handed = cast(tuple[datetime | None], row)[0]
+        until = None if handed is None else handed + REPEAT_AFTER
+    if until is None:
+        until = watch.guard_waits(connection, task.id, pull.repo_id, pull.number, now)
+    return None if until is None else Step("left", why="conflict", due=until)
+
+
+OTHERS_MAX = 25
+"""The other pull requests one notice of a conflict brings with it at most (`_others_due`, `_with_others`): each is
+ordered and audited under the global audit lock, a few statements by keys."""
+_OTHERS = (
+    "SELECT DISTINCT p.repo_id, p.number FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number AND p.state = 'open' JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
+    " AND r.coordinated AND r.full_name IS NOT NULL JOIN hub.core_pull_shown s ON s.pull_id = p.id"
+    " AND 'conflict' = ANY(s.blockers) WHERE ct.task_id = %(task)s"
+    " AND (p.repo_id, p.number) <> (%(repo)s, %(number)s) ORDER BY p.repo_id, p.number LIMIT %(most)s"
+)
+"""The other open pull requests of the task whose stored next step names a conflict, by the index of
+`hub.core_pull_task` on the task and the primary keys."""
+
+
+@dataclass(frozen=True)
+class Others:
+    """The task's other conflicts whose notice may go with the one of the pass, as read before the audit lock
+    (`_others_due`): for the session that was the task's newest then."""
+
+    session: UUID
+    pulls: tuple[Pull, ...]
+
+
+def _others_due(connection: Connection, pull: Pull, task: UUID, now: datetime) -> Others | None:
+    """The other conflicts of the task whose notice is due beside the one of `pull` (module docstring, "One notice for
+    the conflicts of a task"), None when `pull` itself gets no notice of a conflict now. Each is judged as its own pass
+    would judge it (`_conflict_due`) and its turn is held until the caller's transaction ends; one another transaction
+    decides, and one with a word of its own - a refused row, a Review 2 of another model, the word that the hub stopped
+    leading -, is left to its own pass. Read before the audit lock, which these reads would hold for every writer."""
+    if not pull.own or wakes.step(_known(pull, None)) != wakes.CONFLICT:
+        return None
+    newest = connection.execute(_NEWEST, (task,)).fetchone()
+    if newest is None or newest[1] not in TURN_ENDED:
+        return None
+    if not _due(_newest_order(connection, pull, (NOTICE, START), newest[0]), now, delivered=True):
+        return None
+    if _conflict_told(connection, [(pull.pull_id, pull.pull_id, task, None)], now):
+        return None
+    named = {"task": task, "repo": pull.repo_id, "number": pull.number, "most": OTHERS_MAX}
+    found: list[Pull] = []
+    for repo_id, number in connection.execute(_OTHERS, named).fetchall():
+        if not _turn(connection, repo_id, number):
+            continue
+        other = read_pull(connection, repo_id, number)
+        if other is None or not other.own or other.waits or other.task_id != task:
+            continue
+        known = wakes.look(connection, {other.pull_id: now}).get(other.pull_id)
+        other = replace(other, records=pull.records, decides=pull.decides, known=known, supervision=pull.supervision)
+        if _conflict_due(connection, other, newest, now):
+            found.append(other)
+    return Others(newest[0], tuple(found))
+
+
+def _conflict_due(connection: Connection, pull: Pull, newest: tuple[Any, ...], now: datetime) -> bool:
+    """Whether the conflict of `pull`, another own pull request of the task, is the next step and none of the rules its
+    own pass asks leaves it alone, without those `_with_others` asks under the audit lock."""
+    if wakes.step(_known(pull, None)) != wakes.CONFLICT:
+        return False
+    if pull.supervision and _rule_5(connection, pull, now) is not None:
+        return False
+    if _told_at_once(connection, pull, newest) or review2_due(connection, pull) is not None:
+        return False
+    if not _due(_newest_order(connection, pull, (NOTICE, START), newest[0]), now, delivered=True):
+        return False
+    return not basetake.leads(  # rule 6
+        connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
+    )
+
+
+def _with_others(
+    connection: Connection, others: Others, task: TaskRow, newest: tuple[Any, ...], now: datetime, *, effects: Effects
+) -> None:
+    """Order the notices of `others` beside the one of the pass. Under the audit lock it asks again only what another
+    holder of that lock may have changed since they were read: whether the conflict was told (one statement for all),
+    whether the task or the hub's lead leaves it alone (`_held`) and whether its wakes are used up (`_rests`). Their
+    audit rows are one append (ADR-1191)."""
+    asked = [(other.pull_id, other.pull_id, task.id, None) for other in others.pulls]
+    told = _conflict_told(connection, asked, now)
+    audited: list[AuditRow] = []
+    for other in others.pulls:
+        if other.pull_id in told or _held(connection, task, now, other)[0] is not None:
+            continue
+        if _rests(connection, other, task, now, found=_known(other, None), effects=effects) is None:
+            _order(
+                connection,
+                other,
+                task,
+                kind=NOTICE,
+                session=newest[0],
+                now=now,
+                next_step=wakes.CONFLICT,
+                audited=audited,
+            )
+    if audited:
+        append_audits(connection, audited)
 
 
 def _review2_first(
@@ -1402,9 +1691,10 @@ def _review2_first(
     """The first order of a head whose Review 2 names another model (module docstring, "Review 2 of another model"):
     at once a notice to the session whose turn has ended, or a new main session of a closed task or of one whose
     session ended; None while a notice of the head still waits undelivered for that session (the told one follows
-    once it was handed), or while a person has the next step of an own pull request or something runs for it (`_holds`:
-    a step before Review 2, or the merge that waits in the queue and is refused there). Of an own one the order keeps
-    the open step, so it counts as a wake of that state like any other ("The limit")."""
+    once it was handed) or its conflict was told (`_conflict_rests`), or while a person has the next step of an own
+    pull request or something runs for it (`_holds`: a step before Review 2, or the merge that waits in the queue and is
+    refused there). Of an own one the order keeps the open step, so it counts as a wake of that state like any other
+    ("The limit")."""
     found = _known(pull, model)
     word = wakes.step(found)
     if _holds(pull, now, found) is not None:
@@ -1412,6 +1702,8 @@ def _review2_first(
     if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
         waiting = _newest_order(connection, pull, (NOTICE, START), newest[0])
         if waiting is not None and not waiting[1]:
+            return None
+        if _conflict_rests(connection, pull, task, newest[0], now, found=found) is not None:
             return None
         kind, session, device = NOTICE, newest[0], newest[2]
     else:
@@ -1468,13 +1760,15 @@ def step(
     pull, found = _begin(connection, repo_id, number, now, records=records, decides=decides)
     if isinstance(found, Step):
         return found
+    # `_unlocked` returned a task, so the pull request was read and is not None - the casts only narrow the types
+    pull = replace(cast(Pull, pull), supervision=supervision)
+    others = _others_due(connection, pull, found, now)
     # waited for and not only tried, as `watch._task_free` would: a queue of other writers would leave every step `busy`
     wait_audit_lock(connection)
     if not prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
         return Step(BUSY, due=now)
-    # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
-    # a task, so the pull request was read and is not None - the casts only narrow the types
-    task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
+    # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66)
+    task = cast(TaskRow, lock_task(connection, found))
     guarded = _rule_5(connection, pull, now) if supervision else None
     _retire_words(connection, pull, task, now)  # before every rule that asks whether the word is still owed
     if guarded is not None and (guarded.kind == BUSY or not (pull.refused or _left_by_hub(connection, pull))):
@@ -1496,7 +1790,9 @@ def step(
     return (
         Step("left", why="base", due=basetake.place_ends(connection, pull.pull_id, now))
         if based and not _left_by_hub(connection, pull)
-        else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+        else _ordered_step(
+            connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects, others=others
+        )
     )
 
 
@@ -1509,6 +1805,7 @@ def _ordered_step(
     *,
     online_seconds: int,
     effects: Effects,
+    others: Others | None,
 ) -> Step:
     """The order of a pull request no other rule leaves alone (module docstring), none for an own one whose task a
     person stopped (`_stopped`) or whose stored next step is outdated for a moment (`wakes.unread`, not for the word to
@@ -1539,7 +1836,7 @@ def _ordered_step(
         if first is not None:
             return first
     if resting is not None:
-        return _notice(connection, pull, task, resting, now, effects=effects, review2_model=model)
+        return _notice(connection, pull, task, resting, now, effects=effects, review2_model=model, others=others)
     return _takeover(connection, pull, task, now, online_seconds=online_seconds, effects=effects, review2_model=model)
 
 

@@ -736,6 +736,7 @@
   "src/agent_hub/contexts/watch.py": {
    "ASSIGNED_MAX": "page",
    "ITEMS_MAX": "answer",
+   "LIMITS_MAX": "page",
    "NOTICES_MAX": "page",
    "READER_ENDED_MAX": "page"
   },
@@ -1459,6 +1460,9 @@
   "src/agent_hub/notices/model_wake.py": {
    "DUE_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/pull.py": {
+   "COVERED_MAX": "answer"
+  },
   "src/agent_hub/notices/repair.py": {
    "ESCAPED_MAX": "size",
    "LIST_MAX": "answer",
@@ -1496,7 +1500,8 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/store.py": {
-   "FORMER_LIMIT": "page"
+   "FORMER_LIMIT": "page",
+   "OTHERS_MAX": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
    "LIMIT": "retry",

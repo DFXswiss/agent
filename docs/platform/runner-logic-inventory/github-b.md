@@ -652,11 +652,11 @@
 - risk: medium
 
 ### GB-45  State of a pull request and confirmation of a conflict
-- where: `src/agent_runner/github/watch.py` `_mergeable`, `_unconfirmed`, `_confirmed`, `_ended`, `_link_round`, `_github_round` (739-773, 1090-1093, 1190-1271)
+- where: `src/agent_runner/github/watch.py` `_mergeable`, `_unconfirmed`, `_confirmed`, `_ended`, `_link_round`, `_github_round` (889-933, 1565-1569, 1682-1765)
 - names: `agent_runner.github.watch:_mergeable`, `agent_runner.github.watch:_unconfirmed`, `agent_runner.github.watch:UNCONFIRMED_ATTRIBUTE`, `agent_runner.github.watch:_confirmed`, `agent_runner.github.watch:_ended`, `agent_runner.github.watch:_link_round`, `agent_runner.github.watch:_github_round`
 - kind: measure-decide, local-state, fallback, admit
 - decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`);
-  that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
+  that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds on the same base tip and head, or in three on one head while the base moves, with no merge of the device (`_confirmed`, watch.py:916; only a clean read and another head forget the reports before), and null is `checking`;
   that a low quota skips the link; that a link the hub's reader covers is not read here (P3).
   The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
 - inputs: GitHub's `mergeable`, an in-memory map of this daemon (`_unconfirmed`), the account's quota view (GB-28).
@@ -672,13 +672,13 @@
   Since the follow-up of #1968 a covered link whose named pull request the hub's records do not tie to its task (formerly `unbound`) is read nowhere either; the hub names `untied` past the bound.
 
 ### GB-46  Whether a conflict is new
-- where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
-- names: `agent_runner.github.watch:_conflict_row`, `agent_runner.github.watch:_row`, `agent_runner.github.watch:_clean_since`, `agent_runner.github.watch:_knows`, `agent_runner.github.watch:KNOWS`, `agent_runner.github.watch:ROW`
+- where: `src/agent_runner/github/watch.py` `ROW_LOCK`, `ROW_WHERE`, `_clean`, `_conflict_row`, `claim_order`, `_clean_since` (957-1079, 1553-1562)
+- names: `agent_runner.github.watch:_conflict_row`, `agent_runner.github.watch:_clean`, `agent_runner.github.watch:_clean_since`, `agent_runner.github.watch:claim_order`, `agent_runner.github.watch:ROW_LOCK`, `agent_runner.github.watch:ROW_WHERE`
 - kind: policy-check, local-state, measure-decide
-- decides: whether a conflict is told (again): a conflict row of the tip and head is the current one;
-  a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794);
-  a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID;
-  a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`).
+- decides: whether a conflict is told (again), by the rule of ADR-608 section 7 the hub applies as well: a conflict is the pull request on one head until a clean read, whatever the base tip (`_conflict_row`);
+  a new head is a new conflict once the agent took the prompt of the head before or the hub kept that head as told (`_untaken`), and before that only the row's head moves;
+  a clean read ends the rows of the pull request (`stale`) from before its round, so a conflict that comes back gets a new notice ID;
+  a session in a turn that took the conflict of an earlier head is not asked again before its turn ends.
   The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
 - inputs: rows `runner.branch_keeper` (since P9a only the watch's conflict rows) and `runner.platform_prompt` of this device, `Memory.clean_at`, the hub's kept state and `checked_at` (the hub's clock compared with the device's row times).
 - hub knows today: `told_key`, state and time per link; not the device's rows.
@@ -689,12 +689,15 @@
 - risk: medium
 
 ### GB-47  Who tells a conflict, when, and again
-- where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
+- where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (811-887, 1158-1204, 1256-1355, 2021-2055)
 - names: `agent_runner.github.watch:_deliver`, `agent_runner.github.watch:_hand_row`, `agent_runner.github.watch:_hand`, `agent_runner.github.watch:_ready`, `agent_runner.github.watch:_waits`, `agent_runner.github.watch:_lost`,
-  `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`
+  `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`, `agent_runner.github.watch:remind`, `agent_runner.github.watch:_remind`, `agent_runner.github.watch:PULLS`, `agent_runner.github.watch:_formerly_told`
 - kind: schedule, admit, threshold, retry-policy, choose
 - decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
   that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
+  When, how often and with which text a conflict that stands still is told again the hub decides (`remind` and `remind_text` of the assignment, ADR-608 section 7); the device hands that prompt (`remind`), one at a time per session, and reports it once the agent took it, until the hub answered (`runner.branch_keeper.reminder_prompt_id`).
+  What stays on the device of it is one thing: it puts the names of the pull requests at the place `PULLS`, because a link outside the core repositories is sealed for the hub and only a device with the workgroup key can open it.
+  That a prompt of the hub itself tells a conflict the hub decides too (`guarded`).
 - inputs: session state, prompt queue, deliverer lock, pause state, protected branches of the workgroup settings, the device's clock.
 - hub knows today: `told_session_id` and the sealed notice of an ended session; the hub decides the start of a new session (`src/agent_hub/contexts/watch.py`).
 - two devices differ: versions differ in when a session is woken or interrupted for a conflict and when a VM is resumed for it.

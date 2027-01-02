@@ -242,10 +242,7 @@ def test_a_conflict_of_the_hubs_state_is_told_without_any_read(
         assert (report["state"], report["told_session_id"], "text" in report) == ("conflict", None, False)
         assert opened == []
         expected = prnotice.conflict_key(
-            prnotice.conflict_mac_key(await wg_key(r)),
-            base_sha=tip,
-            head_sha=repo(github).branch("feature"),
-            tag=tag,
+            prnotice.conflict_mac_key(await wg_key(r)), head_sha=repo(github).branch("feature"), tag=tag
         )
         assert report["conflict_key"] == expected
         _actor, _conflict, text = prnotice.open_notice(
@@ -450,7 +447,8 @@ def test_which_links_are_covered_named_and_read_at_github() -> None:
 
 
 class Env:
-    """A session environment of the functions of step 2: a context, a log, no database (every read is replaced)."""
+    """A session environment of the functions of step 2: a context, a log, a database that only takes the end of a
+    conflict's rows on a clean read (`watch._clean`; every read is replaced)."""
 
     def __init__(self) -> None:
         self.context = SimpleNamespace()
@@ -461,8 +459,11 @@ class Env:
         self.lines.append(text)
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[None]:
-        yield None
+    async def transaction(self) -> AsyncIterator[Any]:
+        async def execute(sql: str, _params: Any) -> None:
+            assert sql in (watch.ROW_LOCK, watch.SETTLE_ROWS)
+
+        yield SimpleNamespace(execute=execute)
 
 
 @dataclass
@@ -692,7 +693,7 @@ async def test_a_judgement_handed_again_reports_no_codes() -> None:
 
 def test_a_new_conflict_read_at_github_is_confirmed_by_a_second_report_in_a_row() -> None:
     """`_confirmed` (step 2a): the first report of a new conflict on a base tip and head is remembered, the second one
-    on the same tip and head confirms it and is forgotten; a report on another tip or head starts again."""
+    on the same tip and head confirms it and is forgotten, on other tips the third one; another head starts again."""
     context = SimpleNamespace()
     item = watch.Candidate("s", "Octo-Org/Hello", 1)
     assert watch._confirmed(context, item, "d" * 40, "e" * 40) is False
@@ -700,6 +701,9 @@ def test_a_new_conflict_read_at_github_is_confirmed_by_a_second_report_in_a_row(
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is True
     assert watch._unconfirmed(context) == {}
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is False
+    assert watch._confirmed(context, item, "a" * 40, "f" * 40) is False  # another tip: it may be the answer of before
+    assert watch._confirmed(context, item, "b" * 40, "f" * 40) is True
+    assert watch._unconfirmed(context) == {}
 
 
 # -- the count of changed files GitHub has not named yet (ADR-2032 S11) ------------------------------------------------

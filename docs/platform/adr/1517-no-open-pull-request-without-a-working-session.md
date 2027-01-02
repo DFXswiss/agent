@@ -13,6 +13,7 @@ Amended on 2026-12-31 (section 10): a wake names the next step, none is given fo
 Amended on 2026-12-31 (section 11): a pull request the hub takes the base into is left alone meanwhile.
 Amended on 2026-12-31 (section 13): the mode `coordinator` of a closed task counts for nothing, a pull request the hub drives for another open task is left alone, and one the hub no longer leads because the mode went off is ordered at once.
 Amended on 2027-01-01 (section 12): the guard and the status of a task follow an event or a deadline by themselves, and the pass of every minute is the safety net.
+Amended on 2027-01-02 (section 14): the prompt a conflict had already is the guard's first notice, and one notice names all due conflicts of a task.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -96,7 +97,7 @@ The owner repeated the order three times on 2026-12-19: "jetzt sicherstellen das
 Observed that day: prompts to suspended sessions stayed in the queue, and the quota pause of [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) held tasks with an open pull request.
 
 - **Again**: the guard no longer stops after one order per head.
-  A session that ended its turn again gets the next `notice` once the last notice or start of that session was handed and is `REPEAT_AFTER` (one hour) old; an undelivered one is never ordered twice.
+  A session that ended its turn again gets the next `notice` once the last notice or start of that session was handed `REPEAT_AFTER` (one hour) ago; an undelivered one is never ordered twice.
   A task whose started session ended again gets the next `start` one hour after the last start; `gave_up` stays recorded once per head and the owner still sees the failed session.
 - **Counted**: a pull request the guard leaves alone because it waits for a named person is recorded once per head as the order `waits`, and one without a responsible task as `no_task` (`hub.core_pull_order`, no session; `no_task` also without a task).
   Each is audited `pr.unattended` with that step: on the task for `waits`, on the pull request's row (target kind `core_pull`) for `no_task`, so the blockers are counted by `list_audit` and never hidden.
@@ -327,6 +328,30 @@ The pass of every minute was the way by which a change reached the guard and the
   An order that waited while the hub drove the pull request for another task is told to its device again then.
   The interval of `openpulls.sweep` stays the safety net.
 - The rules of the switch-off are in the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The way back".
+
+### 14. A conflict that was told, and one notice for all of them (2027-01-02)
+
+- A conflict has a prompt of its own: the order of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) or the notice of the conflict watch ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+  There is one per pull request and head until a clean read.
+- For an own pull request of section 10 whose next step is the conflict, that prompt counts as the guard's first notice.
+  The guard orders none beside it, and its own follows one hour (`REPEAT_AFTER`) after the prompt reached the task, or after it was ordered when no device took it.
+- A conflict nobody was told of yet has the ten minutes of section 2 for its prompt; then the guard tells it.
+  That notice is the conflict's prompt then: the conflict watch and auto-fix count it as told, and a later first read of the watch does not take it from the offer.
+- No commit of the base moves either time.
+- What a session was told of an earlier head is no prompt for the present one and holds nothing of it back ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+- The hour is the interval of section 6, counted from the time the session took the prompt and not from its order, and the limit of section 10 holds as before: after it the task shows the pull request to a person.
+- The notice of a conflict also orders, in the same transaction and by the same rules, the notices of the task's other own pull requests whose conflict is due, at most 25 (`OTHERS_MAX`).
+  The device gets them as one prompt that names all of them, and its `covers` holds each stored notice.
+  The listing groups the notices of a task first and applies its limit to whole groups, so no prompt names a part of them.
+  The others are read before the global audit lock is taken (`store._others_due`), each under its own turn; under the lock the guard asks again only what another holder of that lock may have changed, and it writes their audit rows with one append.
+- The reminders of the conflict watch for pull requests outside the core repositories end by the rule and the numbers of section 10 (`wakes.used_up`), and their end shows the task the same way (`wakes.reminded_out`), as does a reminder no session took.
+- A task that also has a told conflict outside the core repositories gets one reminder for both kinds, the conflict watch's ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+  The guard waits for it until ten minutes (`GUARD_AFTER`) after it is due and then gives its own notice (`contexts.watch.guard_waits`).
+  Once a session took that reminder, the guard keeps it as a delivered notice of each core pull request it named (`openpulls.store.reminded`), so it counts for the hour and for the limit; not of one whose head moved since the reminder was made.
+  A notice of the guard for a conflict holds the watch's next reminder back for an hour in the same way.
+- A conflict that becomes due within the hour after such a prompt waits for the next one, so a task hears of its conflicts once an hour and not once per pull request.
+- Nothing of this pauses or limits a session: a task that works is left alone as in section 2.
+- Not chosen: a second timer in the conflict watch for these pull requests, because the guard already knows whether the task works, waits or was stopped.
 
 ## Consequences
 

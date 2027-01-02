@@ -6,9 +6,9 @@ device that runs the task's next session. Each uses its own key of the workgroup
 purpose, as the tag and the body of a link in section 4.11a):
 
 - `k_conflict = HKDF(ikm=WK_e, info=P || "pr-notice-key")` and `k_notice = HKDF(ikm=WK_e, info=P || "pr-notice-body")`;
-- `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))`: equal
-  keys are the same conflict state of the same link (a new base tip or a new head is a new key), and the hub cannot
-  tell which commits a key names;
+- `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"head": head_sha, "tag": tag})))`: equal keys are the conflict
+  of the same head of the same link, whatever its base tip - a commit of the base is no new conflict -, and the hub
+  cannot tell which commit a key names; it forgets which key was told once the link is read `clean`;
 - `sealed = b64u(nonce(12) || AES-256-GCM(k_notice, pad(body_json({"actor": actor, "key": conflict_key, "text":
   text})), AAD))` (body JSON of section 1: UTF-8, any character of a path or branch and the text's line breaks kept),
   padded with zero bytes to `NOTICE_BYTES` (the length tells nothing about the conflict), with
@@ -86,11 +86,15 @@ def _sha(value: str) -> str:
     return value
 
 
-def conflict_key(key: bytes, *, base_sha: str, head_sha: str, tag: str) -> str:
-    """The opaque key of one conflict state of a link under `k_conflict` (module docstring)."""
-    mac = hmac.HMAC(require_bytes(key, KEY_BYTES), hashes.SHA256())
-    mac.update(canonical({"base": _sha(base_sha), "head": _sha(head_sha), "tag": tag}))
-    return b64u_encode(mac.finalize())
+def conflict_key(key: bytes, *, head_sha: str, tag: str) -> str:
+    """The opaque key of the conflict of one head of a link under `k_conflict` (module docstring)."""
+    return _mac(key, {"head": _sha(head_sha), "tag": tag})
+
+
+def former_conflict_key(key: bytes, *, base_sha: str, head_sha: str, tag: str) -> str:
+    """The key a runner before the rule "the head alone" gave the same conflict on the base tip `base_sha`. Never
+    reported any more: a conflict the hub keeps as told under it is recognized (`agent_runner.github.watch`)."""
+    return _mac(key, {"base": _sha(base_sha), "head": _sha(head_sha), "tag": tag})
 
 
 def head_mac_key(workgroup_key: bytes) -> bytes:

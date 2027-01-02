@@ -78,6 +78,14 @@
             "description": "ADR-608 (amendment of 2026-12-12): the hub orders the device to tell the session this conflict itself, in every live state (an idle or suspended one too, instead of the branch keeper's round): the stored state is a conflict of an open task whose current key no session of the task was told of, for which a notice waits or that is untold for 5 minutes; false otherwise (absent from an older hub: false)",
             "type": "boolean"
           },
+          "remind": {
+            "description": "ADR-608 section 7: the conflict was told and stands still on the same head while the task rests, so the hub orders it told again: the hub's time of its last prompt, present only while it is due (60 minutes after the last prompt of the oldest told conflict of the task and after the last reminder of the task, and at most twice per head and six times in all until the pull request is read clean or a person writes to the task). The device hands the session one prompt, remind_text with the names of every pull request whose item carries remind, and reports each with this time as reminded. For a pull request of a core repository only beside one outside them, otherwise the guard of open pull requests tells it (ADR-1517); absent from an older hub, and ignored by an older runner",
+            "$ref": "../common.json#/$defs/time"
+          },
+          "guarded": {
+            "description": "ADR-608 section 7: the hub itself gave the session a prompt of this conflict, a notice of its guard of open pull requests (ADR-1517) or the conflict job of its coordinator mode (ADR-1417), or that mode drives the pull request and gives the job itself, so the device hands and seals none and reports the conflict as handed; always true (absent: no such prompt, and from an older hub)",
+            "const": true
+          },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_assignment"
           },
@@ -267,6 +275,16 @@
       },
       "maxItems": 1000,
       "uniqueItems": true
+    },
+    "pull_heads": {
+      "description": "ADR-608 section 7: a report may name the head of a pull request it names (pull.head_sha); present, and then true, exactly while core_repos lists a repository; absent from an older hub, which refuses the field",
+      "const": true
+    },
+    "remind_text": {
+      "description": "ADR-608 section 7: the hub's text of the reminder, present exactly while an item carries remind. It has the place {pulls} once; the device puts the names (owner/name#number, separated by a comma and a space) of the session's pull requests there, which the hub cannot read for a link outside the core repositories, and changes nothing else. A device hands no reminder without it",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "^[^{}]*\\{pulls\\}[^{}]*$"
     }
   },
   "required": [
