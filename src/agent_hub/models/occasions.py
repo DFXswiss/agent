@@ -53,7 +53,7 @@ module names the sessions of each occasion:
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
   order would change; the platform log is verified once per pass (`access.platform_once`), and the looks of a pass
-  read each organization's subscriptions once (`_looked`). A session that fails is
+  read each organization's subscriptions once (`Looks`). A session that fails is
   logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
@@ -349,11 +349,11 @@ def review(context: Any) -> int:
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
-        looks: dict[Any, Any] = {}
+        looks = Looks(verified, now)
         with REVIEWED.round() as pass_:
             for session in pass_.turns(due):
                 with pass_.step(session) as wait_ms:
-                    _review_session(context, connection, session, verified, wait_ms, now, looks)
+                    _review_session(context, connection, session, looks, wait_ms)
         with connection.transaction():
             orgs = waiting_orgs(connection)
         with TOLD.round() as pass_:
@@ -363,37 +363,35 @@ def review(context: Any) -> int:
     return len(due)
 
 
-def _looked(
-    connection: Connection, session: UUID, now: datetime, verified: access.Pass, looks: dict[Any, Any]
-) -> bool:
-    """`access.changes` with the reads the looks of this pass share (`looks`, as `access.Pass.shared` holds them for a
-    decision): the prepared subscriptions of an organization are read once per pass, not once per session (ADR-1191).
-    `now` is the time the pass found its sessions at, which those reads are kept under. A decision never uses them: it
-    reads everything again under its locks. What commits during the pass is decided by its own occasion, and the next
-    pass looks again."""
-    verified.shared = looks
-    try:
-        return access.changes(connection, session, now, verified)
-    finally:
-        verified.shared = None
+class Looks:
+    """What the looks of one pass share (`access.changes`): the prepared subscriptions of an organization are read once
+    per pass, not once per session (ADR-1191). `now` is the time the pass found its sessions at, which those reads are
+    kept under. A decision never uses them: it reads everything again under its locks. What commits during the pass is
+    decided by its own occasion, and the next pass looks again."""
+
+    def __init__(self, verified: access.Pass, now: datetime) -> None:
+        self.verified = verified
+        self.now = now
+        self._reads: dict[Any, Any] = {}
+        """As `access.Pass.shared` holds them for a decision."""
+
+    def change(self, connection: Connection, session: UUID) -> bool:
+        """`access.changes` of one session."""
+        self.verified.shared = self._reads
+        try:
+            return access.changes(connection, session, self.now, self.verified)
+        finally:
+            self.verified.shared = None
 
 
-def _review_session(
-    context: Any,
-    connection: Connection,
-    session: UUID,
-    verified: access.Pass,
-    wait_ms: int,
-    now: datetime,
-    looks: dict[Any, Any],
-) -> None:
-    """Decide one session of the review again when its order would change; a failure is logged and stops no other
-    session, a lock held longer than `wait_ms` is raised (`REVIEWED`). `now` and `looks` as for `_looked`."""
+def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> None:
+    """Decide one session of the review again when its order would change (`looks`); a failure is logged and stops no
+    other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
     effects, notices = Effects(), list[Notification]()
     try:
         with connection.transaction():
             # a look without locks first: a session whose order stays holds up no placement
-            if not _looked(connection, session, now, verified, looks):
+            if not looks.change(connection, session):
                 return
         with connection.transaction():
             turns.bound(connection, wait_ms)
@@ -404,7 +402,7 @@ def _review_session(
                 trigger=access.TIMER,
                 effects=effects,
                 notices=notices,
-                verified=verified,
+                verified=looks.verified,
                 # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
                 after_answer=True,
             )

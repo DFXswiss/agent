@@ -20,7 +20,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs.runner import Job
-from agent_hub.models import access, choice, jobs, limits, moves, occasions, pending, quotas
+from agent_hub.models import access, candidate_rows, choice, jobs, limits, moves, occasions, pending, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
@@ -933,7 +933,7 @@ def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The job looks at every live session on a subscription of the organization. Their looks share the organization's
-    prepared subscriptions (`occasions._looked`); a decision reads them again under its locks."""
+    prepared subscriptions (`occasions.Looks`); a decision reads them again under its locks."""
     scene, hub = keys.bill.scene, keys.hub
     _settings(keys, "subscription")
     first, second = _further(keys, scene.reader.id, 20), _further(keys, scene.reader.id, 30)
@@ -941,7 +941,7 @@ def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
     used = {session: _current(keys, session)[3] for session in sessions}
     assert set(used.values()) <= {first, second}
     reads: list[str] = []
-    read, decide_again = access.candidate_rows.read, access.decide_again
+    read, decide_again = candidate_rows.read, access.decide_again
 
     def counted(*args: Any, **options: Any) -> Any:
         reads.append("read")
@@ -952,7 +952,7 @@ def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
         reads.append("decide")
         return decide_again(connection, asked, now, **options)
 
-    monkeypatch.setattr(access.candidate_rows, "read", counted)
+    monkeypatch.setattr(candidate_rows, "read", counted)
     monkeypatch.setattr(access, "decide_again", decided)
     # three looks, one read
     assert occasions.review(hub) == 3
