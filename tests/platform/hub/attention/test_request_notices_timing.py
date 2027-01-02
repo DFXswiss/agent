@@ -11,8 +11,9 @@ requests of other organizations per operator. The read of the last credit change
   everybody and once as it finds everybody asked, for the admins and for the operators. A single statement is never
   slower than its call.
 - `WORK notices.pushes_beside_requests`: the slowest push (`POST /v1/device/outbox`) of two devices at once that
-  compete with the rule for the lock, over `ROUNDS` rounds. Each counts from before the rule begins, so a figure is the
-  longest a push can take beside it.
+  compete with the rule for the lock, over `ROUNDS` rounds. Each is measured at the hub (`HubTime`) and sent once the
+  rule holds the lock. The client's own work is no part of it: before its first request it loads the contracts for
+  about two seconds, so the pushes of the first round meet a cold hub after the rule, all later ones wait for the rule.
 
 No test judges a time (ADR-3753): the figures go to `tests/platform/hub/measured.py` and the list of the response times
 judges them."""
@@ -38,6 +39,7 @@ from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 
 REQUESTS, PUSHES = "notices.requests", "notices.pushes_beside_requests"
 """The rows `WORK <name>` of the list of the response times (`measured-work.csv` names their tests)."""
@@ -146,7 +148,10 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
         locked.set()
 
     monkeypatch.setattr(rules, "_lock", told)
-    ended: list[float] = []
+    stack = situation.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(situation.hub.app, "middleware_stack", hub_time)
     failures: list[BaseException] = []
 
     def run(work: Callable[[], None]) -> None:
@@ -157,11 +162,9 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
 
     def push(device: Any, item: dict[str, Any]) -> None:
         response = outbox.push(item, device=device, pace=False)
-        ended.append(time.perf_counter())
         assert response.status_code == 200, response.text
         assert [found["status"] for found in response.json()["results"]] == ["ok"]
 
-    worst = 0.0
     with closing(open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1)) as pool:
 
         def ask() -> None:
@@ -176,10 +179,8 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
                 (device, outbox.transition(outbox.position(device) + 1, session, state)) for device, session in pushing
             ]
             locked.clear()
-            ended.clear()
             holder = threading.Thread(target=run, args=(ask,))
             pushes = [threading.Thread(target=run, args=(partial(push, device, item),)) for device, item in items]
-            began = time.perf_counter()
             holder.start()
             assert locked.wait(WAIT_S), failures
             for thread in pushes:
@@ -188,6 +189,5 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
                 thread.join(WAIT_S)
                 assert not thread.is_alive()
             assert failures == []
-            assert len(ended) == len(pushing)
-            worst = max(worst, max(ended) - began)
-    measured(PUSHES, worst, f"two devices beside a request to {ADMINS + 1} admins, {ROUNDS} rounds")
+    assert len(hub_time.seconds) == ROUNDS * len(pushing)
+    measured(PUSHES, max(hub_time.seconds), f"two devices beside a request to {ADMINS + 1} admins, {ROUNDS} rounds")
