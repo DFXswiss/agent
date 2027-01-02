@@ -69,7 +69,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -538,6 +538,26 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
     return query, {"tasks": list(task_ids), "now": now}
 
 
+_ONE_PLAN: LiteralString = (
+    "SELECT pg_catalog.set_config('agent_hub.plan_cache_mode', pg_catalog.current_setting('plan_cache_mode'), true),"
+    " pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true)"
+)
+_PLANS_BACK: LiteralString = (
+    "SELECT pg_catalog.set_config('plan_cache_mode', pg_catalog.current_setting('agent_hub.plan_cache_mode'), true)"
+)
+
+
+def _send_inputs(connection: Connection, query: str, params: Any) -> psycopg.Cursor[Any]:
+    """Send `_INPUTS_ALL`, or `_CLOSED_INPUTS` in its place, with one plan for all values, and the transaction's own
+    setting after it. By itself PostgreSQL never keeps the plan of `_INPUTS_ALL`: it expects ten tasks where a call names one, so a plan for the one looks cheaper each time.
+    Planning its some 700 expressions took about 11 ms, running it 1 to 2 ms, under the audit lock. Every part of it
+    names its rows by ID, so the one plan reads the same rows by the same indexes."""
+    connection.execute(_ONE_PLAN)
+    sent = connection.execute(query, params)
+    connection.execute(_PLANS_BACK)
+    return sent
+
+
 def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     """The inputs' query of a refresh planned ahead for a task nobody has (`agent_hub.operations.rehearsal`); not the
     queries after it, whose parameter types follow the values of the tasks' rows. The transaction of the rehearsal is
@@ -562,7 +582,7 @@ def read_inputs_all(
     ordered = list(task_ids)
     if rows is None:
         connection.execute(pulls.NO_JIT)
-        rows = connection.execute(*_inputs_query(ordered, now)).fetchall()
+        rows = _send_inputs(connection, *_inputs_query(ordered, now)).fetchall()
     rows_by_task = {cast(UUID, row[0]): _standing(tuple(row[1:])) for row in rows}
     turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
     last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
@@ -803,7 +823,7 @@ def _lock(
         " ORDER BY task_id FOR UPDATE",
         (task_ids,),
     )
-    following = connection.execute(*then)
+    following = _send_inputs(connection, *then)
     new = {cast(UUID, row[0]) for row in inserting.fetchall()}
     found = locking.fetchall()
     rows = following.fetchall()
@@ -1024,7 +1044,7 @@ def moved(
         ).fetchall()
     }
     connection.execute(pulls.NO_JIT)
-    inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
+    inputs = [row for row in _send_inputs(connection, *_inputs_query(ids, now)).fetchall() if row[0] in stored]
     reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
     return [
         task_id
