@@ -1101,6 +1101,48 @@ def test_a_period_of_the_release_before_is_split_once_at_most(
 
 
 @pytest.mark.parametrize("judged", [evaluate, connections])
+@pytest.mark.parametrize("certified", [0.5, 5.0, 60.0])
+def test_a_period_of_the_release_before_waits_until_its_loss_is_due(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any, certified: float
+) -> None:
+    """The accepted limit: that release fired 600.1 s after the start, and the device was certified later than 0.1 s
+    after it. The first pass finds the loss not due yet, so the alert is pending and off the operations page until it
+    is; then it fires again and stays, and the history keeps the old period."""
+    # the history dates by the real clock: with that of the test ahead of it, a pass has the later time of the two
+    watch.hub.clock.advance((datetime.now(UTC) - watch.now()).total_seconds() + 86400)
+    device, start = watch.shared.id, watch.now()
+
+    def at(seconds: float) -> datetime:
+        return start + timedelta(seconds=seconds)
+
+    def listed(seconds: float) -> bool:
+        """Whether the operations page has the alert after a pass at that time."""
+        watch.hub.clock.advance((at(seconds) - watch.now()).total_seconds())
+        figures(watch, f"{USED} 0.4")
+        judged(watch, tmp_path)
+        with watch.hub.pool.connection() as connection:
+            return any(item.ref == DISCONNECTED for item in shown.items(connection, watch.now()))
+
+    watch.desk.offline(watch.shared)
+    newest = "UPDATE hub.device SET state = 'active', enrolled_at = %s, certified_seq = NULL WHERE id = %s"
+    watch.desk.execute(newest, at(certified), device)
+    assert listed(300) is False
+    fired_before = "UPDATE hub.alert_state SET state = 'firing', (since, evaluated_at, stale_at) = (%s, %s, %s)"
+    times = at(600.1), at(600.1), at(600.1 + STALE_SECONDS)
+    watch.desk.execute(fired_before + " WHERE rule = %s", *times, DISCONNECTED)
+    woken.clear()
+    due = rules.DISCONNECTED.for_seconds + certified
+    for seconds in (600.2, due - 0.01):
+        assert listed(seconds) is False
+        assert own_rows(watch)[device] == ("pending", True, at(certified))
+    assert woken[0] == pytest.approx(due - 600.2 + 0.05)
+    for seconds in (due, due + 1, due + 60):
+        assert listed(seconds) is True
+        assert own_rows(watch)[device] == ("firing", True, at(due))
+    assert [(state, since) for state, since, _ in kept(watch)] == [("firing", at(600.1))]
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
 def test_a_time_stored_for_one_device_makes_no_other_one_lost(
     watch: Watch, tmp_path: Path, woken: list[float], judged: Any
 ) -> None:

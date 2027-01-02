@@ -866,6 +866,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
   `ci.start_dropped reason=workgroup_unknown` and `ci.order_unproven` appear once after an upgrade from a controller that kept an admin's start without its workgroup: the start or its waiting order starts nothing, and the admin gives the start again.
+  A check that was queued for such an order waits with "its start named no workgroup: start the check again" until then.
   A single one may also be a start given right before the hub started again, or before the hub's wall clock was set back behind it: the hub then says no age, and the admin gives it again.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.

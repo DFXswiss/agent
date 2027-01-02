@@ -112,12 +112,15 @@ class Search:
     """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert
     the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text
     in: the words for them are the client's, in the reader's language. Of several items of one name the page shows the
-    number too, so a text that ends with a number finds exactly that one, alone or behind the name (`name 501`)."""
+    number too, so a text that ends with a number finds exactly that one, alone or behind the name (`name 501`). Where
+    `text` reads like the page's label of such an item, `numbered` is that form of it, and a hit of either counts: an
+    item may be named just like the label."""
 
     text: str
     kinds: Sequence[str] = ()
     states: Sequence[str] = ()
     rules: Sequence[str] = ()
+    numbered: str = ""
 
 
 LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
@@ -139,10 +142,13 @@ GONE_SQL = "DELETE FROM hub.ops_item WHERE key = ANY(%s)"
 PEOPLE_SQL = (
     "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id"
 )
+NUMBERED_SQL = (
+    " OR (value ->> 'number' = substring(%({0})s::text from '[0-9]+$')"
+    " AND strpos(lower(concat_ws(' ', name, value ->> 'number')), lower(%({0})s::text)) > 0)"
+)
 SEARCH_SQL = (
     " AND (strpos(lower(name), lower(%(text)s::text)) > 0"
-    " OR (value ->> 'number' = substring(%(text)s::text from '[0-9]+$')"
-    " AND strpos(lower(concat_ws(' ', name, value ->> 'number')), lower(%(text)s::text)) > 0)"
+    f"{NUMBERED_SQL.format('text')}{NUMBERED_SQL.format('numbered')}"
     " OR strpos(lower(value ->> 'device_name'), lower(%(text)s::text)) > 0"
     " OR (kind = 'alert' AND EXISTS (SELECT 1 FROM jsonb_each_text(value -> 'labels') l"
     " WHERE l.key NOT IN ('device', 'scope', 'statement') AND strpos(lower(l.value), lower(%(text)s::text)) > 0))"
@@ -365,7 +371,7 @@ def read(
     values: dict[str, Any] = {"summary": SUMMARY, "now": now, "limit": limit + 1}
     if search is not None:
         named = {"kinds": list(search.kinds), "states": list(search.states), "rules": list(search.rules)}
-        values |= {"text": search.text, **named}
+        values |= {"text": search.text, "numbered": search.numbered, **named}
     rows = connection.execute(
         "SELECT key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at FROM hub.ops_item"
         f" WHERE key <> %(summary)s{'' if search is None else SEARCH_SQL}"

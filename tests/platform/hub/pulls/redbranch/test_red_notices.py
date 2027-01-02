@@ -16,6 +16,7 @@ import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub import redrepair
 from agent_hub.db.pool import open_pool
 from agent_hub.notifications import rules
 from agent_hub.pulls import sync
@@ -418,7 +419,8 @@ def test_an_announced_repository_is_told_at_once_between_two_sweeps(
 def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
     world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase."""
+    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase, nor
+    the wake of the job that orders the repairs (ADR-4983)."""
 
     def fails(_connection: Any, _repos: Any) -> Any:
         raise RuntimeError("invented")
@@ -432,10 +434,44 @@ def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
     world.clock.advance(1)
     told.announce([world.repo])
     monkeypatch.setattr(store, "unsettled", fails)
+    redrepair.taken()  # what was announced before
     with pytest.raises(RuntimeError, match="invented"):
         passes.run(context)
     assert sent(frames) == [(BRANCH_RED, admin)]
     assert states(world) == [("red", "sent", 1)]
+    assert redrepair.taken() == {cause.id for cause in world.causes().values()}
+
+
+def test_a_pass_announces_each_cause_it_began_changed_or_ended(world: World, context: Any) -> None:
+    """By its ID, so the job of the repairs knows which one an event brought (ADR-4983)."""
+
+    def judged() -> set[Any]:
+        world.clock.advance(60)  # a head is green only once its checks have settled
+        told.announce([world.repo])
+        passes.run(context)
+        return redrepair.taken()
+
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    redrepair.taken()
+    world.push("b", "a")
+    world.check("b", types="failure", web="failure")
+    begun = judged()
+    first = world.causes()["code"].id
+    assert (begun, judged()) == ({first}, set())
+    world.push("c", "b")
+    world.check("c", types="success", web="failure")  # one of its two checks passes: the cause goes on with the other
+    assert judged() == {first}
+    world.push("d", "c")
+    world.check("d", types="success", web="success")
+    assert judged() == {first}
+    world.push("e", "d")
+    world.check("e", types="failure")
+    begun = judged()
+    second = world.causes()["code"].id
+    world.writer.execute("UPDATE hub.core_branch SET unlisted_at = %s", (world.clock(),))
+    assert (begun, judged(), first != second) == ({second}, {second}, True)
 
 
 def test_a_notice_goes_out_while_another_transaction_holds_the_repository(

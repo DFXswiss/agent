@@ -53,6 +53,7 @@ import psycopg
 from agent_hub.config import ModelCatalog
 from agent_hub.contexts import store
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.models.families import FAMILIES, foreign
 from agent_hub.sessions.derive import ran_no_agent_sql
@@ -144,9 +145,14 @@ generic plan read that index alone; through `session_task` it read every session
 `hub.session` per session when they were not cached (V1, ADR-1191)."""
 
 
+def overflowed_read(task_ids: Sequence[str]) -> kept.Read:
+    """The read of `overflowed_sessions_of`."""
+    return kept.Read(OVERFLOWED_OF_SQL, (uuid_array(task_ids), MAX_REFUSED_SESSIONS))
+
+
 def overflowed_sessions_of(connection: Connection, task_ids: Sequence[str]) -> dict[str, list[str]]:
     """`overflowed_sessions` of several tasks in one read, by task ID as text (`GET /v1/device/state`, ADR-1191)."""
-    rows = connection.execute(OVERFLOWED_OF_SQL, (uuid_array(task_ids), MAX_REFUSED_SESSIONS)).fetchall()
+    rows = kept.rows(connection, overflowed_read(task_ids))
     found: dict[str, list[str]] = {task: [] for task in task_ids}
     for task, session in rows:
         found.setdefault(task, []).append(session)
@@ -231,17 +237,20 @@ def offered_many(
     13,944 statements in 21 requests of a device with 664 main sessions). Every answer is exactly `offered`'s, in its
     order of questions: the pinned checkpoint while it is complete and its session did not overflow, else the task's
     newest; refused for a crossed family, then for an overflow, then for failed starts."""
+    return kept.alone(connection, offering(catalog, mains))
+
+
+def offering(catalog: ModelCatalog, mains: Sequence[tuple[str, str, object]]) -> kept.Asking[dict[str, Offer]]:
+    """`offered_many` in rounds (`agent_hub.db.kept.rounds`): the checkpoints, their sessions, their failed starts."""
     pins = sorted({(task, str(pin)) for task, _session, pin in mains if pin is not None})
-    pinned = {
-        (str(row[0]), str(row[1])): _checkpoint(row[1:]) for row in _rows(connection, _PINNED_MANY, pins, _pairs(pins))
-    }
     tasks = sorted({task for task, _session, _pin in mains})
-    newest = {str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (uuid_array(tasks),))}
+    answered = yield [*_read(_PINNED_MANY, pins, _pairs(pins)), *_read(_NEWEST_MANY, tasks, (uuid_array(tasks),))]
+    of_pins, of_tasks = answered if pins else ([], [row for rows in answered for row in rows])
+    pinned = {(str(row[0]), str(row[1])): _checkpoint(row[1:]) for row in of_pins}
+    newest = {str(row[0]): _checkpoint(row[1:]) for row in of_tasks}
     owners = sorted({str(found["session_id"]) for found in (*pinned.values(), *newest.values())})
-    facts = {
-        str(row[0]): row[1:]
-        for row in _rows(connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners)))
-    }
+    answered = yield _read(_SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners)))
+    facts = {str(row[0]): row[1:] for rows in answered for row in rows}
 
     def overflow(session: str) -> bool:
         found = facts.get(session)
@@ -265,9 +274,7 @@ def offered_many(
             answers[session] = (None, {"object_id": object_id, "reason": CONTEXT_OVERFLOW})
         else:
             asked.append((task, session, checkpoint, family))
-    refusals = _refused_many(
-        connection, [(task, session, str(found["object_id"])) for task, session, found, _ in asked]
-    )
+    refusals = yield from _refusing([(task, session, str(found["object_id"])) for task, session, found, _ in asked])
     for _task, session, checkpoint, family in asked:
         if refusals[session]:
             answers[session] = (None, {"object_id": str(checkpoint["object_id"])})
@@ -276,9 +283,9 @@ def offered_many(
     return answers
 
 
-def _rows(connection: Connection, statement: str, keys: Sequence[object], params: tuple[Any, ...]) -> list[Any]:
-    """The rows of `statement` for `keys`, no statement for none."""
-    return connection.execute(statement, params).fetchall() if keys else []
+def _read(statement: str, keys: Sequence[object], params: tuple[Any, ...]) -> list[kept.Read]:
+    """The read of `statement` for `keys`, none without a key."""
+    return [kept.Read(statement, params)] if keys else []
 
 
 def _pairs(pairs: Sequence[tuple[str, str]]) -> tuple[str, str]:
@@ -298,13 +305,12 @@ def _conversation(catalog: ModelCatalog, found: Sequence[Any] | None) -> tuple[s
     return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
 
 
-def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]]) -> dict[str, bool]:
+def _refusing(asked: Sequence[tuple[str, str, str]]) -> kept.Asking[dict[str, bool]]:
     """`refused` of every `(task, session, object)` of `asked`, by session, in at most two statements."""
     # each pair once: a pair named twice would count its failures twice
     pairs = sorted({(task, object_id) for task, _session, object_id in asked})
-    counts = {
-        (str(row[0]), str(row[1])): int(row[2]) for row in _rows(connection, _FAILURES_MANY, pairs, _pairs(pairs))
-    }
+    answered = yield _read(_FAILURES_MANY, pairs, _pairs(pairs))
+    counts = {(str(row[0]), str(row[1])): int(row[2]) for rows in answered for row in rows}
     found = {session: counts.get((task, object_id), 0) >= FAILURES_MAX for task, session, object_id in asked}
     once = sorted(
         {
@@ -313,9 +319,8 @@ def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]])
             if 0 < counts.get((task, object_id), 0) < FAILURES_MAX
         }
     )
-    previous = {
-        (str(row[0]), str(row[1])): bool(row[2]) for row in _rows(connection, _PREVIOUS_MANY, once, _pairs(once))
-    }
+    answered = yield _read(_PREVIOUS_MANY, once, _pairs(once))
+    previous = {(str(row[0]), str(row[1])): bool(row[2]) for rows in answered for row in rows}
     found.update({session: previous.get((session, object_id), False) for session, object_id in once})
     return found
 

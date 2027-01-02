@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
@@ -215,9 +217,10 @@ def episodes(connection: Any, org: UUID) -> list[Episode]:
     return [light.red for light in lights(connection, org) if light.red is not None]
 
 
-def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
+def shown(light: Light, repairs: Mapping[UUID, Any], *, whole: bool = False) -> dict[str, Any]:
     """`light` of a branch in `GET /v1/orgs/{org}/pulls/summary`: of each list its first `SHOWN_MAX` entries, with
-    `whole` every stored one."""
+    `whole` every stored one; `repairs` are those of the causes (`agent_hub.redrepair.read`), none until the hub decided
+    on it."""
     red, most = light.red, None if whole else SHOWN_MAX
     return {
         "state": light.state,
@@ -241,6 +244,7 @@ def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
                     "pulls": None if cause.came.pulls is None else list(cause.came.pulls[:most]),
                     "pulls_total": cause.pulls_total,
                     "pulls_unnamed": cause.came.unnamed,
+                    "repair": repairs.get(cause.id),
                 }
                 for cause in red.causes
             ],
@@ -472,6 +476,26 @@ def _again(connection: Any, red: Episode, facts: rules.Facts) -> dict[UUID, orig
 
 # --- what a verdict changes ---
 
+_CAUSES: ContextVar[set[UUID] | None] = ContextVar("red_branch_causes_written", default=None)
+
+
+@contextmanager
+def collecting() -> Iterator[set[UUID]]:
+    """The causes begun, changed or ended in the block, for the pass to announce them once they are committed. Put it
+    around the transaction: what an error rolls back leaves the block with that error."""
+    written: set[UUID] = set()
+    token = _CAUSES.set(written)
+    try:
+        yield written
+    finally:
+        _CAUSES.reset(token)
+
+
+def _wrote(causes: Iterable[UUID]) -> None:
+    written = _CAUSES.get()
+    if written is not None:
+        written.update(causes)
+
 
 def _entries(cause: rules.Cause) -> list[dict[str, Any]]:
     found = []
@@ -624,12 +648,14 @@ def _begin(
     connection: Any, one: Standing, red: UUID | str, cause: rules.Cause, now: datetime, *, without: str | None = None
 ) -> None:
     came = _origin(connection, one.id, one.head, one.facts, cause, without=without)
+    ident = new_id(now)
+    _wrote([UUID(ident)])
     connection.execute(
         "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
         " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks, before_lists, late_checks)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            new_id(now),
+            ident,
             one.org_id,
             red,
             cause.kind,
@@ -651,6 +677,7 @@ def _begin(
 
 def _write(connection: Any, new: Cause) -> None:
     """Write an open cause that goes on differently."""
+    _wrote([new.id])
     came = new.came
     connection.execute(
         "UPDATE hub.core_branch_red_cause SET reason = %s, entries = %s, entries_total = %s, first_red_sha = %s,"
@@ -674,6 +701,7 @@ def _write(connection: Any, new: Cause) -> None:
 
 
 def _end(connection: Any, causes: Sequence[Cause], now: datetime) -> None:
+    _wrote(cause.id for cause in causes)
     connection.execute(
         "UPDATE hub.core_branch_red_cause SET ended_at = %s WHERE id = ANY(%s)", (now, [cause.id for cause in causes])
     )

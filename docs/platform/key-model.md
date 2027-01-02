@@ -1258,7 +1258,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-66](KONZEPT.md#e-66)
-  - Bearing on the key model: The hub does not delete data it received that is informative or useful; it keeps what it stores as it is (ciphertext stays ciphertext).
+  - Bearing on the key model: The hub does not delete, of its own accord, data it received that is informative or useful, while people may delete; it keeps what it stores as it is (ciphertext stays ciphertext).
     No new key, no new key holder.
   - Status: none
   - Section: –

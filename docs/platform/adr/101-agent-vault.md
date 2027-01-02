@@ -139,8 +139,9 @@ Stage S1a builds the foundation; nothing of it uses an item yet.
   `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task, the session and, for a refusal, its reason) carry no content.
   A revocation is a mark that takes effect at once for
-  every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the
+  every device, which asks the hub at each use; the hub never deletes an item, and every change keeps the
   old values without the ciphertext in `row_history`.
+  Rule [E-66](../KONZEPT.md#e-66) forbids a deletion of the hub's own accord, not one by the item's owner; a function for that is not built.
 - **People (decision 5), agent tool part.**
   `agent-platform vault list|add|rotate|revoke|policy` (11-agent-access.md
   §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and

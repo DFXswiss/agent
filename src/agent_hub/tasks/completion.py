@@ -341,7 +341,7 @@ _STORE_ALL = (
     "WITH locked AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
     " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
-    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l)'
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR NO KEY UPDATE OF l)'
     " UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
     " AS k(wg_id, epoch, tag, outcome, at, seen), locked WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch"
@@ -349,7 +349,9 @@ _STORE_ALL = (
 )
 """The outcomes of a page in one statement; its links are locked first in key order (`locked`), the order the writers
 of the links of one pull request lock in (`agent_hub.contexts.same`, contracts/changes/PR-LINK-SAME.md), so the update
-never holds a higher key of a pull request while such a writer holds a lower one."""
+never holds a higher key of a pull request while such a writer holds a lower one. `FOR NO KEY UPDATE`, the lock the
+update itself takes: the report holds the audit lock by now, and `POST /v1/device/pr-watch` waits for that lock while it
+holds the links `FOR KEY SHARE` (`agent_hub.contexts.watch._lock`), so `FOR UPDATE` here would deadlock with it."""
 
 
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]

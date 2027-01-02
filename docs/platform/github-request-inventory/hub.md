@@ -342,7 +342,7 @@ Notes:
    A page one that fails with them is asked once more without them, so a reconciliation sends at most one page more.
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
-6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
+6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles fullDatabaseId mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or when a measuring run wrote it (`_MEASURED`, #4486), or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    Since #3586 the open release pull request `staging` -> `main` of DFXswiss/agent is due without any of these (`_RELEASE`), with the rank of a live merge request.
@@ -358,7 +358,8 @@ Notes:
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
-   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept and every build of a conflicting coordinator pull sends both.
+   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept, and every build of a coordinator pull that GitHub reports as conflicting sends both while the switch `coordinator_base_merge` is on.
+   A rebuild of a head that did not move thus sends none of the kept reads again, but still the reads of H-54 and GitHub's own file list where the comparison of the files did not read or did not fit (below).
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
    GitHub's own list is read as before, one counted read per page of 100 entries and rebuild (three for 300 entries).
    It is read for a fork and for `COMPARE_FILES` 300 counted files or more, where no comparison is asked for the files (since #4289 exactly 300 as well).
@@ -637,6 +638,7 @@ At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are i
 Amended on 2026-12-24 (follow-up of #2576): B is at most `hubfacts.at_once` × 3,600 divided by the seconds of one build, 4 with the reader App's client and 1 with the client of the one App of DFX Agent.
 A rebuild of a head that did not move sends none of the commit and comparison reads of note 7 again, only the files of its pull, one counted read per rebuild.
 Amended on 2026-12-26 (#3054): also the files of its pull are no longer read again, and a rebuild of a draft while its checks run reads none of the lists of its head (note 7).
+Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfacts.SETTLED` keeps, not for the two comparisons of H-54, which every build of a conflicting coordinator pull sends while `coordinator_base_merge` is on, nor for GitHub's own file list of a fork or of a pull whose comparison does not read or does not fit (note 7), which every rebuild reads again.
 
 ### Formulas
 

@@ -38,6 +38,7 @@ time. An accepted registration is `done` and keeps its epoch and tag (`runner.co
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 from agent_runner.contexts import store
 from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
@@ -168,20 +169,31 @@ async def _state(
     env: ContextEnv, pull: PullRequest, state: str, line: str, *, link: tuple[int, str] | None = None
 ) -> str:
     async with env.sessions.transaction() as conn:
-        if state == "done" and pull.adopted and not await store.still_adopted(conn, pull.operation_id):
-            state = "pending"  # decided meanwhile (`operations.creations`): sealed again as the creation it is
-            env.wake.set()
-        await store.pr_link_state(conn, pull.operation_id, state, link=link)
+        again = await _decided(conn, pull)
+        await store.pr_link_state(conn, pull.operation_id, "pending" if again else state, link=link)
+    if again:
+        env.wake.set()
     env.line(f"{line} operation_id={pull.operation_id}")
     return state
 
 
 async def _retry(env: ContextEnv, pull: PullRequest, why: str) -> str:
+    """Due again after the backoff; at once as the creation it is where it was decided meanwhile (`_decided`): the
+    backoff of an adoption nobody asks for any more never delays it."""
     next_at = env.now() + timedelta(seconds=retry_delay(pull.attempts))
     async with env.sessions.transaction() as conn:
-        await store.pr_link_state(conn, pull.operation_id, "pending", next_at=next_at)
+        again = await _decided(conn, pull)
+        await store.pr_link_state(conn, pull.operation_id, "pending", next_at=None if again else next_at)
+    if again:
+        env.wake.set()
     env.line(f"pr_link_retry operation_id={pull.operation_id} {why}")
     return "retry"
+
+
+async def _decided(conn: Any, pull: PullRequest) -> bool:
+    """Whether the adoption this registration sent was decided to be the session's creation while it was on its way
+    (`operations.creations`): whatever the hub answered, it is due again, sealed as created."""
+    return pull.adopted and not await store.still_adopted(conn, pull.operation_id)
 
 
 async def round(env: ContextEnv) -> int:
@@ -190,6 +202,7 @@ async def round(env: ContextEnv) -> int:
         settled = await store.settle_own_adoptions(conn)
         work = await store.pr_link_work(conn, env.now())
     if decided:
+        env.involved.set()  # this round tells the links, the other one who took part
         env.line(f"pr_link_creations_decided count={decided}")
     if settled:
         env.line(f"pr_link_own_adoptions_settled count={settled}")

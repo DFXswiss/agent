@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadNotifications, pullNames, readAll, readNotification } from '../../../src/core/notifications/actions';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { selectUnread } from '../../../src/core/store/slices/notifications';
+import { receive, selectUnread } from '../../../src/core/store/slices/notifications';
 import { setProfile } from '../../../src/core/store/slices/me';
 import { boardWorld } from '../whiteboards/world';
 import { notification } from './rows';
@@ -70,6 +70,19 @@ describe('marking read', () => {
     await readNotification(w.context, 'n2');
     expect(selectUnread(w.store.getState())).toBe(0);
     expect(bodies).toEqual([{ ids: ['n1'] }, { all: true }, { ids: ['n2'] }]);
+  });
+
+  it('keeps the count of a live frame that overtook the answer', async () => {
+    const w = await boardWorld();
+    setProfile(w.store, { unread_notifications: 1 });
+    w.client.on('POST /v1/notifications/read', () => {
+      receive(w.store, { ...notification('n2'), unread: 1, counted_at: 20 });
+      return { unread: 0, counted_at: 10 };
+    });
+    await readNotification(w.context, 'n1');
+    expect(selectUnread(w.store.getState())).toBe(1);
+    await readAll(w.context);
+    expect(selectUnread(w.store.getState())).toBe(1);
   });
 
   it('changes nothing when the hub refuses', async () => {

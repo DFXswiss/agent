@@ -87,7 +87,7 @@ Each intent is carried out at most once:
    dispatch or recovery needs a clean Review 1 and missing
    light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit or a failure of a runner ended instead,
-   `_time_limited`), a re-run failed
+   `_restart_check`), a re-run failed
    light checks that may be re-run, a clean Review 1 and no hold (`_rerunnable`), the approval of a fork's held runs
    `fork_approval_allowed` and no hold. The pull request with the results of a measuring run needs no Review 1 here
    either (`measured`). An approval, a dispatch or a recovery of an earlier open cycle is `stale`
@@ -95,7 +95,8 @@ Each intent is carried out at most once:
    a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
    nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). So is the
-   recovery of a start that brought no run while the newest facts prove less than those it was planned on (`_proves`).
+   recovery of a start that brought no run, and the further second start, while the newest facts prove less than those
+   it was planned on (`_proves`).
    The write
    then gets what it names from kept data only (`_filled`): the runs `runs.py`
    picks from the mirror (`agent_hub.ghmirror.runs`). While they are missing or not current the intent is `deferred` as
@@ -265,6 +266,10 @@ def _time_limited(assessment: Assessment) -> bool:
     return assessment.review1 == "clean" and assessment.light == "failed" and assessment.light_timed_out
 
 
+def _lost_later(assessment: Assessment) -> bool:
+    return _time_limited(assessment) and assessment.light_first_loss
+
+
 def _rerunnable(assessment: Assessment) -> bool:
     """What the planner asks of a re-run (`plan._transitions`, `plan._red`), still true."""
     red = assessment.light == "failed" and assessment.light_rerunnable
@@ -278,6 +283,12 @@ def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
     return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
 
 
+def _restart_check(detail: Mapping[str, Any]) -> Callable[[Assessment], bool]:
+    """What the assessment must still say right before a second start (`restarts`): for the further one of a head, which
+    names what its facts prove (`plan.PROVEN`), also that no lost workflow had its start yet (`_lost_later`)."""
+    return _lost_later if PROVEN in detail else _time_limited
+
+
 def without_run(kind: str, detail: Mapping[str, Any]) -> bool:
     """The intent is the recovery of a start that brought no run, in a repository whose retries are a person's
     (`plan.NO_RUN`)."""
@@ -286,12 +297,13 @@ def without_run(kind: str, detail: Mapping[str, Any]) -> bool:
 
 def _proves(assessment: Assessment, row: Sequence[Any]) -> bool:
     """The facts of the assessment prove at least as much as those the pending row was planned on (`plan.PROVEN`);
-    always true but for the recovery of a start that brought no run (`without_run`). A build the mirror answered can
+    always true but for the recovery of a start that brought no run (`without_run`) and the further second start of a
+    head (`plan._restarted`), which names that time as well. A build the mirror answered can
     replace one that asked GitHub and prove only an earlier time: it may lack a run the plan had seen, and the recovery
     would start that workflow again. One planned before it kept that time needs facts that prove the time of its
     record, which is later than any it can have been planned on."""
     detail = dict(row[6])
-    if not without_run(str(row[4]), detail):
+    if PROVEN not in detail and not without_run(str(row[4]), detail):
         return True
     needed: datetime = datetime.fromisoformat(detail[PROVEN]) if PROVEN in detail else row[7]
     return assessment.proven_at is not None and assessment.proven_at >= needed
@@ -395,8 +407,8 @@ _BUILD = (
 LIFECYCLE = f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', {_BUILD}"
 """What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`),
 and the two times that name their build (`_kept_runs`): the primary key of `hub.core_pull_facts`."""
-PASSED = f"SELECT f.facts -> '{check_details.KEY}' -> '{check_details.PASSED}', {_BUILD}"
-"""The same for the second start after a time limit: which workflows passed on the head (`_passed`)."""
+DETAILS = f"SELECT f.facts -> '{check_details.KEY}', {_BUILD}"
+"""The same for the second start after a time limit: which workflows passed on the head or still run (`_kept_going`)."""
 WORKFLOWS = ".github/workflows/"
 """Where a missing workflow, unlike a missing check, begins (`_ran`)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
@@ -437,7 +449,7 @@ class Write:
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
     `unproven` why an approval or a cancellation left a run out (`runs.Selection`), `workflows` the light workflows
     of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`,
-    `_passed`)."""
+    `_kept_going`)."""
 
     repo: str
     number: int
@@ -569,8 +581,10 @@ ADR-2842): it passes by itself, so the write is never refused for good."""
 PLATFORM_CI = "platform_ci"
 """The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
 (`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
-PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
-"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"})
+"""The writes that start a workflow again (`GitHubWriter.write`), and the approval of a fork's held runs, which releases
+runs no runner takes there; the planner plans none of them for such a repository, and an approval planned before it
+stopped to (#5132) is refused here before any request (Review 2 of #5132). A cancellation starts none."""
 
 
 def _answered_head(answer: object) -> str | None:
@@ -652,7 +666,7 @@ class GitHubWriter:
         manual = light.manual_retry(write.repo) and not own
         if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
-        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        # nor for a repository whose light checks the platform runs itself: no GitHub run of it is started or approved
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
             raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)
@@ -750,7 +764,7 @@ def _allowed(
     (`Assessment.light_reruns`), so the write takes what was judged. A status may while it is the newest planned one of
     its head (`NEWEST`), a write decided on the assessment while the assessment allows it (`RECHECK`), any other write
     always. None without an assessment of exactly the head: the assessor answered none or another head, or failed; and
-    for a recovery the assessment allows on facts that prove less than those it was planned on (`_proves`). The second
+    for a start the assessment allows on facts that prove less than those it was planned on (`_proves`). The second
     start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one
     planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
     responsible task."""
@@ -760,7 +774,7 @@ def _allowed(
         return newest is not None and newest[0] == row[5], ()
     if restarts(kind, detail) and not pull.leads:
         return False, ()
-    check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
+    check = _restart_check(detail) if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
         return True, ()
     try:
@@ -829,11 +843,11 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
 
 def _kept_runs(connection: Any, row: Sequence[Any]) -> tuple[Any, ...] | None:
     """The kept facts a marked start chooses its workflows by (`LIFECYCLE`, for the second start after a time limit
-    `PASSED`), with the times of their build; None for any other intent and without facts of exactly the head."""
+    `DETAILS`), with the times of their build; None for any other intent and without facts of exactly the head."""
     detail = dict(row[6])
     if detail.get(RECORDS) != "true":
         return None
-    statement = PASSED if restarts(str(row[4]), detail) else LIFECYCLE
+    statement = DETAILS if restarts(str(row[4]), detail) else LIFECYCLE
     found = connection.execute(statement, (row[1], row[2], row[3])).fetchone()
     return None if found is None else tuple(found)
 
@@ -858,24 +872,27 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
     return _files(path for key in ("ran", "running") for path in still_open.get(key) or ())
 
 
-def _passed(kept: Sequence[Any] | None) -> tuple[str, ...]:
-    """The files of the workflows that passed on the head by the kept facts of exactly it (`PASSED`): the second start
-    after a time limit repeats only what did not (`CONTRIBUTING.md`). None by facts built before they named them: then
-    it sends every one, as it did."""
-    found = None if kept is None else kept[0]
-    return _files(found) if isinstance(found, list) else ()
+def _kept_going(kept: Sequence[Any] | None) -> tuple[str, ...]:
+    """The files of the workflows that passed on the head or still run on it, by the kept facts of exactly it
+    (`DETAILS`): the second start after a time limit repeats only a run that ended (`CONTRIBUTING.md`). One that runs
+    and is lost later gets a start of its own (`plan._restarted`). None by facts built before they named them: then it
+    sends every one, as it did."""
+    details = None if kept is None else kept[0]
+    if not isinstance(details, Mapping):
+        return ()
+    return _files(path for key in (check_details.PASSED, check_details.RUNNING) for path in details.get(key) or ())
 
 
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
     """A marked start without the workflows that ran already (`_ran`), and the second start after a time limit without
-    those that passed (`_passed`). `judged` are the kept facts from before the check that allowed the start
+    those that passed or still run (`_kept_going`). `judged` are the kept facts from before the check that allowed it
     (`_kept_runs`). `DEFERRED` when they changed since, for the second start as well: a build may have found the run of
     the workflow the check saw missing, or one that began after the time limit, and the start would send that workflow
     again. The next pass judges and chooses anew."""
     kept = _kept_runs(connection, row)
     if kept != judged:
         return DEFERRED
-    return replace(write, begun=(_passed if restarts(write.kind, write.detail) else _ran)(kept))
+    return replace(write, begun=(_kept_going if restarts(write.kind, write.detail) else _ran)(kept))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:

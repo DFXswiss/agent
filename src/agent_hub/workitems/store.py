@@ -105,8 +105,8 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    field of `SPRINT_FIELDS` and for every act on a sprint (create, start, complete, archive, unarchive: before the
    sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
-3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
-   a task, the global audit lock (4), `scope_head` rows;
+3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR KEY SHARE`), the creation
+   lock of a task, the global audit lock (4), `scope_head` rows;
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`): `append_events` takes it before the `scope_head` rows,
    so no writer waits for it while it holds a head, `append_audit` for every audit row, and
    `taskstate.lock_tasks` right before the rows of tasks; then the rows of tasks (`taskstate.ROW_LOCK`, the

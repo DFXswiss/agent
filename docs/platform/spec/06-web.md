@@ -375,7 +375,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
 - Route: `/o/:org/repos/:owner/:name/branches`
-  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind (§5.5b, ADR-4679)
+  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind, and above them the repair of each cause (§5.5b, ADR-4679, ADR-4983)
   - Right: org:member
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -419,8 +419,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with an open pull request the platform created, for those pull requests alone (ADR-4675)
     - figures of the counted repositories: one answer of `GET /v1/orgs/{org}/pulls/open-counts` (`limit=1`, with a chosen person also `form=3`, without one no form) for the set filter holds the total, the bars and the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
-    - below the cards the link to `/o/:org/pulls/repos`, without the number of repositories, which follows neither filter; the repositories without a current read are named with their number, because their pull requests are in no figure
+    - below the cards the link to `/o/:org/pulls/repos`, without the number of repositories, which follows neither filter; the repositories without a current read are named with their number, because of their pull requests only the ones the platform created are in the figures until the hub reads them again
     - that sentence is the link to `/o/:org/pulls/repos?show=uncounted`, which shows exactly these repositories as the hub names them (`show=uncounted` of `open-counts`), as many as the number, with the way to all repositories; the page selects none itself
+    - without a row that view has a sentence of its own, never the one of an overview without a repository: that every repository has a current count, or, while the hub's stored state does not name these repositories yet (`uncounted_named` false), that they follow with its next count
     - below it the sentence on the repositories the hub cannot read and the one on those it has not read completely yet, each with the link to the table that names them (`Unreadable`)
     - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
     - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
@@ -4035,6 +4036,9 @@ nor is the number of open ones in the facts, which leaves the ignored ones out.
 A red branch names its causes in a word each below its ring in the table, with since when it is red, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
 The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
 Where the hub does not know a commit or the pull requests, or no commit brought the cause, the card says so.
+Each cause also says where its repair stands ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)): its state with the reason, since when, the attempt, and the links to the task, the measuring runs and the pull request.
+An ordered repair whose session still waits for its start after ten minutes says so as its reason, and a measuring run whose new results wait in its open pull request says that it waits for the merge.
+The table names that state in a few words behind the cause, and the list page shows the same line per cause above its rows.
 Each branch shows one state everywhere, the hub's last verdict, so a red branch stays red while a new commit is still being checked; only a branch without a verdict shows the checks of its newest commit.
 The card names at most ten red checks, rows and pull requests of each cause.
 With more, "Show all {n}" with the hub's number leads to the list page `/o/:org/repos/:owner/:name/branches`, narrowed to that branch, cause and kind; it reads the summary of this one repository with `evidence=all`.
@@ -4542,23 +4546,26 @@ A run of the hub between the nights says that it renews values soon too old, and
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
-  The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
-  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for the workgroup of the user's own release act.
+  The page of every pull request asks for them with one call over every organization of the user, `GET /v1/me/release-reviews` (`ui/release/useRelease.ts`), whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
+  The same answer names the workgroups of the user's live release grants, and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for the workgroup of the user's own release act.
   A task link alone names no workgroup for it, because nobody approves a release where they hold no live grant.
-  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
+  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, and with more "Show all {n}" with the hub's total to the sub-page `…/all?list=release`.
+  Where the workgroup of the user's own release act is none of the grants read, the link names no number, because the page adds nothing up itself ([E-101](../KONZEPT.md#e-101)).
   A row whose release action turns out not to be the user's takes no space.
   That view of the sub-page reads the grants and the user's own acts (`GET /v1/orgs/{org}/person-acts`, `ui/personacts/useOwnPlaces.ts`) and no link.
-  It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
-  While a read of an organization failed it says "Not every organization could be searched right now.", without a number, because the page counts nothing itself ([E-101](../KONZEPT.md#e-101)).
-  An organization that answers `404` shows nothing.
-  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
-  It also reads all of them after a reconnect and when it becomes visible again.
-  Every 30 seconds while visible it reads only the organizations that did not answer `404`, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
+  It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads succeeded.
+  While one of them failed it says "Not every organization could be searched right now.", without a number.
+  A pull request no organization of the user keeps as a release shows nothing.
+  The page reads again at once on every live frame `pulls` of one of these organizations, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
+  While the hub counts a total anew the page shows no number; the hub sends the person the same frame right after the count, so the number stands there within one second of the change ([E-105](../KONZEPT.md#e-105)).
+  It also reads again after a reconnect and when it becomes visible again.
+  Every 30 seconds while visible it reads only while the release is known or the newest read failed, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
   Several organizations that keep the release are told apart by their name.
-  The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
-  Only the drawing is limited: the page reads every organization, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
-  That view of the sub-page lists every one in the shared sub-page shell, in the order of the person's organizations or by name (`?sort=name`), with a search over their names.
-  It names no number of entries, because the hub holds none, and while the read of an organization failed it does not say that there is none.
+  The page reads and shows the first ten of them (`release.reviews.orgs`), those where it is open first, and with more "Show all {n}" with the hub's total to the sub-page `…/all?list=reviews` (`release.reviews.all`).
+  That view of the sub-page lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with the hub's total and a search over their names.
+  Both lists of the sub-page come ten at a time from the hub while scrolling.
+  The names are sealed for the hub, so the order by name and the search read every further page first, one at a time, and apply only to the whole list.
+  After a failed read the list of the reviews says so with "Try again" and never that there is none.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
   The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
@@ -4568,7 +4575,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   The order has the run finish and record its result for the named head also when the pull request gets a newer one; the hub accepts that record of a started run, and the row then reads outdated.
   A second click joins the running start, a lost answer sends the same bytes again, and the refusal `exists` is no failure; every other refusal is said in words beside "Try again".
   A failure goes for good once a read shows the review running, passed or a newer run of it.
-  The section reads again every 30 seconds while the page is visible, on a reconnect and after a start; a failed read drops the older answer.
+  The section reads again after a start as well; a failed read drops the older answer.
   The page says so with "Try again" where it knows that the pull request is a release, from an earlier answer or from the row of the records above (`staging` -> `main`); otherwise it shows nothing and tries again.
   While the hub does not know the commit of `main`, one sentence says that no review can start.
   One sentence says that the release gate of some repositories does not count these results yet and that a listed person still posts the two record comments there.

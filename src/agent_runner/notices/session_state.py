@@ -29,8 +29,8 @@ _NOTIFY = (
     "SELECT pg_notify(%s, '') FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
     " AND notice_covers IS NOT NULL AND notice_id IS NULL AND (accepted_at IS NOT NULL OR refused_at IS NOT NULL)"
 )
-"""Only for a decided prompt of `delivery.COVERS_KEPT` (the primary key); a bound continuation holds no job of another
-one."""
+"""Only for a decided prompt of `delivery.COVERS_KEPT` (the primary key): another notice may wait for it, or its report
+may be open (`delivery.unreported`); a bound continuation holds no job of another one."""
 
 
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:

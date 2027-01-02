@@ -4,13 +4,17 @@ unlinked pull request, the refusals, the rights (also of the user's agent, ADR-0
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.agents.pinning import family_of
+from agent_hub.audit import turns
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.contexts import involvement
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
@@ -21,6 +25,7 @@ from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import LIMIT, STEP, WAITING
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -235,11 +240,16 @@ def test_a_pull_request_a_task_works_on_without_any_link_is_linked_to_it(ops: Op
     """ADR-608, amendment of 2026-12-12 (cause d): a task that continued a pull request nothing linked was watched only
     on its device, and the hub never knew of it. Now a new row of `github.merge_base` or `github.create_pull_request`
     for a tag no link names links it to the row's task with the row's body, as the device's link would - so the hub's
-    watch assigns it to the device of the task's newest main session; a read or a comment links nothing, and a tag
-    linked already (to whichever task) stays as it is."""
+    watch assigns it to the device of the task's newest main session; a read, a comment or an adoption links nothing
+    (the device sends the link of an adoption itself, `POST /v1/device/pr-links`), and a tag linked already (to
+    whichever task) stays as it is."""
     desk = ops.desk
     task, session = ops.session()
-    for op_type, role in (("github.get_pull_request", "read"), ("github.comment", "commented")):
+    for op_type, role in (
+        ("github.get_pull_request", "read"),
+        ("github.comment", "commented"),
+        ("github.create_pull_request", "adopted"),
+    ):
         operation = done(ops, session, op_type)
         assert involve(ops, session, operation, role, tag=OTHER) == (200, {"replayed": False})
     assert desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]
@@ -455,3 +465,37 @@ def test_the_sessions_of_a_pull_request_name_their_model(ops: Ops, subscription_
         labels = {row["session_id"]: row["model_label"] for row in found["tasks"][0]["sessions"]}
         assert (labels[named], labels[nameless]) == (catalog.models()[model]["label"], None)
         assert labels[named] != model
+
+
+def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer holds the audit lock and more reports arrive than the pool has connections: only their turns
+    (`agent_hub.audit.turns.WRITERS`) wait in the database, a read of the device is answered meanwhile, and every
+    report is stored once the lock is free."""
+    _task, main = ops.session()
+    operations = [done(ops, main, "github.get_pull_request") for _ in range(ops.hub.pool.max_size + 2)]
+    asked: list[None] = []
+    run = turns.WRITERS.run
+
+    async def counted(work: Callable[[], Any]) -> Any:
+        asked.append(None)
+        return await run(work)
+
+    monkeypatch.setattr(turns.WRITERS, "run", counted)
+    with ThreadPoolExecutor(len(operations)) as callers:
+        with ops.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            answers = [callers.submit(involve, ops, main, operation, "read") for operation in operations]
+            until = time.monotonic() + LIMIT
+            while len(asked) < len(operations) or _waits(other) < turns.WRITERS.most:
+                assert time.monotonic() < until, f"{len(asked)} reports asked for a turn, {_waits(other)} wait"
+                time.sleep(STEP)
+            assert ops.fleet.client(ops.device).get("/v1/device/state").status_code == 200
+            assert _waits(other) == turns.WRITERS.most
+        assert [answer.result() for answer in answers] == [(200, {"replayed": False})] * len(operations)
+
+
+def _waits(connection: Any) -> int:
+    """How many connections of the test's database wait for a lock, read on `connection`."""
+    return int(connection.execute(WAITING).fetchone()[0])
