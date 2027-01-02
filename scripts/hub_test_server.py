@@ -88,7 +88,8 @@ hub itself does not use (its locks 742180100 and up are taken in the lane's own 
 # `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring) and every feature on:
 # the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
 # change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), and without
-# the pull reader's job and the job of the merge holds (module docstring)
+# the pull reader's job and the job of the merge holds (module docstring). Its device pool keeps 10 connections, because
+# up to four test hubs share one server of 100 connections (HOT-21)
 LAUNCH = (
     "import runpy, sys\n"
     "import agent_hub.features as features\n"
@@ -104,6 +105,8 @@ LAUNCH = (
     "pull_jobs.JOBS = tuple(job for job in pull_jobs.JOBS if job.name != 'pulls.read')\n"
     "import agent_hub.evaluation.jobs as evaluation_jobs\n"
     "evaluation_jobs.JOBS = tuple(job for job in evaluation_jobs.JOBS if job.name != 'evaluation.hold')\n"
+    "import agent_hub.db.pool as pool\n"
+    "pool.DEVICE_POOL_MAX = 10\n"
     "sys.argv = ['agent_hub', 'serve']\n"
     "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
 )

@@ -1,6 +1,6 @@
 # ADR-048: Outbox pushes are paced start to start; the hub paces each device with a token bucket
 
-Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part"); amended 2027-01-01 (section "Amendment: a start passes the backlog")
+Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part"); amended 2027-01-01 (section "Amendment: a start passes the backlog"); amended 2027-01-02 (section "Amendment: more connections for the device calls")
 
 - [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
@@ -189,3 +189,27 @@ Rejected:
 - An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
 - Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
 - Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.
+
+## Amendment: more connections for the device calls
+
+2027-01-02, for the reads of the devices; the order, the numbers and the acknowledgement of the outbox stay as they are.
+
+Context: the amendment "events and reports share a part" rejected more connections, because the writers wait for one lock all the same.
+That holds for the writers, not for the reads.
+A writer holds its connection while it waits for the audit lock, so the reads of the devices shared the few that were left.
+In the night to 2027-01-02, with the turns of the writers in place, 65 to 66 % of the requests in production took longer than 500 ms.
+A slow `GET /v1/device/pull` took 2.0 s on average: 0.04 s in the database, the rest in the wait for a thread and a connection.
+
+Decision:
+
+1. The device pool has 18 connections instead of 10 (`agent_hub.db.pool.DEVICE_POOL_MAX`).
+   The writers keep their turns (`agent_hub.audit.turns`), so the additional connections serve the reads.
+2. The general pool stays at 10.
+   The limit of at most 10 connections beyond the device pool (2026-12-18) is untouched.
+3. A hub of the browser tests keeps 10 connections in its device pool, because several of them share one server ([HOT-21](../decisions/HOT-21.md)).
+
+Consequences:
+
+- In the first two full minutes with 18 connections in production 7 % of the requests took longer than 500 ms, and the median fell from about 1.3 s to about 0.1 s.
+- The calls that wait for the audit lock (registrations, pushes, the reports of a pull request) are still slow; this change does not shorten their wait.
+- The database had 40 of its 100 connections in use then.
