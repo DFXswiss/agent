@@ -24,14 +24,12 @@ TELL_JOB = "redrepair.tell"
 SETTLE_S = 0.3
 """How long the first task of `free` waits for others, so that many sessions at once cost one statement."""
 NOTES_MAX = 4096
-"""The most tasks kept for `redrepair.tell` (`tests/platform/fixed_limits.json`). Beyond it a task is left out, and its
-device finds the order when it asks by itself."""
-AGAIN_S = 5.0
-"""The pause before `redrepair.tell` looks again at the tasks of a pass that failed."""
+"""The most tasks noted for `redrepair.tell`, and the most it keeps after a failed read
+(`tests/platform/fixed_limits.json`). Beyond it a task is left out, and its device finds the order when it asks by
+itself."""
 _LOCK = threading.Lock()
 _ANNOUNCED: set[UUID] = set()
 _FREE: set[UUID] = set()
-_KEPT: set[UUID] = set()
 
 
 def announce(causes: Iterable[UUID] = ()) -> None:
@@ -61,18 +59,9 @@ def free(task_id: UUID) -> None:
         wake(TELL_JOB, after=SETTLE_S)
 
 
-def keep(tasks: Iterable[UUID]) -> None:
-    """The pass that took these tasks failed: the next one, which begins after `AGAIN_S`, gets them again. They are kept
-    beside those of `free`, so a session that becomes able to take a message meanwhile does not wait for them."""
-    with _LOCK:
-        _KEPT.update(sorted(tasks)[: NOTES_MAX - len(_KEPT)])
-    wake(TELL_JOB, after=AGAIN_S)
-
-
 def freed() -> list[UUID]:
-    """The tasks of `free` and `keep` since the last call."""
+    """The tasks of `free` since the last call."""
     with _LOCK:
-        found = sorted(_FREE | _KEPT)
+        found = sorted(_FREE)
         _FREE.clear()
-        _KEPT.clear()
     return found
