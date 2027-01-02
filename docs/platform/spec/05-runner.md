@@ -2580,6 +2580,7 @@ An
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
 The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
+A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
