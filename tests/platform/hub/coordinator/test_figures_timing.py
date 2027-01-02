@@ -171,11 +171,10 @@ def _seed_others(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> N
     )
 
 
-def _seed_merge(
-    ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, number: int, merged: datetime
-) -> None:
+def _seed_merge(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, known: tuple[int, datetime]) -> None:
     """What the hub knew of the merged head at the merge: its facts, built once more after it, a release of the pull
     request and of its task that were taken back before it, the visual review, and the aggregate of its light checks."""
+    number, merged = known
     head, reviewed, key = _sha(number, HEADS), _sha(number, HEADS - 1), (repo, number)
     built, again = merged - timedelta(minutes=1), merged + timedelta(minutes=2)
     last = merged + timedelta(days=30) if number == 1 else again
@@ -313,7 +312,7 @@ def _seed_pull(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, k
         " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'title', %s)",
         (ops.desk.org, repo, number, task, created),
     )
-    _seed_merge(ops, owner, repo, task, number, merged)
+    _seed_merge(ops, owner, repo, task, (number, merged))
     for head in range(1, HEADS + 1):
         arrived, sha = created + timedelta(hours=head), _sha(number, head)
         owner.execute(

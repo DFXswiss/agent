@@ -606,8 +606,11 @@ def test_as_many_runs_as_one_read_takes_are_judged(spare: int, checked: bool | N
         ({"rows": True, "reviews": (Review(at(80), 1, SECOND, "defects"),)}, "skipped", ["review_1"]),
         # what is unsure of one run hides neither the other one, nor defects, nor missing checks
         ({"unsure": frozenset({2}), "reviews": ()}, "skipped", ["review_1"]),
-        ({"unsure": frozenset({1}), "reviews": (Review(at(80), 1, SECOND, "defects"),)}, "skipped",
-         ["review_1", "review_2"]),
+        (
+            {"unsure": frozenset({1}), "reviews": (Review(at(80), 1, SECOND, "defects"),)},
+            "skipped",
+            ["review_1", "review_2"],
+        ),
         ({"unsure": frozenset({2}), "reviews": _led_pull().reviews[:2], "checks": ()}, "skipped", ["checks"]),
         ({"unsure": frozenset({2}), "later": True, "reviews": _led_pull().reviews[:2]}, "permitted", ["review_2"]),
     ],

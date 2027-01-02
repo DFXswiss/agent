@@ -707,7 +707,7 @@ CONTROLLER = light.controller()
 )
 @pytest.mark.parametrize("form", ["status", "check_run"])
 def test_the_aggregate_of_the_platform_counts_only_from_its_controller(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, form: str, entries: Any, facts: Any, judged: Any
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, form: str, entries: Any, facts: Any, judged: Any
 ) -> None:
     """Each entry: its number, state, when it was seen and its account. The facts are of 105 minutes, the merge of
     110. A check run is one row the hub sees change, so one seen after the merge may have run at it."""

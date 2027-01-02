@@ -233,7 +233,7 @@ _FACTS = (
 )
 """The kept facts of exactly the merged head and base as they stood at the merge (`agent_hub.automerge.hubfacts`); no
 row where the hub held none then. Every build writes its time, so a row built before the merge was not changed since and
-needs no history; a build that ended after the merge left the one before it there, within an hour of the time it names."""
+needs no history; a build that ended after the merge left the one before it there, within an hour of its own time."""
 _VISUAL = (
     "SELECT DISTINCT v.run, r.at, r.visual_base_sha, r.id::text FROM (SELECT DISTINCT ON (visual_base_sha) id, at,"
     " visual_base_sha, visual_result FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
@@ -651,7 +651,7 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
         apart = [check for check in every if platform and check[0] == light.STATUS]  # `_aggregate` judges them
         kept = [check for check in every if check not in apart]
         checks += [figures.Check(head, *check[:7]) for check in kept]
-        checks += [figures.Check(head, *check[:7], counts=False) for check in apart]
+        checks += [replace(figures.Check(head, *check[:7]), counts=False) for check in apart]
         runs = reads.rows(_RUNS, row.github_id, head, row.owner)
         starts += [figures.Start(at, head, str(file)) for at, file in runs]
         if row.merged is not None and head == row.head:
