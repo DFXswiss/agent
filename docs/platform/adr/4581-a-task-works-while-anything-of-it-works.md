@@ -206,7 +206,7 @@ What the platform does after a refusal (unchanged by this decision):
                         AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL));
   ```
 
-  `tasks` divided by ten is the number of passes until all of them are derived, and `oldest` shows whether operations that never ended are among them.
+  One pass derives all of `tasks`, in parts of one to ten tasks, unless the audit lock stays held for one second in a row (above), and `oldest` shows whether operations that never ended are among them.
   The statement counts an operation of a live session without a device as the derivation does: only a device that is offline or retired takes an operation out.
   The count is an upper bound by one condition the statement leaves out: a task whose live main session is interrupted does not turn.
 
