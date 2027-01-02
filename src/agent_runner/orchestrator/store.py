@@ -220,6 +220,12 @@ async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
         "UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
     )
     await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (session_id,))
+    # a request dropped before the pairing is not made again either (`contexts.store.mark_unanswered`)
+    await conn.execute(
+        "UPDATE runner.context_session SET checkpoint_state = NULL"
+        " WHERE session_id = %s AND checkpoint_state = 'dropped'",
+        (session_id,),
+    )
 
 
 async def session_ids(conn: AsyncConnection[Any]) -> set[str]:

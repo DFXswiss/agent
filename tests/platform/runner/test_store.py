@@ -1028,8 +1028,9 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
 
 def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101234653_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
-    whose VM exists is asked again like one whose request was dropped; `git_unsaved` and the checkpoint's own state
-    stay."""
+    whose VM exists is asked again like one whose request was dropped, also when it ended; `git_unsaved` and the
+    checkpoint's own state stay. An ended one whose request was dropped before is not asked: it may have been the main
+    orchestrator, whose row is deleted."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -1037,6 +1038,7 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     resting, suspended, gone, unsaved = uid(), uid(), uid(), uid()
+    ended, former = uid(), uid()
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
         for vm, state in (("vm-00000001", "running"), ("vm-00000002", "deleted")):
             conn.execute(
@@ -1049,6 +1051,8 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
             (suspended, "vm-00000001", "suspended", "git"),
             (gone, "vm-00000002", "idle", "git"),
             (unsaved, "vm-00000001", "idle", "git_unsaved"),
+            (ended, "vm-00000001", "stopped", "git"),
+            (former, "vm-00000001", "stopped", "git"),
         ):
             ids = (session, uid(), uid(), uid())
             conn.execute(
@@ -1061,6 +1065,11 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
                 " VALUES (%s, %s, %s, %s, true, %s, %s, %s, %s, 7)",
                 (*ids, answer, answer, answer, answer),
             )
+        conn.execute(
+            "UPDATE runner.context_session SET workspace_state = NULL, rest_reported = NULL,"
+            " checkpoint_state = 'dropped' WHERE session_id = %s",
+            (former,),
+        )
     migrate(runner_dsn)
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
@@ -1072,6 +1081,8 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
         suspended: (None, None, "dropped", "git", 8, True),
         gone: (None, None, "git", "git", 7, None),
         unsaved: ("git_unsaved", "git_unsaved", "git_unsaved", "git_unsaved", 7, None),
+        ended: (None, None, "dropped", "git", 8, True),
+        former: (None, None, None, "git", 7, None),
     }
 
 

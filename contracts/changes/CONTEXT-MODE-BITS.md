@@ -11,7 +11,7 @@ Repair of #5176, pull request #5387, [ADR-4681](../../docs/platform/adr/4681-the
 ## Old and new side by side
 
 - A guest with the change gets `executable_bits`, one with `CONTEXT-TREE-MODES` alone gets `executable`, and an older one neither.
-- When the request is over its limit only because of the modes, the runner sends it without them.
-  The unsaved files are then counted as before #5176, so the checkpoint is `git` and holds no switch of the VM, and the session at rest is `unknown`.
-  The task then stays open (`files_unknown`) until the VM runs a guest with the change.
+- When the request with `executable_bits` is over its limit, the runner sends `executable` where that fits.
+- When known modes fit in no form the guest takes, the runner sends no trees: nothing is counted, and the checkpoint is `git_unsaved` as before this change.
+  The task then stays open (`files_unsaved`) and the VM is not switched, since a changed execute bit could be the only copy.
 - An older runner sends `executable` as before.

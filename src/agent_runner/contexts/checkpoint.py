@@ -155,8 +155,8 @@ TREE_FILES_MAX = 100_000
 a body well within the guest's `EXPORT_REQUEST_BYTES`."""
 TREE_REQUEST_BYTES = 48 * 1024 * 1024
 """The most bytes the body of one export request with its trees may take (`offload.export_body`): the guest's body
-limit `EXPORT_REQUEST_BYTES` (64 MiB, `agent_guest.control_routes.context`) with a margin. Above it (long paths) the
-file modes are left out first; when that is not enough the trees are not sent and the checkpoint is taken without a
+limit `EXPORT_REQUEST_BYTES` (64 MiB, `agent_guest.control_routes.context`) with a margin. Above it (long paths),
+with the file modes in the shortest form the guest takes, the trees are not sent and the checkpoint is taken without a
 count, like above `TREE_FILES_MAX`."""
 SIZE_SECTION = "contexts"
 """The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
@@ -475,8 +475,9 @@ class Checkpointer:
         knows the executable files of each (`gittree.Tip.executable`); a session without a repository has none to
         compare. Only then is `git` an answer for the session's rest (`store.taken`, `_export`): a changed execute bit
         would stay unnoticed else. The first guest change takes one bit per path, the second the paths by name, which
-        can double the request. When the request fits only without the modes it goes without them: the unsaved files
-        are still counted, so no switch of the VM is held, and the rest stays unknown."""
+        can double the request and is shorter only for few executable files: it is tried when the bits do not fit. When
+        known modes fit in no form the guest takes, nothing is counted, as above: equal contents would hide a changed
+        mode, and a switch of the VM would delete the only copy."""
         env = self.env
         async with env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid, decoded=False)
@@ -485,7 +486,8 @@ class Checkpointer:
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
             bits = await guest_features.current_guest(conn, vm_id, guest_features.MODE_BITS)
-            compares = bits or await guest_features.current_guest(conn, vm_id, guest_features.TREE_MODES)
+            names = await guest_features.current_guest(conn, vm_id, guest_features.TREE_MODES)
+        compares = bits or names
         executable = {tip.base.dir: packed for tip in tips if (packed := tip.executable) is not None}
         modes = not tips or (compares and len(executable) == len(tips))
         if not all(tip.known for tip in tips):
@@ -505,10 +507,9 @@ class Checkpointer:
             exclude=exclude,
         )
         body = await build(executable=executable if compares else None, bits=bits)
-        if body is not None and len(body) > TREE_REQUEST_BYTES and compares and executable:
-            # the modes alone may be too much, by name above all: the contents are counted all the same
-            env.line(f"checkpoint_modes_unsent session_id={sid} repos={len(tips)} bytes={len(body)}")
-            body, modes = await build(), False
+        if body is not None and len(body) > TREE_REQUEST_BYTES and bits and names and executable:
+            # one bit per path is more than the names of a tree with few executable files
+            body = await build(executable=executable)
         if body is None:
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=count")
             return tips, None, False, modes

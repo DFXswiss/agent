@@ -217,8 +217,10 @@ The first of these that holds keeps the task open and is the reason of its recor
   Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
   This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
   The modes go as one bit per path (`CONTEXT-MODE-BITS`), since the paths by name could take a large repository over the limit of the request, and then nothing of it was counted.
-  A guest that knows only the names gets a request over that limit without the modes: its files are counted, and the rest is `unknown`.
+  When the bits do not fit the names are tried, which are shorter for few executable files.
+  Known modes that fit in no form the guest takes leave the workspace uncounted (`files_unsaved`), which also holds the switch of the VM: without the modes a changed execute bit would count as saved, and the switch would delete the only copy.
   A `git` stored before the update may rest on contents alone, so the update ends each one: the device reports `unknown` at once, behind every report that still waits, and then checks the workspace again while its VM exists.
+  A session that ended is checked again while its VM runs, since nothing starts a VM for it.
   A resting session whose VM is gone stays `files_unknown`; a person closes its task.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.

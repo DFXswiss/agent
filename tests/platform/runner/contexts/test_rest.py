@@ -27,7 +27,7 @@ from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..terminal.test_requests import BODY, Flow, Wire, joined, options
 from .kit import CONVERSATION, TURN, CKit, context_json, tar_bytes
-from .test_checkpoint import AT, due_rows, guest_changes, idle_for, observe, prepared, turn_start
+from .test_checkpoint import AT, due_rows, guest_changes, idle_for, objects_due, observe, prepared, turn_start
 
 
 @pytest.fixture(autouse=True)
@@ -208,6 +208,31 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
         assert await stored(ck, sid) == (("git_unsaved", "git_unsaved") if modes_known else ("git", None))
         assert await rest.round(ck.contexts) == (1 if modes_known else 0)
         assert (await reports(ck))[-1] == ("git_unsaved" if modes_known else "unknown", False)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
+def test_a_proof_of_an_ended_session_is_checked_again_while_its_vm_runs(
+    rig: Rig, *, vm_state: str, asked: bool
+) -> None:
+    """Red before for the running VM: the update ended the answer of a session that had ended, and only an idle or
+    suspended one was asked again, so its task stayed open for ever. Nothing starts a VM for an ended session."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        vm = await ck.pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+            await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (vm_state, vm.id))
+            await conn.execute((MIGRATIONS_DIR / "20270101234653_rest_modes_proof.sql").read_bytes())
+            await conn.execute("UPDATE runner.context_session SET last_at = %s", (ck.contexts.now() - rest.AGAIN,))
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
 
     run(rig, body)
 
