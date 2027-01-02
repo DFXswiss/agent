@@ -32,9 +32,10 @@ def initial_prompt(purpose: str, prompt: str) -> str:
 
 def harness_line(parent_session_id: str, task_id: str, *, current: bool = True) -> str:
     """The harness addition of a subagent session (05 section 13), one line of the context block. A child on a guest
-    that knows ADR-088 (`current`) answers each instruction of its main agent and keeps running until that agent stops
-    it; a child on an older guest keeps the former line (one-shot, ADR-038). A guest with the change HARNESS-CORE gets
-    none: its rules and its own session block say the same (`subagents.controller`)."""
+    that knows ADR-088 (`current`) answers each instruction of its main agent and is ended once its job is done (by its
+    main agent, or by the hub from 15 minutes after a turn on, ADR-4700 point 5); a child on an older guest keeps the
+    former line (one-shot, ADR-038). A guest with the change HARNESS-CORE gets none: its rules and its own session block
+    say what it needs (`subagents.controller`)."""
     if not current:
         return (
             f"- You are a subagent session of session `{inline(parent_session_id)}` for task `{inline(task_id)}`;"
@@ -42,8 +43,8 @@ def harness_line(parent_session_id: str, task_id: str, *, current: bool = True) 
         )
     return (
         f"- You are a subagent session of session `{inline(parent_session_id)}` for task `{inline(task_id)}`; answer"
-        " each instruction of your main agent with your last message of that turn; you keep running and receive"
-        " further instructions until your main agent stops you; you may request further subagents only via"
+        " each instruction of your main agent with your last message of that turn; you are ended once your job is"
+        " done, so save your work before a turn ends; you may request further subagents only via"
         " `subagent.request`."
     )
 

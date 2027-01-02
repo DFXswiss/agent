@@ -90,11 +90,12 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
         assert request["limits"]["runtime_max_sec"] == 8 * 3600
         assert request["limits"]["memory_max"] == 4 * 1024**3
         context = request["harness"]["context_markdown"]
-        # a current guest (ADR-088): the child answers each instruction and keeps running (`test_turns.py`: older)
+        # a current guest (ADR-088): the child answers each instruction and is ended once its job is done
+        # (`test_turns.py`: older)
         assert context.endswith(
             f"- You are a subagent session of session `{parent}` for task `{TASK}`; answer each instruction of your"
-            " main agent with your last message of that turn; you keep running and receive further instructions"
-            " until your main agent stops you; you may request further subagents only via `subagent.request`."
+            " main agent with your last message of that turn; you are ended once your job is done, so save your work"
+            " before a turn ends; you may request further subagents only via `subagent.request`."
         )
         assert "- Subagent limits (settings of the platform): unknown\n" in context
         transitions = await found.ops.kit.transitions(child)

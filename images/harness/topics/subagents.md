@@ -8,8 +8,13 @@
   Keep writing and reviewing apart: whoever wrote a change does not review it.
   Which agent program and model a review runs on says the topic `reviews`.
 - Read its answer with `get_subagent_result`: `working` while its turn runs, then `final_text`.
-- It keeps its conversation: give the next step with `subagent.instruct`, and end it with `subagent.stop`.
-  It also ends when you end.
-  The hub may end a review subagent from 15 minutes after its verdict on: start a new one for a further review then.
+- A subagent has one job and is ended once that job is done.
+  The hub may end it from 15 minutes after the end of its turn on, once nothing of it is open; `subagent.stop` ends
+  it at once, and it also ends when you end.
+  Give a further job to a new subagent and put everything it needs into its `prompt`: it knows nothing of the one
+  before.
+  `subagent.instruct` reaches only a subagent that still lives, for a question it asked or a defect in what it has just
+  delivered; the refusal `not_found` says that it ended.
+  Have it commit and push its work before its turn ends: nothing of its workspace outlasts it.
 - Decide what it leaves open, and check its result before you build on it.
 <!-- for end -->

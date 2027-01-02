@@ -571,8 +571,8 @@ def test_an_idle_child_is_suspended_and_resumed_by_its_next_instruction(rig: Rig
         (request,) = resumes
         assert (request["session_id"], request["parent_session_id"], request["depth"]) == (child, parent, 1)
         assert request["harness"]["context_markdown"].endswith(
-            "you keep running and receive further instructions until your main agent stops you; you may request"
-            " further subagents only via `subagent.request`."
+            "you are ended once your job is done, so save your work before a turn ends; you may request further"
+            " subagents only via `subagent.request`."
         )
         assert request["limits"]["runtime_max_sec"] == 8 * 3600
         assert SCHEMAS.errors("guest/sessions-create.request.json", request) == []

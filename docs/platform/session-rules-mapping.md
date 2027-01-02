@@ -1166,3 +1166,13 @@ The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these 
 | topic `tests` | a value over 100 ms is entered as it is and named | topic `tests` | replaced: a value over its maximum |
 | topic `tests` | a value over 100 ms for a reason outside the change holds nothing | topic `tests` | replaced: a value over its maximum |
 | topic `reviews` | `rule`: such as the limit of 100 ms for every call | topic `reviews` | replaced: the maximum response time of an endpoint |
+
+## A subagent ends once its job is done
+
+The amendment PR-5811 of [ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) replaced these statements.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `subagents` | it keeps its conversation: give the next step with `subagent.instruct` | topic `subagents` | replaced: one job per subagent, a further job goes to a new one that gets everything in its `prompt` |
+| topic `subagents` | the hub may end a review subagent from 15 minutes after its verdict on | topic `subagents` | replaced: the hub may end every subagent from 15 minutes after the end of its turn on, once nothing of it is open |
+| operation `subagent.instruct` | it keeps its conversation and works on one instruction per turn | operation `subagent.instruct` | replaced: it reaches a subagent only while that lives, and `not_found` says it ended |
