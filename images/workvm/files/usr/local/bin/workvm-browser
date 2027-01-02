@@ -561,13 +561,16 @@ function holdsAll(held, value) {
     const digits = digitsOf(typed);
     const all = digits.replace(/^0+/, '');
     const national = to && /^0[1-9]/.test(digits);
+    // a `+`, or a `(0)` behind the code, leaves no doubt that a country code stands in front
+    const sure = TRUNK_RE.test(shown) || /^[\s(]*\+/.test(shown);
     // one zero more in front: a country code when a space or a bracket sets it apart, else the number filled up
-    if (national && digitsOf(shown) === `0${digits}`) return !new RegExp(`^[\\s(]*00[\\s()]*${to.code}[\\s()]`).test(shown);
+    if (national && !sure && digitsOf(shown) === `0${digits}`) return !new RegExp(`^[\\s(]*00[\\s()]*${to.code}[\\s()]`).test(shown);
     // the prefix that is not dialled from abroad is 06 in Hungary
     if (national && to.code === '36' && to.own !== '' && `06${to.own}` === digits) return true;
     // behind a national zero the digits begin with an area code, which the country code is not, also when it looks alike
     const behind = national ? to.own : digitsOf(shown).replace(/^0+/, '');
     if (/^[\s(]*(\+|00)/.test(shown) && behind.endsWith(all)) return true;
+    if (national && sure) return false;
     // the same country code, and at most a zero more behind it
     if (to && from && to.code === from.code && to.own === from.own && to.rest.endsWith(from.rest)) return true;
     if (to && cutOf(to.own, from ? from.own : all)) return false;
