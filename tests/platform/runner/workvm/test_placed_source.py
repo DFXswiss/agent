@@ -924,6 +924,18 @@ def test_an_idle_end_leaves_a_vm_in_use_and_a_stop_ends_only_a_running_one(world
     assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
 
 
+def test_a_stop_that_ends_the_vm_leaves_one_in_use(world: World) -> None:
+    """Without the source's side of the placement a stop deletes the VM (`_stop_placed`): a call keeps it."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await recorded(vms)
+        vms.calls[vm.id] = 1
+        assert await vms.stop(vm, reason="idle") is False
+        assert (await vms.ensure_running(vm)).state == "running"
+
+    world.run(body)
+
+
 # -- the pass of the daemon ------------------------------------------------------------------------------------------
 
 

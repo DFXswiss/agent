@@ -349,7 +349,7 @@ def test_a_resume_of_another_main_session_holds_the_task_vm_until_its_caller_has
     """Review 2 of #604: the resume of a stopped task VM by another live main session left the queue once the VM ran,
     and its caller counted itself (a call) or answered (a request) only after a wait - a release in between deleted the
     VM under it. The resume is a start in flight until its caller has the VM: the release here comes right after the
-    resume left the queue (a call) or while the request reads the running VM, and is answered `in_use`."""
+    resume left the queue (a call) or ended (a request, before it counts as a use), and is answered `in_use`."""
     live_session(world, OTHER)
     seen: list[Any] = []
 
@@ -362,13 +362,14 @@ def test_a_resume_of_another_main_session_holds_the_task_vm_until_its_caller_has
                 seen.append(await vms.release(session(), {}))
 
         if by == "request":
-            ensure_running = vms.ensure_running
+            resume = vms._resume
 
-            async def reads(vm: Any) -> Any:
+            async def resumes(vm: Any, session_id: str | None = None, *, wait: bool = True) -> Any:
+                resumed = await resume(vm, session_id, wait=wait)
                 await release_now()
-                return await ensure_running(vm)
+                return resumed
 
-            vms.ensure_running = reads  # type: ignore[method-assign]
+            vms._resume = resumes  # type: ignore[method-assign]
             answered = await vms.request(session(OTHER), {"cpus": 4})
         else:
             leave = vms._leave

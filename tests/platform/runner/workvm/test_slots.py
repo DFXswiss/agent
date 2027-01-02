@@ -27,6 +27,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import jobs, manager, records, service
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     RELEASE_FAILED,
     RUN_SCOPE,
@@ -39,7 +40,7 @@ from agent_runner.workvm.manager import (
 )
 from agent_runner.workvm.records import WorkVm
 
-from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, pack_tar, session
 
 TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 TASK_D = "0193000a-0000-7000-8000-0000000000d1"
@@ -2273,6 +2274,172 @@ def test_a_call_that_starts_a_job_and_ends_during_the_idle_pass_keeps_the_vm(
         job.state, job.exit_code = "exited", 0
         world.now += timedelta(seconds=world.settings.idle_seconds)
         assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "idle")]
+
+
+@pytest.mark.parametrize("when", ["before the lock", "during the mark"])
+@pytest.mark.parametrize("use", ["pack", "request"])
+def test_a_pack_or_a_request_during_the_idle_pass_keeps_the_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use: str, when: str
+) -> None:
+    """The files of a deployment may exist only in the VM (`pack_into`), and a request answers that the VM runs: both
+    count as a tool call does, also when they began and ended between the first look of the pass and the deletion."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+
+        async def event() -> None:
+            if use == "pack":
+                await vms.pack_into(of(TASK), "build", tmp_path / "dir.tar")
+            else:
+                assert (await vms.request(of(TASK), {"cpus": 4}))["created"] is False
+
+        undo = before_the_lock(vms, event) if when == "before the lock" else during_the_mark(monkeypatch, event)
+        assert await vms.idle_pass() == []
+        undo()
+        assert (reasons_of(world), vms.calls.total()) == ([("running", None)], 0)
+        assert await vms.idle_pass() == []  # used just now
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_pack_in_progress_keeps_the_vm(world: World, tmp_path: Path) -> None:
+    """Neither the idle pass nor a VM that needs room nor the background pause ends the VM while its files are read."""
+    add_session(world, main_of(TASK), TASK, "suspended")
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        shell_for = vms.deps.shell_for
+        ended: list[Any] = []
+
+        def watched(of_vm: WorkVm) -> Any:
+            shell = shell_for(of_vm)
+
+            async def run(argv: Any, **named: Any) -> Any:
+                if "pack" in argv:
+                    ended.append(await vms.idle_pass())
+                    ended.append(await vms.give_way(8192, pool=False))
+                    ended.append(await vms.pause(of(TASK), reason="session_paused", when_idle=True))
+                    ended.append(await vms.retire(vm, reason="idle"))
+                return await shell(argv, **named)
+
+            return run
+
+        vms.deps.shell_for = watched
+        await vms.pack_into(of(TASK), "build", tmp_path / "dir.tar")
+        assert ended == [[], 0, [], False]
+        assert (reasons_of(world), vms.calls.total()) == ([("running", None)], 0)
+
+    world.run(body)
+
+
+def test_a_pack_whose_vm_ends_before_it_is_read_says_so(world: World, tmp_path: Path) -> None:
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        scoped = vms._scoped_vm
+
+        async def ended(session: LocalSession, scope: str | None = None) -> WorkVm | None:
+            found = await scoped(session, scope)
+            assert found is not None
+            assert await vms.retire(found, reason="idle")
+            return found
+
+        vms._scoped_vm = ended  # type: ignore[method-assign]
+        with pytest.raises(WorkVmError) as refused:
+            await vms.pack_into(of(TASK), "build", tmp_path / "dir.tar")
+        assert refused.value.code == "workvm_not_running"
+        assert (vms.calls, vms.uses) == (Counter(), Counter())
+
+    world.run(body)
+
+
+def test_a_vm_whose_last_use_is_newer_than_the_look_of_the_idle_pass_stays(world: World) -> None:
+    """The pass read the row, then the VM was stopped and started again: its row names the new use."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+
+        async def event() -> None:
+            await records.update(vms.deps.db, vm.id, last_used_at=world.now)
+
+        undo = before_the_lock(vms, event)
+        assert await vms.idle_pass() == []
+        undo()
+
+    world.run(body)
+    assert reasons_of(world) == [("running", None)]
+
+
+def test_a_use_that_outlives_its_vm_leaves_no_count(world: World) -> None:
+    """A call or a mirror in the background may end after its VM went: nothing of it stays in `uses`."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        with vms._using(vm.id):
+            vms._use_begins(vm.id, within=True)
+            assert (vms.calls[vm.id], vms.uses[vm.id]) == (2, 2)
+            vms._use_ends(vm.id)
+            assert (vms.calls[vm.id], vms.uses[vm.id]) == (1, 3)
+            assert await vms.delete(vm, reason="released")
+            vms._use_begins(vm.id, within=True)  # the mirror of a call that is still under way
+            vms._use_ends(vm.id)
+        assert (vms.calls, vms.uses) == (Counter(), Counter())
+        with vms._using(vm.id), pytest.raises(WorkVmError):  # a call that found the VM before it went
+            await vms.ensure_running(vm)
+        assert (vms.calls, vms.uses) == (Counter(), Counter())
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("when", ["during the look at the jobs", "during the mark"])
+@pytest.mark.parametrize("by", ["give_way", "free_a_slot"])
+def test_a_session_resumed_while_its_vm_gives_way_keeps_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, by: str, when: str
+) -> None:
+    """A VM used just now gives way only because its session is suspended. The session is resumed after that was looked
+    at, without a call yet: the VM stays."""
+    main = main_of(TASK)
+    add_session(world, main, TASK, "suspended")
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+
+        async def gives() -> bool:
+            return await vms.give_way(8192, pool=False) > 0 if by == "give_way" else await vms._free_a_slot()
+
+        async def resumed() -> None:
+            set_session(world, main, "working")
+
+        in_use = vms._in_use
+
+        async def looked(vm: WorkVm, reason: str, *, listed: bool = True) -> bool:
+            await resumed()
+            return await in_use(vm, reason, listed=listed)
+
+        if when == "during the mark":
+            undo = during_the_mark(monkeypatch, resumed)
+            assert not await gives()
+            undo()
+        else:
+            vms._in_use = looked  # type: ignore[method-assign]
+            assert not await gives()
+            vms._in_use = in_use  # type: ignore[method-assign]
+        assert reasons_of(world) == [("running", None)]
+        set_session(world, main, "suspended")
+        assert await gives()
 
     world.run(body)
     assert reasons_of(world) == [("deleted", "idle")]

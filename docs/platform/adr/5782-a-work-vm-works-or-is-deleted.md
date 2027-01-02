@@ -21,6 +21,8 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
    Wherever the runner stopped a work VM of its own accord (`WorkVms.retire`: idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit), it deletes the VM with that reason.
    The conditions stay: a VM with a call or a job in progress is left alone as before.
    Because the deletion is final, the end of an idle VM and the end for a suspended session look again under the VM's lock and after the mark: a call that began or ended since the look at the jobs keeps the VM, and so does, for a suspended session, a working session that may use it.
+   The same two looks ask again whether a VM that gives its slot or memory away is still unused, so a session resumed meanwhile keeps its VM.
+   A `workvm.request` that hands out the running VM and the pack of a deployment (`cloudflare.pages_deploy`) count as a call.
 2. **A VM on another device ends with its placement.**
    The source no longer asks the hub to stop an idle VM and keep its disk; it ends the placement, and the target deletes the disk.
 3. **What is unsaved goes with the VM.**
