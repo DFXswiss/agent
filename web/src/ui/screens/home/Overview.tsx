@@ -233,7 +233,7 @@ export function Overview({ org, show, onShow, onBy, requests = 0, links, open = 
         {links}
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
-      <ElsewhereLink org={org} across={across} of={{ show }} />
+      <ElsewhereLink org={org} of={{ show }} />
     </section>
   );
 }

@@ -269,7 +269,12 @@ def test_a_wait_ends_with_its_time_and_not_with_a_pass_of_the_recheck(
     for."""
     context = situation.hub.app.state.hub
     woken: list[tuple[str, float]] = []
-    monkeypatch.setattr(attention_signals, "wake", lambda name, after=0.0: woken.append((name, after)))
+
+    def wake(name: str, after: float = 0.0) -> None:
+        if name == attention_signals.WAITS:  # a moved record wakes the count of the organizations as well
+            woken.append((name, after))
+
+    monkeypatch.setattr(attention_signals, "wake", wake)
     waits = []
     for seconds in (20, 45, 600):
         task, session = situation.working()
