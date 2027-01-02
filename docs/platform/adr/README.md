@@ -41,4 +41,4 @@ The ADRs that state the old rule themselves carry an amendment of 2027-01-02.
 
 Rule [E-110](../KONZEPT.md#e-110) (2027-01-02, [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)) amends every ADR that lets the software on the operating system of a runner device choose the VM of a session, judge the room of a VM for a session, or admit, refuse, defer or move a session.
 Such a passage describes the built state until the step of ADR-5880 that changes it is merged, and it is no permission for new code on the device to name a session in a choice, a judgement or a refusal.
-A refusal of the device to start a VM for which memory or disk is short is not affected, nor is its refusal of an incomplete order or of one that fails the checks against a dishonest hub.
+A refusal of the device to start a VM for which memory or disk is short is not affected, nor are the licence limit of macOS VMs and the CPU answer for a VM that is no session VM, nor is its refusal of an incomplete order or of one that fails the checks against a dishonest hub.

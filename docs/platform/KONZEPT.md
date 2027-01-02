@@ -5135,7 +5135,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-78](#e-78) (devices are interchangeable hosts of VMs) and [E-92](#e-92) (every VM is self-contained and placed independently).
   Keeps [E-71](#e-71) and [E-84](#e-84): the hub places by what is really free, and the size of a VM is the hub's.
   Goes together with [E-109](#e-109): once no agent rests, no resumed session has to be placed, and until then the place a session continues on is named by the hub like the place of a start.
-- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps); the items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07, VM-04, VM-05 and SE-02 in WP-LOAD, and VM-60).
+- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps).
+  The items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07, VM-04, VM-05 and SE-02 in WP-LOAD, and VM-60).
   What contradicts the rule today is listed under [Offene Abweichungen](#d-offen).
   The rule texts of `CONTRIBUTING.md` and `REVIEW.md` come in a pull request of their own, because rules documents change only alone ([E-108](#e-108)).
 
@@ -5569,13 +5570,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-78](#e-78), [E-110](#e-110) A runner device manages its Lima VMs and nothing inside them
-  - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session in five places (start, start set up again, resume, subagent start and terminal wake), all through `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
+  - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session on five ways (start, start set up again, resume, subagent start and terminal wake), all of which end in `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.
     The hub sends only a preference for a VM (`vm_id_pref`); the device may take another VM, and the hub learns the VM only afterwards, with the report that it is ready.
     The hub asks for less memory for a new session VM than the device's last lock does, so a device refuses starts the hub had just placed on it.
     The device refuses a placed start for three more reasons of its own: it ranks the requests that compete on it and turns one away for its turn (`turn`, item SE-02), it gives up after waiting 30 seconds behind another start of the workgroup (`workgroup_busy`, item VM-60, which the inventory still lists as staying), and it has no ready image (`golden`).
     Two further refusals carry a reason they did not measure: a start that waited 30 seconds for its turn to give room back is refused as `memory` without a new measurement (item VM-60), and a session whose preferred VM the device passed over is refused as `room` when the hub named no size.
-    This list names the paths found on 2027-01-02 and is not closed: every refusal of a placed start by the device that is no measured shortage of memory or disk, no licence limit and no invalid order falls under the rule
+    This list names the paths found on 2027-01-02 and is not closed: every refusal of a placed start by the device that is no measured shortage of memory or disk, no licence limit, no CPU answer for a VM that is no session VM and no invalid order falls under the rule
   - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the items of this rule in its packages WP-06, WP-07 and WP-LOAD, among them VM-04, VM-05 and SE-02), none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.

@@ -1941,7 +1941,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-110
   - Ref: [E-110](../KONZEPT.md#e-110)
   - Rule (short): The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them; it never chooses the VM of a session, never judges the room of a VM for a session and never admits, refuses, defers or moves a session.
-    The hub names the VM in every order, the software inside the VM manages its sessions, and for want of room a device refuses only the start of a VM for which memory or disk is short; an incomplete order and one that fails the checks against a dishonest hub are refused as such.
+    The hub names the VM in every order, the software inside the VM manages its sessions, and for want of room a device refuses only the start of a VM for which memory or disk is short (the licence limit of macOS VMs and the CPU answer for a VM that is no session VM stay as limits of the VM); an incomplete order and one that fails the checks against a dishonest hub are refused as such.
   - Status: offen
   - Where: [ADR-5880](../adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the six ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 

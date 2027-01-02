@@ -10,7 +10,7 @@ Each of them carries its note of 2027-01-02, and each keeps describing the built
 - [KONZEPT](../KONZEPT.md): [E-110](../KONZEPT.md#e-110), [E-76](../KONZEPT.md#e-76), [E-96](../KONZEPT.md#e-96), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-71](../KONZEPT.md#e-71), [E-84](../KONZEPT.md#e-84), [E-109](../KONZEPT.md#e-109)
 - Deviates from DESIGN.md: no
 - Summary: The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs for the hub and reports them.
-  Which VM a session runs in and whether a VM has room for it is decided by the hub and known inside the VM, never on the device; for want of room the device refuses only the start of a VM for which memory or disk is short.
+  Which VM a session runs in and whether a VM has room for it is decided by the hub and known inside the VM, never on the device; for want of room the device refuses only the start of a VM for which memory or disk is short; the licence limit of macOS VMs and the CPU answer for a VM that is no session VM stay as limits of the VM.
   The record names six ordered steps, none behind a feature switch.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -26,7 +26,7 @@ Read on 2027-01-02, on `develop` 170e69b4 and in the logs of production runner d
 
 - The runner chooses the VM of a session itself.
   `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`) orders the candidates, passes VMs over with a reason of its own (among them `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned` and `program`) and falls back to other VMs.
-  Five places call it: the start, the start set up again, the resume, the start of a subagent and the wake by a terminal (items SE-08, SE-09, SE-35, SE-39 and SE-52 of [runner-logic-inventory.md](../runner-logic-inventory.md)).
+  Five ways end in it, three of them by a direct call: the start, the start set up again, the resume, the start of a subagent and the wake by a terminal (items SE-08, SE-09, SE-35, SE-39 and SE-52 of [runner-logic-inventory.md](../runner-logic-inventory.md)).
 - The runner judges the room of a VM.
   `judge` (`src/agent_runner/vm/room.py`) reads the guest's figures, estimates the next session, keeps a reserve and applies thresholds, and it holds room for sessions in flight in its own memory (items VM-12 and VM-13).
 - The hub sends a preference only.
@@ -68,7 +68,7 @@ It holds no row about a session: it names no session in a choice, in a judgement
 
 - It carries out the orders of the hub about VMs: create with a size and an image, start, stop, delete.
 - It measures the device and each VM from outside (memory, disk, load, the state of the hypervisor) and reports the raw figures.
-- It refuses the order to create or start a VM when memory or disk is short at that moment; it does not refuse for its CPU ([ADR-819](819-one-load-score-per-device.md)).
+- It refuses the order to create or start a VM when memory or disk is short at that moment; it does not turn a placed session VM away for its CPU ([ADR-819](819-one-load-score-per-device.md)).
   A Mac also refuses a macOS VM beyond the two its licence allows ([ADR-819](819-one-load-score-per-device.md) section 8, item SE-06); that limit concerns the VM and stays.
   For the start of a work, browser, test or CI VM the built state still answers for the CPU (`src/agent_runner/admission.py`, left unchanged by ADR-819 section 8); that is a limit of the VM as well, and this record does not change it.
   The refusal names the order, the measured figures and the figure the VM needs, and it reaches the hub at once.
