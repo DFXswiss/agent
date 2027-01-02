@@ -57,7 +57,7 @@ PENDING = frozenset(
 left out, and none is named by its number, which an open pull request can still change."""
 EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
-ALONE = frozenset({"core_head_write_newest"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",
