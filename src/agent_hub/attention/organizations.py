@@ -25,7 +25,7 @@ change stores meanwhile; rows, total and mark are read in one statement, so of o
   access and the deletion of a record wake it with the commit, by the trigger. A gap of the bus wakes it as well.
 - After the commit of a step each person whose numbers moved gets the live frame `attention_orgs`. So does every person
   whose memberships or accesses changed, and every reader of a workgroup whose closed tasks did: that may move "Finished
-  today" alone, which no stored number shows.
+  today" alone, which no stored number shows. Who has a newer mark of their own is told by the step that counts it.
 - A pass that fails or finds another process counting looks again after `AGAIN_SECONDS`. `NET_SECONDS` is only the
   safety net: marks that a pass finds with no wake are logged as a defect of the event path (`LOST`).
 
@@ -145,6 +145,11 @@ _WAITS: LiteralString = (
     " AND (d.person_id = %(person)s OR d.person_id IS NULL))"
 )
 """The rights of the person changed and no count holds the change yet, or everybody waits for the first count."""
+_WAITING: LiteralString = (
+    "SELECT DISTINCT person_id FROM hub.attention_org_due WHERE org_id IS NULL AND person_id IS NOT NULL"
+)
+"""The persons whose rights changed since the marks of a step were read. The step tells them nothing: it may have read
+their accesses before the change and the tasks after it. The step that counts their mark tells them."""
 _PAGE: LiteralString = (
     "WITH waits AS MATERIALIZED (SELECT " + _WAITS + " AS yes),"
     " page AS (SELECT o.id, o.created_at, t.tasks FROM hub.attention_org_total t JOIN hub.org o ON o.id = t.org_id"
@@ -277,6 +282,7 @@ def step(connection: Connection) -> Counted | None:
         connection.execute(_OTHERS, (sorted(moved),))
     counted.persons |= moved
     connection.execute("DELETE FROM hub.attention_org_due WHERE id = ANY(%s::bigint[])", ([row[0] for row in marks],))
+    counted.persons -= {row[0] for row in connection.execute(_WAITING)}
     return counted
 
 

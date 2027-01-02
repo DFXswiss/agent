@@ -347,6 +347,44 @@ def test_closed_tasks_are_told_to_the_readers_of_their_workgroup_and_to_whom_gai
     assert desk.rows(KEPT) == kept
 
 
+class Before:
+    """A connection on which `change` commits elsewhere right before the statement `query` runs."""
+
+    def __init__(self, connection: Any, query: str, change: Callable[[], None]) -> None:
+        self.connection, self.query, self.change = connection, query, change
+
+    def execute(self, query: str, *params: Any) -> Any:
+        if query == self.query:
+            self.change()
+        return self.connection.execute(query, *params)
+
+
+def test_a_person_whose_rights_change_between_the_reads_of_a_count_is_told_by_the_next_one_alone(
+    situation: Situation, newer: str
+) -> None:
+    desk, writer = situation.desk, situation.scene.writer
+    [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
+    task = situation.insert_task(wg, writer.id, org=newer)
+
+    def change() -> None:
+        desk.execute("UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s", wg)
+        situation.insert_record(task, wg, writer.id, ("needs_decision", "question"), situation.hub.clock(), org=newer)
+
+    def told(query: str) -> set[str]:
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            used: Any = Before(connection, query, change)
+            counted = organizations.step(used)
+        assert counted is not None
+        return {str(person) for person in counted.persons}
+
+    # a mark of the organization that moves no number
+    desk.execute("UPDATE hub.task_attention SET reason = 'approval' WHERE org_id = %s AND reason = 'question'", newer)
+    assert told(organizations._TASKS) == set()
+    assert numbers(writer, "answer", desk.org) == ([], None)
+    assert told("no such statement") == {str(writer.id)}
+    assert numbers(writer, "answer", desk.org) == ([], 0)
+
+
 async def _until(condition: Callable[[], object]) -> None:
     """Wait for `condition`, within the second every event has (CONTRIBUTING E-105)."""
     async with asyncio.timeout(1):
