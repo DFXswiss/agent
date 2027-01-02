@@ -1759,6 +1759,81 @@ def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: 
     assert set(scene.carried(*rows)) == set(rows)
 
 
+def readers(path: str, found: dict[str, str]) -> lists.Row:
+    """The one row of the list `path` among the files of a commit, as every reader merges it with its entries."""
+    name, folder = (TEST if path == TESTS else TIME), path.removesuffix(".csv") + "/"
+    entries = {one.removeprefix(folder): content for one, content in found.items() if one.startswith(folder)}
+    [row] = lists.parse(name, lists.texts(name, found[path], entries))
+    return row
+
+
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
+
+
+@pytest.mark.parametrize("why", ["", TASK, "506.2 ms: SELECT 1"], ids=["none", "task", "overrun"])
+def test_a_good_night_ends_an_ignore_for_the_next_failures_as_well(scene: Scene, why: str) -> None:
+    """The entry still says the ignore, and the good run stands in the file alone, where the next night's failure takes
+    its place: that failure counts, and so does the one after it."""
+    entry = f"{TESTS.removesuffix('.csv')}/20261220T020000Z-e6d06af0.csv"
+    said = f"{f'e6d06af0 {why}'.rstrip()},{OLD},1.5,2,fail,{LATER},red\n"
+    develop = {**files(), TESTS: f"{RUNS}{ran('red', OLD, 'fail')}\n", entry: said}
+    assert readers(TESTS, develop).ignored_until == datetime.fromisoformat(LATER)
+    scene.develop("red", "fail", LATER)
+    for day, verdict in ((25, "pass"), (26, "fail"), (27, "fail")):
+        scene.github.develop(develop)
+        scene.reads()
+        at, was = f"2026-12-{day}T01:00:00Z", develop[TESTS].split("\n")[1]
+        # a script keeps the time of the row with a run that is not good, whether it has come or not
+        becomes = ran("red", at, verdict) + ("" if verdict == "pass" else was.rpartition(",")[2])
+        scene.run((store.Report(TEST, "red", "a line", verdict), was, becomes))
+        assert scene.publish() == 1
+        develop = scene.github.branch().files
+        scene.github.pulls[-1]["state"] = "closed"
+        row = readers(TESTS, develop)
+        assert (row.at, row.result, rules.ignored(row)) == (datetime.fromisoformat(at), verdict, False)
+        scene.connection.execute(
+            "UPDATE hub.core_list_row SET at = %s, result = %s, ignored_until = %s WHERE entry = 'red'",
+            (row.at, row.result, row.ignored_until),
+        )
+
+
+@pytest.mark.parametrize("why", [TASK, "506.2 ms: SELECT 1"], ids=["task", "overrun"])
+def test_a_measured_failure_keeps_the_ignore_of_a_task_and_none_of_an_overrun(scene: Scene, why: str) -> None:
+    """Also when the script of the repository carried the time onto its line, which says no reason."""
+    entry = f"{TESTS.removesuffix('.csv')}/20261226T020000Z-e6d06af0.csv"
+    at, was = "2026-12-26T01:00:00Z", ran("red", OLD, "pass")
+    said = f"e6d06af0 {why},{at},1.5,2,fail,2026-12-28T00:00:00Z,red\n"
+    scene.github.develop({**files(), TESTS: f"{RUNS}{was}\n", entry: said})
+    scene.develop("red", "fail", "2026-12-28T00:00:00Z", at)
+    scene.reads()
+    failed = ran("red", AT, "fail") + "2026-12-28T00:00:00Z"
+    scene.run((store.Report(TEST, "red", "a line", "fail"), was, failed))
+    assert scene.publish() == 1
+    row = readers(TESTS, scene.github.branch().files)
+    assert (row.at, rules.ignored(row)) == (NOW, why == TASK)
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["entries", "the file alone"])
+@pytest.mark.parametrize(("before", "holds"), [("185.5", False), ("620.0", True)])
+def test_a_new_overrun_takes_no_ignore_of_one_it_left(scene: Scene, before: str, holds: bool, beside: bool) -> None:
+    """185.5 ms was over the former 100 ms when somebody ignored the row, and is within its 500 ms now."""
+    was, becomes = took("GET /a", OLD, before) + LATER, took("GET /a", AT, "630.0") + LATER
+    folder = {f"{TIMES.removesuffix('.csv')}/README.md": "What these files are."} if beside else {}
+    scene.github.develop({**files(), TIMES: f"{ENDPOINTS}{was}\n", **folder})
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, ignored_until)"
+        " VALUES (%s, %s, 'develop', %s, 'GET /a', 'run', %s, %s, %s)",
+        (ORG, scene.repo, TIME, OLD, float(before), LATER),
+    )
+    scene.reads()
+    scene.run((store.Report(TIME, "GET /a", "a line", "fail", 630.0), was, becomes))
+    assert scene.publish() == 1
+    row = lists.row_of(TIME, scene.github.branch().files[TIMES].split("\n")[1])
+    assert row is not None
+    assert (row.duration, rules.ignored(row)) == (630.0, holds)
+    assert "- Not finished: 0" in scene.body()
+
+
 def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:
     """Also that of an earlier run in the same pull request."""
     scene.run(result("red", "fail", "pass"))

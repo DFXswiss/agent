@@ -52,7 +52,7 @@ from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.measuring import night, rules, store, text, writer
-from agent_hub.measuring.rows import Ignored
+from agent_hub.measuring.rows import Ignored, with_ignore
 from agent_hub.pulls import lists
 from agent_hub.sessions.effects import Effects
 
@@ -338,6 +338,19 @@ def judged(
     return replace(change, judged=milliseconds)
 
 
+def _without_ended(change: store.Change, develop: lists.Row | None) -> store.Change:
+    """The change without the ignore a repository's script carried onto a new overrun, when the row on develop has left
+    the one it was given for (`rules.has_left`). The row there is that of the list with its entries, the line as it was
+    where the hub holds none."""
+    after = lists.row_of(change.list, change.becomes)
+    if after is None or after.ignored_until is None or rules.good(after):
+        return change
+    if not rules.has_left(lists.row_of(change.list, change.was) if develop is None else develop):
+        return change
+    line = with_ignore(change.list, change.becomes, "")
+    return change if line is None else replace(change, becomes=line)
+
+
 def _prior(develop: lists.Row | None, was: lists.Row | None, now: lists.Row | None) -> lists.Row | None:
     """The row from before the run: develop's with its entries while it is older than what the run entered (`now`), else
     the line as it was, judged by the maximum the entered line has."""
@@ -440,7 +453,8 @@ def changes(
             until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
-            found.setdefault(paths[change.list], []).append(judged(change, verdict, milliseconds, begun, develop))
+            line = judged(change, verdict, milliseconds, begun, develop)
+            found.setdefault(paths[change.list], []).append(_without_ended(line, develop))
             if run_id != run.id:
                 earlier.add(row)
     known = {name: Ignored(mark, until.get(name, {}), frozenset(left.get(name, ()))) for name, mark in marks.items()}

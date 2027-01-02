@@ -67,7 +67,7 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 """The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
 read as well (ADR-2777 point 1; `_columns`)."""
-READER = "7bec0f8a0251"
+READER = "5ec9980c0a94"
 """The rules by which this hub reads a file, as a part of every `mark`: the digest of the code that turns GitHub's
 answer into rows or refuses it (`read`). `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails
 with the new value once that code changes; with it every hub reads each list once more."""

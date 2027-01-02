@@ -618,14 +618,15 @@ def row_of(fields: Sequence[str]) -> Row | None:
 
 def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
     """The rows of the file after the measurements of `found` that replace theirs (`replaces`), sorted by path, then
-    method. One within the maximum of its row takes the `ignored_until` of the row back, a slower one keeps it; the row
-    keeps its maximum."""
+    method. One within the maximum of its row takes the `ignored_until` of the row back, a slower one keeps it, unless
+    it was given for an overrun the row has left since (`outgrown` of `scripts/list_entries.py`); the row keeps its
+    maximum."""
     rows = dict(held)
     for endpoint, measured in found.items():
         before = rows.get(endpoint)
         row = limited(measured, before)
         if replaces(row, before):
-            until = "" if before is None or within(row) else before.ignored_until
+            until = "" if before is None or within(row) or has_left(before) else before.ignored_until
             rows[endpoint] = row._replace(ignored_until=until)
     return sorted(rows.values(), key=order)
 
@@ -656,6 +657,12 @@ def lasts(row: Row, now: datetime) -> bool:
 def within(row: Row) -> bool:
     """Whether the row holds a measurement within its maximum."""
     return row.measured_at is not None and float(row.duration_ms) <= row.maximum
+
+
+def has_left(row: Row) -> bool:
+    """Whether the row was an overrun when its time was given and is within its maximum now: that time holds no later
+    overrun."""
+    return row.measured_at is not None and bool(entries.outgrown(float(row.duration_ms), row.maximum))
 
 
 def resolved(text: str, routes: Iterable[str]) -> list[Row]:
