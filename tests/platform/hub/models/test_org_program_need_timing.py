@@ -25,7 +25,7 @@ from agent_hub.http import timing
 from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_org_program_records_timing import _load, _records
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, CODEX_LOGIN, _desk, _obeying, _pooled, _put
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - `bound` is a fixture
@@ -181,6 +181,8 @@ def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer
         (free,)
     ]
     measure("the reviewer's device", "GET", "/v1/device/state", lambda _number: meter.state(keys.issuer))
+    # the row the job `models.lists` keeps, which the request reads (ADR-5092)
+    assert stored_models(keys.hub, keys.bill.scene.reader, desk.org).status_code == 200
     measure("model picker", "GET", "/v1/orgs/{org}/models", read(f"/v1/orgs/{desk.org}/models"))
     measure("a member", "GET", "/v1/me/subscriptions", read("/v1/me/subscriptions"))
     measure("a member", "GET", "/v1/me/subscriptions/summary", read("/v1/me/subscriptions/summary"))

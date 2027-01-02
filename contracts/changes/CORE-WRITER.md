@@ -24,6 +24,10 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 - The hand-off of a delivered push keeps whether the branch is there or deleted (`hub.core_branch_place`), and a task's write counts only until a later deletion, by GitHub's time of it.
 - A push and a deletion of the same second, or one of them without GitHub's time, leave the place unknown until the next push; a task's write from before the latest time they can have happened proves nothing then.
 - It keeps it also when the rest of the hand-off fails and while the repository is not listed; after a push GitHub lists and the hub never stored the kept place counts as unknown.
+- A write in the hub's record counts from the time its operation began, and not once such a lost push followed it; one the hub heard of only after a deletion leaves the place unknown.
+- After `fork=1` with `wrote` the branch goes on in the repository where the hub's record names a later write of the task there.
+- An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`, hub migration `20270102001700_installation_reach_read_only`).
+- The place of a branch counts the characters of its name, as the operations do (hub migration `20270102001800_core_branch_place_characters`).
 
 ## Runner
 

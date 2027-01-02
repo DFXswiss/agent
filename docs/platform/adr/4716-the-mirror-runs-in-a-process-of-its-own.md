@@ -160,13 +160,13 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 30.
+- The hub: 18 for devices (ADR-048, amendment of 2027-01-02), 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 38.
   The reader's ownership of a read takes one of the general ones while it reads, and the locks of its reconciliations one more while one that an event asked for is under way.
   The general pool does not grow for it: at its limit the reader waits 1 second for that connection and then reads without the lock.
 - The mirror process: at most 8 of the lanes (a job each, the ownership of a read, the locks of the reconciliations under way and the messages) and 1 of the duty, 9, and 18 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 48 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 56 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up

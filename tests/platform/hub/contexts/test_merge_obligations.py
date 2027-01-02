@@ -1224,6 +1224,26 @@ def test_the_hub_opens_no_obligation_of_a_merged_pull_request_of_result_rows_alo
     assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
 
 
+def test_facts_of_result_rows_built_against_another_base_still_open_the_hubs_obligation(
+    checkpoints: Checkpoints,
+) -> None:
+    """The same head against another base is another change, which may hold any file: the kept fact counts only for
+    the base it was built for (`result_rows.KEPT`, read here as `obligations.ROWS_ONLY`), so both reviews are owed.
+
+    Red without the base in the statement: the merge opened nothing."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    kept_facts(checkpoints, repo, 7, ROWS, HEAD)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_facts SET base_ref = %s WHERE repo_id = %s AND number = %s", "another-base", repo, 7
+    )
+    assert sweep(checkpoints) == 1
+    assert kept(checkpoints) == [(task, None, None, repo, 7)]
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
+
+
 def test_rows_together_with_any_other_file_still_open_the_hubs_obligation(checkpoints: Checkpoints) -> None:
     task, _session = checkpoints.outbox.session()
     repo = core_repo(checkpoints, task)

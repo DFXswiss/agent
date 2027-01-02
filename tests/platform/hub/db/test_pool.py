@@ -308,9 +308,9 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
 
 def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
     """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
-    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
+    process, its device pool of 18 (ADR-048) and its general pool of `GENERAL_POOL_MAX`."""
     assert GENERAL_POOL_MAX == 10
-    assert pool_module.DEVICE_POOL_MAX == 10
+    assert pool_module.DEVICE_POOL_MAX == 18
 
 
 def test_both_served_lanes_open_all_their_connections_warm(

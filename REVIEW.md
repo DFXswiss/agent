@@ -116,7 +116,7 @@ The hub carries both records over to a head that only takes the base branch in a
 A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 A pull request whose whole change is nothing but result rows of test runs, that is `docs/platform/test-results.csv` and files under `docs/platform/test-results/`, gets no review at all, neither Review 1 nor Review 2, and is merged into `develop` directly
 ([CONTRIBUTING.md](CONTRIBUTING.md), "A merge never waives Review 2 or any fix"; [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) names it as an exception).
-The check of the rows in the CI still protects it.
+The check of the rows in the CI, `heavy test rows`, still protects it: only the reviews are waived, and Ready and the merge wait for that check and the light checks as for any pull request.
 As soon as it touches code, a test or any other document, it gets both runs as every pull request.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.

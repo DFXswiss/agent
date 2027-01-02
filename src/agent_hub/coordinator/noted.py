@@ -2,17 +2,20 @@
 
 A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and so
 do the end of a merge request (`agent_hub.merging.requests.note_ended`) and a decision that took the outcome of an
-attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn notes its task
-(`agent_hub.coordinator.signals`). The flow notes a pull request whose start of the light checks is lost for good, once
-it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows that record. A note is one entry in
-memory: it reads and decides nothing, so the few workers that build the facts wait for no step. The first note after a
-pass took them wakes the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests
-of a task whose facts one push to the base changes within that time are one decision of that task.
+attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn, of a task's last
+operation and of the task note the task (`agent_hub.coordinator.signals`), and so does whoever switches its mode
+`coordinator` off (`agent_hub.coordinator.withdraw`, `agent_hub.modes`). The flow notes a pull request whose start of
+the light checks is lost for good, once it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows
+that record. A note is one entry in memory: it reads and decides nothing, so the few workers that build the facts wait
+for no step. The first note after a pass took them wakes the job `SETTLE_S` later; every further one until then joins
+the same pass, so the pull requests of a task whose facts one push to the base changes within that time are one decision
+of that task.
 
 The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until
 `coordinator.sweep` reaches its task: a pass of it decides at most `jobs.SWEEP_LIMIT` tasks, the first of a new process
-the first ones, and each further pass goes on after the last. Every function is called on any thread, after the commit
-of what the step is to read.
+the first ones, and each further pass goes on after the last. A pull request the hub no longer leads waits until
+`openpulls.sweep` reaches it, which goes through the open pull requests in the same way. Every function is called on
+any thread, after the commit of what the step is to read.
 """
 
 from __future__ import annotations
@@ -108,6 +111,6 @@ def note_pull(key: Key) -> None:
 
 
 def note_task(task_id: UUID) -> None:
-    """The task is due: the turn of one of its sessions ended."""
+    """The task is due: the turn of one of its sessions ended, nobody of it works any more, or its mode went off."""
     if NOTED.task(task_id):
         wake(JOB, after=SETTLE_S)
