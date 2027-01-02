@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.response.json",
   "title": "GET /v1/device/core-writer/{owner}/{name} response",
-  "description": "The company account that writes a repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: no account is named, with the reason. With fork (the branch is in a fork and stays there), chosen (the acting identity was chosen: the pull request comes from a branch the hub knows in the repository, or the hub does not know which App writes for a commit, a push or a new branch), author (no account of the workgroup opened the pull request to change) and no_writer (the workgroup has no company account that could write the repository) the acting account goes on as before. With session (another device's or an unknown session), unread (the hub does not know whether an App the workgroup may use reaches the repository), unknown (the hub does not know whether the head of the pull request is in the repository or in a fork) and history (the device could not read what the task wrote on another device, only answered to missing) nothing is decided: the device writes nothing and says so.",
+  "description": "The company account that writes a repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: no account is named, with the reason. With fork (the branch is in a fork and stays there), chosen (the acting identity was chosen: the pull request comes from a branch the hub knows in the repository, or the hub does not know which App writes for a commit, a push or a new branch), author (no account of the workgroup opened the pull request to change) and no_writer (the workgroup has no company account that could write the repository) the acting account goes on as before. With session (another device's or an unknown session), unread (the hub does not know whether an App the workgroup may use reaches the repository), unknown (the hub does not know whether the head of the pull request is in the repository or in a fork) and history (the device could not read what the task wrote on another device, only answered to missing) nothing is decided: the device writes nothing and says so. home alone says where the branch lives; the device concludes no place from the reason and refuses an answer without home.",
   "oneOf": [
     {
       "type": "object",
@@ -28,10 +28,18 @@
             "installed"
           ],
           "additionalProperties": false
+        },
+        "home": {
+          "enum": [
+            "repository",
+            null
+          ],
+          "description": "where the branch the operation goes on with lives; null for change, which writes none"
         }
       },
       "required": [
-        "writer"
+        "writer",
+        "home"
       ],
       "additionalProperties": false
     },
@@ -53,11 +61,20 @@
             "unknown",
             "history"
           ]
+        },
+        "home": {
+          "enum": [
+            "repository",
+            "fork",
+            null
+          ],
+          "description": "where the branch the operation goes on with lives: repository, or fork, that of the acting account; null where the hub decided nothing (session, unread, unknown, history) and for change"
         }
       },
       "required": [
         "writer",
-        "reason"
+        "reason",
+        "home"
       ],
       "additionalProperties": false
     }

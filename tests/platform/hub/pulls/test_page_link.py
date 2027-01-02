@@ -1035,14 +1035,16 @@ def test_the_relay_notes_a_delivery_where_it_hands_it_to_the_pull_reader(monkeyp
     monkeypatch.setattr(store, "record", lambda *args: 7)
     monkeypatch.setattr(store, "count", lambda *args: None)
     forwarded: list[bool] = []
+    later = NOW + timedelta(seconds=8)
 
-    def hand_off_safely(*args: object, count_contained: bool) -> list[object]:
+    def hand_off_safely(*args: object, count_contained: bool, received: object) -> list[object]:
         forwarded.append(count_contained)
+        assert (args[-1], received) == (later, NOW)  # when the hub received it, never when it is relayed
         return []
 
     monkeypatch.setattr(handoff, "hand_off_safely", hand_off_safely)
     owner_row = store.Stored(9, "d-9", uuid4(), "pull_request", json.dumps(payload()).encode(), NOW, store.OWNER)
-    assert relay._hand_on(None, owner_row, NOW) == (True, [], None)
+    assert relay._hand_on(None, owner_row, later) == (True, [], None)
     assert len(pending) == 1
     assert forwarded == [False]  # the switch `task_todos` reaches the hand-off as it was given, off by default
     app_body = json.dumps(payload(number=13)).encode()

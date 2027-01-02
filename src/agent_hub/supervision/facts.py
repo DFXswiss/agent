@@ -31,6 +31,8 @@
 - For a task in the working mode `coordinator` only the pull requests the mode gives no job count - handed back to the
   task, or with a head that adds nothing to its base -, each marked `Pull.handed`
   (`agent_hub.coordinator.store.left_to_task`): the mode runs every other one, which is then neither a case nor unread.
+  One the mode runs for another task than the one decided is left out for every task (`driven_by_other`): that task's
+  session gets the hub's jobs of it, so the supervision wakes no second one.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a `pull_request` webhook rewrites the row, never by the write of a check or of a push of the
   base, `agent_hub.pulls.handoff`) or a reconciliation of its repository that started since then
@@ -67,7 +69,7 @@ import psycopg
 from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
 from agent_hub.attention.store import person_input, read_inputs_all
 from agent_hub.coordinator import texts
-from agent_hub.coordinator.store import left_to_task, review2_unread, reviews_of
+from agent_hub.coordinator.store import driven_by_other, left_to_task, review2_unread, reviews_of
 from agent_hub.pulls import review_source
 from agent_hub.pulls.overview import NO_JIT
 from agent_hub.sessions import failover
@@ -123,8 +125,9 @@ _PULLS_OF = (
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
     " AND r.coordinated"
     " AND p.state = 'open' AND NOT p.release"
-    " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha)"
-    " ORDER BY p.id"
+    " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha) AND NOT "
+    + driven_by_other(task="ct.task_id", repo="r.full_name", repo_id="p.repo_id", number="p.number")
+    + " ORDER BY p.id"
 )
 _PULLS = {records: _PULLS_OF.replace("{source}", review_source.row(records)) for records in (False, True)}
 """The pull requests of the task (module docstring) with the reviews of the head of the source the switch

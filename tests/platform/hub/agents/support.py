@@ -8,7 +8,10 @@ with the agent's key under `agent.<32 hex>`, resolved by the real resolver of `a
 from __future__ import annotations
 
 import secrets
+import threading
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -17,13 +20,16 @@ import pytest
 
 from agent_hub import features
 from agent_hub.agents.keys import key_id_of
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.auth.keys import KeyContext, Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity
+from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.http import pipeline
 from tests.platform.hub.conftest import HubHarness, SignedClient, SigningKey, uuid7
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.seeding import storing
 
 STEP_CONFIRMATION_OFF = pytest.mark.parametrize(
@@ -262,6 +268,23 @@ def agent_row(hub: HubHarness, agent_id: uuid.UUID) -> dict[str, Any] | None:
         found = cursor.fetchone()
         names = [column.name for column in cursor.description or ()]
     return None if found is None else dict(zip(names, found, strict=True))
+
+
+@contextmanager
+def behind_the_audit_lock(hub: HubHarness, agent_id: uuid.UUID, writer: Callable[[], object]) -> Iterator[Any]:
+    """`writer`, which locks or changes the agent's row, waits for the audit lock without that row (`agents.fullaccess`,
+    **Locks**): a transaction that holds the lock locks the row at once. The other order would close a cycle. The
+    body runs in that transaction; `writer` goes on after it and has ended when the block is left."""
+    thread = threading.Thread(target=writer)
+    with transaction(hub.pool) as holding:
+        holding.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        thread.start()
+        until_waiting(hub.pool, what="the writer of the agent's row")
+        found = holding.execute("SELECT 1 FROM hub.agent WHERE id = %s FOR SHARE NOWAIT", (agent_id,)).fetchone()
+        assert found is not None
+        yield holding
+    thread.join(20)
+    assert not thread.is_alive()
 
 
 def rows(hub: HubHarness, query: str, *params: object) -> list[tuple[Any, ...]]:

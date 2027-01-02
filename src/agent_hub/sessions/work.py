@@ -105,7 +105,9 @@ CAUSES = (
 )
 """The causes of a wait: a place, a start, an operation to be carried out or its result, the VM of a test, a work VM (or
 browser VM or Mac), the GitHub quota, checks, a mail, the laptop of a person, a subagent, the model provider (a refused
-turn, the quota, the hold by urgency), the return of a failed device and a person's confirmation of a send."""
+turn, the quota, the hold by urgency), the return of a failed device and a person's confirmation of a send. The record
+of a resting task whose prompt no turn took yet names `device` too, without a wait here
+(`agent_hub.attention.derive.PROMPT_WAITS`)."""
 HELD_SENDS = ("mail.send", "telegram.send")
 """The operation types the hub may hold until a person confirms them (`agent_hub.vault.hold`): the only ones that stay
 `executing` while a person decides and that the runner carries out itself otherwise."""
@@ -367,7 +369,17 @@ UNSETTLED_SQL = (
 """SQL over a `hub.session` row: it is live and may be more than at rest, or its stored meaning says so - the predicate
 of the partial index `session_unsettled`, by which the comparison of the operations' job finds the task of a wait no
 writer derived yet, and of a meaning that could not be written while another transaction held the session
-(`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written."""
+(`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written. A
+session at rest on a retired device is not among them: its row says nothing of the device (`RETIRED_SQL`)."""
+RETIRED_SQL = (
+    "SELECT e.task_id FROM hub.device r CROSS JOIN LATERAL (SELECT q.task_id, q.meaning FROM hub.session q"
+    " WHERE q.device_id = r.id AND q.state NOT IN ('stopped', 'failed') AND q.state <> 'stopping' OFFSET 0) e"
+    " WHERE r.retired_at IS NOT NULL AND e.meaning ->> 'kind' IS DISTINCT FROM 'end'"
+)
+"""SQL, the tasks with a live session on a retired device whose stored meaning is not `END` yet, whatever else the row
+says: such a session has ended for the hub (`changed_meanings`), also one that rested, with or without a stored meaning.
+It starts from the devices and reads the open sessions of each retired one by `session_device_open` (`OFFSET 0` keeps
+the planner from starting at every session). A caller may add a condition on the device `r`."""
 
 
 def parts_sql(task: str) -> str:

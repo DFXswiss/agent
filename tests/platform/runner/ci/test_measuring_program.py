@@ -239,6 +239,33 @@ def test_a_vm_that_cannot_start_the_command_failed(
     assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\n"
 
 
+def test_a_command_too_long_to_start_is_a_wrong_definition(tmp_path: Path) -> None:
+    """Another VM could not start it either."""
+    root = asking(tmp_path / "repo", "touch asked #" + "x" * 2**22, green=GREEN, red=RED)
+    found = start(tmp_path, root, order("test", "green", "red"))
+    assert found == {"outcome": "lost", "reason": "definition_invalid", "rows": []}
+    assert not (root / "asked").exists()
+
+
+def test_a_vm_that_works_needs_no_readable_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = asking(tmp_path / "repo", "touch asked; echo fine", green=GREEN, red=RED)
+    original, calls = tempfile.TemporaryFile, iter(range(6))  # of the setup and the two rows
+
+    def unreadable(*_args: Any) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    def opened(*args: Any, **more: Any) -> Any:
+        file: Any = original(*args, **more)
+        if next(calls, None) is None:
+            file.read = unreadable
+        return file
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", opened)
+    found = program.work(order("test", "green", "red"), root)
+    assert found == {"outcome": "done", "reason": None, "rows": [GREEN_ROW, RED_ROW]}
+    assert (root / "asked").exists()
+
+
 RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
 
 

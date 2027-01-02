@@ -961,7 +961,9 @@
       "name": "hub/pulls",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/pulls/"
+        "tests/platform/hub/pulls/",
+        "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py::test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read",
+        "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py::test_the_relay_makes_no_hand_off_statement_for_an_app_hook"
       ]
     },
     {
@@ -3008,6 +3010,9 @@
     "web/src/core/attention/load.ts": [
       "web/tests/core/attention/load.test.ts",
       "web/tests/core/work/rows.test.ts"
+    ],
+    "web/src/core/attention/organizations.ts": [
+      "web/tests/core/attention/organizations.test.ts"
     ],
     "web/src/core/attention/situation.ts": [
       "web/tests/core/attention/situation.test.ts",
