@@ -14,7 +14,7 @@ cannot pass without the wait it proves.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, LiteralString
 
 from psycopg_pool import ConnectionPool
 
@@ -26,6 +26,17 @@ LIMIT = 10.0
 
 STEP = 0.002
 """The seconds between two reads of `WAITING`."""
+
+
+def look(connection: Any, query: LiteralString = WAITING, params: tuple[Any, ...] = ()) -> int:
+    """The number `query` counts in `pg_stat_activity` now, read on `connection`, also inside its open transaction.
+
+    The first read of the activity in a transaction is what every later one in it gets, until
+    `pg_stat_clear_snapshot()`: without it a test that looks again and again on the connection that holds the lock
+    sees for ever what its first look saw."""
+    connection.execute("SELECT pg_catalog.pg_stat_clear_snapshot()")
+    found = connection.execute(query, params).fetchone()
+    return int(found[0]) if found else 0
 
 
 def waiting(pool: ConnectionPool[Any]) -> int:

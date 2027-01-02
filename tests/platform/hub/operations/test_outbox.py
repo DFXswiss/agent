@@ -13,20 +13,12 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.operations import outbox as operations_outbox
 from agent_hub.outbox import chains
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.lock_waits import look
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.support import item
 
 SignalLog = list[tuple[str, dict[str, Any]]]
 WAIT_SECONDS = 30
-
-
-def _waiting(holder: psycopg.Connection[Any]) -> int:
-    """The lock waits of other backends of the test database."""
-    found = holder.execute(
-        "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
-        " WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> pg_backend_pid()"
-    ).fetchone()
-    return int(found[0]) if found is not None else 0
 
 
 def test_a_failed_step_takes_the_audit_lock_before_the_operation_row(ops: Ops, migrated_db: HubDatabase) -> None:
@@ -52,9 +44,10 @@ def test_a_failed_step_takes_the_audit_lock_before_the_operation_row(ops: Ops, m
     thread = threading.Thread(target=lambda: outcomes.append(ops.outbox.statuses(*items)))
     with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert look(holder) == 0  # the first look comes before the wait: a later one has to see what came since
         thread.start()
         deadline = time.monotonic() + WAIT_SECONDS
-        while _waiting(holder) < 1:
+        while look(holder) < 1:
             assert time.monotonic() < deadline, "the push waits for the audit lock"
             time.sleep(0.05)
         with psycopg.connect(migrated_db.writer_url) as probe, probe.transaction():
