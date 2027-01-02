@@ -856,6 +856,7 @@ open, it is recorded here; the sections above stay as accepted.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
      Since the addendum PR-5503 of ADR-093 the report counts a job of a session below the child on that device as well.
+     Since the addendum PR-5608 there it also counts a job from before a restart of the daemon.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
    - The parent's device closes a remote turn before it pings it; a restarted parent's device pings the turns of live
      remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.
