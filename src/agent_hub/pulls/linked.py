@@ -187,6 +187,7 @@ import asyncio
 import functools
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -210,6 +211,7 @@ from agent_hub.webhooks import deliveries
 
 LOG = logging.getLogger("agent_hub.pulls")
 Connection = psycopg.Connection[Any]
+_monotonic = time.monotonic
 
 PASS_SECONDS = 60.0
 """The period of the job `pulls.linked`."""
@@ -1277,17 +1279,41 @@ TOLD = Told()
 """What `installation_told` told since the last ask."""
 
 
-def installation_told(changes: tuple[Change, ...], *, at_once: bool = True) -> None:
+class Spacing:
+    """When the deliveries whose number is not the hub's to bound begin a pass: the first at once, and those that follow
+    it share one pass `PASS_SECONDS` after it, however many they are."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._begins: float | None = None
+        """When the newest pass they began, or will begin, begins (`_monotonic`)."""
+
+    def wait(self) -> float | None:
+        """The seconds until the pass for a delivery that came now begins; None while one is on its way already."""
+        now = _monotonic()
+        with self._lock:
+            if self._begins is not None and self._begins > now:
+                return None
+            self._begins = now if self._begins is None else max(now, self._begins + PASS_SECONDS)
+            return self._begins - now
+
+
+SPACING = Spacing()
+
+
+def installation_told(changes: tuple[Change, ...], *, spaced: bool = False) -> None:
     """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
     changed - an organization accepted further permissions, chose other repositories, suspended or removed it - or that
     a repository is new, gone, renamed or moved (`deliveries.changes_installation`). The delivery decides nothing
     itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the answer is kept, and when the
     delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one finds is logged (`_keep`,
-    `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a change it told of. Without
-    `at_once` the job is not woken: its next timed pass asks, once for all that was told until then."""
+    `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a change it told of. With
+    `spaced` only the first of several asks at once (`Spacing`); what the others told is asked for by the next pass,
+    whatever begins it."""
     TOLD.tell(changes)
-    if at_once:
-        wake_job(JOB)
+    wait = SPACING.wait() if spaced else 0.0
+    if wait is not None:
+        wake_job(JOB, wait)
 
 
 UNTOLD = (
@@ -1426,8 +1452,9 @@ def _ended(known: dict[str, bool | None], account: str) -> dict[str, bool | None
 
 
 def _keep(context: Any, scope: github_access.Scope) -> None:
-    """Ask GitHub what the installations reach and may do, at once after a delivery about one (`installation_told`) and
-    else when due, and keep a new answer (`keep_installed`).
+    """Ask GitHub what the installations reach and may do, after a delivery about one (`installation_told`; also in a
+    pass something else began before the one that delivery waits for, `Spacing`) and else when due, and keep a new answer
+    (`keep_installed`).
 
     The timed ask is the safety net of these deliveries, so a changed answer without one is a defect of the event path
     and logged as such (`UNTOLD`, KONZEPT E-105 point 6), also when the ask of another job found it first. The pass

@@ -509,8 +509,9 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     repositories, wakes the job that keeps them, also through an `app` hook whose deliveries nobody else is handed. Red
     before: the answer came with the ask of every 300 seconds."""
     woken: list[str] = []
-    monkeypatch.setattr(linked, "wake_job", woken.append)
+    monkeypatch.setattr(linked, "wake_job", lambda job, _after: woken.append(job))
     linked.TOLD.take()
+    monkeypatch.setattr(linked, "SPACING", linked.Spacing())
     monkeypatch.setattr(relay, "SEEN", relay._Seen())
     secret = secret_of(create_app(admin(watch)))
     bind(watch, BOUND)
@@ -524,15 +525,49 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
     renamed["changes"] = {"repository": {"name": {"from": "before"}}}
     assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
-    assert (relayed(watch), woken) == (1, ["pulls.linked"])  # asked for with the job's next timed pass
+    assert (relayed(watch), woken) == (1, ["pulls.linked"] * 2)
     now = renamed["repository"]["full_name"].lower()
     told = (("name", "lost", "dfx-org/before"), ("name", "gained", now))
     assert linked.TOLD.take() == told
     assert post(watch, gh.deliver("repository", {**renamed, "action": "edited"}, secret)).status_code == 200
-    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"], None)
-    monkeypatch.setattr(relay, "trusted", lambda _stored: True)  # as one of an `owner` hook
-    assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
-    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, told)
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, None)
+
+
+def test_repository_deliveries_of_an_app_hook_ask_github_first_at_once_then_spaced(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reviews 1 of #5708: whoever bound an installation decides how often its repositories are renamed, so the asks for
+    them are bounded; yet a single rename does not wait. One of an `owner` hook always asks at once."""
+    woken: list[float] = []
+    now = [1000.0]
+    monkeypatch.setattr(linked, "wake_job", lambda _job, after: woken.append(after))
+    monkeypatch.setattr(linked, "_monotonic", lambda: now[0])
+    monkeypatch.setattr(linked, "SPACING", linked.Spacing())
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())
+    linked.TOLD.take()
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    renamed["changes"] = {"repository": {"name": {"from": "before"}}}
+
+    def renames(seconds: float) -> list[float]:
+        """One more rename so many seconds after the first one: the waits of all passes begun until then."""
+        now[0] = 1000.0 + seconds
+        assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
+        assert relayed(watch) == 1
+        return list(woken)
+
+    assert renames(0) == [0.0]
+    assert renames(10) == [0.0, 50.0]  # 60 s after the first one
+    assert renames(30) == [0.0, 50.0]  # shares that pass
+    assert len(linked.TOLD.take() or ()) == 6  # and nothing of what the three told is lost
+    assert renames(70) == [0.0, 50.0, 50.0]  # 60 s after the second pass
+    assert renames(500) == [0.0, 50.0, 50.0, 0.0]  # a single one again
+    with monkeypatch.context() as owner:
+        owner.setattr(relay, "trusted", lambda _stored: True)  # as one of an `owner` hook
+        assert renames(501) == [0.0, 50.0, 50.0, 0.0, 0.0]
+    assert renames(502) == [0.0, 50.0, 50.0, 0.0, 0.0, 58.0]
+    linked.TOLD.take()
 
 
 @pytest.mark.parametrize("more", [False, True], ids=["nothing waits", "another delivery waits"])

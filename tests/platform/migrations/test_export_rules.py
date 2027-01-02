@@ -72,12 +72,13 @@ ANY_RENAME = re.compile(r"\bALTER\s+TABLE\b[^;]*?\bRENAME\s+TO\b", re.IGNORECASE
 SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
 DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)[^;]*", re.IGNORECASE)
 """Dynamic SQL up to the end of its statement; not a trigger's `EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
-ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
+KEEPS_TABLE = re.compile(r"\b(?:ALTER|LOCK)\s+TABLE\b", re.IGNORECASE)
 DYNAMIC_TABLE = re.compile(r"TABLE(?!_name\b)|RENAME|SCHEMA", re.IGNORECASE)
-"""Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s, it holds none of these words: it then
-changes a constraint, a trigger or a column of a table (the migrations rebuild a check constraint and pause a trigger
-this way), but never creates, drops, renames or moves one - also not with the words split over joined strings.
-`table_name` is the column of `hub.row_history`, which a trigger function names in a dynamic `INSERT`."""
+"""Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s and `LOCK TABLE`s, it holds none of these
+words: it then changes a constraint, a trigger or a column of a table (the migrations rebuild a check constraint and
+pause a trigger this way) or takes its lock, but never creates, drops, renames or moves one - also not with the words
+split over joined strings. `table_name` is the column of `hub.row_history`, which a trigger function names in a dynamic
+`INSERT`."""
 
 
 def plain(text: str) -> str:
@@ -123,7 +124,7 @@ def unread(text: str) -> list[str]:
     if select_into(body):
         found.append("select_into")
     dynamic = [match.group(0) for match in DYNAMIC.finditer(body)]
-    if any(DYNAMIC_TABLE.search(ALTER_TABLE.sub("", text)) for text in dynamic):
+    if any(DYNAMIC_TABLE.search(KEEPS_TABLE.sub("", text)) for text in dynamic):
         found.append("execute")
     return found
 
@@ -182,6 +183,8 @@ def test_a_form_the_replay_does_not_read_is_named() -> None:
     assert unread("BEGIN EXECUTE format('INSERT INTO hub.row_history (table_name) VALUES (%L)', t); END") == []
     assert unread("DO $$ BEGIN EXECUTE 'ALTER TABLE hub.n ADD CONSTRAINT c CHECK (k IN (' || a || '))'; END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s DISABLE TRIGGER %I', t, g); END $$;") == []
+    assert unread("DO $$ BEGIN EXECUTE 'LOCK TABLE hub.' || quote_ident(t) || ' IN SHARE MODE'; END $$;") == []
+    assert unread("DO $$ BEGIN EXECUTE 'LOCK TABLE hub.a; DROP ' || 'TABLE hub.a'; END $$;") == ["execute"]
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s RENAME TO %I', t, n); END $$;") == [
         "rename",
         "execute",
