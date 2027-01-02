@@ -7,7 +7,7 @@
   "properties": {
     "alerts": {
       "type": "array",
-      "maxItems": 1470,
+      "maxItems": 1491,
       "items": {
         "$ref": "#/$defs/alert"
       }
@@ -115,6 +115,7 @@
                 "device_first_only",
                 "device_sync_stopped",
                 "ci_controller",
+                "git_mirror",
                 "figures_old",
                 "no_series",
                 "no_history",

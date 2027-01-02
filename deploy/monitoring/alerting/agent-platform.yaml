@@ -264,6 +264,12 @@
 # counted in the hub process; ADR-2032 S0, W4 of ADR-1937 section 4.8): the hub
 # deletes no delivery, so the operator sizes the disk before it fills.
 #
+# agent-git-mirror-volume-low (warning, 10m). The data volume of the Git mirror
+# has less than 20 percent free: gitmirror_disk_free_bytes of the mirror's own
+# metrics against gitmirror_disk_size_bytes (ADR-5951). The mirror removes no git
+# data of a session, and with less than 2 GiB free it refuses new data, which
+# then waits at the devices. Without a scrape of the mirror it never fires.
+#
 # agent-hub-github-hook-unhealthy (warning, 5m). A GitHub webhook whose list
 # of deliveries the hub compares is not healthy for the reason in the labels
 # (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
@@ -1608,6 +1614,61 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [30] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-git-mirror-volume-low
+        title: Git mirror volume below 20 percent free
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The data volume of the Git mirror has less than 20 percent free
+          description: >-
+            gitmirror_disk_free_bytes is below a fifth of
+            gitmirror_disk_size_bytes for 10 minutes. The mirror removes no git
+            data of a session; with less than 2 GiB free it refuses new data
+            and the devices keep it. Grow the volume (runbook hub-operation.md,
+            section 2.8); gitmirror_session_disk_bytes shows which workgroup
+            uses how much.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (server) (gitmirror_disk_free_bytes / gitmirror_disk_size_bytes)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.2] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

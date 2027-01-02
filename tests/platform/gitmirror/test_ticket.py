@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_core.signing import HubSigner
 from agent_gitmirror import ticket
-from agent_gitmirror.ticket import FETCH, SYNC, TicketError
+from agent_gitmirror.ticket import FETCH, SESSION_READ, SESSION_WRITE, SYNC, TicketError
 from tests.platform.gitmirror.kit import HUB_KEY, REPO, SIGNING_KEY, payload
 
 LABEL = b"agent-git-mirror-ticket-v1"
@@ -130,6 +130,22 @@ def test_a_text_that_is_no_ticket(text: str) -> None:
 
 def test_another_key() -> None:
     assert code(ticket.sign(bytes(32), fetch())) == "ticket_invalid"
+
+
+@pytest.mark.parametrize("use", [SESSION_WRITE, SESSION_READ])
+def test_a_ticket_of_a_session(use: str) -> None:
+    """It names the whole namespace, and a ticket of one use never verifies for another."""
+    made = payload(use, exp=int(NOW) + 60)
+    text = ticket.sign(SIGNING_KEY, made)
+    assert ticket.verify(HUB_KEY, text, use=use, repo=REPO, now=NOW) == made
+    for other in {FETCH, SYNC, SESSION_WRITE, SESSION_READ} - {use}:
+        assert code(text, other) == "ticket_repo"
+        assert code(ticket.sign(SIGNING_KEY, payload(other, exp=int(NOW) + 60)), use) == "ticket_repo"
+    for name in ("org", "wg", "task", "session", "device", "op"):
+        for wrong in ("../x", 1, UUID.upper()):
+            assert code(ticket.sign(SIGNING_KEY, made | {name: wrong}), use) == "ticket_invalid"
+        less = {key: value for key, value in made.items() if key != name}
+        assert code(ticket.sign(SIGNING_KEY, less), use) == "ticket_invalid"
 
 
 def test_expired_and_of_another_repository_or_use() -> None:

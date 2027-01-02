@@ -1,7 +1,8 @@
 """The figures of the Git mirror, in the text format of Prometheus (`GET /metrics` on its own listener).
 
 The label `repo` is the name of a covered repository, or `other` for a request that named another one, so a client
-cannot make new series. `render` adds what is read at the scrape (`Reading`).
+cannot make new series; `org` and `wg` are IDs of a ticket the hub signed. `render` adds what is read at the scrape
+(`Reading`).
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ FAMILIES = {
     "gitmirror_maintenance_last_timestamp_seconds": ("gauge", "End of the last maintenance."),
     "gitmirror_tickets_refused_total": ("counter", "Refused tickets."),
     "gitmirror_serves_running": ("gauge", "Fetch requests being answered."),
+    "gitmirror_disk_size_bytes": ("gauge", "Size of the file system of the data directory."),
+    "gitmirror_session_requests_total": ("counter", "Answered requests for the git data of sessions."),
+    "gitmirror_session_bytes_received_total": ("counter", "Bytes of packs of sessions taken."),
+    "gitmirror_session_disk_bytes": ("gauge", "Size of the git data of a workgroup's sessions on the disk."),
 }
 
 Labels = tuple[tuple[str, str], ...]
@@ -72,16 +77,27 @@ class Metrics:
         with self._lock:
             self._values["gitmirror_repo_disk_bytes", (("repo", repo),)] = size
 
+    def session(self, repo: str, action: str, result: str) -> None:
+        self._add("gitmirror_session_requests_total", 1, repo=repo, action=action, result=result)
+
+    def received(self, repo: str, size: int) -> None:
+        self._add("gitmirror_session_bytes_received_total", size, repo=repo)
+
+    def session_disk(self, org: str, wg: str, size: int) -> None:
+        with self._lock:
+            self._values["gitmirror_session_disk_bytes", (("org", org), ("wg", wg))] = size
+
     def _add(self, name: str, amount: float, **labels: str) -> None:
         with self._lock:
             self._values[name, tuple(labels.items())] += amount
 
-    def render(self, readings: Sequence[Reading], free: int, now: float) -> str:
+    def render(self, readings: Sequence[Reading], free: int, size: int, now: float) -> str:
         """The whole answer of a scrape."""
         with self._lock:
             values = dict(self._values)
         values["gitmirror_up", ()] = 1
         values["gitmirror_disk_free_bytes", ()] = free
+        values["gitmirror_disk_size_bytes", ()] = size
         values.setdefault(("gitmirror_serves_running", ()), 0)
         for reading in readings:
             labels = (("repo", reading.repo),)
@@ -103,5 +119,5 @@ class Metrics:
 
 
 def _labelled(labels: Labels) -> str:
-    """The labels as text; every value is a covered name, `other` or a word of the code, so nothing needs escaping."""
+    """The labels as text; every value is a covered name, `other`, a UUID or a word of the code: nothing to escape."""
     return "{" + ",".join(f'{key}="{value}"' for key, value in labels) + "}" if labels else ""

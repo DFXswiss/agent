@@ -2800,6 +2800,10 @@
   "src/agent_runner/github/gitmirror_facts.py": {
    "TICKET_MAX": "size"
   },
+  "src/agent_runner/github/gitmirror_sessions.py": {
+   "ANSWER_LIMIT": "size",
+   "PACK_LIMIT": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
    "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",

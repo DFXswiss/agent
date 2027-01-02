@@ -564,6 +564,7 @@ The page is down when its own hub is down, so keep the outside monitor of `GET /
 ### 2.8 The Git mirror of the local network
 
 The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+It also keeps the commits of sessions that are not pushed yet (the end of this section).
 Two settings of the hub's service environment, read at the start of the hub:
 
 - `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
@@ -617,6 +618,31 @@ How to read whether it works:
 | `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
 
 `busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
+
+**The git data of sessions** ([ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md)) lies in `.sessions/` of the mirror's data directory, one repository per workgroup and covered repository.
+
+- It cannot be fetched from GitHub again: keep the data volume when you rebuild the VM, and never empty it.
+  The mirrored repositories beside it fill themselves again.
+- The disk holds unpushed code of every workgroup, readable for whoever reads the volume, so treat a copy of it as such.
+- The mirror removes nothing of it.
+  With less than 2 GiB free it refuses new commits (`full`), and they wait on the devices.
+  The alert `agent-git-mirror-volume-low` fires below 20 % free: grow the volume.
+  `gitmirror_session_disk_bytes` shows the bytes per organization and workgroup.
+- Whether the sessions' commits arrive shows `runner.github session_mirror operation_id=... session=... repo=... outcome=... kept=... behind=... ms=... bytes=...` in the runner's log, and `session_mirror` in the results of `github.commit` and `github.push`.
+  `behind` is how many commits of that session in that repository the mirror did not confirm.
+
+| `reason` | What to look at |
+| --- | --- |
+| `unreachable`, `slow`, `refused`, `busy` | as above |
+| `full` | the free space of the mirror's volume |
+| `rejected` | the mirror's log, which names why it refused the pack |
+| `large` | nothing: the commit is larger than one push takes, or 1 GiB waits already |
+| `unreadable` | the device could not keep or read the commit's objects |
+| `invalid` | the release of the mirror: one from before ADR-5951 answers `404` |
+
+- A stolen ticket to write adds commits to one session's data in one repository for at most 330 s and reads nothing; a stolen ticket to read opens one session's commits in one repository as long.
+- Whoever can pose as the mirror with its TLS key receives the sessions' packs too.
+  The steps after a theft are those above.
 
 ## 3. Database and start
 

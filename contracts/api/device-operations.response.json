@@ -473,6 +473,27 @@
           ],
           "additionalProperties": false
         },
+        "git_session": {
+          "type": "object",
+          "description": "github.commit, github.push, github.checkout, github.bundle and github.merge_base (ADR-5951), only to a registration of a platform device that named git_session, under the conditions of git_mirror: the origin of the Git mirror and a ticket in the same form for the git data of this session in this repository, for 300 s, signed anew on a repetition - to write it for github.commit and github.push (the bearer of POST <url>/<owner>/<name>.git/session/missing and /session/keep), to read it for the other three (POST <url>/<owner>/<name>.git/session/git-upload-pack). The ticket names the organization, the workgroup, the task and the session of the session's row at the hub; absent: the device keeps what it has to send for the next ticket",
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?$",
+              "maxLength": 267
+            },
+            "ticket": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "url",
+            "ticket"
+          ],
+          "additionalProperties": false
+        },
         "todo": {
           "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, the list's to-dos with the texts it opened, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
           "anyOf": [

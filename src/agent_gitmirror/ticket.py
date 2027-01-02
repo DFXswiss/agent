@@ -6,7 +6,8 @@ A ticket is `<payload>.<signature>`, each part base64url without padding, at mos
 - **Payload**: compact JSON (`json.dumps(payload, sort_keys=True, separators=(",", ":"))`, ASCII), encoded as UTF-8.
   A read has exactly the keys `v` (1), `use` (`git.fetch`), `repo` (`owner/name` in lower case), `device` and `op`
   (lower-case UUIDs) and `exp` (Unix seconds, an integer). The hub's signal that a repository changed has exactly
-  `v` (1), `use` (`git.sync`), `repo` and `exp`.
+  `v` (1), `use` (`git.sync`), `repo` and `exp`. A ticket for the git data of one session (`session.write` or
+  `session.read`, ADR-5951) has the keys of a read and `org`, `wg`, `task` and `session` (lower-case UUIDs).
 - **Signature**: Ed25519 (64 bytes) with the hub's signing key over `LABEL`, a zero byte and the bytes of the JSON (the
   decoded first segment, not its base64url text). It is verified before anything of the payload is read.
 - **Life**: `exp` lies at most `LIFE_SECONDS` ahead and not in the past; both ends allow `SKEW_SECONDS` of difference
@@ -34,10 +35,17 @@ LIFE_SECONDS = 15 * 60
 SKEW_SECONDS = 30
 FETCH = "git.fetch"
 SYNC = "git.sync"
+SESSION_WRITE = "session.write"
+SESSION_READ = "session.read"
+SESSION_KEYS = frozenset({"v", "use", "repo", "org", "wg", "task", "session", "device", "op", "exp"})
 KEYS = {
     FETCH: frozenset({"v", "use", "repo", "device", "op", "exp"}),
     SYNC: frozenset({"v", "use", "repo", "exp"}),
+    SESSION_WRITE: SESSION_KEYS,
+    SESSION_READ: SESSION_KEYS,
 }
+PLAIN = frozenset({"v", "use", "repo", "exp"})
+"""The keys of a payload that are no UUID."""
 TICKET_RE = re.compile(r"([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 REPO_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
@@ -100,10 +108,11 @@ def _well_formed(payload: object) -> bool:
     """Whether `payload` has exactly the keys of its use, each of its type and form."""
     if not isinstance(payload, dict) or not isinstance(payload.get("use"), str):
         return False
-    texts = [payload.get("repo"), payload.get("device", ""), payload.get("op", "")]
-    if payload.keys() != KEYS.get(payload["use"], frozenset()) or not all(isinstance(text, str) for text in texts):
+    if payload.keys() != KEYS.get(payload["use"], frozenset()):
         return False
-    uuids = [payload[name] for name in ("device", "op") if name in payload]
+    uuids = [value for name, value in payload.items() if name not in PLAIN]
+    if not all(isinstance(text, str) for text in [payload["repo"], *uuids]):
+        return False
     return (
         type(payload["v"]) is int
         and payload["v"] == 1

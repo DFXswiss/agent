@@ -278,6 +278,9 @@
       "IDLE_S": "transport",
       "TOTAL_S": "transport"
     },
+    "agent_runner.github.gitmirror_sessions": {
+      "TOTAL_S": "transport"
+    },
     "agent_runner.github.gitsend": {
       "DROP_S": "transport",
       "HELD_S": "transport",

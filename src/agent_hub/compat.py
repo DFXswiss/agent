@@ -128,6 +128,8 @@ FACTS: dict[str, Fact] = {
     "mirror_target": Fact(OPTIONAL, "ADR-2032"),
     # ADR-4717: without it the hub answers no ticket for the Git mirror and the device reads GitHub as before
     "git_mirror": Fact(OPTIONAL, "ADR-4717"),
+    # ADR-5951: without it the hub answers no ticket for the session's own git data and the mirror gets none of it
+    "git_session": Fact(OPTIONAL, "ADR-5951"),
     # ADR-3800: a runner without it refuses every run but those of the task's own pull requests itself
     "rerun_target": Fact(OPTIONAL, "ADR-3800"),
     # ADR-4487: without it the program of a Review 1 is the one of the session of the task that pushed last

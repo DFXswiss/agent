@@ -246,8 +246,10 @@ registration runs in one transaction:
    (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
 
 5e. An accepted `github.checkout`, `github.bundle` or `github.merge_base` of a platform device whose registration names
-   its repository (`git_mirror`, ADR-4717) answers a ticket of the Git mirror for a covered repository. The route adds
-   it after the commit, also on a repetition (`agent_hub.gitmirror.grant`): no statement, no lock held for it.
+   its repository (`git_mirror`, ADR-4717) answers a ticket of the Git mirror for a covered repository. In the same way
+   `git_session` (ADR-5951) of one of them, a `github.commit` or a `github.push` answers a ticket for the git data of
+   the registering session there. The route adds both after the commit, also on a repetition
+   (`agent_hub.gitmirror.grant`): no statement, no lock held for them.
 
 6. The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
    record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
@@ -546,6 +548,10 @@ class RegistrationRequest(Strict):
     """For a `github.checkout`, `github.bundle` or `github.merge_base` that passed the local checks, only from a runner
     toward a hub of `limits.api` 24 that publishes `limits.git_mirror` true: the repository in plaintext, for which the
     hub answers a ticket of the Git mirror (ADR-4717, `agent_hub.gitmirror.grant`)."""
+    git_session: git_mirror_grant.GitMirrorFacts | None = None
+    """For a `github.commit`, `github.push` or one of the three types of `git_mirror` that passed the local checks, only
+    from a runner toward a hub of `limits.api` 26 that publishes `limits.git_mirror` true: the repository in plaintext,
+    for which the hub answers a ticket for the git data of this session in the Git mirror (ADR-5951)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -593,6 +599,7 @@ class RegistrationRequest(Strict):
             (rulesops.FIELD, self.rules_release, frozenset({rulesops.TYPE})),
             ("pull_page", self.pull_page, pullpage.TYPES),
             (git_mirror_grant.FIELD, self.git_mirror, git_mirror_grant.TYPES),
+            (git_mirror_grant.SESSION_FIELD, self.git_session, frozenset(git_mirror_grant.SESSION_USES)),
         ):
             if given is not None and (self.local_check != "passed" or self.type not in types):
                 raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
@@ -636,6 +643,9 @@ class Outcome:
     ended_merges: list[UUID] = field(default_factory=list)
     """The hub's merge requests that gave way to a `github.merge` (`merge_requests.for_task`), noted for the
     coordinator after the commit (`merge_requests.note_ended`)."""
+    holder: dict[str, str] = field(default_factory=dict)
+    """The registering session by its own row, with its task, workgroup and organization: the namespace of its git data
+    in the Git mirror (ADR-5951, `agent_hub.gitmirror.grant.session_answer`)."""
 
 
 CAPTURE = "capture"
@@ -652,6 +662,10 @@ class _Session:
     device_id: UUID | None
     vm_id: str | None
     depth: int
+
+    def holder(self, session: str) -> dict[str, str]:
+        """`Outcome.holder` of the session `session`, whose row this is."""
+        return {"org": str(self.org_id), "wg": str(self.wg_id), "task": str(self.task_id), "session": session}
 
 
 def _invalid(*pointers: str) -> HubError:
@@ -2757,6 +2771,7 @@ def _register(
     ).fetchone()
     if inserted is None:
         replayed = _replay(connection, request, params_event_id, session, now, switches=switches, origin=origin)
+        replayed.holder = session.holder(request.session_id)
         store_params()
         return replayed
     if isinstance(chosen, HubError):
@@ -2833,7 +2848,7 @@ def _register(
         review_ended=ended,
         switches=switches,
     )
-    outcome = Outcome({})
+    outcome = Outcome({}, holder=session.holder(request.session_id))
     child = (
         children.create_child(
             connection,

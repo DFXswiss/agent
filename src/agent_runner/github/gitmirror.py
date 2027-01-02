@@ -28,6 +28,11 @@ the mirror no more, so an unusable mirror costs an operation its bounds once. `r
 mirror gave every whole commit the operation read, else `github`) and, when a read from the mirror failed,
 `mirror_fallback` with its outcome.
 
+A commit the mirrored repository lacks (`miss`) may be one the session made and has not pushed: with the hub's ticket
+for the session's own git data (`Reads.own`, ADR-5951) the same request goes to
+`<url>/<owner>/<name>.git/session/git-upload-pack` before GitHub, and its outcome is the one that counts
+(`OWN_LABEL`; its line ends with `from=session`).
+
 Every attempt is counted in the client's meter (`LABEL`, outcome `hit` or the failure's) and written as one line,
 `runner.github mirror operation_id= type= repo= outcome= ms= bytes=`, with the class of an error that has no other name.
 Nothing of the mirror stays on the device beyond the scratch directory (KONZEPT E-96).
@@ -50,11 +55,14 @@ from agent_runner.httpshare import AsyncClient, tls_context
 
 if TYPE_CHECKING:
     from agent_runner.github.client import GitHubClient
+    from agent_runner.identity import Identity
     from agent_runner.lifecycle import DaemonContext
     from agent_runner.operations.extensions import OperationContext
     from agent_runner.sessions.env import SessionEnv
 
 LABEL = "POST git-upload-pack mirror"
+OWN_LABEL = "POST session git-upload-pack mirror"
+"""The label of a read of the session's own git data."""
 CONNECT_S = 2.0
 FIRST_BYTE_S = 15.0
 """How long the mirror may take to answer at all; it may fetch a commit it lacks from GitHub within that time."""
@@ -81,10 +89,12 @@ async def fetch(
     body: bytes,
     write: Callable[[bytes], Awaitable[None]],
     *,
+    own: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
-    """One fetch from the mirror, its answer handed to `write` as it comes (module docstring). What `write` raises
-    passes through."""
+    """One fetch from the mirror, its answer handed to `write` as it comes (module docstring); `own` asks for commits
+    among the session's own git data. What `write` raises passes through."""
+    path = "session/git-upload-pack" if own else "git-upload-pack"
     headers = {
         "Authorization": f"Bearer {ticket}",
         "Content-Type": "application/x-git-upload-pack-request",
@@ -103,9 +113,7 @@ async def fetch(
                 verify=tls_context(trust_env=False),
             ) as client,
         ):
-            request = client.build_request(
-                "POST", f"{url}/{repo.lower()}.git/git-upload-pack", headers=headers, content=body
-            )
+            request = client.build_request("POST", f"{url}/{repo.lower()}.git/{path}", headers=headers, content=body)
             async with asyncio.timeout(FIRST_BYTE_S):
                 answer = await client.send(request, stream=True)
             try:
@@ -135,6 +143,8 @@ class Reads:
     """The hub's `{url, ticket}`; None: every read goes to GitHub and nothing is counted."""
     secure: bool = True
     """The device reaches its hub over TLS: then only a mirror with TLS is asked."""
+    own: Mapping[str, str] | None = None
+    """The hub's `{url, ticket}` for the session's own git data, asked after a `miss` (ADR-5951); None: not asked."""
     failed: str | None = None
     source: str | None = field(default=None, init=False)
 
@@ -146,37 +156,58 @@ class Reads:
         if self.ticket is None or self.failed is not None:
             self.source = "github"
             return None
-        started, size = time.monotonic(), 0
-        cause: str | None = None
-        try:
-            if self.secure and not self.ticket["url"].startswith("https://"):
-                raise MirrorFailed("invalid", "no_tls")
-            async with bulkio.FileSink(answer) as sink:
-                bounded = snapshot.BoundedSink(sink, limit)
-                try:
-                    await fetch(self.ticket["url"], self.ticket["ticket"], repo, body, bounded.write)
-                finally:
-                    size = bounded.total
-            taken = await bulkio.run(take)
-        except MirrorFailed as error:
-            self.failed, cause = error.outcome, error.cause
-        except TimeoutError:
-            self.failed, cause = "slow", "verification"
-        except Exception as error:
-            self.failed, cause = "invalid", type(error).__name__
-        finally:
-            await bulkio.run(answer.unlink, missing_ok=True)
-        outcome = self.failed or "hit"
-        self.count(LABEL, outcome)
-        self.log(
-            f"runner.github mirror operation_id={self.operation_id} type={self.op_type} repo={repo} outcome={outcome}"
-            f" ms={int((time.monotonic() - started) * 1000)} bytes={size}" + (f" cause={cause}" if cause else "")
-        )
+        self.failed, taken = await self._attempt(self.ticket, repo, body, answer, take, limit=limit)
+        if self.failed == "miss" and self.own is not None:
+            self.failed, taken = await self._attempt(self.own, repo, body, answer, take, limit=limit, own=True)
         if self.failed is not None:
             self.source = "github"
             return None
         self.source = self.source or "mirror"
         return taken
+
+    async def _attempt[T](
+        self,
+        ticket: Mapping[str, str],
+        repo: str,
+        body: bytes,
+        answer: Path,
+        take: Callable[[], T],
+        *,
+        limit: int,
+        own: bool = False,
+    ) -> tuple[str | None, T | None]:
+        """One request to the mirror, counted and logged: the outcome of its failure, or what `take` made of it."""
+        started, size = time.monotonic(), 0
+        failed: str | None = None
+        cause: str | None = None
+        taken: T | None = None
+        try:
+            if self.secure and not ticket["url"].startswith("https://"):
+                raise MirrorFailed("invalid", "no_tls")
+            async with bulkio.FileSink(answer) as sink:
+                bounded = snapshot.BoundedSink(sink, limit)
+                try:
+                    await fetch(ticket["url"], ticket["ticket"], repo, body, bounded.write, own=own)
+                finally:
+                    size = bounded.total
+            taken = await bulkio.run(take)
+        except MirrorFailed as error:
+            failed, cause = error.outcome, error.cause
+        except TimeoutError:
+            failed, cause = "slow", "verification"
+        except Exception as error:
+            failed, cause = "invalid", type(error).__name__
+        finally:
+            await bulkio.run(answer.unlink, missing_ok=True)
+        outcome = failed or "hit"
+        self.count(OWN_LABEL if own else LABEL, outcome)
+        self.log(
+            f"runner.github mirror operation_id={self.operation_id} type={self.op_type} repo={repo} outcome={outcome}"
+            f" ms={int((time.monotonic() - started) * 1000)} bytes={size}"
+            + (f" cause={cause}" if cause else "")
+            + (" from=session" if own else "")
+        )
+        return failed, taken
 
     def result(self) -> dict[str, str]:
         """The fields of the operation's result (module docstring); empty when no whole commit was read."""
@@ -191,12 +222,17 @@ def reads(ctx: OperationContext, github: GitHubClient) -> Reads:
     environment untyped; both are typed here, so the type check covers what every whole-commit read depends on."""
     context: DaemonContext = ctx.context
     env: SessionEnv = ctx.env
-    identity = context.identity
     return Reads(
         ctx.operation.id,
         ctx.operation.type,
         env.log,
         github.meter.count,
         gitmirror_facts.kept(ctx.operation.checked),
-        secure=identity is None or not identity.device.hub_url.startswith("http://"),
+        secure=needs_tls(context.identity),
+        own=gitmirror_facts.kept(ctx.operation.checked, gitmirror_facts.SESSION_DATA),
     )
+
+
+def needs_tls(identity: Identity | None) -> bool:
+    """Whether the mirror is asked over TLS alone: unless the device reaches its hub without."""
+    return identity is None or not identity.device.hub_url.startswith("http://")

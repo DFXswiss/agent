@@ -6197,6 +6197,10 @@ Pipeline for every `request_operation`:
     Every failure - also a pack that lacks an object or holds a wrong one - leads to the read from GitHub; the result names `source` and `mirror_fallback`.
     A bundle's pack from the mirror is read whole first (`github.gitwhole`), in a process of its own, at most 16 GiB unpacked and 180 s.
     At most two of these checks run at once per runner process; a further bundle is read from GitHub without waiting, with `mirror_fallback` `busy`.
+    A commit the mirrored repository lacks is asked for among the session's own git data there before GitHub, where the answer carried a ticket for it.
+  - Each commit of `github.commit` goes to the Git mirror at once where the hub answered a ticket for the session's git data, and `github.push` sends what still waits ([ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md), `github.gitmirror_sessions`).
+    What waits lies sealed with the task's key in `<runner home>/git-unsent/`, at most 1 GiB per session and repository, and goes when the mirror confirmed it or with the task.
+    All of it takes at most 30 s of an operation, tries each commit once per ticket, and never changes the result but for `session_mirror`.
   - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
     More than 64 MiB of content (`gitsend.CONTENT_LIMIT`) goes over REST, one file after the other.
   - A refused move of a branch that did not move meanwhile is answered with GitHub's refusal, not as `non_fast_forward`: a rule of the branch is the reason then.

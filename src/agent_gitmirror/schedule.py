@@ -7,6 +7,8 @@
   fetch; one that was due while the service was down follows after the start. After a failure the repository is tried
   again after `RETRY_SECONDS`.
 - One repository is never fetched and maintained at the same time (`_busy`).
+- The git data of sessions (`sessions`) is packed after the maintenance of its repository, and its size is taken at the
+  start and with every reconciliation.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from agent_gitmirror.sessions import Sessions
 from agent_gitmirror.store import Store
 
 WORKERS = 4
@@ -43,6 +46,7 @@ class Scheduler:
 
     def __init__(self, store: Store, after: Callable[[], None] = lambda: None, *, look: float = LOOK_SECONDS) -> None:
         self.store = store
+        self.sessions = Sessions(store)
         self.repos = store.settings.repos
         self.after = after
         self.look = look
@@ -119,10 +123,12 @@ class Scheduler:
                 self.store.measure(repo)
 
     def _reconcile(self) -> None:
+        self.sessions.measure()
         while not self._stop.wait(self.store.settings.reconcile_seconds):
             for repo in self.repos:
                 self.request(repo, "reconcile")
             self.after()
+            self.sessions.measure()
 
     def _maintain(self) -> None:
         while not self._stop.wait(self.look):
@@ -131,6 +137,7 @@ class Scheduler:
                     self._tried[repo] = time.monotonic()
                     try:
                         self.store.maintain(repo)
+                        self.sessions.pack(repo)
                     finally:
                         self._release(repo)
 

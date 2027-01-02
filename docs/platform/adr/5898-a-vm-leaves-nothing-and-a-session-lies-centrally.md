@@ -133,7 +133,7 @@ Each step is one pull request or a small group of them, and each names what is m
 6. **Opening a kept work VM on any device.**
    Measurable: a VM kept on one device opens on another with the same files.
 7. **Git data of a session in the Git mirror.**
-   Decided first how the mirror takes data that is not on GitHub.
+   Built by [ADR-5951](5951-the-git-data-of-a-session-lies-in-the-git-mirror.md), which also decides how the mirror takes data that is not on GitHub.
    Measurable: a commit a session made is readable from the mirror before it is pushed.
 8. **The local files of a session are synchronized.**
    During the work, with references for what git holds.
@@ -153,8 +153,6 @@ They keep binding every change until a rules pull request of its own changes the
 
 ## Not decided
 
-- How the Git mirror takes git data that is not on GitHub.
-  Today it only reads from GitHub ([ADR-4717](4717-a-git-mirror-in-the-local-network-serves-reads.md), [E-93](../KONZEPT.md#e-93) point 12), and whether it is switched on is not decided.
 - Where the central store lies and which bounds it has.
   Pull request #5855 records the rule that large data stays outside the database; this record follows whatever is decided there.
 - How often the synchronization runs, and therefore how much a failing device can cost at most.

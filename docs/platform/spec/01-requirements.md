@@ -1942,8 +1942,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-112](../KONZEPT.md#e-112)
   - Rule (short): A test VM and a work VM are deleted completely when their work has ended; a work VM its session expressly ordered kept is stored centrally and opens again on any device; context, history and local files of every agent session are synchronized to the central store automatically and always.
     Git data lies in the Git mirror, and nothing is stored twice.
-  - Status: offen
-  - Where: [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Status: teilweise
+  - Where: [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (the readings, the ten ordered steps, the open points); step 7 is built by [ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-113
   - Ref: [E-113](../KONZEPT.md#e-113)
   - Rule (short): The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them; it never chooses the VM of a session, never judges the room of a VM for a session and never admits, refuses, defers or moves a session.

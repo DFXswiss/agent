@@ -13,8 +13,8 @@ for a `task.capture`, which may capture a task, a second deadlock or a serializa
 `409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); a verdict that waits for an
 observation of the hub is `503 unavailable`, and when it first came is kept after the rollback
 (`agent_hub.records.awaited.keep`, one insert by key); its frames, hints and signals
-go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`, and the ticket of the Git mirror is
-signed then as well (`agent_hub.gitmirror.grant`, ADR-4717). The reads answer `404 not_found` for
+go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`, and the tickets of the Git mirror are
+signed then as well (`agent_hub.gitmirror.grant`, ADR-4717, ADR-5951). The reads answer `404 not_found` for
 unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
 """
 
@@ -101,17 +101,30 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
 
         def committed() -> None:
             # ADR-4717: the ticket of the Git mirror, one signature without a statement, a connection or a lock
-            ticket = grant.answer(
-                context.config.git_mirror,
+            mirror, kind = context.config.git_mirror, principal.attributes.get("kind")
+            signed_at = context.clock()  # the ticket's time runs from here, however long the registration waited
+            tickets = grant.answer(
+                mirror,
                 context.signer,
                 body.git_mirror,
                 outcome.body,
                 device=device,
-                kind=principal.attributes.get("kind"),
+                kind=kind,
                 operation=body.operation_id,
-                now=context.clock(),  # the ticket's time runs from here, however long the registration waited
+                now=signed_at,
+            ) | grant.session_answer(  # ADR-5951: the same for the git data of the session
+                mirror,
+                context.signer,
+                body.git_session,
+                outcome.body,
+                holder=outcome.holder,
+                device=device,
+                kind=kind,
+                operation=body.operation_id,
+                operation_type=body.type,
+                now=signed_at,
             )
-            outcome.body.update(ticket)
+            outcome.body.update(tickets)
             outcome.effects.flush()
             for ended in outcome.ended_merges:  # the coordinator's next step; a failed note is only logged
                 merge_requests.note_ended(context.pool, ended)

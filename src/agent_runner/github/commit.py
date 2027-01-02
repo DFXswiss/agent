@@ -159,6 +159,7 @@ from agent_runner.github import (
     checkout,
     fork,
     gitdata,
+    gitmirror_sessions,
     gitobj,
     gitsend,
     identity,
@@ -1187,25 +1188,25 @@ async def _upload(
 
 async def _commit(
     github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, body: Mapping[str, Any]
-) -> tuple[Any, str, Counter[str]]:
+) -> tuple[Any, str, Counter[str], list[tuple[str, bytes]] | None]:
     """`POST /repos/{r}/git/commits` with `body` once GitHub holds the commit's tree (module docstring, "Executor"):
-    GitHub's answer, the way the content went (`git`, `rest`, or `none` for a commit that keeps its parent's tree) and
-    the blobs the way over REST posted, by why. After a push of the content a refusal that may mean GitHub does not see
-    the tree sends it over REST and asks once more."""
+    GitHub's answer, the way the content went (`git`, `rest`, or `none` for a commit that keeps its parent's tree), the
+    blobs the way over REST posted, by why, and the objects the commit brought (`_content`). After a push of the content
+    a refusal that may mean GitHub does not see the tree sends it over REST and asks once more."""
     path, kinds, read = f"/repos/{repo}/git/commits", Counter[str](), _reader(scratch)
     if not data.get("entries"):
-        return (await github.request("POST", path, body=body)).data, "none", kinds
+        return (await github.request("POST", path, body=body)).data, "none", kinds, []
     content = await _content(github, repo, data, read)
     if content is not None:
         async with gitsend.held(github, repo, str(body["tree"]), content, body["parents"]) as failed:
             if failed is None:
                 try:
-                    return (await github.request("POST", path, body=body)).data, "git", kinds
+                    return (await github.request("POST", path, body=body)).data, "git", kinds, content
                 except GitHubError as error:
                     if refused_here(error) or error.kind not in ("unprocessable", "not_found"):
                         raise
     await _upload(github, repo, data, read, tree_sha=str(body["tree"]), kinds=kinds)
-    return (await github.request("POST", path, body=body)).data, "rest", kinds
+    return (await github.request("POST", path, body=body)).data, "rest", kinds, content
 
 
 async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> dict[str, Any]:
@@ -1221,7 +1222,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]
     body = {"message": str(ctx.params["message"]), "tree": tree_sha, "parents": parents}
     body = await _attributed(ctx, github, body, data["commit"])
-    answer, way, kinds = await _commit(github, repo, data, scratch, body=body)
+    answer, way, kinds, content = await _commit(github, repo, data, scratch, body=body)
     commit = ops.text(ops.obj(answer).get("sha"), ops.SHA_RE)
     # how the content went, and why the commit posted blobs of its own (ADR-798): counts only, no path and no content
     ctx.env.log(
@@ -1262,7 +1263,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         result["merge_parent"] = merge
     if forked is not None:
         result["fork"] = forked
-    return result
+    # the session's git data is in the Git mirror before the push (ADR-5951); never a failure of the commit
+    return result | await gitmirror_sessions.made(ctx, github, commit, body=body, answer=answer, content=content)
 
 
 async def _record(

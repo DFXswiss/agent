@@ -139,10 +139,11 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Runs on: test machines
   - Responsibility: Model double (Anthropic Messages API), GitHub double (REST + device flow + Git Data API), mail double (SMTP in, IMAP out), login-CLI double.
 - ID: GMR
-  - Component: Git mirror ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md))
+  - Component: Git mirror ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md), [ADR-5951](../adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md))
   - Repo / path: `agent`: `src/agent_gitmirror/` (standard library, `cryptography` and the `git` program)
   - Runs on: a VM of its own in the local network of the runner devices
-  - Responsibility: Serves whole commits of the covered repositories by their SHA to the platform's runner devices, which verify every object; follows GitHub, which stays the only source.
+  - Responsibility: Serves whole commits of the covered repositories by their SHA to the platform's runner devices, which verify every object; follows GitHub, which stays the only source of what is on GitHub.
+    Keeps the commits of a session that are not pushed yet, apart from the mirrored repositories, and gives them to that session alone.
 - ID: E2E
   - Component: End-to-end suite
   - Repo / path: `agent-core`: `e2e/platform/`

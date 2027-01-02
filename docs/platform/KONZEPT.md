@@ -2970,6 +2970,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
   - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
 - **See also (2026-12-31):** the Git mirror in the local network is a service outside the hub, its database and its backups; the hub signs its tickets and signals changes, and still stores no code ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+  Since 2027-01-02 that service also keeps the commits of sessions that are not pushed yet; they pass from the runner to it, never through the hub ([ADR-5951](adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md)).
 
 <a id="e-68"></a>
 
@@ -4486,7 +4487,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       The mirror stores and answers no data about pull requests, reviews or checks; for them the Agent database stays the only source (point 2).
       The refs of pull request heads it fetches with them are Git refs and no such data.
       Every other read of the mirror at GitHub stays excluded.
-      This point does not decide whether the mirror is switched on.
+      Amended on 2027-01-02: the mirror is switched on in production.
+      It also takes the git data of sessions that is not on GitHub yet ([E-112](#e-112) point 5, [ADR-5951](adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md)); that is no state of GitHub, and it reads nothing more from GitHub for it.
 - **Wortlaut:** Zu Punkt 11, die Frage: „Dürfen die Runner-Geräte ihr freigegebenes Update direkt von GitHub holen?
   Ich empfehle Ja, nur dafür (#2774).“ – die Antwort auf diese und zwei weitere Empfehlungen zusammen: „mach alles vollständig!“
   (Entscheid des Auftraggebers vom 2026-12-26.)
@@ -4620,6 +4622,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
   **Sharpened by [E-113](#e-113)** (2027-01-02): The launcher manages Lima VMs and nothing inside them; which VM a session runs in and whether a VM has room for it is never its matter ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)).
   What an operation reads from the Git mirror of the local network leaves the device with the operation, as what it reads from GitHub does ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+  A commit that waits for the Git mirror is work not yet delivered and no copy of a repository: it is sealed on the device and goes when the mirror confirmed it, or with the task ([ADR-5951](adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md)).
 
 <a id="e-97"></a>
 
@@ -5140,7 +5143,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     What the central store holds is received data, and the software does not delete it of its own accord; a person may delete it.
   - Neither the rule nor any step towards it has a feature switch.
 - **Not decided:**
-  - How the Git mirror takes git data that is not on GitHub: today it only reads from GitHub ([E-93](#e-93) point 12), and whether it is switched on is not decided.
   - Where the central store for local files and kept work VMs lies, and which bounds it has.
   - How often the synchronization runs, and therefore how much a failing device can cost at most.
   - Whether files a command can rebuild (installed dependencies, build output) are synchronized or only named as rebuildable.
@@ -5158,7 +5160,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Carries [E-50](#e-50) further: the work of a session lies centrally as well and on no single device.
   Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
   The sentence of [E-92](#e-92) that the hub stores no copy of code follows [E-67](#e-67) as changed here: it holds for the hub database, and the local files of a session lie in the central store.
-- **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+- **Umsetzung:** teilweise – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are pull requests of their own.
+  Step 7 is built by [ADR-5951](adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md) (#5951): a commit a session made is readable from the Git mirror before it is pushed.
   The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
 <a id="e-113"></a>
 
@@ -5646,8 +5649,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.
     The hub stores the conversation of a session as checkpoints and no local files; what git does not hold is lost with the VM and is named to the continued session.
-    The Git mirror is built and not switched on, and it only reads from GitHub.
-  - Schließt: the steps 2 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
+    The Git mirror takes each commit of `github.commit` before it is pushed ([ADR-5951](adr/5951-the-git-data-of-a-session-lies-in-the-git-mirror.md)), for the covered repositories and from the platform's devices; its switch-on in production is decided, and its rollout belongs to the infrastructure repository.
+    A commit made by a central executor and the files that are in no commit do not reach it.
+  - Schließt: the steps 2 to 6 and 8 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-78](#e-78), [E-113](#e-113) A runner device manages its Lima VMs and nothing inside them
   - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session on five ways (start, start set up again, resume, subagent start and terminal wake), all of which end in `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.

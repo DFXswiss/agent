@@ -1028,6 +1028,21 @@
           ],
           "additionalProperties": false
         },
+        "git_session": {
+          "type": "object",
+          "description": "for a github.commit, github.push, github.checkout, github.bundle or github.merge_base that passed the local checks, only to a hub with limits.api >= 26 whose device state publishes limits.git_mirror exactly true (ADR-5951): the repository (owner/name) as the session named it. The hub answers the address of the Git mirror and a ticket for the git data of this session in that repository (git_session of the answer) when its settings cover the repository; absent: the device sends the mirror nothing of the session and reads nothing of it there",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
         "handover": {
           "type": "boolean",
           "const": true,
