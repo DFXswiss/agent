@@ -33,6 +33,7 @@ from agent_runner.quota import after_login
 from ..credentials.kit import every_place
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
+from ..settle import until
 
 NOW = 1_795_000_000.0
 PASSWORD = "mailbox-password"  # not a secret: nothing checks it here
@@ -288,8 +289,8 @@ def test_every_login_of_a_device_waits_until_the_hub_gives_it_a_place(
         async def pages(_kwargs: Any) -> str:
             running.append("login")
             most.append(len(running))
-            for _ in range(20):
-                await asyncio.sleep(0)
+            # the first one runs until the two others wait: how soon they ask depends on the reads before
+            await until(lambda: env.log().count("waits_for_a_place place=") == 2, "the two others wait")
             running.pop()
             if len(most) == 1:
                 raise AutomationFailed("unknown_page")

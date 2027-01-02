@@ -268,9 +268,11 @@ def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_i
         assert "runner.login started" not in run.env.log()
         assert run.env.log().count("waits_for_a_place place=1") == 1
         hub.places = every_place
-        bodies = await run.wait_bodies(3, request_id)
+        # two stages, the check for humans nobody answers, and the fall-back to the person
+        bodies = await run.wait_bodies(4, request_id, seconds=60)
         assert bodies[0] == {"step": "progress", "stage": "browser_started"}
-        assert (bodies[-1]["step"], bodies[-1].get("automation")) == ("authorize", "failed")
+        assert [body["step"] for body in bodies] == ["progress", "progress", "verify", "authorize"]
+        assert bodies[-1]["automation"] == "failed"
         # the person's turn now: the place is free again
         await until(lambda: hub.place_reports[-1]["sign_ins"] == [], "the place given back")
         assert {item["kind"] for report in hub.place_reports for item in report["sign_ins"]} == {"request"}
@@ -284,7 +286,7 @@ def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_i
         **provider.primary(login),
         automation=True,
         records={"mailbox": mailbox_body(login)},
-        opts=dataclasses.replace(FAST, page_timeout=1.5),
+        opts=dataclasses.replace(FAST, verify_wait=1.0, verify_tick=0.2),
     )
 
 
