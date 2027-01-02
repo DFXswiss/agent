@@ -7,6 +7,7 @@ left to the reader, and the Ready waited without a word until a person merged th
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import runner
 from agent_hub.prflow import store
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import support
@@ -73,7 +75,12 @@ def red(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Scene:
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     found: list[str] = []
-    monkeypatch.setattr(hubfacts, "wake", lambda job, *_args: found.append(job))
+
+    def wake(job: str, *_args: Any) -> bool:
+        found.append(job)
+        return True
+
+    monkeypatch.setattr(hubfacts, "wake", wake)
     return found
 
 
@@ -124,6 +131,30 @@ def test_an_order_recorded_while_the_facts_are_built_begins_after_them(
     monkeypatch.setattr(hubfacts, "build", build)
     assert builder(scene, red_built()) == 1
     assert woken.count(hubdecide.READY_JOB) == 1
+
+
+@pytest.mark.parametrize("builder", [lane, read_pass], ids=["pulls.ready", "reader"])
+@pytest.mark.parametrize("loop", ["none", "closed", "open"])
+def test_a_ready_whose_event_no_loop_takes_is_logged_as_lost_with_its_pull_request(
+    red: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, builder: Any, loop: str
+) -> None:
+    """KONZEPT E-105 point 6: the order then waits for the timer, which is never silent. The facts stay kept."""
+    monkeypatch.delitem(runner._LOOPS, hubdecide.READY_JOB, raising=False)
+    order(red)
+    running = asyncio.new_event_loop()
+    try:
+        if loop != "none":
+            monkeypatch.setitem(runner._LOOPS, hubdecide.READY_JOB, (running, asyncio.Event()))
+        if loop == "closed":
+            running.close()
+        with caplog.at_level(logging.WARNING, logger="agent_hub.automerge"):
+            assert builder(red, red_built()) == 1
+    finally:
+        running.close()
+    lost = [record.getMessage() for record in caplog.records if record.getMessage().startswith("event lost: ")]
+    name = f"{red.repo.full_name}#{support.NUMBER}"
+    said = f"event lost: the kept facts of {name} began no pass of prflow.ready, an ordered Ready would wait for its"
+    assert lost == ([] if loop == "open" else [f"{said} timer"])
 
 
 @pytest.mark.parametrize("builder", [lane, read_pass], ids=["pulls.ready", "reader"])

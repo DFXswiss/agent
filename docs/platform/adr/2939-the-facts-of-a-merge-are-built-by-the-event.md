@@ -28,6 +28,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    Amended on 2026-12-28 (#3568): a check that fails on a head with a clean Review 1 is built at once as well, until the kept facts say so, because a decision would otherwise still find them without a failed check (`hubfacts._REDDENED`).
    Amended on 2027-01-02 (#5550): a draft for which the hub ordered a Ready that is not written yet is built at once after a change as well, whatever its checks say and also while the budget is low (`hubfacts._ORDERED`).
    The job that writes the Ready begins right after the facts of a draft are kept, whether this job or the reader built them.
+   Where no running loop of that job takes this event, the hub logs it as lost with the pull request (KONZEPT E-105).
    Ready asks no check, but a failed one left these facts to the reader: DFXswiss/app#2723 was ordered out of draft at 00:04 UTC with a failed check and was still a draft when a person merged it at 00:09.
    The order makes no facts due by itself (point 7): it only moves a changed pull request forward.
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.

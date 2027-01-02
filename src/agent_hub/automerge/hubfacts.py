@@ -5115,13 +5115,26 @@ def _kept_after(job: _Job, now: datetime, *, kept: bool) -> None:
     ordered Ready may have waited for them, and no other event would end that wait before the job's own period (Review 2
     of #5550). For every draft, not only where an order waited when the build was taken: one recorded while the build
     ran found the old facts. Without an order the pass reads the pending ones and ends."""
-    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
-
     _decide_again((job.pull.repo_id, job.pull.number))
     if kept:
         _lagged(job, now)
         if job.pull.draft:
-            wake(hubdecide.READY_JOB)
+            _begin_ready(job)
+
+
+def _begin_ready(job: _Job) -> None:
+    """Begin the next pass of the job that writes the hub's Ready, after the commit of the facts of `job`. Where no loop
+    of it takes the event (none runs in this process, or it closed), a Ready ordered for the pull request waits for a
+    timed pass: that lost event is logged with the pull request, a defect of the event path (KONZEPT E-105 point 6)."""
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
+
+    if not wake(hubdecide.READY_JOB):
+        LOG.warning(
+            "event lost: the kept facts of %s#%d began no pass of %s, an ordered Ready would wait for its timer",
+            job.pull.full_name,
+            job.pull.number,
+            hubdecide.READY_JOB,
+        )
 
 
 def _renewed(state: _Pass, job: _Job, now: datetime, *, waited: bool, finished: bool) -> None:
@@ -5490,8 +5503,6 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     `build_due`. The number of builds kept."""
     if not org_of:
         return 0
-    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
-
     held_back = slow(app, context.clock())
     state = _Lane(began=_monotonic(), scarce=scarce or held_back)
     asked = 0
@@ -5519,8 +5530,8 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             state.now_at.discard(key)
             _IN_LANE.discard(key)
         if state.kept > before:
-            if key in state.asked:
-                wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
+            if key in state.asked and not job.pull.draft:  # a draft began it with its commit (`_kept_after`)
+                _begin_ready(job)  # a recorded Ready may have waited for these facts
             repaired = not missed and (key in state.asked or job.pull.trigger in REPEATS)
             _decide(context, state, job, patient=True)
             _reason(context, state, job, passed=True, repaired=repaired, patient=True)
