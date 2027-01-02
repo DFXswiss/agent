@@ -2122,7 +2122,7 @@ def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
     assert service.allocated_bytes_of(tmp_path / "missing") is None
 
 
-def test_the_bytes_of_an_instance_come_from_the_slot_s_answer_or_in_self_mode_from_its_directory(tmp_path: Path) -> None:
+def test_the_bytes_of_an_instance_come_from_its_slot_or_in_self_mode_from_its_directory(tmp_path: Path) -> None:
     class Command:
         def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
             return dict.fromkeys(names, 7 + slot)

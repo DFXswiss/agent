@@ -214,7 +214,7 @@ def test_what_ended_test_runs_left_reaches_the_hub_that_takes_it(left: Reading) 
     assert not any("run_remains" in sample for sample in others)
     assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": [device, *others]}) == []
     for changes in ({"reports_run_remains": False}, {"run_remains": None}):
-        silent = replace(known, device=replace(known.device, **changes))  # type: ignore[arg-type]
+        silent = replace(known, device=replace(known.device, **changes))
         assert not {"run_remains", "run_remains_bytes"} & outbox.samples_of(silent, DEVICE_ID, [])[0].keys()
 
 

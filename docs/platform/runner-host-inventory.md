@@ -136,7 +136,7 @@ The items go with the runner (ML-12).
 
 | Item | Where | Removed by | Stayed |
 |---|---|---|---|
-| VM: instance, disk, slot, sockets and logs of its Lima directory | `workvm/testrun.py`, `runplace/target.py`, `workvm/manager.py` `delete` | the end of the run or attempt; `sweep` repeats a deletion that Lima refused | until the next restart when the deletion failed before the row was marked `deleting`, and for an attempt taken up after a restart whose result was kept already |
+| VM: instance, disk, slot, sockets and logs of its Lima directory | `workvm/testrun.py`, `runplace/target.py`, `workvm/manager.py` `delete` | the end of the run or attempt; `sweep` repeats a deletion that Lima refused | until the next restart: a deletion that failed before its row was marked; an attempt taken up with a kept result |
 | Scratch directory: exported workspace, bundle, mirror of the output, collected files | `<runner home>/tmp/test-run-*`, `bulkio.py` `scratch_dir` | the end of the run; the start of the daemon empties `tmp` | until the next start when the removal failed, which nothing reported |
 | Kept files of an operation: workspace, snapshot, begin, tail, result, lost run | `<runner home>/run-files/<task>.<operation>.*`, `workvm/runkeep.py` | the round after the operation ended, and the task's wipe | no path found |
 | Record of a placed attempt | `<runner home>/run-files/<task>.<attempt>.placed`, `workvm/runkeep.py` | the end of the attempt | until the next start when the removal failed |

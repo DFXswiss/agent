@@ -413,7 +413,7 @@ def test_a_result_whose_record_cannot_be_removed_stays_and_counts(world: World) 
         await runs.reconcile()
         retire = runs.keep.retire
 
-        async def fails(_placement: str) -> bool:
+        async def fails(placement_id: str) -> bool:
             return False
 
         runs.keep.retire = fails  # type: ignore[method-assign]
