@@ -402,13 +402,13 @@ def confirm(
     is idempotent (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`).
+    the new form are the caller's (`agents.identity`). The audit lock comes before the agent's row, as in every writer
+    of one (`agents.fullaccess`, **Locks**).
 
     `confirming` is an own-identity agent with full access that confirms with its own key (ADR-5003): the caller checks
     in this transaction that it is one (`agents.steps.taken`). It gives no gesture and never the old form; the
     certificate is its own signature over the chain the hub's rows give (`check_own`), and the row names it
-    (`confirmed_by`), so the new agent ends with it (`revoke_tree`). The audit lock comes before the agent's row, as in
-    every writer of one (`agents.fullaccess`, **Locks**)."""
+    (`confirmed_by`), so the new agent ends with it (`revoke_tree`)."""
     _admit(connection, user, key_id, body, now, by_agent=by_agent, confirming=confirming)
     fullaccess.lock_audit(connection)
     row = connection.execute(
@@ -1027,19 +1027,38 @@ def revoke_tree(
         return []
     if reason not in REVOKED_REASONS:
         raise ValueError("unknown revocation reason")
-    first = [(user, found) for found in ending if found == agent_id]
-    below = [(user, found) for found in ending if found != agent_id]
-    revoke_locked(connection, first, now, reason=reason)
+    ending.sort(key=lambda found: found != agent_id)
+    revoke_locked(connection, [(user, found) for found in ending if found == agent_id], now, reason=reason)
+    revoke_locked(connection, [(user, found) for found in ending if found != agent_id], now, reason="revoked")
+    return ending
+
+
+def revoke_trees(
+    connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str
+) -> list[tuple[UUID, UUID]]:
+    """`revoke_tree` for many `(user, agent)` pairs at once, whose rows the caller holds locked and not revoked behind
+    the audit lock (`orchestrator.revoke_unfit`): they end for `reason`, and every agent confirmed below one of them
+    ends as `revoked` (ADR-5003). One statement locks the agents below, so the statements do not grow with the pairs
+    (ADR-1191). The pairs revoked now, the given ones first."""
+    if not agents:
+        return []
+    rows = connection.execute(
+        f"SELECT a.user_id, a.id FROM hub.agent a WHERE a.id IN ({lineage.BELOW_EACH})"
+        " AND a.id <> ALL(%(agents)s::uuid[]) AND a.state <> 'revoked' ORDER BY a.id FOR UPDATE OF a",
+        {"agents": uuid_array(agent_id for _user, agent_id in agents)},
+    ).fetchall()
+    below = [(row[0], row[1]) for row in rows]
+    revoke_locked(connection, agents, now, reason=reason)
     revoke_locked(connection, below, now, reason="revoked")
-    return [found for _user, found in (*first, *below)]
+    return [*agents, *below]
 
 
 def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
     """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
-    (`REVOKED_REASONS`), with one audit row each in their order: three statements and one append however many they
-    are (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted, and its challenges, its
-    approvals nobody acted on and the key bundles it staged are void (`proofend.void`, ADR-4880, ADR-5003): every
-    revocation comes through here."""
+    (`REVOKED_REASONS`), with one audit row each in their order: three statements and one append however many they are
+    (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted, its challenges and its
+    approvals nobody acted on are void and the key bundles it staged are closed (`proofend.void`, ADR-4880, ADR-5003):
+    every revocation comes through here."""
     if not agents:
         return
     connection.execute(
