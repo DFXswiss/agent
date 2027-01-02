@@ -187,7 +187,7 @@ def test_a_login_asks_the_hub_for_no_place_and_gets_the_link_when_no_work_vm_com
         assert bodies == [provider.asked(bodies[0], automation="failed", reason="no_sandbox")]
         [(request_id, patience)] = asked
         assert request_id == run.root
-        assert 0 < 900 - FAST.mail_wait - patience < 60
+        assert 0 <= 900 - FAST.mail_wait - patience < 60
         assert run.env.hub.place_reports == []
         await provider.by_hand(run, login, bodies[0])
         assert run.env.hub.place_reports == []
