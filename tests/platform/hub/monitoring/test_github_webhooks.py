@@ -524,11 +524,15 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
     renamed["changes"] = {"repository": {"name": {"from": "before"}}}
     assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
-    assert (relayed(watch), woken) == (1, ["pulls.linked"] * 2)
+    assert (relayed(watch), woken) == (1, ["pulls.linked"])  # asked for with the job's next timed pass
     now = renamed["repository"]["full_name"].lower()
-    assert linked.TOLD.take() == (("name", "lost", "dfx-org/before"), ("name", "gained", now))
+    told = (("name", "lost", "dfx-org/before"), ("name", "gained", now))
+    assert linked.TOLD.take() == told
     assert post(watch, gh.deliver("repository", {**renamed, "action": "edited"}, secret)).status_code == 200
-    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, None)
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"], None)
+    monkeypatch.setattr(relay, "trusted", lambda _stored: True)  # as one of an `owner` hook
+    assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, told)
 
 
 @pytest.mark.parametrize("more", [False, True], ids=["nothing waits", "another delivery waits"])
@@ -542,7 +546,7 @@ def test_a_change_of_an_installation_outlives_the_process_that_relayed_it(
     accepted = installation_event("installation", BOUND, "DFX-Org")
     assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
     with monkeypatch.context() as stopped:
-        stopped.setattr(linked, "installation_told", lambda _changes: (_ for _ in ()).throw(RuntimeError("stopped")))
+        stopped.setattr(linked, "installation_told", lambda *_, **__: (_ for _ in ()).throw(RuntimeError("stopped")))
         with pytest.raises(RuntimeError, match="stopped"):
             relayed(watch)
     monkeypatch.setattr(relay, "SEEN", relay._Seen())  # the memory of another process

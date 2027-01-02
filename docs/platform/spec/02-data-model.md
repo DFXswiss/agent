@@ -1152,6 +1152,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     While `partial_at` is `read_at`, a repository of an owner the answer names nowhere is not known to be out of reach.
     Once GitHub says that the installation is removed or suspended, `writable` is emptied and the repositories of its account join `read_only`, until a later answer.
     A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) or about a new, deleted, renamed or transferred repository (`repository`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
+    A `repository` delivery of an `app` hook wakes no pass: the next timed pass of the job asks, once for all of them.
     A change that ask finds and no delivery told of is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`): one about another account, another repository, another kind of change or the opposite one does not count.
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),

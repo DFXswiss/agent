@@ -45,7 +45,8 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   installations reach and may do (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion,
   GitHub's answer decides. Its `seq` is kept with the position (`installation_seq`), which every pass reads anyway: a
   process that sees a newer one than it was told of (`SEEN`) asks as well, so no ask is lost when the process that
-  relayed the delivery stops before it, or is the old one of a rollout.
+  relayed the delivery stops before it, or is the old one of a rollout. Only a `repository` delivery the relay does not
+  trust wakes nothing: the job's next timed pass asks for it (`Step.at_once`).
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -138,6 +139,10 @@ class Step:
     (`agent_hub.pulls.linked.installation_told`)."""
     before: int = 0
     """The newest delivery before it that told of an installation (`store.next_step`, `_seen`)."""
+    at_once: bool = True
+    """Whether the hub asks GitHub at once for what `installation` tells, or with the job's next timed pass: a
+    `repository` delivery that is not `trusted` waits for that one, since whoever bound an installation can make and
+    rename repositories as often as they like."""
 
 
 def trusted(stored: store.Stored) -> bool:
@@ -371,7 +376,8 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
         raise
     named = (stored.event, stored.action, stored.repo) if trusted(stored) else None
     installation = deliveries.installation_tells(stored.event, _payload(stored.body) or {}) if installed else None
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation, before)
+    at_once = named is not None or stored.event != "repository"
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation, before, at_once)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -426,7 +432,7 @@ def drain(
             _seen(step.before)
             if step.installation is not None:
                 SEEN.seq = max(SEEN.seq, step.seq)
-                linked.installation_told(step.installation)
+                linked.installation_told(step.installation, at_once=step.at_once)
             told.update(dict.fromkeys(step.told))
             _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
             unhinted += step.fed
