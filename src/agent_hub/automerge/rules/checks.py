@@ -10,7 +10,7 @@ workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at,
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -104,6 +104,10 @@ def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str,
     return [*rest, {"context": name, "state": worst(states), "id": counted[-1].get("id")}]
 
 
+ODD_SUITE = 0
+"""The check suite of a check run whose answer names one out of form (`hubfacts._suite_of`): no suite of GitHub has this
+ID, and the hub names none of a workflow run so (`github_id`), so nothing ties the run to a workflow and it stays a
+check."""
 ACTIONS_SLUG = "github-actions"
 """The slug of the App that posts the check runs of GitHub Actions."""
 FOREIGN = "foreign"
@@ -425,12 +429,13 @@ read cannot change: one of its own (`rules.policy.refuses_itself`), or any one w
 (`add_unread`). The task is told `guard`, not `UNREAD`."""
 
 
-def add_unread(facts: dict[str, Any]) -> None:
+def add_unread(facts: dict[str, Any], over: Callable[[], bool]) -> None:
     """Write that a gate rule or an ignored row did not read into `facts` (the hub's own, no copy), before the caller
     makes `checks` `failure` for it. `UNREAD` only where nothing else does: not beside another failure, and not while a
-    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. A red
+    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. Nor once
+    the time of that doubt is `over` (`hubfacts.Doubt`), which is asked only then: the head is told as `checks`. A red
     verdict of the gate that did read stays what the task is told (`REFUSED`)."""
-    if facts["checks"] == "failure" or facts.get(RUNNING) is True:
+    if facts["checks"] == "failure" or facts.get(RUNNING) is True or over():
         return
     facts[UNREAD] = True
     if facts.get("guard") == "failure" and facts.get(GUARD_UNREAD) is not True:
@@ -460,16 +465,19 @@ def workflow_red(
     verdicts: frozenset[str],
     ignored: frozenset[int] | None,
     unsure: frozenset[int] = frozenset(),
+    settled: Collection[int] = (),
 ) -> dict[str, bool]:
     """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
     a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
     `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
     (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
-    None), so only those of a required check count then. Nor does a skipped run count that may be one of a workflow the
-    base deleted (`unsure`, `doubted`)."""
+    None), so only those count then that can be none of them (`counting`, with `settled`), the documented skips left out
+    as ever. Nor does a skipped run count that may be one of a workflow the base deleted (`unsure`, `doubted`)."""
     rest = [run for run in runs if run["name"] not in verdicts]
     counted = [
-        run for run in rest if ignored is not None and not documented_skip(run, ignored) and not _doubted(run, unsure)
+        run
+        for run in (counting(rest, names, ignored=None, settled=settled) if ignored is None else rest)
+        if not documented_skip(run, ignored or frozenset()) and not _doubted(run, unsure)
     ]
     states = (
         workflows_state(workflows, workflow_runs or []),
@@ -499,19 +507,20 @@ def counting(
     names: tuple[str, ...],
     *,
     ignored: frozenset[int] | None,
-    settled: Collection[int | None] = (),
+    settled: Collection[int] = (),
 ) -> list[dict[str, Any]]:
     """The check runs whose failure is one of the head, for the notice to the task alone (the hub's own, no copy): none
     of a workflow the lifecycle ignores (`ignored`, by check suite). Where the workflow runs did not read (None) nobody
-    knows which those are, so only a run counts then that can be none of them: one without a check suite, one of another
-    app than GitHub Actions (`FOREIGN`), one of a required check (`names`) and one whose suite is among `settled`, those
-    of the workflow runs that did read and are of no ignored workflow."""
+    knows which those are, so only a run counts then that can be none of them: one without a check suite or with one out
+    of form (`ODD_SUITE`), which no workflow run can name, one of another app than GitHub Actions (`FOREIGN`), one of a
+    required check (`names`) and one whose suite is among `settled`, those of the workflow runs that did read and are of
+    no ignored workflow."""
     if ignored is not None:
         return [run for run in runs if run["suite"] not in ignored]
     return [
         run
         for run in runs
-        if run["suite"] is None
+        if run["suite"] in (None, ODD_SUITE)
         or run["suite"] in settled
         or run.get(FOREIGN)
         or any(check_matches(run["name"], name) for name in names)

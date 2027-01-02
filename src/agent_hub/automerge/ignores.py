@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -272,9 +272,10 @@ def _hub_held(details: Mapping[str, Any]) -> list[list[str]]:
     return [list(one) for one in pairs if len(one) == 2 and one[1] in check_details.HUB_REASONS]
 
 
-def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
+def with_reasons(built: Built, found: Sequence[Sequence[str]], *, over: Callable[[], bool] = lambda: False) -> Built:
     """The build with what does not hold, an empty list too (module docstring); what the build itself holds the head
-    for under `KEY` stays in front (`check_details.HUB_REASONS`)."""
+    for under `KEY` stays in front (`check_details.HUB_REASONS`). `over`: whether the time in which the task is told of
+    a row that did not read as unread has passed (`hubfacts.Doubt`)."""
     facts = dict(built.facts)
     before = facts.get(check_details.KEY, {})
     rows = [*_hub_held(before), *(list(one) for one in found[:SHOWN])]
@@ -290,7 +291,7 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
     if found:
         red = any(reason != UNREAD for _name, reason in found)
         if not red:  # nobody knows whether the row holds, so the task is told that and not of a red check
-            checks.add_unread(facts)
+            checks.add_unread(facts, over)
         facts["checks"], facts["red_checks"] = "failure", facts.get("red_checks") is True
         if red:
             checks.add_failure(facts)
@@ -406,6 +407,8 @@ async def with_ignores(
     if texts:
         with transaction(context.pool) as connection:
             found = judge(connection, org_id, repo_id, number, base=base, texts=texts, now=now)
-    if found is None and not unread:
-        return built
-    return with_reasons(built, [*(found or ()), *([file, UNREAD] for file in unread)])
+    doubt = hubfacts.Doubt(read, repo, built.head_sha, "ignored rows")
+    if found is not None or unread:
+        built = with_reasons(built, [*(found or ()), *([file, UNREAD] for file in unread)], over=doubt.over)
+    doubt.settle(built.facts)
+    return built

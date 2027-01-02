@@ -783,7 +783,8 @@ def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> N
         token = hubfacts.FAULTS.set(faults)
         try:
             if name == guard_config.CONFIG_PATH:
-                return asyncio.run(hubfacts._configured_at(partial(guard_config.trusted, read, "o/r"), TIP)), faults
+                trusted = partial(guard_config.trusted, read, "o/r")
+                return asyncio.run(hubfacts._configured_at(read, "o/r", trusted, TIP)), faults
             return asyncio.run(hubfacts._base_workflows(read, "o/r", TIP)), faults
         finally:
             hubfacts.FAULTS.reset(token)

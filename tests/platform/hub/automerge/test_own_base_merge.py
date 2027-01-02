@@ -396,12 +396,13 @@ def test_a_failure_that_may_be_one_of_an_ignored_workflow_is_told_as_unread(
     [
         (run_("lint", "failure", suite=9), False),
         (run_("lint", "failure", suite=None), True),
+        ({**run_("lint", "failure"), "check_suite": {"id": "9"}}, True),  # no workflow run can name this suite
         (run_("lint", "failure", suite=5), True),  # the suite of a run that did read and is of no ignored workflow
         ({**run_("lint", "failure", suite=9), "app": {"id": 1, "slug": "another"}}, True),
         (run_("check", "failure", suite=9), True),
         (run_("check / part", "failure", suite=9), True),
     ],
-    ids=["unknown", "no suite", "known suite", "another app", "required", "required, called"],
+    ids=["unknown", "no suite", "malformed suite", "known suite", "another app", "required", "required, called"],
 )
 def test_without_the_workflow_runs_only_a_run_of_no_ignored_workflow_counts(
     run: dict[str, Any], *, counts: bool
@@ -547,11 +548,19 @@ def test_an_ignored_row_that_did_not_read_is_told_as_unread(checkpoints: Checkpo
 def test_a_rule_that_did_not_read_says_so_only_where_it_alone_holds_the_head(
     before: dict[str, Any], after: dict[str, Any]
 ) -> None:
-    facts = dict(before)
-    checks.add_unread(facts)
+    """Once the time of the doubt is over it says so nowhere, and only where it would have is that time asked."""
+    facts, late, asked = dict(before), dict(before), list[bool]()
+    checks.add_unread(facts, lambda: False)
     assert facts == {**before, **after}
     checks.add_failure(facts)
     assert not {checks.UNREAD, checks.REFUSED} & facts.keys()
+
+    def over() -> bool:
+        asked.append(True)
+        return True
+
+    checks.add_unread(late, over)
+    assert (late, bool(asked)) == (before, bool(after))
 
 
 def half_read(lost: str, *found: dict[str, Any]) -> Any:
