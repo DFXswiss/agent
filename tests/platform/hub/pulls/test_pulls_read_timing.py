@@ -37,7 +37,7 @@ from agent_hub.pulls import store as pulls_store
 from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
-from tests.platform.hub.pulls.routes.support import count
+from tests.platform.hub.pulls.routes.support import count as store_counts
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -204,7 +204,7 @@ def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool
             owner.execute(statement, {"org": ORG, "user": USER, "now": FIXED_NOW} if "%(" in statement else None)
     owner.execute(JUDGE, judge(FIXED_NOW))
     settle(owner, FIXED_NOW, records=state)
-    count(owner, FIXED_NOW, records=state)
+    store_counts(owner, FIXED_NOW, records=state)
     owner.execute(ANALYZE)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
