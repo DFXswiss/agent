@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -26,7 +27,7 @@ from agent_hub.coordinator import nextstore
 from agent_hub.coordinator import noted as coordinator_noted
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
-from agent_hub.jobs.turns import Turns
+from agent_hub.jobs.turns import HOLDING_MS, Turns, bound
 from agent_hub.merging import basetake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, noted, store, wakes
@@ -53,10 +54,13 @@ from tests.platform.hub.openpulls.test_wakes import (
     AGAIN,
     UNFINISHED,
     Scene,
+    _audited,
     _base_moved,
     _fails,
+    _former_orders,
     _idle,
     _kinds,
+    _left_to_retire,
     _recheck,
     _record,
     _rows,
@@ -474,6 +478,80 @@ def test_a_task_at_work_costs_one_read(ops: Ops, monkeypatch: pytest.MonkeyPatch
     assert _due(scene) is None
 
 
+def _at_work_behind_former_orders(ops: Ops) -> tuple[Scene, list[str]]:
+    """A pull request whose task works, with five orders of former tasks, and the sessions of those."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    # as the hub stores it, with its workgroup and person: without the task the step says of no task that it works
+    ops.desk.execute(
+        "UPDATE hub.core_pull_shown SET task_id = t.id, wg_id = t.wg_id, person_id = t.owner_id"
+        " FROM hub.task t WHERE t.id = %s",
+        scene.task,
+    )
+    sessions = _former_orders(ops, scene, 5)
+    _session(ops, scene.session, "working", scene.ended)
+    noted.NOTED.take()  # the ends of the turns of the scene
+    return scene, sessions
+
+
+@pytest.mark.parametrize("event", [False, True], ids=["alone", "with an event"])
+def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_task_works(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, event: bool
+) -> None:
+    """Red before: the repetition was dropped because the task works, so each pass of the sweep took back one part, a
+    minute apart. Its next step is still nobody's to work out."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, _sessions = _at_work_behind_former_orders(ops)
+    asked: list[Any] = []
+    monkeypatch.setattr(nextstore, "store_now", lambda _context, pulls: asked.append(pulls))
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    assert _left_to_retire(ops) == 3
+    for left, decided in ((1, "busy"), (0, "left")):
+        if event:
+            noted.note_task(UUID(scene.task))
+        at += noted.AGAIN
+        assert _step(ops, at) == {decided: 1}
+        assert _left_to_retire(ops) == left
+    assert _due(scene) is None
+    assert _step(ops, at + noted.AGAIN) == {}
+    assert asked == []
+
+
+@pytest.mark.parametrize("contention", ["one holder", "a queue"])
+def test_the_repetition_for_a_task_at_work_waits_briefly_however_often_it_is_refused(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, contention: str
+) -> None:
+    """ADR-4716 section 7: it is tried again between short waits until the lock is free, and then takes back each order
+    once. Red before: from its fifth try one statement waited 640 ms and longer for the audit lock."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, sessions = _at_work_behind_former_orders(ops)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    waits: list[int] = []
+
+    def bounded(connection: Any, wait_ms: int) -> None:
+        waits.append(wait_ms)
+        bound(connection, wait_ms)
+
+    monkeypatch.setattr(jobs, "bound", bounded)
+    with held(ops.hub.pool) if contention == "one holder" else queued(ops.hub.config.database):
+        for _ in range(7):
+            at += noted.AGAIN
+            brief(partial(_step, ops, at))
+    assert max(waits) <= HOLDING_MS
+    if contention == "one holder":
+        assert waits == [80, 80, 160, 320, 320, 320, 320]
+        assert list(jobs.NOTED_LEFT.left()) == [_key(scene)]
+        assert _left_to_retire(ops) == 3
+    for _ in range(3):
+        at += noted.AGAIN
+        _step(ops, at)
+    assert _left_to_retire(ops) == 0
+    assert jobs.NOTED_LEFT.left() == {}
+    assert _audited(ops) == [("retired", session, True, True) for session in sessions]
+
+
 def _never(*_args: Any, **_named: Any) -> Any:
     raise AssertionError("nothing more is read")
 
@@ -593,6 +671,31 @@ def test_a_sweep_takes_no_more_than_its_limit_with_those_left_over(ops: Ops, mon
     assert passed() == []
     assert jobs._after[0] == store.FIRST
     assert passed() == [1, 2]
+
+
+def test_the_first_round_takes_one_page_a_pass_and_ends_with_the_last_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound ADR-1517 section 12 names: with two and a half pages the third pass decides the last pull request, and
+    only then an order of the sweep counts as one the events missed."""
+    keys = [(UUID(int=7), number) for number in range(1, 6)]
+    asked: list[int] = []
+
+    def candidates(_connection: Any, limit: int, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
+        return [key for key in keys if key > after][:limit]
+
+    def decided(_context: Any, _repo: UUID, number: int, *_args: Any, **_named: Any) -> str:
+        asked.append(number)
+        return "told"
+
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 2)
+    monkeypatch.setattr(store, "candidates", candidates)
+    monkeypatch.setattr(jobs, "_decide", decided)
+    jobs._caught_up[0] = False
+    for page, ends in (([1, 2], False), ([3, 4], False), ([5], True)):
+        asked.clear()
+        _sweep(ops, _now(ops))
+        assert (asked, jobs._caught_up) == (page, [ends])
 
 
 @pytest.mark.parametrize("sweeps", [False, True], ids=["step", "sweep"])

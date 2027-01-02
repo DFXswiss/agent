@@ -212,7 +212,10 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
     path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
     single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
     for device in (None, scene.other_device):  # `opened_as`: no row says yet how the session came to the pull request
-        assert error(checkpoints.client(device).get(path)) == (200, {**single, "opened_as": None})
+        assert error(checkpoints.client(device).get(path)) == (
+            200,
+            {**single, "opened_as": None, "opened_as_by_id": True},
+        )
     assert error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}")) == (
         404,
         {"error": "not_found"},
@@ -622,7 +625,7 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     facts = {"watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None}
     assert found == (200, {**merged, **facts, **unread(merged["created_at"])})
     device = error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}"))
-    assert device == (200, {**merged, "opened_as": None})
+    assert device == (200, {**merged, "opened_as": None, "opened_as_by_id": True})
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]
     assert (row["pr_links"], row["pr_open"]) == (counts["pr_links"], counts["pr_open"]) == (4, 2)

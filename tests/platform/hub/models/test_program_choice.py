@@ -735,7 +735,7 @@ def test_tasks_created_before_the_first_placement_share_equal_accesses(keys: Key
 
 @pytest.mark.parametrize("access", ["shared", "own", "api_key"])
 def test_simultaneous_creations_share_equal_accesses(keys: Keys, access: str) -> None:
-    """Each choice sees the tasks of the choices before it (`CHOICE_LOCK`): never both on one of two equal ones."""
+    """Each choice sees the tasks of the choices before it (`choice._in_turn`): never both on one of two equal ones."""
     for kind in KINDS:
         if access == "api_key":
             _holds(keys, kind, access)

@@ -31,6 +31,10 @@ def sha(letter: str) -> str:
     return letter * 40
 
 
+class Stopped(BaseException):
+    """The process ends here: nothing after it runs, and no handler of an error either."""
+
+
 class World:
     """One listed repository with a clock of its own; `branch` is the one the methods mean."""
 

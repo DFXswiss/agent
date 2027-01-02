@@ -4,19 +4,25 @@ the scripts enter the rows."""
 
 from __future__ import annotations
 
+import csv
 import functools
+import hashlib
 import importlib.util
 import io
 import json
+import re
+import secrets
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+
+from agent_hub.pulls import lists as hub_lists
 
 ROOT = Path(__file__).resolve().parents[2]
 START = datetime(2026, 12, 24, 8, tzinfo=UTC)
@@ -223,6 +229,227 @@ def test_an_older_good_run_takes_no_ignored_time_from_a_newer_failure(made: List
     made.branch("two", lambda: made.renew("a", 20, bad=True))
     assert made.merged(*order)["a"][-1] == UNTIL
     assert made.time("a") == at(20)
+
+
+# What git takes for a renamed file (module docstring of the script).
+
+
+def pieces(own: str, shared: Collection[int] = (), quote: int = 0) -> Callable[[int], str]:
+    """A `secrets.token_hex` for the random characters of the entry `own`, the same run after run. The writer takes
+    those of all lines of an entry at once and gives each line its pieces of them in turn. The piece `n` of them, a
+    piece of its line for git unless it is the first one there, is the one of every entry for `n` in `shared`; `quote`
+    is 1 for a line that starts with a quote, where each piece of the line starts one character earlier."""
+
+    def token(count: int) -> str:
+        def of(name: str) -> str:
+            return "".join(hashlib.sha256(f"{name} {number}".encode()).hexdigest() for number in range(count // 32))
+
+        found, common = of(own), of("")
+        for start in (64 * number - quote for number in shared if 0 < number < count // 32):
+            found = found[:start] + common[start : start + 64] + found[start + 64 :]
+        return found
+
+    return token
+
+
+def as_before(name: str, content: str) -> str:
+    """The entry `name` as a writer from before the random characters wrote it."""
+    return re.sub(rf'^("?{name[-12:-4]})[0-9a-f]*', r"\1", content, flags=re.MULTILINE)
+
+
+def cut(content: str) -> list[bytes]:
+    """The pieces git compares the entry `content` by: each a line, or 64 bytes of one."""
+    found = re.findall(rb"[^\n]*\n|[^\n]+", content.encode())
+    return [line[start : start + 64] for line in found for start in range(0, len(line), 64)]
+
+
+def random_of(old: str, new: str) -> list[bytes]:
+    """The pieces of nothing but random characters that both of two entries have."""
+    return [piece for piece in cut(old) if re.fullmatch(rb"[0-9a-f]{64}", piece) and piece in cut(new)]
+
+
+COLLIDING = {"Tests": ("a0a0a0a0", "b1b1b1b1", "ea6d94a2"), "Times": ("a0a0a0a0", "b1b1b1b1", "3ac5ae7a")}
+"""Marks of the three entries of the test below with which, before the random characters, the line of the newer
+failure had git's hash of the line its branch removed: one pair in about 108,000 has."""
+
+
+@ORDERS
+def test_a_new_entry_whose_line_had_the_hash_of_a_removed_one_merges(
+    made: List, order: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above with such marks, as a light check met them by chance on 2027-01-02. Red on the old state: git took
+    the entry one branch removed for the new one of the other, renamed, and the merge stopped with `CONFLICT
+    (rename/delete)`."""
+    given, last = iter(COLLIDING[type(made).__name__]), [""]
+
+    def token(count: int) -> str:
+        if count != 4:
+            return pieces(last[0])(count)
+        last[0] = next(given)
+        return last[0]
+
+    monkeypatch.setattr(secrets, "token_hex", token)
+    made.ignore("a", UNTIL, 1)
+    made.commit()
+    made.branch("one", lambda: made.renew("a", 10))
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert next(given, None) is None  # each of the three entries got its mark
+    assert made.merged(*order)["a"][-1] == UNTIL
+    assert made.time("a") == at(20)
+
+
+def merge_of(root: Path, old: str, new: str) -> str:
+    """What git says when a branch that removed the entry `old` takes one in that removed it too and added `new`;
+    nothing for a merge without a conflict."""
+    return merge_of_all(root, {file(1): old}, {file(2, "1" * 8): new})
+
+
+def merge_of_all(root: Path, old: Mapping[str, str], new: Mapping[str, str]) -> str:
+    """The same for a branch that removed all the entries `old` and one that did so too and added those of `new`."""
+    folder = root / "docs" / "list"
+    folder.mkdir(parents=True)
+    for name, content in old.items():
+        (folder / name).write_text(content, encoding="utf-8")
+    git(root, "init", "-q", "--template=", "-b", "develop")
+    for branch in ("develop", "one", "two"):
+        if branch != "develop":
+            git(root, "checkout", "-q", "-b", branch, "develop")
+            for name in old:
+                (folder / name).unlink()
+        if branch == "two":
+            for name, content in new.items():
+                (folder / name).write_text(content, encoding="utf-8")
+        git(root, "add", "--all")
+        git(root, "commit", "-q", "-m", "state")
+    git(root, "checkout", "-q", "one")
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    done = subprocess.run(
+        ["git", "-C", str(root), *who, "merge", "-q", "--squash", "two"], check=False, capture_output=True, text=True
+    )
+    return done.stdout + done.stderr if done.returncode else ""
+
+
+LONG_STATEMENT = "506.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+SAME: dict[str, tuple[Any, dict[str, tuple[str, ...]], str, tuple[int, int]]] = {
+    "a test run": (TESTS, {"a": ran(5, "fail", UNTIL)}, "", (1, 2)),
+    "the longest name": (TIMES, {LONGEST: ("650.0", "2026-12-24T08:05:00.000Z", UNTIL)}, "", (1, 2)),
+    "a long statement": (TESTS, {"a": ran(5, "fail", UNTIL)}, LONG_STATEMENT, (1, 2)),
+    # three pieces of random characters a line: the second piece of the first line and of the second one
+    "three rows": (TESTS, dict.fromkeys("abc", ran(5, "fail", UNTIL)), "", (1, 4)),
+}
+
+
+@pytest.mark.parametrize("case", SAME)
+def test_git_takes_no_new_entry_for_a_removed_one_with_two_pieces_and_every_value_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Two pieces that git counts as equal by their hash are here equal, and so is every value of every row: the most
+    that two such chances at once and the same rows can give, and still less than half of the entry."""
+    form, rows, why, same = SAME[case]
+
+    def entry(mark: str, shared: Collection[int]) -> str:
+        plain: str = entries.text_of(form, mark, rows, dict.fromkeys(rows, why))
+        monkeypatch.setattr(secrets, "token_hex", pieces(mark, shared, int(plain.startswith('"'))))
+        found: str = entries.salted(mark, plain)
+        return found
+
+    old, new = entry("0" * 8, same), entry("1" * 8, same)
+    assert old != new
+    assert entries.read(form, file(1), old) == entries.read(form, file(2), new) == rows
+    # what the test stands on: without its random characters the entry is not apart, with them each line has its own,
+    # and the two entries do have two pieces of them in common, and every piece behind them
+    for mark, content in (("0" * 8, old), ("1" * 8, new)):
+        assert not entries.apart(mark, as_before(file(1, mark), content))
+        assert entries.apart(mark, content)
+        firsts = [line[0] for line in csv.reader(io.StringIO(content), strict=True)]
+        assert len(firsts) == len(rows)
+        assert all(len(first.partition(" ")[0]) >= 64 for first in firsts)
+        assert len({first.partition(" ")[0][8:] for first in firsts}) == len(rows)
+    assert len(random_of(old, new)) == 2
+    # (all but the piece that the last random character of a quoted field starts)
+    values = [piece for piece in cut(old) if not re.match(rb'"?[0-9a-f]{8}|[0-9a-f] ', piece)]
+    assert len(values) >= len(rows)
+    assert all(piece in cut(new) for piece in values)
+    assert merge_of(tmp_path / "two pieces", old, new) == ""
+    if len(rows) == 1 and not why:
+        # the test sees a rename: with every piece but the first one the same, git does take the new entry for the old
+        every = range(1, 99)
+        found = merge_of(tmp_path / "every piece", entry("0" * 8, every), entry("1" * 8, every))
+        assert "CONFLICT (rename/delete)" in found
+
+
+def test_a_new_entry_is_apart_from_every_other_file(made: List) -> None:
+    """What another entry can repeat and its two largest pieces with random characters are less than half of it, and
+    an entry of one line from before them is less than half as large, so git never takes the two for one file."""
+    made.renew("a", 10)
+    made.renew(LONGEST, 11, bad=True)
+    made.ignore("b", UNTIL, 12)
+    found = entries.held(made.file)
+    assert len(found) == 3
+    for name, content in found.items():
+        mark, old = name[-12:-4], as_before(name, content)
+        assert content.startswith(mark)
+        assert entries.apart(mark, content)
+        assert not entries.apart(mark, old)
+        assert 2 * len(old) < len(content)
+        assert entries.read(made.form, name, old) == entries.read(made.form, name, content)
+    many = text(TESTS, **dict.fromkeys("abcdefg", ran(5)))
+    assert entries.apart(MARK, many)  # seven pieces with the mark
+    assert entries.salted(MARK, many) == many
+
+
+@pytest.mark.parametrize("count", [200, 2000])
+def test_a_large_batch_is_entries_every_reader_takes_and_git_keeps_apart(tmp_path: Path, count: int) -> None:
+    """Many rows of 900 bytes each, renewed at once. Red on the old state: the random characters of the whole entry
+    stood behind the mark of its first line, over 154,000 of them for 200 such rows, and a CSV reader takes no field
+    above 131,072 characters, so the writer itself refused the entry it had made. Red as well with the characters in
+    every line of one entry for all rows: so many pieces meet those of another file by chance that git took the entry
+    for a removed one of the same rows, renamed."""
+    size = 900
+    run = ("7.0", "2027-01-02T11:00:00.000Z", "")
+    rows = {f"GET /{number:04}/".ljust(size - 40, "x"): run for number in range(count)}
+    plain = text(TIMES, **rows)
+    assert {len(line.encode()) for line in plain.splitlines(keepends=True)} == {size}
+    assert not entries.apart(MARK, plain)
+
+    def written(place: str) -> tuple[str, dict[str, str]]:
+        listed = tmp_path / place / "list.csv"
+        entries.folder(listed).mkdir(parents=True)
+        listed.write_text(",".join(TIMES.header) + "\n", encoding="utf-8")
+        entries.write(TIMES, listed, {}, rows, datetime(2027, 1, 2, 12, tzinfo=UTC))
+        found: dict[str, str] = entries.held(listed)
+        return listed.read_text(encoding="utf-8"), found
+
+    base, held = written("new")
+    # the rows of each entry are at most 65,536 bytes, so 72 of these rows, and no entry is larger than 160,000 bytes
+    assert len(held) == -(-count // 72)
+    assert csv.field_size_limit() == 131072
+    for name, content in held.items():
+        mark, before = name[-12:-4], as_before(name, content)
+        assert before.replace(mark, MARK) in plain
+        assert len(before) <= 65536 < 2 * len(before) < len(content) < 160000 or name == max(held)
+        # no field comes near what a CSV reader takes, and each line has its own random characters
+        firsts = [line[0] for line in csv.reader(io.StringIO(content), strict=True)]
+        assert len({first[8:] for first in firsts}) == len(firsts) == len(before) // size
+        assert {len(first) for first in firsts} == {len(firsts[0])}
+        assert max(len(field) for line in csv.reader(io.StringIO(content), strict=True) for field in line) < 2 * size
+        assert not entries.apart(mark, before)
+        assert entries.apart(mark, content)
+    # every reader takes them, each with the same rows
+    read: dict[str, tuple[str, ...]] = {}
+    for name, content in held.items():
+        read |= entries.read(TIMES, name, content)
+    assert read == rows
+    assert entries.merged(TIMES, {}, held).rows == rows
+    assert entries.rows_in(TIMES, entries.merged_text(TIMES, base, held)) == rows
+    of_hub = hub_lists.read(hub_lists.TIMES, base, held, "", cut=False)
+    assert {row.entry: (f"{row.duration:.1f}", f"{row.at:%Y-%m-%dT%H:%M:%S.000Z}", "") for row in of_hub} == rows
+    assert entries.lines(TIMES, held).keys() == rows.keys()
+    assert entries.repairs(TIMES, held) == {}
+    assert entries.superseded(TIMES, {}, held) == []
+    # and git takes none of them for another file, also not for entries with the same rows that both branches removed
+    old = {file(number, f"{number:08x}"): content for number, content in enumerate(written("old")[1].values())}
+    assert merge_of_all(tmp_path / "the same rows", old, held) == ""
 
 
 def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
