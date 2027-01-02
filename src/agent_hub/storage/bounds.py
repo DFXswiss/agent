@@ -904,6 +904,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per pull request outside the core repositories a task created, pushed to or rebased, per organization",
         ),
+        "pull_record_check": (
+            "record",
+            "at most one per head of a repository outside the core ones at which a check started or failed while the"
+            " hub kept an open pull request of it (#5865)",
+        ),
+        "pull_record_created": (
+            "record",
+            "at most one per creation of a pull request a device registered without its head, append-only (#5865)",
+        ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),

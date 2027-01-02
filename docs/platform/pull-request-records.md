@@ -1051,7 +1051,12 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - A pull request without a row (#5865): a device names the head of a created pull request when its task pushed, rebased or created the branch through the platform.
   A runner before #5865 named none for a branch that was only created, so the hub kept no row of such a pull request.
   After its own reads the reader looks for the pull requests a task created within the last 30 days that a device named and that have no row (`agent_hub.records.outside_missing`), and reads at most one per pass within the same hour's budget.
-  An open one gets its row with the head GitHub names and the workgroup, the task and the time of its creation, as its registration would have written it; a later registration still wins, and no existing row changes.
+  The registration of such a creation makes the next pass look for it after its commit (`agent_hub.records.outside_created`); a look every ten minutes is the safety net.
+  A repository's name and a number do not prove which pull request the task created, since GitHub gives the name of a deleted, renamed or transferred repository to another one.
+  So the registration keeps GitHub's ID of the created pull request (`hub.pull_record_created`, migration `20270102193000_pull_record_check`).
+  The row is made only when GitHub's answer names that ID in a repository that still has the name, and when the hub knows of no repository that took the name since (`covered_repo.name_taken_at`).
+  A creation without that proof, also one registered before this was kept or by a device that names no ID, gets no row.
+  A proven open one gets its row with the head GitHub names and the workgroup, the task and the time of its creation, as its registration would have written it; a later registration still wins, and no existing row changes.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
   Without such a row the check says why (#5865): `other_organization` where the hub's installation acts for another organization, and `repository_not_reached` where that installation does not reach the repository, both from memory without a statement (#2549).
   It is `overview_only` for a repository the organization lists for the overview only, and `no_record` where no registration named the pull request with its head.
@@ -1069,6 +1074,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Each pass of the job `records.outside_write` first looks for such drafts and marks them as check H3e marks a session's Ready, and the same pass carries the mark out with the same claim, comparison and way back to draft.
   A stored read, a review record, a check and a change of a link or a role wake the job after their commit (`outside_hold.wake_ready`); its timer of ten seconds is the safety net.
   Nothing is decided on a read older than three minutes: a draft that lacks nothing else orders the next read, and that read wakes the job, which then decides.
+  Green checks of a read count no more once GitHub's delivery names a check or a workflow at the head that started or did not succeed, or once the hub was asked to start the light checks there (`agent_hub.records.outside_checks.STALE`).
+  The delivery writes that in its own transaction (`hub.pull_record_check`, migration `20270102193000_pull_record_check`) and orders the next read; only a read that began after it can name the checks green again.
+  A session's Ready is refused `checks_not_green` until then, and the writer asks the same right before its claim.
   A draft is taken only while everything a session's Ready needs holds for no account, so any person's draft hold stands, and the repository's guard does not set Ready itself.
   Its base is one of `auto_merge.bases` of the trusted `.github/pr-guard.json` (`develop` where the file names none or the repository has none), never `main`, `master`, `staging` or another release base, and its head is a branch of the repository itself outside the release path.
   The author rule of the merge holds (`admins.OUTSIDE`), and no link of the pull request is set `off`.

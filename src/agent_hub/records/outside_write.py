@@ -251,7 +251,7 @@ def _order(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> s
             if _ours(connection, row) is not True:
                 return LEFT
             refused = outside_own.refused(connection, row, now)
-            if refused == outside_ready.FACTS_UNAVAILABLE and outside_own.unread(connection, row, now):
+            if refused is not None and outside_own.unread(connection, row, now):
                 outside_ready.due_now(connection, row, refused, now)
             if refused is not None:
                 return LEFT

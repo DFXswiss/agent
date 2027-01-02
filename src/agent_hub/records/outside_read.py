@@ -132,20 +132,27 @@ OUT_OF_SCOPE = "out_of_scope"
 listed by the organization. `DUE` takes it again every `QUIET_SECONDS` within `RECHECK_SECONDS`, or at a new head."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 """The refusals that end the reader's pass (`agent_hub.pulls.reader.HOLDING`)."""
-QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $guardPath: String!) {"
-    " rateLimit { remaining resetAt }"
-    " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
-    " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
-    " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
-    " changedFiles mergeCommit { oid }"
-    " body"
-    " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
-    f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
-    " nodes { __typename"
-    " ... on ReadyForReviewEvent { createdAt actor { __typename login ... on User { databaseId } } }"
-    " ... on ConvertToDraftEvent { createdAt actor { __typename login ... on User { databaseId } } } } } } } }"
-)
+
+
+def query(*, repository: str = "", pull: str = "") -> str:
+    """`QUERY` with more fields of the repository and of the pull request (`agent_hub.records.outside_missing`)."""
+    return (
+        "query($owner: String!, $name: String!, $number: Int!, $guardPath: String!) {"
+        " rateLimit { remaining resetAt }"
+        f" repository(owner: $owner, name: $name) {{{repository} defaultBranchRef {{ name }}"
+        " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
+        f" pullRequest(number: $number) {{{pull} id state isDraft headRefOid headRefName baseRefName isCrossRepository"
+        " mergeable changedFiles mergeCommit { oid }"
+        " body"
+        " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
+        f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{"
+        " totalCount nodes { __typename"
+        " ... on ReadyForReviewEvent { createdAt actor { __typename login ... on User { databaseId } } }"
+        " ... on ConvertToDraftEvent { createdAt actor { __typename login ... on User { databaseId } } } } } } } }"
+    )
+
+
+QUERY = query()
 """The one read of a pull request outside the core repositories (module docstring); `rateLimit` as every query of the
 reader asks it (ADR-1137 section 3). Only a person's (`User`) draft event can hold, so the ID of no other actor is
 asked."""
@@ -193,7 +200,10 @@ budget")."""
 _ORDERED: LiteralString = "(read_due_at > %(began)s AND read_due_at <= %(now)s)"
 """A read ordered while this one ran (`outside_merge.CHECK_ENDED`), which may not show what ended meanwhile."""
 WRITE: LiteralString = (
-    "UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    "WITH checked AS (UPDATE hub.pull_record_check k SET seen_at = %(began)s::timestamptz FROM hub.pull_record_pull r"
+    " WHERE r.id = %(id)s AND k.org_id = r.org_id AND k.repo = r.repo AND k.head_sha = %(seen)s::text"
+    " AND (k.seen_at IS NULL OR k.seen_at < %(began)s::timestamptz))"
+    " UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     f" {outside.SEEN_SET},"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
@@ -213,7 +223,9 @@ moves only with a change. The head the facts name becomes the row's (`outside.SE
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent
 after this read began counts as sent at its end: the read cannot tell the checks it brings
-(`outside_merge._STARTED`)."""
+(`outside_merge._STARTED`). `hub.pull_record_check` keeps when the newest read that showed a head began, for a head of
+which a delivery named a check that started or failed (by its primary key), so only a read after that delivery counts as
+green again (`agent_hub.records.outside_checks.STALE`)."""
 
 
 class Budget:
@@ -435,21 +447,29 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
     return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
 
 
-async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
-    """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
-    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
+async def ask(client: Any, scope: Any, repo: str, number: int, text: str = QUERY) -> Mapping[str, Any] | str | None:
+    """GitHub's answer on one pull request to the query `text` (`query`): `OUT_OF_SCOPE` for a repository the hub does
+    not read here, None for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
-        return OUT_OF_SCOPE, None
+        return OUT_OF_SCOPE
     owner, _, name = repo.partition("/")
     variables = {"owner": owner, "name": name, "number": number, "guardPath": f"HEAD:{GUARD_FILE}"}
     try:
-        answer = await client.graphql(QUERY, variables)
+        answer = await client.graphql(text, variables)
     except GitHubAppError as error:
         if error.code in HOLDING:
             raise
         LOG.warning("records.outside_read repo=%s number=%d failed: %s", repo, number, error.code)
-        return None, None
-    return facts_of(answer.data, repo, number)
+        return None
+    data: Mapping[str, Any] = answer.data
+    return data
+
+
+async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
+    """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) or (None, None) without an answer
+    (`ask`)."""
+    data = await ask(client, scope, repo, number)
+    return facts_of(data, repo, number) if isinstance(data, Mapping) else (data, None)
 
 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:

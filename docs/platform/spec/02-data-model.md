@@ -3284,6 +3284,18 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since migration `20270101213000_pull_record_pull_no_checks_held` (#5393): partial index `pull_record_pull_no_checks_held` (`org_id`, `id`) of the open rows held `held:no_checks`, by which that job ends such a hold once a check, a start of the light checks or a merge blocker is known, also while a failed read left no facts.
   - Since migration `20270102150000_pull_record_pull_drafts` (#5865): partial index `pull_record_pull_drafts` (`read_at`, `id`) of the open, green and mergeable drafts, by which the job `records.outside_write` finds the finished ones it takes out of draft by itself (`agent_hub.records.outside_own.CANDIDATES`).
     Partial index `pull_record_pull_no_checks_draft` (`org_id`, `id`) of the open and mergeable drafts for whose head GitHub names no check, as `pull_record_pull_no_checks` holds them for a pull request out of draft.
+- Table: `pull_record_check` **(new, [pull request records](../pull-request-records.md), "The hub acts outside the core repositories")**
+  - Columns: (`org_id`, `repo` (`owner/name` in lower case), `head_sha`) PK, `told_at` timestamptz, `seen_at` timestamptz NULL
+  - Notes: since migration `20270102193000_pull_record_check` (#5865): `told_at` is when a delivery of GitHub last named a check or a workflow at the head that started or did not succeed, `seen_at` when the newest stored read of that head began.
+    While `told_at` is the later one, or `seen_at` is null, no green state the hub read of the head decides anything (`agent_hub.records.outside_checks.STALE`).
+    Written by the relay of the deliveries for a repository of which the hub keeps an open pull request, and by the hub's read; it has no foreign key, so the relay waits for no row of `pull_record_pull`.
+    Never deleted (E-66); an overwrite keeps no version.
+    Exported with its organization.
+- Table: `pull_record_created` [AO] **(new, [pull request records](../pull-request-records.md), "The hub acts outside the core repositories")**
+  - Columns: `operation_id` uuid PK, `org_id`, `pull_id` bigint (CHECK > 0), `kept_at` timestamptz
+  - Notes: since the same migration: GitHub's ID of the pull request an operation created, where its device named no head and the hub does not list the repository (`agent_hub.records.outside_created`).
+    The hub makes the missing row of `pull_record_pull` only for the pull request GitHub still names with this ID (`agent_hub.records.outside_missing`).
+    Exported with its organization.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)

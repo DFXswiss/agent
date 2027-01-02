@@ -44,6 +44,8 @@ No body, code or field of an existing answer changes while the switch is off.
 - Migration `20270102150000_pull_record_pull_drafts` (#5865) adds the partial indexes `pull_record_pull_drafts` and `pull_record_pull_no_checks_draft`; no column is added and no row changes.
   The job `records.outside_write` takes a finished draft into an allowed base out of draft by itself (`agent_hub.records.outside_own`), and the job `records.outside_follow` names `no_checks` for a draft whose head has no check.
   The reader gives a created pull request without a row its row (`agent_hub.records.outside_missing`); no answer of the API changes for these.
+- Migration `20270102193000_pull_record_check` (#5865) adds the tables `hub.pull_record_check`, from when on a green read of a head no longer holds, and `hub.pull_record_created`, GitHub's ID of a created pull request registered without its head.
+  No existing table changes; a Ready at a head where a check started or failed after the hub's green read is refused with the known reason `checks_not_green`.
 - The provider's text of the Ready mutation now equals what `prflow.live` sends (`pullRequest { headRefOid isDraft }`), so the provider admits the hub's own Ready of the core repositories as well.
 
 ## Roll-out

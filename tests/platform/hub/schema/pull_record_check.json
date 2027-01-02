@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo", "text"],
+    ["head_sha", "text"],
+    ["told_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "repo", "head_sha"],
+  "plaintext_allowed": ["repo"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "when a check at a head outside the core repositories started or failed last, and when the newest read of that head",
+      "began (#5865, migration 20270102193000_pull_record_check)"
+    ],
+    "primary_key": [
+      "one per head of an organization's repository; the next such check and the next read overwrite it (#5865)"
+    ],
+    "plaintext_allowed": [
+      "the repository as owner/name in lower case (a CHECK of the form), only of a repository of which",
+      "hub.pull_record_pull keeps an open pull request in the clear"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66)"
+    ]
+  }
+}

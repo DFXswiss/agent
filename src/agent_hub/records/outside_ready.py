@@ -37,7 +37,8 @@ The reasons of a kept row, in the order they are checked (`reason`):
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
 - `no_checks`: the head has no check run and no status at all, which is never green: a person marks Ready and merges;
-- `checks_not_green`: the checks of the head are not `success`;
+- `checks_not_green`: the checks of the head are not `success`, or one started or failed after the read that found them
+  green (`outside_checks.STALE`);
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 
 Accepted, check H3e marks the row (`MARK`: the head, the operation, the account and the time) and the hub's own writer
@@ -52,7 +53,8 @@ The hub takes a finished draft out of draft by itself too, without a session's r
 conditions of its own (`agent_hub.records.outside_own`).
 
 Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_listed_name`), `READY` (the row by
-`pull_record_pull_key` and its two review records of the head by their unique indexes), for an accepted one
+`pull_record_pull_key`, its two review records of the head by their unique indexes and the row of
+`hub.pull_record_check` by its primary key), for an accepted one
 `MARK` and for a refusal of `READ_DECIDES` `DUE_NOW` (each the row by its primary key).
 """
 
@@ -67,7 +69,7 @@ from uuid import UUID
 from agent_hub import personwaits
 from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
-from agent_hub.records import outside, outside_read
+from agent_hub.records import outside, outside_checks, outside_read
 
 FRESH = timedelta(seconds=3 * outside_read.READ_SECONDS)
 """How old the hub's read of a pull request may be for a decision on it: three periods of the read."""
@@ -100,13 +102,14 @@ _COLUMNS: LiteralString = (
     + ", "
     + outside.BLOCKERS_2
     + ", p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number,"
-    " " + holds.OUTSIDE + ", " + personwaits.WAITS + " FROM hub.pull_record_pull p"
+    " " + holds.OUTSIDE + ", " + personwaits.WAITS + ", " + outside_checks.STALE + " FROM hub.pull_record_pull p"
 )
 READY: LiteralString = _COLUMNS + " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 """The row of the pull request (`pull_record_pull_key`) with its head, task, open merge blockers and the hub's read, the
 merge blockers of the Review 1 and Review 2 that decide for that head (`outside.BLOCKERS_1`, also one carried over to
-it; null without a record), its Ready and whether an earlier pull request its text names is open (`holds.OUTSIDE`) and
-whether it waits for a person (`personwaits.WAITS`)."""
+it; null without a record), its Ready, whether an earlier pull request its text names is open (`holds.OUTSIDE`),
+whether it waits for a person (`personwaits.WAITS`) and whether a green state of that read no longer holds
+(`outside_checks.STALE`)."""
 HELD: LiteralString = _COLUMNS + " WHERE p.id = %s FOR NO KEY UPDATE OF p SKIP LOCKED"
 """`READY` of one row by its primary key, held to the end of the writer's claim; none while another process holds it
 (`agent_hub.records.outside_write`)."""
@@ -170,6 +173,7 @@ class Kept:
     number: int
     earlier_open: bool
     waits_for: bool
+    stale: bool = False
 
 
 def kept_of(row: Any) -> Kept:
@@ -194,6 +198,7 @@ def kept_of(row: Any) -> Kept:
         number=int(row[16]),
         earlier_open=row[17] is True,
         waits_for=row[18] is True,
+        stale=row[19] is True,
     )
 
 
@@ -259,7 +264,7 @@ def reason(row: Kept, *, head_sha: str, task: UUID, own: int | None, now: dateti
         or _hold_reason(facts, own)
         or _wait_reason(row, facts)
         or _review_reason(row.review1, row.review2)
-        or _merge_reason(row.blockers, facts)
+        or _merge_reason(row, facts)
     )
 
 
@@ -317,12 +322,12 @@ def _review_reason(review1: int | None, review2: int | None) -> str | None:
     return "review2_missing" if review2 is None else None
 
 
-def _merge_reason(blockers: int, facts: Mapping[str, Any]) -> str | None:
-    if blockers > 0:
+def _merge_reason(row: Kept, facts: Mapping[str, Any]) -> str | None:
+    if row.blockers > 0:
         return "merge_blockers"
     if facts.get("checks") == "none":
         return NO_CHECKS  # nothing is green without a check: a person marks Ready and merges
-    if facts.get("checks") != "success":
+    if facts.get("checks") != "success" or row.stale:
         return "checks_not_green"
     mergeable = facts.get("mergeable")
     if mergeable == "clean":

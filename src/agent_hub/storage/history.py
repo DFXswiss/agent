@@ -1087,6 +1087,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # when a check at a head outside the core repositories started or failed last, and the newest read after it
+        # (#5865, 20270102193000_pull_record_check): two times, which no earlier one explains
+        "pull_record_check": (Kept(ORG, ("org_id", "repo", "head_sha"), bumped=("told_at", "seen_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing (`proven_at`: 20261231132600_core_pull_facts_proven_at)
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at", "proven_at")),),

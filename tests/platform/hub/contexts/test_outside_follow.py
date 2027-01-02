@@ -1032,7 +1032,7 @@ def test_a_delivery_without_a_first_check_changes_nothing(ops: Ops, job: Followe
     kept(ops)
     read(
         ops,
-        READ if case == "a check the read named" else UNCHECKED,
+        {**READ, "checks": "pending"} if case == "a check the read named" else UNCHECKED,
         state="closed" if case == "closed" else "open",
     )
     if case == "out of reach":

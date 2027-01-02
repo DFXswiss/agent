@@ -11,6 +11,8 @@ PostgreSQL:
 - at most `MAX_ATTEMPTS` Readies in a row at one head, each later than the one before, and only after an outcome that
   says nothing against the head; a new head starts anew;
 - a stored read wakes the job;
+- a green read counts no more once a check or a workflow at the head started or failed, whether the read began before or
+  the Ready is marked already, until a later read names the checks green;
 - no such draft waits for the interval of the reads: a check GitHub's webhook names as ended, and a pass over a draft
   that lacks nothing but a fresh read, make its row due, and the read that follows decides it."""
 
@@ -67,6 +69,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     marks,
     ops,
     read,
+    refusal,
     target,
     writer,
 )
@@ -284,6 +287,121 @@ def test_checks_that_end_order_no_second_read_within_a_minute(ops: Ops) -> None:
         delivered(ops, "status", status_of(HEAD))
         outside_merge.appeared(context(ops, ON))
         assert due_in(ops) == outside_read.READ_SECONDS - 20
+
+
+def workflow(status: str, conclusion: str | None = None) -> dict[str, Any]:
+    """A `workflow_run` delivery of a workflow at `HEAD`."""
+    return {"workflow_run": {"id": 9, "name": "Light", "head_sha": HEAD, "status": status, "conclusion": conclusion}}
+
+
+FAILED_RUN = {"check_run": {**ENDED_RUN, "conclusion": "failure"}}
+SPOILS = {
+    "a check that failed": ("check_run", FAILED_RUN),
+    "a check that started": ("check_run", run_of(HEAD)),
+    "a status that failed": ("status", {**status_of(HEAD), "state": "failure"}),
+    "a workflow that started": ("workflow_run", workflow("queued")),
+    "a workflow that failed": ("workflow_run", workflow("completed", "failure")),
+}
+"""The deliveries after which a green state the hub read before no longer holds."""
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+@pytest.mark.parametrize("case", SPOILS)
+def test_a_green_read_no_longer_counts_after_a_check_that_started_or_failed(ops: Ops, case: str) -> None:
+    """Red before (Review 2 of #5865): the last read named the checks green, so the delivery was passed over and the
+    draft left with a failing check."""
+    session = finished(ops)
+    quiet(ops, DRAFT, age=20)
+    assert len(delivered(ops, *SPOILS[case]).checked) == 1
+    assert stays(ops)
+    assert asked(ops, session, target()) == refusal("checks_not_green")
+    outside_merge.appeared(context(ops, ON))
+    assert due_in(ops) == outside_read.READ_SECONDS - 20
+    reads(ops, "FAILURE", seconds=outside_read.READ_SECONDS - 20, isDraft=True)
+    assert stays(ops)
+    reads(ops, "SUCCESS", seconds=outside_read.READ_SECONDS, isDraft=True)
+    assert carried(ops, Lifecycle()) == DONE
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+def test_a_pass_orders_the_read_a_stopped_hub_did_not(ops: Ops) -> None:
+    """The order of the read waits in memory alone; that the green state no longer holds does not."""
+    finished(ops)
+    quiet(ops, DRAFT, age=20)
+    delivered(ops, "check_run", FAILED_RUN)
+    outside_checks.TOLD.take()
+    assert stays(ops)
+    assert due_in(ops) == outside_read.READ_SECONDS - 20
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+@pytest.mark.parametrize(
+    ("event", "item"),
+    [("check_run", {"check_run": ENDED_RUN}), ("workflow_run", workflow("completed", "success"))],
+    ids=["check", "workflow"],
+)
+def test_a_success_takes_no_green_state_back(ops: Ops, event: str, item: dict[str, Any]) -> None:
+    finished(ops)
+    assert delivered(ops, event, item).checked == ()
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def stored(ops: Ops, began: float) -> None:
+    """A green read that began `began` seconds ago is stored now (`outside_read.WRITE`)."""
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT id, repo, number, ready_operation, ready_outcome FROM hub.pull_record_pull"
+        ).fetchone()
+        params = outside_read.write_params(row, "open", DRAFT, now, began=now - timedelta(seconds=began))
+        assert connection.execute(outside_read.WRITE, params).rowcount == 1
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+def test_a_green_read_that_began_before_the_check_failed_does_not_count(ops: Ops) -> None:
+    finished(ops)
+    delivered(ops, "check_run", FAILED_RUN)
+    stored(ops, 5)
+    assert stays(ops)
+    ops.hub.clock.advance(10)
+    stored(ops, 5)
+    assert carried(ops, Lifecycle()) == DONE
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+def test_a_check_that_fails_between_the_mark_and_the_claim_stops_the_write(ops: Ops) -> None:
+    finished(ops)
+    assert carried(ops, Lifecycle(error=UNDECIDED)) == {"ordered": 1, "deferred": 1}
+    delivered(ops, "check_run", FAILED_RUN)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+
+
+@pytest.mark.usefixtures("reached", "told_checks")
+def test_a_failed_check_is_kept_for_every_head_while_a_pull_request_is_open(ops: Ops) -> None:
+    """A read under way may bring the head into the row only after the delivery."""
+    finished(ops)
+    heads = "SELECT head_sha FROM hub.pull_record_check ORDER BY head_sha"
+    assert delivered(ops, "check_run", run_of(NEWER)).checked == ()
+    assert ops.desk.rows(heads) == [(NEWER,)]
+    read(ops, DRAFT, state="closed")
+    assert delivered(ops, "check_run", run_of(HEAD)).checked == ()
+    assert ops.desk.rows(heads) == [(NEWER,)]
+
+
+@pytest.mark.parametrize("outcome", [None, "claimed", "done"])
+def test_a_start_of_the_light_checks_after_the_green_read_keeps_it_a_draft(ops: Ops, outcome: str | None) -> None:
+    """Red before (Review 2 of #5865): the start was asked for or sent after the read, whose checks were green."""
+    facts = {**DRAFT, "light_workflows": [".github/workflows/light.yaml"]}
+    finished(ops, facts)
+    start = "UPDATE hub.pull_record_pull SET light_head = head_sha, light_at = %s, light_outcome = %s"
+    ops.desk.execute(start, ops.hub.clock(), outcome)
+    assert stays(ops)
+    ops.desk.execute(start, ops.hub.clock(), "done")
+    ops.hub.clock.advance(1)
+    read(ops, facts)
+    assert carried(ops, Lifecycle()) == DONE
 
 
 def test_an_earlier_pull_request_that_is_open_keeps_it_a_draft(ops: Ops) -> None:

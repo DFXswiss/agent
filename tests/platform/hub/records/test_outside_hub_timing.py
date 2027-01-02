@@ -551,8 +551,8 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
     assert [one for one, _later in found.fetchall()] == [row[0]]
     took.setdefault("finished later", []).append(ms)
-    names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]), ended=True)
-    told_rows, ms = _timed(names)
+    failed = outside_checks.Said(str(row[5]), ended=True, passed=False)
+    told_rows, ms = _timed(partial(outside_checks.delivered, connection, [row[1]], str(row[3]), failed, now))
     assert told_rows == [(row[0], row[5])]
     took.setdefault("first check named", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
@@ -600,6 +600,8 @@ OWNER_SEED = (
     "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
     f" SELECT {V7}, ln.wg_id, ln.epoch, ln.tag, %(task)s, %(session)s, 'created', %(sealed)s, ln.named_at,"
     " ln.named_at FROM hub.pr_link_pull ln WHERE ln.org_id = %(org)s",
+    "INSERT INTO hub.pull_record_created (operation_id, org_id, pull_id, kept_at)"
+    " SELECT i.id, %(org)s, row_number() OVER (), i.at FROM hub.pr_involvement i WHERE i.task_id = %(task)s",
     "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %(org)s"
     " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %(task)s)",
     "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
@@ -632,7 +634,8 @@ def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories
     ).fetchone()
     assert held is not None
     assert held[0] > 700
-    seeded = (*SEEDED, "hub.pr_link_pull", "hub.pr_involvement", "hub.org_merge_owner", "hub.org_member")
+    involved = ("hub.pr_link_pull", "hub.pr_involvement", "hub.pull_record_created")
+    seeded = (*SEEDED, *involved, "hub.org_merge_owner", "hub.org_member")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     took: dict[str, list[float]] = {}

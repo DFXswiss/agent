@@ -1129,6 +1129,8 @@ pull_record: corepulls | id:uuid org_id:uuid wg_id:uuid repo_id:uuid number:numb
   release_type:code release_outcome:code release_findings:number release_base:clear visual_base_sha:code
   visual_result:code visual_defects:number visual_files:number visual_digest:code pull_id:uuid automerge_class:code
   carried_from:uuid carried_head:code carried_proof:code
+pull_record_check: outsidepulls | org_id:uuid repo:code head_sha:code told_at:time seen_at:time
+pull_record_created: outsidepulls | operation_id:uuid org_id:uuid pull_id:number kept_at:time
 pull_record_comparison: corepulls | org_id:uuid repo_id:uuid pull_id:uuid number:number head_sha:code run:number
   reviewed_head:code record_id:uuid proof:code reason:code old_base:code new_base:code at:time kept_base:code
 pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code task_id:uuid

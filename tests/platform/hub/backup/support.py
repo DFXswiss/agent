@@ -769,6 +769,17 @@ class Estate:
                 (new_id(), org, now),
             ),
             (
+                # a check that failed at a head outside the core repositories and the read after it (#5865)
+                "INSERT INTO hub.pull_record_check (org_id, repo, head_sha, told_at, seen_at)"
+                " VALUES (%s, 'example-org/other', %s, %s, %s)",
+                (org, "d" * 40, now, now),
+            ),
+            (
+                # GitHub's ID of a pull request an operation created, registered without its head (#5865)
+                "INSERT INTO hub.pull_record_created (operation_id, org_id, pull_id, kept_at) VALUES (%s, %s, 9, %s)",
+                (new_id(), org, now),
+            ),
+            (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
                 " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
                 " done_number, done_head_sha, done_session_id)"

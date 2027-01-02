@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["org_id", "uuid"],
+    ["pull_id", "bigint"],
+    ["kept_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["operation_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "pull_id": 9,
+    "kept_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "GitHub's ID of a pull request outside the core repositories an operation created, registered without its head",
+      "(#5865, migration 20270102193000_pull_record_check)"
+    ]
+  }
+}

@@ -21,7 +21,8 @@ So the hub never takes a pull request out of draft whose merge it leaves to a pe
 path is not known here, since the read names no files: such a pull request leaves draft, and the merge then holds it for
 a person (`agent_hub.records.outside_merge`).
 
-**A fresh read.** Nothing is decided on a read older than `outside_ready.FRESH`. A draft that lacks nothing else
+**A fresh read.** Nothing is decided on a read older than `outside_ready.FRESH`, nor on green checks of a head at which
+one started or failed since the read (`outside_checks.STALE`, asked again by the claim). A draft that lacks nothing else
 (`unread`), for example once a person takes an `off` back or becomes an admin, makes its row due for the reader's next
 pass (`outside_ready.DUE_NOW`), and that read wakes the job again after its commit (`outside_hold.wake_ready`), which
 then decides. So no such draft waits for the interval of the reads.
@@ -151,10 +152,12 @@ def refused(connection: Any, row: outside_ready.Kept, now: datetime) -> str | No
 
 
 def unread(connection: Any, row: outside_ready.Kept, now: datetime) -> bool:
-    """Whether the held row lacks nothing but a fresh read: its last read is too old (`outside_ready.FRESH`), and with
-    what it named the hub would take the row out of draft (`refused`). A draft that stays one for another reason orders
-    no read, so drafts left to a person use none of the reader's budget."""
-    return outside_ready.fresh(row, now) is None and refused(connection, replace(row, read_at=now), now) is None
+    """Whether the held row lacks nothing but a new read: its last read is too old (`outside_ready.FRESH`) or the green
+    checks it named no longer count (`outside_checks.STALE`), and with what it named the hub would take the row out of
+    draft (`refused`). A draft that stays one for another reason orders no read, so drafts left to a person use none of
+    the reader's budget."""
+    lacking = row.stale or outside_ready.fresh(row, now) is None
+    return lacking and refused(connection, replace(row, read_at=now, stale=False), now) is None
 
 
 def ask(connection: Any, row: outside_ready.Kept, now: datetime) -> bool:

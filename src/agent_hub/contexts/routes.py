@@ -79,7 +79,7 @@ from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
-from agent_hub.records import contained, device_local_ci, outside, outside_hold
+from agent_hub.records import contained, device_local_ci, outside, outside_created, outside_hold
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
@@ -1145,6 +1145,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
                 merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
             if body.role in created_pulls.ROLES:
                 created_pulls.wake()  # the hub keeps the state of a pull request the platform created, everywhere
+            if body.role == "created" and pull_id is not None and head is None:
+                outside_created.tell()  # a created one without its row gets it with the reader's next pass
 
     replayed = await _device_work(
         context,

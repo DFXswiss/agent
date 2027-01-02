@@ -3,22 +3,28 @@
 
 - a created pull request whose device named it without a head gets its row from GitHub's answer, with the workgroup, the
   task, the time and the operation of its creation, and a registration after it still wins;
+- its registration makes the next pass look for it, without the interval;
+- one GitHub names under another ID, in a repository with another name or without an ID gets none: a repository that
+  took the name, a transferred one and a pull request of another actor never carry the task of the creation;
 - a closed one, one in a repository the organization lists, one the installation does not reach, one created too long
-  ago and one with a row get none, and a closed one is read once;
-- a pass reads at most one, within the hour's budget, and looks for them only every `LOOK_SECONDS`;
+  ago, one from before the name was taken, one registered without GitHub's ID and one with a row get none, and a closed
+  one is read once;
+- a pass reads at most one, within the hour's budget, and without a registration looks only every `LOOK_SECONDS`;
 - a refusal leaves it for the next look, a rate limit for the next pass."""
 
 from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
 from agent_hub import features
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside_missing, outside_read
+from agent_hub.records import outside_created, outside_missing, outside_read
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import (
@@ -26,7 +32,6 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     HUB_OFF,
     NUMBER,
     Installation,
-    Reader,
     context,
     fresh_budget,
     installation,
@@ -40,6 +45,8 @@ __all__ = ["core_org", "fresh_budget", "installation", "ops", "writer"]
 """The fixtures of the modules they come from."""
 
 ON = features.Switches("local", frozenset(features.FEATURES))
+PULL_IDS = 2_900_000_000
+"""GitHub's ID of the pull request `REPO#n` is this and `n`."""
 
 
 @pytest.fixture(autouse=True)
@@ -47,13 +54,19 @@ def core(ops: Ops, core_org: CoreOrg) -> None:
     core_org(ops.scene.org)
 
 
-def created(ops: Ops, number: int = NUMBER) -> tuple[str, str]:
+@pytest.fixture(autouse=True)
+def due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No registration of another test makes a pass look (`outside_created.DUE`)."""
+    monkeypatch.setattr(outside_created, "DUE", outside_created.Due())
+
+
+def created(ops: Ops, number: int = NUMBER, *, name: str = "missing", pull_id: int | None = None) -> tuple[str, str]:
     """A session that created `REPO#number` from a branch without a push: its device names the pull request without a
     head, so the hub keeps no row; the session and the operation."""
     _task, session = ops.session()
     operation = done(ops, session, "github.create_pull_request")
-    pull = {"repo": REPO, "number": number}
-    assert involve(ops, session, operation, "created", tag=tag(f"missing-{number}"), pull=pull)[0] == 200
+    pull = {"repo": REPO, "number": number, "id": PULL_IDS + number if pull_id is None else pull_id}
+    assert involve(ops, session, operation, "created", tag=tag(f"{name}-{number}"), pull=pull)[0] == 200
     assert rows(ops) == []
     return session, operation
 
@@ -80,10 +93,25 @@ def fill(
     )
 
 
-def answer(**pull: Any) -> Reader:
-    found = deepcopy(ANSWER)
-    found["repository"]["pullRequest"].update(pull)
-    return Reader(found)
+class Reader:
+    """The reader's client: answers the query of this module for each pull request of `REPO`, changed by `pull`."""
+
+    def __init__(self, name: str, pull: dict[str, Any]) -> None:
+        self.name, self.pull = name, pull
+        self.asked: list[dict[str, Any]] = []
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
+        assert query == outside_missing.QUERY
+        self.asked.append(variables)
+        data = deepcopy(ANSWER)
+        data["repository"]["nameWithOwner"] = self.name
+        named = {"fullDatabaseId": str(PULL_IDS + variables["number"]), **self.pull}
+        data["repository"]["pullRequest"].update(named)
+        return SimpleNamespace(data=data)
+
+
+def answer(name: str = REPO, **pull: Any) -> Reader:
+    return Reader(name, pull)
 
 
 def test_a_created_pull_request_without_a_row_gets_it_from_githubs_answer(ops: Ops) -> None:
@@ -100,6 +128,86 @@ def test_a_created_pull_request_without_a_row_gets_it_from_githubs_answer(ops: O
     ops.hub.clock.advance(5)
     assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
     assert rows(ops) == [(NUMBER, NEWER, task, wg)]
+
+
+def test_the_registration_makes_the_next_pass_look_at_once(ops: Ops) -> None:
+    """Review 2 of #5865 (KONZEPT E-105). Red before: a pass had looked, so the next look came ten minutes later."""
+    state, reader = outside_missing.Missing(), answer()
+    assert fill(ops, reader, state) == 0
+    session, operation = created(ops)
+    assert fill(ops, reader, state) == 1
+    pull = {"repo": REPO, "number": NUMBER, "id": PULL_IDS + NUMBER}
+    replayed = involve(ops, session, operation, "created", tag=tag(f"missing-{NUMBER}"), pull=pull)
+    assert replayed == (200, {"replayed": True})
+    assert not outside_created.DUE.take()
+
+
+def test_a_registration_with_its_head_makes_no_pass_look(ops: Ops) -> None:
+    _task, session = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert not outside_created.DUE.take()
+    assert ops.desk.rows("SELECT pull_id FROM hub.pull_record_created") == []
+
+
+@pytest.mark.parametrize(
+    "reader",
+    [
+        answer(fullDatabaseId=str(PULL_IDS - 1)),
+        answer(fullDatabaseId=None),
+        answer(fullDatabaseId=PULL_IDS + NUMBER),
+        answer("other-org/outside"),
+        answer(""),
+    ],
+    ids=["a reused name and number or another actor", "no ID", "an ID out of form", "transferred", "no name"],
+)
+def test_a_pull_request_not_proven_to_be_the_created_one_gets_no_row(ops: Ops, reader: Reader) -> None:
+    """Review 2 of #5865. Red before: the repository's name and the number were the only proof, so the pull request
+    another actor opened in a repository that took the name carried the task of the creation, and with it its admin."""
+    created(ops)
+    state = outside_missing.Missing()
+    reader.asked.clear()
+    assert fill(ops, reader, state) == 0
+    ops.hub.clock.advance(outside_missing.LOOK_SECONDS)
+    assert fill(ops, reader, state) == 0
+    assert (len(reader.asked), rows(ops)) == (1, [])
+
+
+def test_each_creation_of_a_number_is_asked_for_by_its_own_id(ops: Ops) -> None:
+    """The newest creation under a name and number is not the pull request GitHub names, an earlier one is."""
+    session, _operation = created(ops)
+    task, wg = ops.scene.sessions[session]
+    ops.hub.clock.advance(1)
+    created(ops, name="again", pull_id=PULL_IDS - 1)
+    state = outside_missing.Missing()
+    assert [fill(ops, answer(), state) for _pass in range(2)] == [0, 1]
+    assert rows(ops) == [(NUMBER, HEAD, task, wg)]
+
+
+@pytest.mark.parametrize(("taken", "made"), [(0, 0), (-1, 1)], ids=["since the creation", "before it"])
+def test_a_creation_from_before_the_name_was_taken_is_not_even_read(ops: Ops, taken: float, made: int) -> None:
+    created(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, state, due_at, first_seen_at, name_taken_at)"
+        " SELECT %s, %s, %s, 77, 'covered', at, at, at + make_interval(secs => %s) FROM hub.pr_involvement",
+        uuid4(),
+        ops.desk.org,
+        REPO.lower(),
+        taken,
+    )
+    reader = answer()
+    assert fill(ops, reader, outside_missing.Missing()) == made
+    assert (len(reader.asked), len(rows(ops))) == (made, made)
+
+
+def test_a_registration_without_githubs_id_gives_none(ops: Ops) -> None:
+    """An older device names no ID: nothing proves which pull request it created."""
+    _task, session = ops.session()
+    operation = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": NUMBER}
+    assert involve(ops, session, operation, "created", tag=tag("missing-id"), pull=pull)[0] == 200
+    reader = answer()
+    assert fill(ops, reader, outside_missing.Missing()) == 0
+    assert (reader.asked, rows(ops)) == ([], [])
 
 
 @pytest.mark.parametrize("state", ["CLOSED", "MERGED"])
@@ -136,10 +244,7 @@ def test_what_the_hub_does_not_act_for_is_not_even_read(ops: Ops, without: str) 
 
 def test_a_pass_reads_one_within_the_hours_budget(ops: Ops) -> None:
     created(ops)
-    _task, session = ops.session()
-    second = done(ops, session, "github.create_pull_request")
-    pull = {"repo": REPO, "number": NUMBER + 1}
-    assert involve(ops, session, second, "created", tag=tag("missing-second"), pull=pull)[0] == 200
+    created(ops, NUMBER + 1)
     state, reader, budget = outside_missing.Missing(), answer(), outside_read.Budget(1)
     assert fill(ops, reader, state, budget=budget) == 1
     assert fill(ops, reader, state, budget=budget) == 0  # the hour's budget is spent
@@ -180,9 +285,9 @@ def test_a_rate_limit_ends_the_pass_and_leaves_it_the_next_one(ops: Ops) -> None
 
 
 def test_the_memory_of_read_pull_requests_is_bounded(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    created(ops)
+    _session, operation = created(ops)
     monkeypatch.setattr(outside_missing, "DONE_MAX", 1)
     state = outside_missing.Missing()
-    state.done.add(("example-org/other", 1))
+    state.done.add(uuid4())
     assert fill(ops, answer(state="CLOSED"), state) == 0
-    assert state.done == {(REPO.lower(), NUMBER)}
+    assert state.done == {UUID(operation)}
