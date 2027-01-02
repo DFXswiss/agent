@@ -27,8 +27,9 @@ until which it holds, so whoever needs one later runs the check again.
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs. The file of an earlier run is deleted first, when it is a regular file or a link to
 one. The option is refused and its file stays as it is when it names a file the check reads or any other file that
-exists in the repository. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition, the result file, a
-test file or the commit cannot be read or has another form, the option was refused or its file was not written.
+exists in the repository, except the verdict of an earlier run (`earlier_verdict`): that one would outlive its run.
+Exit code: 0 passed, 1 not passed, 2 not judged, because the definition, the result file, a test file or the commit
+cannot be read or has another form, the option was refused or its file was not written.
 """
 
 from __future__ import annotations
@@ -326,9 +327,22 @@ def refusal(target: Path, root: Path, held: Path) -> str:
         what = "the result file itself"
     elif places & read:
         what = "a file the check reads"
-    elif any(Path(place).is_relative_to(top) and os.path.lexists(place) for place in places if not isdir(place)):
+    elif any(
+        Path(place).is_relative_to(top) and os.path.lexists(place) and not earlier_verdict(Path(place))
+        for place in places
+        if not isdir(place)
+    ):
         what = "a file of the repository"
     return f"--json never writes {what}: {target}" if what else ""
+
+
+def earlier_verdict(place: Path) -> bool:
+    """Whether the file holds a whole verdict of this check (`write`)."""
+    try:
+        held = json.loads(place.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(held, dict) and held.get("schema") == SCHEMA
 
 
 def isdir(place: str) -> bool:

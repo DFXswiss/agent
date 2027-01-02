@@ -145,7 +145,9 @@ export async function loadGroup(
     );
     const rows = items.map((item) => item.attention);
     const nextBefore = body.next_before as string | null;
-    groupPage(store, { org, category, filter, rows, nextBefore, first: !next, refresh });
+    // a refresh answers a first read that still loads as well, so that one says nothing any more
+    const ended = refresh && held().stale ? nextRead() : read;
+    groupPage(store, { org, category, filter, rows, nextBefore, first: !next, refresh, read: ended });
     return rows.length;
   } catch (error) {
     if (!refresh && !outdated()) groupFailed(store, org, category, sendErrorCode(error), filter);

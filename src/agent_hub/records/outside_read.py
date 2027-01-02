@@ -34,8 +34,9 @@ organization does not list; the provider refuses any other one in any case. The 
 (`statusCheckRollup`), whether GitHub can merge it, whether the trusted `.github/pr-guard.json` of the default branch
 sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold (`draft_hold.ready_hold` of the
 newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
-repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
-`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`), the
+repository itself (null for a fork's, and for a name out of form, which `own_branch` tells from it) and the paths of
+the trusted file's `lifecycle.light_workflows` (at most `LIGHT_MAX`), which the hub's start of the light checks
+dispatches (`agent_hub.records.outside_light`), the
 repository's default branch, which the merge assessment reads, the pull request's base (`baseRefName`), which the
 merge compares with the base of its build, and whether the trusted file exists (`guard_file`, null when it does not
 read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`), and of a merged
@@ -226,6 +227,8 @@ _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID (`prflow.live._NODE_ID`)."""
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 """The form of a head branch the hub keeps (`outside_light`)."""
+OWN_BRANCH = "own_branch"
+"""The fact that the head is a branch of the repository itself although `head_ref` names none (`_own_branch`)."""
 LIGHT_MAX = 10
 """The most paths of `lifecycle.light_workflows` the read keeps; a list with more keeps none."""
 LIGHT_PATH_MAX = 200
@@ -290,6 +293,13 @@ def _head_ref(pull: Mapping[str, Any]) -> str | None:
     return name
 
 
+def _own_branch(pull: Mapping[str, Any]) -> dict[str, bool]:
+    """`OWN_BRANCH` of a pull request whose head is a branch of the repository itself under a name `_head_ref` does not
+    keep (`#`, `@`, `+`), so it is told from a fork's; nothing of any other one, whose facts stay as they were."""
+    own = pull.get("isCrossRepository") is False and isinstance(pull.get("headRefName"), str)
+    return {OWN_BRANCH: True} if own and _head_ref(pull) is None else {}
+
+
 def _events(items: object) -> list[dict[str, Any]] | None:
     """The draft events newest first as the issue timeline names them (`draft_hold.ready_hold`); None when the timeline
     holds more than `EVENTS_MAX` or does not read."""
@@ -332,6 +342,7 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
         "auto_ready": None if lifecycle is None else lifecycle.get("auto_ready") is True,
         "ready_hold": draft_hold.ready_hold(_events(pull.get("timelineItems"))),
         "head_ref": _head_ref(pull),
+        **_own_branch(pull),
         "light_workflows": _light(lifecycle),
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),

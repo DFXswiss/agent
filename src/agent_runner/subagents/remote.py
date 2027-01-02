@@ -688,6 +688,15 @@ async def _end_told(conn: AsyncConnection[Any], child_id: str) -> tuple[str | No
     return (None, None, False) if row is None else (row[0], row[1], bool(row[2]))
 
 
+async def _instructions_of(conn: AsyncConnection[Any], child_id: str) -> list[str]:
+    """The IDs of every instruction this device recorded for the child, handed over or not: an end kept without its
+    release flag is a release when its ID is the release ID of one of them (`Remote._ping`)."""
+    cursor = await conn.execute(
+        "SELECT operation_id::text FROM runner.subagent_instruction WHERE child_session_id = %s", (child_id,)
+    )
+    return [str(row[0]) for row in await cursor.fetchall()]
+
+
 # -- the controller's part --------------------------------------------------------------------------------------------
 
 
@@ -1164,6 +1173,11 @@ class Remote:
             if end:
                 chosen, release, stopped = await _end_told(conn, child.session_id)
                 asked = asked or stopped
+                if chosen is not None and release is None:
+                    # kept by a runner that did not keep the release with it: the ID of a release is made of the child
+                    # or of one of its instructions, not only of the newest one handed over now
+                    made_of = [child.session_id, *await _instructions_of(conn, child.session_id)]
+                    release = chosen in {released_ping_id(child.session_id, one) for one in made_of}
             # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`,
             # `suspended` never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would
             # be dropped as a repeat and the parent would never learn of the end: it is a release as well. A turn's
@@ -1179,7 +1193,7 @@ class Remote:
             # as it was kept, whatever the memory, the stored pings and the instructions say now - the end's own ping
             # may be the one stored under its last turn's ID, and an instruction marked as handed over since would
             # give another ID. An end kept before the release was kept with it is one when it has the ID of a release
-            found, moved = chosen, chosen == own if release is None else release
+            found, moved = chosen, bool(release)
         else:
             moved = end and child.state == "stopped" and not asked and (child.session_id in self.released or told)
             if moved:
