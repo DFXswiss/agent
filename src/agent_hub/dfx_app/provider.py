@@ -405,6 +405,19 @@ class RepositoryFacts:
     """When the ask of GitHub that said it began, by the hub's clock; None where the reader of the list keeps none. A
     `repository` delivery the hub received later says the newer word of `archived`
     (`agent_hub.pulls.covered.repos`, ADR-4518)."""
+    writes: bool | None = field(default=None, compare=False)
+    """Whether the verification in force when the answer was made grants the installation the right to write contents
+    and pull requests (`may_write`); None where the reader of the list knows no grant."""
+
+
+WRITE_GRANT = (("contents", "write"), ("pull_requests", "write"))
+"""What an installation needs to make a branch and open its pull request (`agent_hub.pulls.device_writer`)."""
+
+
+def may_write(facts: Mapping[str, RepositoryFacts], granted: Mapping[str, str]) -> dict[str, RepositoryFacts]:
+    """`facts` of an installation whose verification shows the permissions `granted`, each with `writes`."""
+    writes = _missing(granted, WRITE_GRANT) is None
+    return {name: replace(fact, writes=writes) for name, fact in facts.items()}
 
 
 def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
@@ -1182,8 +1195,8 @@ class DfxAppProvider:
             further = list(self._further.values())
             facts: dict[str, RepositoryFacts] = {}
             for found in further:
-                facts.update(listed_facts(found.repos))
-            facts.update(listed_facts(own))
+                facts.update(may_write(listed_facts(found.repos), found.permissions))
+            facts.update(may_write(listed_facts(own), self._verified.permissions))
             repos = own.union(*(found.repos for found in further))
             return Reached(repos, self.further_pending(), MappingProxyType(facts))
 

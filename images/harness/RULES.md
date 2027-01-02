@@ -127,7 +127,7 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 ## A task that changes a repository
 
 <!-- for: op:github.push -->
-- Open the draft pull request before you write the first file (topic `pull-requests`).
+- Open the draft pull request before you write the first file or, in DFXswiss/agent, run a test (topic `pull-requests`).
 - Commit and push as you go and before every turn ends: the platform keeps no copy of your files.
   Every commit is signed; one that GitHub does not verify is a defect you name.
 - After a clean Review 1 push nothing but a conflict resolution, the rows of the heavy runs, or the repair of a red run

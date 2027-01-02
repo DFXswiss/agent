@@ -403,25 +403,35 @@ class Turns:
 
     async def _jobs(self, child: LocalSession) -> bool:
         """A job runs for the resting child on this device, which its end would end (Review 2 of #4761): a job of this
-        daemon the child started (`WorkVms.job_sessions`, what the device reports to the hub as `jobs`), or any job -
-        also one from before a restart of the daemon, or started with `wait_seconds` 0 - in a work VM the child's end
-        deletes (`WorkVms.ending_with`: its session VM, and the task VM when no other session of the task is active).
-        The VMs are asked with the bound `JOBS_S`; no answer in time and an unreadable answer count as a running job
+        daemon the child or a session below it started (`WorkVms.job_sessions`, what the device reports to the hub as
+        `jobs`), or any job - also one from before a restart of the daemon, or started with `wait_seconds` 0 - in a
+        work VM their end deletes (`WorkVms.ending_with`: their session VMs, and the task VM when no other session of
+        the task stays). The sessions below the child (`store.below`) count because its end ends them as well
+        (`parent_ended`), whatever `release` answers for them. Which sessions and VMs go is read again after the VMs
+        answered, and a VM that came in meanwhile - another session ended, so the child is now the last one of the
+        task - is asked as well: False only when every VM of the newest reading was asked. The VMs of a reading are
+        asked with the bound `JOBS_S`; no answer in time and an unreadable answer count as a running job
         (`WorkVms.jobs_running`): nothing is ended on a guess. A device without work VMs has no job."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         vms = workvm_service.existing(self.env.context)
         if vms is None:
             return False
-        if child.id in vms.job_sessions():
-            return True
-        ending = await vms.ending_with(child)
-        if not ending:
-            return False
-        try:
-            return bool(await asyncio.wait_for(vms.jobs_running(ending), JOBS_S))
-        except TimeoutError:
-            return True
+        asked: set[str] = set()
+        while True:
+            async with store_session(self.env.db) as conn:
+                below = await store.below(conn, child.id)
+            if not vms.job_sessions().isdisjoint({child.id, *(one.id for one in below)}):
+                return True
+            ending = [vm for vm in await vms.ending_with(child, *below) if vm.id not in asked]
+            if not ending:
+                return False
+            try:
+                if await asyncio.wait_for(vms.jobs_running(ending), JOBS_S):
+                    return True
+            except TimeoutError:
+                return True
+            asked.update(vm.id for vm in ending)
 
     async def _rests(
         self, conn: Any, vm_id: str, child_id: str, kept: set[str]
@@ -491,8 +501,9 @@ class Turns:
         last turn's ping, which the end's ping repeats, told it of that turn, not of the end. This ping never wakes the
         suspended parent (`FinishedPing.wake`): the child's turn had ended before. A parent without a row here rests by
         the hub's word (`_rests`); its own device learns the end from the hub and pings it the same way
-        (`remote.Remote.released`). A child for which a job runs in a work VM is not ended (`_jobs`): the end of the
-        session tears its work VM down, and the job with it."""
+        (`remote.Remote.released`). A child for which a job runs in a work VM, or for which one runs below it, is not
+        ended (`_jobs`): the end of the session tears its work VM down, and the job with it, and ends its children the
+        same way."""
         async with store_session(self.env.db) as conn:
             found = await self._rests(conn, vm_id, child_id, kept)
         if found is None:

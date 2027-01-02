@@ -171,7 +171,10 @@ def _apart(path: Path, wants: list[str], seconds: float) -> None:
         if worker.pid is not None:
             _ended(worker, at_once=not answered)
     if error is not None:
-        raise error
+        try:
+            raise error
+        finally:  # no cycle with its traceback (`GitHubClient._ask`)
+            del error
 
 
 def check_apart(path: Path, wants: list[str], *, seconds: float = SECONDS) -> None:

@@ -215,6 +215,8 @@ release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids
 release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
   base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
   findings:number record_id:uuid closing:flag created_at:time updated_at:time posted_at:time
+release_total: corepulls | person_id:uuid repo:code number:number reviews:number places:number until:time
+release_total_due: corepulls | id:number person_id:uuid org_id:uuid
 release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids wg_id:uuid@ids commit_sha:code
   state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
@@ -773,9 +775,9 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
-  refused:codes next_step:code silent_since:time retired_at:time
+  refused:codes next_step:code silent_since:time retired_at:time retired_session:uuid
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
-core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
+core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number unsettled:json
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
@@ -958,7 +960,7 @@ ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
-installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
+installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time

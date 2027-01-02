@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-release-reviews.response.json",
+  "title": "GET /v1/me/release-reviews response",
+  "description": "The reviews of a release pull request staging -> main in every organization of the caller that keeps it, and the workgroups of the caller's live grants for it (contracts/changes/LISTS-RELEASE-REVIEWS.md; 03-api.md section 4.6): the first page of both lists, or with part a page of one. An organization that keeps no such release is no entry; where none does, both lists are empty and their totals 0.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "reviews": {
+          "$ref": "#/$defs/reviews"
+        },
+        "reviews_total": {
+          "$ref": "#/$defs/reviews_total"
+        },
+        "reviews_next_before": {
+          "$ref": "../common.json#/$defs/next_before"
+        },
+        "places": {
+          "$ref": "#/$defs/places"
+        },
+        "places_total": {
+          "$ref": "#/$defs/places_total"
+        },
+        "places_next_before": {
+          "$ref": "../common.json#/$defs/next_before"
+        }
+      },
+      "required": [
+        "reviews",
+        "reviews_total",
+        "reviews_next_before",
+        "places",
+        "places_total",
+        "places_next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "part": {
+          "const": "reviews"
+        },
+        "reviews": {
+          "$ref": "#/$defs/reviews"
+        },
+        "total": {
+          "$ref": "#/$defs/reviews_total"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before"
+        }
+      },
+      "required": [
+        "part",
+        "reviews",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "part": {
+          "const": "places"
+        },
+        "places": {
+          "$ref": "#/$defs/places"
+        },
+        "total": {
+          "$ref": "#/$defs/places_total"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before"
+        }
+      },
+      "required": [
+        "part",
+        "places",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "reviews_total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of the caller's organizations that keep the release, the same on every page; null for the moment in which a change of it waits for its count"
+    },
+    "places_total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of the workgroups of the caller's live grants for the release, the same on every page; null for the moment in which a change of it waits for its count"
+    },
+    "reviews": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "per organization what GET /v1/orgs/{org}/release-reviews answers there, with its ID: those where the pull request is open first, then by ID",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "$ref": "org-release-reviews.response.json#/$defs/repo"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "head_sha": {
+            "$ref": "org-release-reviews.response.json#/$defs/head_sha"
+          },
+          "base_sha": {
+            "$ref": "org-release-reviews.response.json#/$defs/base_sha"
+          },
+          "start_in": {
+            "$ref": "org-release-reviews.response.json#/$defs/start_in"
+          },
+          "reviews": {
+            "$ref": "org-release-reviews.response.json#/$defs/reviews"
+          }
+        },
+        "required": [
+          "org_id",
+          "repo",
+          "number",
+          "open",
+          "head_sha",
+          "base_sha",
+          "start_in",
+          "reviews"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "places": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "the workgroups the caller may write and has a live grant in to merge the repository into main, in every organization that keeps the release, also for a closed one: the one of the bound production target first, then those with another live deploy target, then by ID",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "org_id",
+          "wg_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

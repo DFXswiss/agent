@@ -277,9 +277,12 @@ NEXT: dict[str, str] = {
     # a save of the workgroup settings and the publication of its merge constraints (`wgsettings`, ADR-1316 D-7)
     "constraints_unpublished": (
         "The workgroup settings are stored at the hub (event `seq`; 0: none was ever saved), but their merge "
-        "constraints are not published (`reason`), and the hub merges nothing for this workgroup until they are. Do "
-        "not save again: publish them with `agent-platform wg settings publish --wg <wg_id>`. `agent-platform wg "
-        "settings --wg <wg_id>` shows the state in `merge_constraints`."
+        "constraints are not published (`reason`), and the hub merges nothing for this workgroup until they are. "
+        "Publish them with `agent-platform wg settings publish --wg <wg_id>`: the hub takes them from the person who "
+        "made the save and from their connected agent with full access, and for `seq` 0 from everybody with write "
+        "access. When the save is somebody else's, save the settings once more as your own instead, which publishes "
+        "them: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present value "
+        "changes nothing else. `agent-platform wg settings --wg <wg_id>` shows the state in `merge_constraints`."
     ),
 }
 CODES = frozenset(NEXT)
@@ -344,10 +347,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub holds a newer save of the workgroup settings than this one (event `seq`), so it takes no merge "
         "constraints for this one; whoever made the newer save publishes its own. Read `agent-platform wg settings "
         "--wg <wg_id>` and make your change again if it is missing there. While its `merge_constraints` is not "
-        "`current`, the hub merges nothing for this workgroup: run `agent-platform wg settings publish --wg <wg_id>`, "
-        "and when that is refused with this reason too, save the settings once more (`agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value). A person with write access to the "
-        "workgroup and their connected agent with full access do both alike."
+        "`current`, the hub merges nothing for this workgroup. The person who made the newest save, or their "
+        "connected agent with full access, runs `agent-platform wg settings publish --wg <wg_id>`; the hub takes its "
+        "constraints from nobody else. Everybody else with write access to the workgroup, and their connected agent "
+        "with full access alike, saves the settings once more, which publishes them (`agent-platform wg settings "
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else). While "
+        "`merge_constraints` is `disputed`, the hub takes no publication for that save from anybody: then the person "
+        "who made it saves the settings once more as well."
     ),
     ("constraints_unpublished", "constraints_mismatch"): (
         "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
@@ -362,15 +368,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "somebody else's. Save the settings again as your own, which makes you the author of a new event and "
         "publishes it: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present "
         "value changes nothing else. A person with write access to the workgroup and their connected agent with full "
-        "access do this alike, so nobody else is needed; the author of this save, or their agent, may instead run "
-        "`agent-platform wg settings publish --wg <wg_id>`."
+        "access do this alike, so nobody else is needed. The author of this save, or their agent, may instead run "
+        "`agent-platform wg settings publish --wg <wg_id>`, unless the hub answers that with "
+        "`settings_event_unbound`: then the save names no merge constraints, the hub sets none for it from anybody, "
+        "and only a fresh save, yours or theirs, publishes any."
     ),
     ("constraints_unpublished", "constraints_not_of_event"): (
         "The hub sets for a save of the workgroup settings (event `seq`) only the merge constraints that save was "
         "signed with, and the ones sent were others. Nothing was set and nothing is disputed; the hub merges nothing "
-        "for this workgroup until the right ones are published. Run `agent-platform wg settings publish --wg "
-        "<wg_id>`, which publishes the constraints of the saved settings. When that is refused with this reason too, "
-        "update `agent-platform` and save the settings once more (`agent-platform wg settings --wg <wg_id> "
+        "for this workgroup until the right ones are published. `agent-platform wg settings publish --wg <wg_id>` "
+        "sends the constraints of the saved settings as this command builds them, so the same `agent-platform` gets "
+        "the same answer: update `agent-platform` first, then run it. When it is refused with this reason again, save "
+        "the settings once more, which makes a new event and publishes it (`agent-platform wg settings --wg <wg_id> "
         "--pr-draft-default <true|false>` with the present value changes nothing else). The person who made the save "
         "and their connected agent with full access do both alike."
     ),
@@ -1273,8 +1282,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
         "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
         "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
-        "request for it at least five minutes after the last push through the platform and the hub still takes a "
-        "record of that review; the command then starts the checks."
+        "request for it at least five minutes after the last push through the platform, that read is newer than "
+        "everything the hub has seen of the pull request, and the hub still takes a record of that review; the "
+        "command then starts the checks. Where the hub saw the earlier head again meanwhile, the session reads the "
+        "pull request once more and gives the same record again."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

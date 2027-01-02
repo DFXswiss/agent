@@ -212,6 +212,9 @@ def test_the_permissions_are_those_of_the_installation_of_the_repository(world: 
     with pytest.raises(DfxAppError, match="permission_missing"):
         made.writer_token("merge", GIFT, tenant=TENANT)
     made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    answer = made.reach_answer()
+    assert answer is not None
+    assert {name for name, fact in answer.facts.items() if fact.writes is False} == {GIFT, "gift-org/shop-api"}
 
 
 def _merge_keys(made: DfxAppProvider) -> set[int]:

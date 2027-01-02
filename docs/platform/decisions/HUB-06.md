@@ -40,7 +40,7 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
    so nobody learns about events of others.
    A repeated `id` inside one call is treated the same way (replay of the
    earlier item, or `event_conflict`).
-5. **The org row is held `FOR SHARE`** while the events of a call are checked and stored, so a concurrent membership
+5. **The org row is held `FOR KEY SHARE`** while the events of a call are checked and stored, so a concurrent membership
    append (which holds `FOR UPDATE`) cannot change rights between the E5 check at receipt and the commit; the event
    append waits for it and then checks against the new log (test `test_append_waits_for_a_running_membership_append`).
 6. **Unknown org.**
@@ -80,7 +80,7 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     make that practically impossible.
     11a.
     **Lock order.**
-    Org rows (`FOR SHARE`, sorted), scope heads (sorted), then the global audit lock of
+    Org rows (`FOR KEY SHARE`, sorted), scope heads (sorted), then the global audit lock of
     `append_audit`.
     Callers call `append_events` before they write any audit row in the same transaction (the outbox
     of HUB-10: the `event` items of a push in one call before the audit rows of other items; HUB-09/HUB-12: events
@@ -89,7 +89,7 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     Amended by #2742: an outbox push may check its events first (`check_events`: the org rows) and take the scope heads later, together with the insert of the events (`send_events`).
     It then holds no lock that comes after the scope heads in this order (HUB-10 decision 7).
     There is no second look for a concurrent identical event on that way: the unique ID refuses it, and the push runs once more through `append_events`.
-    Amended by #3075 (ADR-1191), which replaces the order above: org rows (`FOR SHARE`, sorted), the creation lock of a task, the global audit lock, the runs of `ci.check` events, then the scope heads (sorted).
+    Amended by #3075 (ADR-1191), which replaces the order above: org rows (`FOR KEY SHARE`, sorted), the creation lock of a task, the global audit lock, the runs of `ci.check` events, then the scope heads (sorted).
     No transaction waits for the audit lock while it holds a scope head: the audit lock is one for the whole hub, so a head held behind it made every append of its scope wait for the writers of all other scopes.
     `append_events` takes the audit lock itself when one of its events gets an audit row; a caller that audits later although none of its events does says so (`audits`).
     A registration checks its `operation.params` event first and stores it with its last statement (`agent_hub.operations.register`).
@@ -165,8 +165,8 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     A caller who submits its own event under somebody else's event `id` gets `event_conflict`,
     which reveals that the ID exists (metadata only; UUIDv7 IDs are not guessable in practice).
 21. **Lock starvation.**
-    Overlapping `FOR SHARE` locks of event appends could delay a membership append; PostgreSQL
-    queues the `FOR UPDATE` request, so later shares wait behind it.
+    Overlapping `FOR KEY SHARE` locks of event appends could delay a membership append: as long as only shares
+    hold the row, PostgreSQL grants a new one while a `FOR UPDATE` request waits.
     A load test belongs to PFM-01.
 22. **Page size.**
     `limit=1000` events of up to 256 KiB each is the specification's bound (03-api.md section 1); no
