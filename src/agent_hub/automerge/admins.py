@@ -80,7 +80,7 @@ def creation_counts(row: LiteralString) -> LiteralString:
 
     One gap stays (ADR-695, addendum of 2027-01-02), only where the two IDs cannot tell the pull requests apart: the
     creation has none (an older device), the reader's row has none (nothing wrote it since that migration), or the row
-    still has the old pull request's (a hub of the version before wrote the replacement over it), until the next delivery
+    still has the old pull request's (a hub of the version before wrote the replacement on it), until the next delivery
     or read of the pull request by this version. Then a creation without an ID, or of a pull request the mirror never
     held, is decided by the times, so an end the hub received late, or within `CREATION_SKEW` before GitHub created the
     replacement, is taken for the creation of the replacement; and nothing tells an old pull request the same login
