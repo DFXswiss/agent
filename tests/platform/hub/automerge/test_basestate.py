@@ -351,7 +351,8 @@ def test_the_executor_takes_only_a_state_in_form() -> None:
     assert (many.paths, many.verified, many.by_app) == (None, False, False)
     for merge_base, common, behind in ((OLD, ["a.py"], True), (OLD, [], True), (TIP, [], False)):
         found = basestate.known({**STATE, "merge_base": merge_base, "common": common, "total": len(common)})
-        assert found is not None and found.behind is behind  # whatever files the base changed
+        assert found is not None
+        assert found.behind is behind  # whatever files the base changed
     ours = basestate.known({**STATE, "by_app": True})
     assert ours is not None
     assert ours.by_app
