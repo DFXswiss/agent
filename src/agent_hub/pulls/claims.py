@@ -8,8 +8,8 @@ trigger leaves a mark in `hub.core_pull_claim_due`, and the job `pulls.claims` (
 
 A step takes the lock of the repository's heads first, so it waits for the holder's end while it holds nothing, and then
 the claim lock, under which every mark is written. So it reads the marks, the links and the tasks of every change whose
-mark it removes. It never waits for a row either, since routes wait for the claim lock: a row somebody still holds gets a
-new mark (`hub.core_pull_claim_store()`), whose commit is the next pass.
+mark it removes. It never waits for a row either, since routes wait for the claim lock: a row somebody still holds gets
+a new mark (`hub.core_pull_claim_store()`), whose commit is the next pass.
 
 Until then the row keeps the value from before the change, for about as long as the route waited before. Lists, filters
 and notices read it so and follow with the frame below. Whoever decides by the responsible task reads

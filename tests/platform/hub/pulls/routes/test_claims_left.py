@@ -1,6 +1,6 @@
-"""U-HUB-pulls-claims-left (ADR-3826, fifth amendment, migration `20270102101500_core_pull_claim_due`): a link of a task,
-its close, its reopening and its creation never wait for the row of a pull request another transaction holds, the job
-`pulls.claims` stores the responsible task right after it, and a decision never reads the value from before.
+"""U-HUB-pulls-claims-left (ADR-3826, fifth amendment, migration `20270102101500_core_pull_claim_due`): a link of a
+task, its close, its reopening and its creation never wait for the row of a pull request another transaction holds, the
+job `pulls.claims` stores the responsible task right after it, and a decision never reads the value from before.
 
 Red on the old state: each of the four waited for the holder (`test_no_route_waits_for_a_held_row`), the close, the
 reopening and the creation while they held the global audit lock every other route waits for."""
