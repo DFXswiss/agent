@@ -27,6 +27,15 @@ READS = 25
 """At least so many reads are prepared: those whose planning took a measurable part of the request."""
 
 
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rehearsal with more time for each statement. Its own bound cancels a read that takes longer, and the reads
+    after it stay unprepared; on a busy test machine that happened to a read these tests wait for."""
+    longer = rehearsal.BEGIN.replace("statement_timeout = '90ms'", "statement_timeout = '30s'")
+    assert longer != rehearsal.BEGIN
+    monkeypatch.setattr(rehearsal, "BEGIN", longer)
+
+
 def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
     """The prepared statements of the connection with their uses of the one plan for all values and of plans of their
     own; committed, so the connection is idle."""

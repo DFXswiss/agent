@@ -25,9 +25,10 @@ import {
 import { Info } from '../../calm/Info';
 import { type Column, ROW_HIT } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
-import { TimeLabel } from '../../calm/TimeLabel';
+import { CLOCK_MS, TimeLabel } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
+import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { ruleName, subject } from '../platform-alerts/words';
 
@@ -55,6 +56,9 @@ export const rowAttributes = (row: OperationsRow) => ({
   'data-kind': row.item.kind,
   'data-colour': row.colour,
 });
+
+/** The hub's clock for the ages of an item: every time here is the hub's, and this browser's clock may be wrong. */
+const useHubNow = ({ clockAhead }: OperationsItem): number => useNow(true, CLOCK_MS) + clockAhead;
 
 /** The page that holds everything else of an item: a device has its own, the operations sources share theirs, and so do
  *  the alert rules. */
@@ -98,8 +102,9 @@ function ItemName({ item }: { readonly item: OperationsItem }) {
 }
 
 /** What a firing alert is about, since when it fires, and that more of its rule do than the hub lists one by one. */
-function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
+function AlertFigures({ item, alert }: { readonly item: OperationsItem; readonly alert: FiringAlert }) {
   const { t } = useI18n();
+  const now = useHubNow(item);
   const about = subject(t, alert);
   return (
     <>
@@ -114,6 +119,7 @@ function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
           <TimeSentence
             text={(time) => t('platform-operations.value.since', { time })}
             at={alert.since}
+            now={now}
             testId="platform-operations.item.since"
           />
         </span>
@@ -126,6 +132,7 @@ function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
 /** The figures of an item the page has words for, each with the field of its `value` (08-monitoring.md section 8.2). */
 function Figures({ item }: { readonly item: OperationsItem }) {
   const { t, locale } = useI18n();
+  const now = useHubNow(item);
   const { used_percent: used, waiting, version, last_seen_at: seen, last_success_at: good } = item.value;
   const { not_judged: open, rules, elsewhere } = item.value;
   const at = typeof seen === 'string' ? Date.parse(seen) : typeof good === 'string' ? Date.parse(good) : NaN;
@@ -162,6 +169,7 @@ function Figures({ item }: { readonly item: OperationsItem }) {
           <TimeSentence
             text={(time) => t(`platform-operations.value.${typeof seen === 'string' ? 'seen' : 'good'}`, { time })}
             at={at}
+            now={now}
             testId="platform-operations.item.last"
           />
         </span>
@@ -182,7 +190,24 @@ function ItemState({ row: { item, old } }: { readonly row: OperationsRow }) {
       <span data-testid="platform-operations.item.state" data-state={item.state}>
         {ended ? t('platform-operations.state.unknown') : old ? t('platform-operations.state.last', { state }) : state}
       </span>
-      {alert === null ? <Figures item={item} /> : <AlertFigures alert={alert} />}
+      {alert === null ? <Figures item={item} /> : <AlertFigures item={item} alert={alert} />}
+    </span>
+  );
+}
+
+/** How long ago an item was measured, with the hub's exact time on demand. */
+function Age({ item }: { readonly item: OperationsItem }) {
+  const { t } = useI18n();
+  const now = useHubNow(item);
+  if (item.measuredAt === null)
+    return (
+      <span className="text-sm text-gray-600" data-testid="platform-operations.item.age">
+        {t('platform-operations.never')}
+      </span>
+    );
+  return (
+    <span className="relative z-[1]">
+      <TimeLabel at={item.measuredAt} now={now} testId="platform-operations.item.age" />
     </span>
   );
 }
@@ -220,16 +245,7 @@ export function useOperationsColumns(): readonly Column<OperationsRow>[] {
         id: 'age',
         header: t('platform-operations.column.age'),
         kind: 'time',
-        cell: ({ item }) =>
-          item.measuredAt === null ? (
-            <span className="text-sm text-gray-600" data-testid="platform-operations.item.age">
-              {t('platform-operations.never')}
-            </span>
-          ) : (
-            <span className="relative z-[1]">
-              <TimeLabel at={item.measuredAt} testId="platform-operations.item.age" />
-            </span>
-          ),
+        cell: ({ item }) => <Age item={item} />,
       },
     ],
     [t],
