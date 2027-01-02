@@ -470,6 +470,8 @@ Each of these is a defect:
   (`agent_runner.contexts.gitpart`), or their tests.
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
+- A change that stores file contents of a session in the hub database, or in any place other than the central store of [ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md).
+- A change that stores in the central store a second copy of a file whose content git already holds, instead of its reference (repository, commit, path), or that stores git data outside the Git mirror.
 
 Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
 exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
@@ -479,6 +481,10 @@ its tool results and tool inputs, and the session metadata: by the owner's decis
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
+
+Changed by [KONZEPT E-112](docs/platform/KONZEPT.md#e-112): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+Not a defect either, for a change that builds a step of ADR-5898: a device that sends the local files of a session to that central store, and the store that keeps each of them once with a reference for what git holds.
+Every point above holds unchanged for the hub database and for every object the hub stores in it.
 
 ## Text only (E-46)
 
@@ -637,6 +643,24 @@ Each of these is a blocking defect, whoever ordered the change:
 Not a defect: the update service of the platform's own runner software ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), the owner's own exception of 2026-12-25; it covers that update and nothing else.
 Its entry in `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` belongs to it and is no defect.
 Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
+
+## A runner device manages VMs, never sessions (E-113)
+
+This is a rule of the owner ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them, and nothing that runs inside a VM is its subject.
+Each of these is a blocking defect, whoever ordered the change:
+
+- A change lets code that runs on the operating system of a device choose the VM of a session, also as a fallback, a preference it may override or a default for a missing field.
+- A change lets that code judge whether a VM has room for a session: an estimate, a reserve, a threshold or a held amount for sessions in flight.
+- A change lets that code admit, refuse, defer, queue, move, pass over or repeat a session, or keep a session waiting on the device, with or without a report to the hub.
+- A change sends an order that starts or continues a session without the VM it runs in, or lets the device complete such an order instead of refusing it.
+- A change gives the device a refusal for want of room, load or capacity other than the order to create or start a VM for which memory or disk is short at that moment and the existing licence limit of two macOS VMs per Mac (ADR-819 section 8), or lets such a refusal name, weigh or rank a session.
+- A change lets the hub's check before it orders a VM count differently from the device's refusal for want of room, so that the hub places what the device then refuses.
+- A change extends the behaviour that the row on E-113 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) lists as built today, or records an exception to E-113 or weakens its text; only the owner changes the rule.
+
+Not a defect: the device measures a VM from outside and reports the raw figures, and it refuses the start of a VM for which memory or disk is short, with those figures.
+Not a defect either: the device refuses an incomplete or malformed order, for example one without the VM of its session, and an order that fails the checks which protect it against a dishonest hub (ADR-820 sections 3 and 4).
+Not a defect either: fixes of what the row on E-113 in KONZEPT part D lists as built today (the choice, the judgement, the hold of a session and the refusals of a placed start) until the steps of ADR-5880 remove it, and those steps themselves.
+A missing feature switch is never a defect of such a step.
 
 ## A device decides nothing (E-76)
 
