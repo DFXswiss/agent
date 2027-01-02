@@ -173,6 +173,7 @@ def test_a_login_that_ends_soon_stays_in_service_and_yields_to_every_other_cause
     side of it has a `since` and a notification of its own."""
     writer, kind = meter.scene.writer, subscription_kind
     record = _record(meter, writer, kind, further=True)
+    meter.hub.clock.advance(60)  # only a report made since the record was stored can take it out of service
     at = [meter.time(-50 + 10 * step) for step in range(5)]
 
     def out_of_service() -> set[str]:
