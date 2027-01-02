@@ -1,0 +1,12 @@
+-- 20270102012500_platform_prompt_attempts: what each registration of a prompt named, until the guest accepted one
+-- requires: 20270101233000_platform_prompt_unreported
+--
+-- A registration may be lost on its way to the guest, and the next one of the same prompt may name other items. When its
+-- answer is lost as well, nothing tells at that moment which text the guest holds, so `notice_covers` keeps what both
+-- name (`agent_runner.notices.delivery._keeping`). The guest's acceptance names the registration it took, so it tells
+-- exactly what the session got, also after a restart of the runner (#5547).
+-- `notice_attempts`: a list of `{first, last, covers}`, in the order they were sent: the registrations from the attempt
+-- `first` to the attempt `last` named `covers`. Empty while none named an attempt, and NULL again once the acceptance
+-- was matched. It holds IDs only and at most `agent_runner.credentials.acting.SENT_ITEMS` entries. An older runner does
+-- not read this column.
+ALTER TABLE runner.platform_prompt ADD COLUMN notice_attempts jsonb NULL;

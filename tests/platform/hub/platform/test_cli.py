@@ -874,6 +874,55 @@ def test_a_failed_later_batch_leaves_the_certified_devices_with_the_key(
     assert plat.query("SELECT count(*) FROM hub.platform_key_wrap") == [(2 if key_works else 0,)]
 
 
+@pytest.mark.parametrize("failing", ["/v1/platform/log", "/v1/platform/key"])
+def test_the_same_named_command_finishes_what_a_failure_left(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """The second append, or the second request of wraps, of a command with named devices fails: the identical command
+    certifies the rest, gives each named device the key and leaves the device it does not name pending."""
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    monkeypatch.setattr(cli, "WRAP_PAGE", 2)
+    named = [plat.enroll().device_id for _ in range(3)]
+    other = plat.enroll().device_id
+    command = ["certify-pending", *(part for device in named for part in ("--device", device))]
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if (request.method, request.url.path) == ("POST", failing):
+            sent.append(failing)
+            if len(sent) == 2:
+                raise httpx.ConnectError("refused", request=request)
+        target = request.url.raw_path.decode("ascii")
+        response = plat.hub.base.request(request.method, target, content=request.content, headers=request.headers)
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    client = httpx.Client(base_url="http://localhost:8788", transport=httpx.MockTransport(handler))
+    assert run(*command, http=client)[::2] == (1, "agent-hub platform: the hub cannot be reached\n")
+    assert plat.query("SELECT count(*) FROM hub.platform_key_wrap") == [(2,)]
+    code, out, err = run(*command, http=client)
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-1] == "platform key epoch 1 kept; wraps stored 1 ignored 0"
+    held = plat.query("SELECT device_id::text FROM hub.platform_key_wrap")
+    assert sorted(row[0] for row in held) == sorted(named)
+    # once more with no name left to certify: nothing is appended, and the unnamed device still waits
+    assert run(*command) == (0, "no pending enrollments\nplatform key epoch 1: every certified device holds it\n", "")
+    assert plat.query("SELECT id::text FROM hub.device WHERE state = 'pending_certification'") == [(other,)]
+
+
+def test_a_name_that_is_neither_pending_nor_certified_is_refused(
+    run: Callable[..., tuple[int, str, str]], plat: Platform
+) -> None:
+    """Next to a certified device an unknown name still refuses the command, and so does a decertified device."""
+    done, waiting = plat.enroll().device_id, plat.enroll().device_id
+    assert run("certify-pending", "--device", done)[0] == 0
+    refused = (1, "", "agent-hub platform: refused: not_found\n")
+    assert run("certify-pending", "--device", done, "--device", waiting, "--device", uuid_v7()) == refused
+    assert run("decertify", "--device", done)[0] == 0
+    assert run("certify-pending", "--device", done) == refused
+    assert plat.query("SELECT id::text FROM hub.device WHERE state = 'pending_certification'") == [(waiting,)]
+
+
 def test_the_wraps_of_the_platform_key_are_sent_in_bounded_requests(
     run: Callable[..., tuple[int, str, str]], plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
