@@ -4658,7 +4658,7 @@ class WorkVms:
             if (
                 (guarded and await self._used_since(current, seen))
                 or (idle and unless_busy and not await self._unused(current))
-                or (unless_busy and await self._in_use(current, reason))
+                or (unless_busy and await self._in_use(current, reason, listed=current.remote_placement is not None))
             ):
                 raise InUse  # it stays as it was, never marked
             # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
@@ -4694,15 +4694,16 @@ class WorkVms:
             return True
         return look.paused and await records.stays(self.deps.db, vm.task_id, session_id=vm.session_id, working=True)
 
-    async def _in_use(self, vm: WorkVm, reason: str) -> bool:
+    async def _in_use(self, vm: WorkVm, reason: str, *, listed: bool = True) -> bool:
         """Whether a deletion with `unless_busy` leaves the VM as it is (called under the VM's lock): it neither runs
         nor is stopped, a call or a job is in progress, or - the idle end of a VM on another device (`placed_source`) -
         a call used it since the pass looked, also one that ended already; `_last_use` is read after the look at the
         jobs, which takes a call to that device. The idle end goes by the jobs the list names, as `idle_pass` does for
-        a VM of this device: a full list of an older helper stays full, so the VM would never end otherwise."""
+        a VM of this device: a full list of an older helper stays full, so the VM would never end otherwise. Without
+        `listed` such a list keeps the VM: one of this device that gives way (`give_way`), which the idle pass ends."""
         if vm.state not in ("running", "stopped") or self.calls[vm.id]:
             return True
-        if await self._busy(vm, listed=reason == "idle"):
+        if await self._busy(vm, listed=listed and reason == "idle"):
             return True
         if reason != "idle" or vm.remote_placement is None:
             return False

@@ -1484,6 +1484,26 @@ def test_a_full_list_of_an_older_helper_keeps_the_vm_after_an_end_for_a_move(wor
     assert reasons_of(world) == [("deleted", "session_ended")]
 
 
+def test_a_full_list_of_an_older_helper_gives_no_room_and_the_idle_pass_ends_the_vm(world: World) -> None:
+    """A VM of this device whose list may leave a running job out does not give way, also when the list became full
+    after the look. The idle pass goes by the jobs the list names: else the VM would never end."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        for at in range(LISTED):
+            world.helper.jobs[f"j-{at:012x}"] = Job(command="true", state="exited", exit_code=0)
+        world.helper_fail["version"] = jobs.ShellResult(0, b"%d\n" % (jobs.LIST_HELPER - 1), False)
+        assert await vms.give_way(8192) == 0
+        assert not await vms.retire(vm, reason="idle", unless_busy=True)
+        assert reasons_of(world) == [("running", None)]
+        assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "idle")]
+
+
 @pytest.mark.parametrize("by", ["slot_pass", "teardown"])
 def test_the_hold_of_an_end_for_a_move_outlasts_a_restart_before_anything_was_asked(world: World, by: str) -> None:
     """ADR-093 addendum PR-5764: the daemon ends after the stop of the child, before a teardown or a pass marked the
