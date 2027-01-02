@@ -1682,7 +1682,7 @@ def test_the_start_up_hook_touches_nothing_of_a_worker_that_came_meanwhile(
     assert Path(again._turn_file(SESSION)).exists()
     assert again._reloading == {}
     assert again._codex[SESSION].stop.is_set() is False
-    wait_for(lambda: state_of(context) == "prompt_delivering")
+    wait_for(lambda: state_of(context) == "idle")
 
 
 def test_the_start_up_hook_clears_what_the_former_process_left_under_the_lock(
@@ -1735,7 +1735,7 @@ def test_a_resumed_session_takes_no_prompt_for_the_worker_of_the_former_process(
     assert (raised.value.code, again._reloading) == ("state_conflict", {})
     assert again.start(SESSION) is True
     wait_for(partial(opened_again, launcher, 2))
-    wait_for(lambda: state_of(context) == "prompt_delivering")
+    wait_for(lambda: state_of(context) == "idle")
 
 
 def test_a_session_resumed_during_its_reload_takes_no_prompt_for_the_worker_before(
@@ -1759,7 +1759,7 @@ def test_a_session_resumed_during_its_reload_takes_no_prompt_for_the_worker_befo
     assert (state_of(context), manager._reloading) == ("sandbox_ready", {})
     assert manager.start(SESSION) is True
     wait_for(partial(opened_again, launcher, 2))
-    wait_for(lambda: state_of(context) == "prompt_delivering")
+    wait_for(lambda: state_of(context) == "idle")
 
 
 # -- threads that cannot start, for both programs ---------------------------------------------------------------------

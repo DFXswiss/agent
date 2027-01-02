@@ -2098,10 +2098,7 @@ Per session (created by `agent-guest-control`):
     revocations, pauses and the other bounds are unchanged.
   - The bound counts from the unit's start; every suspend and resume starts a new unit.
     The hub orders `rest_at_limit` for every main session with a lifetime (device state, task 01a29fc0), and the runner passes it to a guest with the change `RUNTIME-LIMIT-RESTS` as `limits.rest_at_limit` (`agent_runner.sessions.lifetime`).
-    When `RuntimeMaxSec` ends the unit of such a session while it rests between turns, the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
-    For both agent programs that is an `idle` session and one that resumed its conversation and waits in `prompt_delivering` (`SessionManager._between_turns`); a new conversation that waits for its first prompt fails as before.
-    A prompt the second program has not accepted yet ran nothing: the session rests, the guest withdraws the registration without a refusal as at a suspend, and the runner hands the prompt over again with the resume; what a person asked for in the terminal is refused there.
-    The guest types a prompt into the first program's pane before that program accepts it, so a resumed session of that program with an undecided prompt fails as before.
+    When `RuntimeMaxSec` ends the unit of such a session while it rests between turns (`idle`), the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
     Its subagents and VMs stay, and its next wake resumes it in a new unit; within a turn, or without the order, it fails `agent_exited` as before.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
@@ -2383,8 +2380,7 @@ A row without it gets no line.
   start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
-  The ready report of a resumed session of the second program is the fact `turn_finished`, as its `idle` was before that program waited at `prompt_delivering` (the guest marks the record `turn_settled`, ADR-064 section 1b).
-  The overflow and the accepted request come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
+  The same two facts come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
   Each shortening of the second program's conversation is journaled as `PreCompact` and, once finished, `PostCompact`: one a person types in its terminal by the guest that starts it, one the program makes by itself inside a turn from the program's own notification (`codex_stdio.COMPACTION_ITEM`).
   While the guest has that program shorten the conversation a person asked to shorten, its request for a summary goes out without a confirmed turn, and its answer reaches the program only whole and without a tool call (ADR-064 section 1b).
   A refusal of that request as too long is no overflow fact.
@@ -2617,7 +2613,6 @@ wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
 The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
 A reload within that time hands the rest of it to the next worker.
-That program reports a resumed conversation that waits without a prompt as `prompt_delivering`, as the first program does: `idle` would be the end of a turn, which drops the retries of a refused turn and ends a subagent's instruction.
 A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.

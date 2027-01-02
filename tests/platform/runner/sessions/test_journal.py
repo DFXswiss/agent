@@ -747,11 +747,6 @@ def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig)
     run(rig, body)
 
 
-async def context_facts(found: Kit) -> list[str]:
-    audits = await found.of_kind("audit")
-    return [item["detail"]["fact"] for item in audits if item["action"] == "session.context_fact"]
-
-
 def test_the_facts_of_the_second_programs_conversation_reach_the_hub_as_the_firsts(rig: Rig) -> None:
     """Its refused turn names the same error class, and the facts depend on the record alone, not on the program."""
 
@@ -808,44 +803,6 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
         assert {(item["session_id"], item["target_id"], item["result"]) for item in audits} == {(sid, sid, "ok")}
         assert (await found.stored(sid)).state == "idle"  # the runner ends nothing
         assert (await found.transitions(sid))[-1] == ("idle", None)
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize("wake", [None, records_module.TERMINAL_WAKE])
-@pytest.mark.parametrize(("mark", "resumed"), [({}, []), ({"turn_settled": True}, ["turn_finished"])])
-def test_a_ready_report_that_settles_the_turn_leaves_an_old_overflow_behind(
-    rig: Rig, mark: dict[str, bool], resumed: list[str], wake: str | None
-) -> None:
-    """ADR-064 section 1b: that report was `idle` before, the end of a turn for the hub's facts. The fact is the only
-    trace of a turn's end. A ready report without the mark has none, and neither has a state the session repeats."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        named = {"claude_session_id": CLAUDE_ID}
-        found.guest.emit(sid, "session.state", state("prompt_delivering", **named))  # a start
-        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT, **named})
-        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
-        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", **named))
-        found.guest.emit(sid, "session.state", state("suspended"))
-        await consume(found, reader)
-        before = ["overflow", "turn_failed"]
-        assert await context_facts(found) == before
-        async with env.pool.connection() as conn:
-            await records_module.update(conn, sid, state="resuming", resume_reason=wake)
-        ready = state("prompt_delivering", **named, **mark, moved_target=1)
-        found.guest.emit(sid, "session.state", ready)
-        await consume(found, reader)
-        assert reader.skipped == 0, found.lines
-        assert await context_facts(found) == [*before, *resumed]
-        actions = {item["action"] for item in await found.of_kind("audit")}
-        assert actions == {journal_module.CONTEXT_FACT}
-        assert (await found.stored(sid)).state == ("resuming" if wake is None else "idle")
-        if wake is not None:
-            found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=OTHER_CLAUDE_ID))
-            await consume(found, reader)
-            assert await context_facts(found) == [*before, *resumed]
 
     run(rig, body)
 

@@ -1,1 +1,0 @@
-{"kind": "rule", "reason": "an older runner does not report that a resumed session of the second agent program left the overflow of an earlier turn behind, so the hub can end it for that overflow once it is awake"}

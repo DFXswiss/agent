@@ -253,10 +253,9 @@ JOURNAL_ADDITIONS = {
     # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
     # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335);
     # early_stop_checked: contracts/changes/ADR-4681-session-rest.md (guest change REST-CHECKED);
-    # early_stop_scope: contracts/changes/ADR-4681-early-stop-settled.md (guest change EARLY-STOP-SCOPE);
-    # turn_settled: contracts/changes/CONTEXT-OVERFLOW.md (guest change TURN-SETTLED)
+    # early_stop_scope: contracts/changes/ADR-4681-early-stop-settled.md (guest change EARLY-STOP-SCOPE)
     "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
-    " attempt early_stop_checked early_stop_scope turn_settled",
+    " attempt early_stop_checked early_stop_scope",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",

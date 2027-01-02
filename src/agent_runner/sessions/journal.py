@@ -54,9 +54,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 - Facts of a conversation that no longer fits (ADR-064 section 1a): `guest.error context_overflow` (the provider
   refused a request as too long), a `session.hook` of `PreCompact` (a compaction started) or `PostCompact` (it
-  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), a ready
-  report with `turn_settled` (also a finished turn, for these facts only: ADR-064 section 1b), and a `usage` with
-  `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
+  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), and a `usage`
+  with `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
@@ -347,8 +346,6 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
                 await target_moved(journal, conn, session, record)
                 await stopped_early(journal, conn, session, record, at)
                 await turn_checked(journal, conn, session, record)
-            elif record.body.get("turn_settled") is True and session.state != "idle":  # no end for anything else
-                await context_fact(journal, conn, session, TURN_FINISHED, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(

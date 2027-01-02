@@ -19,10 +19,6 @@ Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CON
   started and since the session's last `context_overflow`: the conversation fit again.
   An older runner ignores it.
   Fixtures: `fixtures/guest/journal/usage/{valid/context-answered,invalid/context-answered-false}`.
-- Added 2027-01-02: `guest/journal/record.json` `session.state`: the new optional `turn_settled` (`true` only, guest change `src/agent_guest/contract_changes/TURN-SETTLED.json`) with `prompt_delivering` - a resumed session of the second agent program is ready and waits.
-  It reported `idle` there before, which was the end of a turn for the facts below; for everything else the report ends none (ADR-064 section 1b).
-  An older runner ignores the field.
-  Fixtures: `fixtures/guest/journal/session.state/{valid/turn-settled,invalid/turn-settled-false}`.
 - `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below.
   The guest
   never reports it.
@@ -39,8 +35,6 @@ Producer: the runner; consumer: the hub.
   `at` the time of the guest's record, by which the hub orders the facts.
   Never a message or content.
   An older hub rejects that one item (`outbox.rejected`); nothing else changes.
-  Since 2027-01-02 `turn_finished` is also a ready report with `turn_settled` (above); no field and no value of the audit changes.
-  The runner version rises for it by the raise file `runner_raises/PR-5501.json` of both packages (kind `rule`); the minimum runner version stays.
   Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 

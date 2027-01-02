@@ -174,10 +174,6 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
 - A request for a summary that the provider refuses as too long is no `context_overflow` fact of section 1a: the gateway reports none for a request in the window.
   The turn that was too long reported its own before.
   Without one, the refused shortening would be the overflow of a conversation no turn found too long, and an older turn that failed for another reason would let the hub end the session.
-- A resumed session of this program that is ready waits at `prompt_delivering`, as one of the first program does, and no longer reports `idle`.
-  That `idle` was the fact `turn_finished` of section 1a for the hub, so an overflow from before the pause did not end a session that was woken without an instruction.
-  The guest therefore marks this ready report (`turn_settled`), and the runner carries the mark as `turn_finished` and as nothing else of a turn's end.
-  The runner asks for no agent program there: only the guest knows what its program's report was before.
 - Each shortening is journaled as `PreCompact` and, once finished, `PostCompact`: the typed one by the guest, one inside a turn from the program's item `contextCompaction` (`item/started`, `item/completed`).
   The source is the schema the pinned 0.166.0 writes with `app-server generate-json-schema`.
   One that failed or was interrupted has no `PostCompact`, so the hub does not take the conversation for one that fits again.

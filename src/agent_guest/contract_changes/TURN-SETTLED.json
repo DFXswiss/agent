@@ -1,6 +1,0 @@
-{
-  "summary": "The ready report (prompt_delivering) of a session that went on with its conversation and waits says that the turn from before the pause is over (turn_settled, ADR-064 section 1b), where its program reported idle before; the runner carries it as the fact turn_finished.",
-  "parts": [
-    "contracts/guest/journal/record.json"
-  ]
-}

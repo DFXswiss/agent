@@ -405,9 +405,8 @@ def rests_at_limit(details: Mapping[str, Any], ordered: bool) -> bool:
     suspend and resume starts a new unit. A main session that waits between its turns for its subagents for hours is
     never suspended by the idle rule and reached it on 2026-12-22 four times (task 01a29fc0): ``failed``
     ``agent_exited`` stopped its subagents and deleted its task's work VM. The hub orders for such a session that,
-    ended between its turns (``idle``, or resumed and waiting: ``_between_turns``), it ends ``suspended``
-    - its conversation is on disk, as after a suspend - and ``_ended`` and, for the second program,
-    ``_finish_codex_worker`` carry that out; ended within a turn, it fails as before and the hub repeats the turn
+    ended while it rests (``idle``), it ends ``suspended`` - its conversation is on disk, as after a suspend - and
+    ``_ended`` carries that out; ended within a turn, it fails as before and the hub repeats the turn
     (``agent_hub.sessions.recovery``). Without the order (a subagent, an older runner) it fails as before."""
     return ordered and details.get("runtime_limit") is True
 
@@ -611,7 +610,7 @@ class _End:
     reason: str | None
     """The failure the unit's end itself names; None: only that the agent ended."""
     rests: bool
-    """Whether a session between its turns (``_between_turns``) rests instead of failing (``rests_at_limit``)."""
+    """Whether an ``idle`` session rests instead of failing (``rests_at_limit``)."""
     early: bool
     """The agent ended within ``START_WINDOW_SECONDS``."""
 
@@ -706,9 +705,6 @@ class _CodexRunning:
     (``_resume_piped``)."""
     adopted: bool = False
     """It stands for the worker of the former control process (``_adopt``), not for one of this process."""
-    resting: bool = False
-    """(Under the manager's lock.) Its unit reached its lifetime between two turns and the session will rest: from then
-    on ``submit_codex`` refuses every prompt (``_finish_codex_worker``)."""
 
 
 @dataclass
@@ -1732,12 +1728,6 @@ class SessionManager:
         told = running.stop.is_set() or session_id in self._stopping
         # outside the lock, as the first program's (`_ended`): the journal lookup may take a moment
         how = self._piped_end(session_id, running) if failed and not told else None
-        with self._lock:
-            session = self.context.state.session(session_id)
-            # read while the session has its worker (`waits_resumed`); one step with the refusal of every later prompt,
-            # which no turn of this worker would take (`submit_codex`)
-            rests = how is not None and how.rests and session is not None and self._between_turns(session)
-            running.resting = rests
         self._refuse_typed(running)
         if running.protocol is not None:
             running.protocol.teardown()  # closes the terminal's connections too
@@ -1752,11 +1742,7 @@ class SessionManager:
                 ended = True
             session = self.context.state.session(session_id)
             if how is not None and not stopped and session is not None and session.state not in ENDED_STATES:
-                if running.resting:
-                    # no turn began with them: without a refusal the runner hands them over again with the resume,
-                    # as after a suspend (`suspend_piped`); only here, as a reload would go on with them
-                    for prompt_id in prompts.undecided(self.context.journal, session_id):
-                        prompts.drop(self.context.journal, session_id, prompt_id)
+                if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
                     self._fail(session, how.cause(session.state == "agent_starting"), how.details)
@@ -1813,20 +1799,14 @@ class SessionManager:
         return body
 
     def _codex_ready(self, session_id: str, start: _Start) -> None:
-        """A start without an initial prompt: the second program waits in its terminal for one (``prompt_delivering``),
-        on a new conversation (``waits_fresh``) and on a resumed one (``waits_resumed``), as the first program does.
-        ``idle`` would be the end of a turn for the runner, which then drops the retries of a refused turn and ends a
-        subagent's instruction (``agent_runner.model.retry``, ``subagents.session_state``). Only for the facts of a
-        conversation that is too long the report of a resumed one still ends the turn before the pause, as that
-        ``idle`` did (``turn_settled``, ADR-064 section 1b). The third program, which has no terminal and continues no
-        conversation, rests (``idle``)."""
-        state = "prompt_delivering" if start.agent == "codex" else "idle"
+        """A start without an initial prompt: a new conversation of the second program waits in its terminal for the
+        first one (``prompt_delivering``), as the first program's does; a resumed one rests (``idle``), as the runner
+        reports the first program's, and so does the third program, which has no terminal."""
+        state = "prompt_delivering" if start.agent == "codex" and start.resume is None else "idle"
         with self._lock:
             session = self.context.state.session(session_id)
             if session is not None and session.state == "agent_starting":
                 body = self._codex_state_body(session, state)
-                if state == "prompt_delivering" and start.resume is not None:
-                    body["turn_settled"] = True
                 with self.context.journal.transaction() as db:
                     self.context.state.save_session(_with_state(session, state), db)
                     self.context.journal.insert(db, "session.state", body, session_id)
@@ -2007,8 +1987,7 @@ class SessionManager:
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
         prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
-        that is being stopped or suspended, or whose ended worker decided that it rests (``_CodexRunning.resting``),
-        refuses it: its worker takes none any more."""
+        that is being stopped or suspended refuses it: its worker takes none any more."""
         with self._lock:
             if self.agent_kind(session_id) == "claude":
                 return False
@@ -2022,8 +2001,6 @@ class SessionManager:
                 if running is None and session is not None and session_id in self._found:
                     running = self._adopt(session)  # a prompt right after a restart of the control process
             if running is None or session is None or session.state in ENDED_STATES:
-                raise SessionError("state_conflict")
-            if running.resting and not running.stop.is_set():  # a reload that stopped it goes on with its prompts
                 raise SessionError("state_conflict")
             if prompt_id in running.queued or any(prompt_id == waiting for waiting, _text in running.handed):
                 return True
@@ -2122,18 +2099,13 @@ class SessionManager:
     def waits_resumed(self, session_id: str) -> bool:
         """The session's agent resumed an existing conversation and waits in its terminal without a prompt: state
         ``prompt_delivering``, its current run started with ``--resume`` (``run.resumed`` of the meta file, also
-        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``; the second
-        program's run: ``_CodexRunning.start``). Such a session is between turns like an ``idle`` one: a wake without
-        input (``terminal_wake``, ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it
-        ``idle``, leaves it there until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of
-        its own are never it."""
+        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``), first
+        program only. Such a session is between turns like an ``idle`` one: a wake without input (``terminal_wake``,
+        ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it ``idle``, leaves it there
+        until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of its own are never it."""
         session = self.context.state.session(session_id)
         if session is None or session.state != "prompt_delivering" or session.claude_session_id is None:
             return False
-        piped = self._codex.get(session_id)
-        if piped is not None:
-            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
-            return piped.start.resume is not None
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not True or run.get("deferred_prompt_id") is not None:
             return False
@@ -2153,7 +2125,8 @@ class SessionManager:
             return False
         piped = self._codex.get(session_id)
         if piped is not None:
-            return piped.start.resume is None  # as in `waits_resumed`
+            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
+            return piped.start.agent == "codex"
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not False or run.get("deferred_prompt_id") is not None:
             return False
@@ -2192,18 +2165,18 @@ class SessionManager:
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
-        is neither idle nor waits for a prompt in its terminal (``waits_fresh``, ``waits_resumed``), has no thread yet,
-        is being stopped or its worker is unknown. A deadline after an ``interrupt`` (``settle_until``) goes on with the
-        next worker, which holds the prompts that waited (``_launch_next``). What a person typed and no turn has yet is
-        refused in the terminal, which closes. A thread that has had no turn has no rollout, and the program refuses to
-        resume it (a moved orchestrator, whose prompt the runner holds until the import): the new unit then starts a new
-        thread, whose ID replaces the old one (``_codex_thread``)."""
+        is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its
+        worker is unknown. A deadline after an ``interrupt`` (``settle_until``) goes on with the next worker, which
+        holds the prompts that waited (``_launch_next``). What a person typed and no turn has yet is refused in the
+        terminal, which closes. A thread that has had no turn has no rollout, and the program refuses to resume it (a
+        moved orchestrator, whose prompt the runner holds until the import): the new unit then starts a new thread,
+        whose ID replaces the old one (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
             if (
                 session is None
-                or not (session.state == "idle" or self.waits_fresh(session_id) or self.waits_resumed(session_id))
+                or not (session.state == "idle" or self.waits_fresh(session_id))
                 or session_id in self._stopping
                 or running is None
                 or session.claude_session_id is None
@@ -2560,7 +2533,7 @@ class SessionManager:
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
             if how is not None and session is not None and not stopped and session.state not in ENDED_STATES:
-                if how.rests and self._between_turns(session):
+                if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
                     self._fail(session, how.cause(), how.details)
@@ -2595,21 +2568,6 @@ class SessionManager:
             # (`agent_start_failed` marks a restored checkpoint as a start failure)
             reason = "agent_exited" if vm_short else "oom"
         return _End(details, reason, rests, elapsed < START_WINDOW_SECONDS)
-
-    def _between_turns(self, session: Session) -> bool:
-        """(Under the lock, while the second program's worker is still known.) Whether the session, of either program,
-        rests when its unit reaches its lifetime: it is ``idle``, or it resumed its conversation and waits for a prompt
-        (``waits_resumed``). A prompt of the second program that is not accepted yet ran nothing, as the acceptance
-        makes the session ``working`` before the program gets the text, so it holds no rest back: a registered one
-        comes again with the resume (``_finish_codex_worker``), a typed one is refused in its terminal. The guest types
-        a prompt into the first program's pane before that program accepts it, so a registered one that is undecided in
-        a resumed session may have run and the session fails. A new conversation that waits (``waits_fresh``) has
-        nothing a resume could continue."""
-        if session.state == "idle":
-            return True
-        if not self.waits_resumed(session.id):
-            return False
-        return session.id in self._codex or not prompts.undecided(self.context.journal, session.id)
 
     def _rest(self, session: Session) -> None:
         """(Under the lock.) No turn ran when the unit reached its lifetime: the session rests as after the runner's
