@@ -71,7 +71,7 @@
 //   check for humans the admin answers with its own identity like an own one (`login.ts`).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
-import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
+import { newHeader, openCredentialWith, sealCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
@@ -420,9 +420,9 @@ export async function openSubscription(
     (org === undefined
       ? authorKey(context.store, userId, identity, header.author)
       : orgAuthorKey(context.store, org, header.author)) ?? refuse('author_not_writer');
-  const checked = await verifyCredential(record, sigKey);
-  const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
-  const body = parseJson(await openCredential(secret, record, sigKey));
+  const keyOf = ({ epoch }: Fields) => keys.find((item) => item.epoch === epoch)?.key ?? refuse('epoch_stale');
+  const { header: checked, plaintext } = await openCredentialWith(keyOf, record, sigKey);
+  const body = parseJson(plaintext);
   if (!readableBody(kindOfProvider(provider), body)) refuse('params_invalid');
   return { header: checked, provider, primary: found.primary === true, body };
 }

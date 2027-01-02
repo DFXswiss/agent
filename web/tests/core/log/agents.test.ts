@@ -11,7 +11,7 @@ import {
   signText,
 } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
-import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
+import { buildEntries, checkLogEntry, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
 import { credentialLosses } from '../../../src/core/credentials/rotation';
 import { checkEvent } from '../../../src/core/log/events';
@@ -95,6 +95,18 @@ async function org(): Promise<World> {
   world.add(aliceBot, bobBot, bobBot2, carol, mallory);
   return world;
 }
+
+describe('the agent member of genesis and accept', () => {
+  it('is refused when it is no object', async () => {
+    const world = new World(await idOf('org without agent'), await idOf('wg without agent'));
+    const genesis = { type: 'genesis', subject: alice.id, pub: alice.identity.public(), default_wg: world.defaultWg };
+    for (const agent of ['x', null, []]) {
+      const fields = { ...genesis, private: true, agent } as unknown as LogFields;
+      const body = logBody({ org: world.org, head: null }, alice.id, fields, TS);
+      expect(await code((async () => checkLogEntry({ body, sig: '' }))())).toBe('header_invalid');
+    }
+  });
+});
 
 describe('agent_add', () => {
   it('adds an agent by its user with wraps of every held epoch, and by the agent itself', async () => {

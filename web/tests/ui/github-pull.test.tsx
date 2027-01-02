@@ -734,6 +734,33 @@ describe('the reviews of a release', () => {
     for (const query of asked) expect(query.get('limit')).toBe('10');
   });
 
+  it('name no number while the hub counts anew, and say a further page a search could not read', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const granted = await workgroups(t, 12);
+    base(t, [t.wg, ...granted]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    oneRead(t, []);
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...RELEASE }));
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: granted[0]! }));
+    t.client.on(MINE, (_body, target) => {
+      const further = target.includes('part=places');
+      if (further) throw new HubError('unavailable', 503);
+      return { ...releaseIn(t, granted, target), places_total: null };
+    });
+    for (const wg of granted)
+      t.client.on(`GET /v1/workgroups/${wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: false }));
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(screen.getAllByTestId('release.places.item')).toHaveLength(10));
+    const all = screen.getByTestId('release.places.overview.show-all');
+    await waitFor(() => expect(all).toHaveTextContent(/^Show all$/));
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('release.all.place')).toHaveLength(10));
+    expect(screen.queryByTestId('release.all.failed')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'release' } });
+    expect(await screen.findByTestId('release.all.failed')).toBeVisible();
+  });
+
   it('list no workgroup of the release action for another repository', async () => {
     const t = await taskWorld();
     profile(t);
