@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import conditions, owners, rulesrelease
+from agent_hub.automerge import conditions, owners, reads, rulesrelease, store
 from agent_hub.automerge.conditions import Conditions, dispatch_wanted, first_missing, ready_wanted
 from agent_hub.automerge.rules.paths import rules_document, rules_files
 from tests.platform.hub.automerge.test_conditions import NONE, NOW, broken, missing
@@ -194,3 +194,33 @@ def test_no_lifting_list_names_them() -> None:
 def test_both_reasons_are_conditions_of_the_merge() -> None:
     assert set(rulesrelease.REASONS) <= {name for name, _check in conditions.CHECKS}
     assert set(rulesrelease.REASONS) <= conditions.READY_WAITS
+
+
+SHA = "a" * 40
+STORED = store.State("waiting", "rules_release", "k", head_sha=SHA)
+SEEN = reads.Read(mapped=True, listed=True, reader="ok", pull_read=True, head_sha=SHA, rules_released=False)
+
+
+@pytest.mark.parametrize(
+    ("state", "read", "holds"),
+    [
+        (STORED, SEEN, True),
+        (replace(STORED, reason="rules_mixed"), SEEN, True),
+        (replace(STORED, reason="protected_path"), SEEN, True),
+        # a release ends only the wait for it
+        (STORED, replace(SEEN, rules_released=True), False),
+        (replace(STORED, reason="rules_mixed"), replace(SEEN, rules_released=True), True),
+        (STORED, replace(SEEN, head_sha="b" * 40), False),
+        (STORED, replace(SEEN, pull_read=False), False),
+        (STORED, replace(SEEN, head_sha=None), False),
+        (replace(STORED, head_sha=None), replace(SEEN, head_sha=None), False),
+        (replace(STORED, reason="guard"), SEEN, False),
+        (replace(STORED, state="stopped"), SEEN, False),
+        (None, SEEN, False),
+    ],
+)
+def test_what_the_files_hold_stays_known_only_for_the_same_head(
+    state: store.State | None, read: reads.Read, holds: bool
+) -> None:
+    """`store._holds_rules`: a shown reason, never a condition; the conditions are read from fresh facts alone."""
+    assert store._holds_rules(state, read) is holds

@@ -11,8 +11,8 @@ protected path.
   [--quiet-minutes M]`: the setting of the task's link to the pull request (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/
   {tag}/auto-merge`, `wg:write` or an admin of the organization) with the optional extra conditions of decision D1; the
   link is found as `pr show` finds it (its tag under every epoch the user holds of the task's workgroup), a bare number
-  among the task's own links. `pr show` and `pr list` print the link's `auto_merge` as the hub serves it
-  (`pulls.open_row`).
+  among the task's own links. `pr show` and `pr list` print the link's `auto_merge` as the hub serves it, and who or
+  what holds it where it is not in effect (`auto_merge_held`, `pulls.open_row`).
 - `wg auto-merge --wg <wg>`: the workgroup's switch and merge account (`GET /v1/workgroups/{wg}/auto-merge`);
   with `--on`/`--off`, `--identity <id>` or `--no-identity` the same route's `PUT` (an admin of the organization; the
   value not given stays as the hub has it).
@@ -121,6 +121,7 @@ def pr_auto_merge(
     answer = account.call("PUT", target, body)
     if not pulls.valid_auto_merge(answer):
         raise unverified("response_invalid")
+    pull = None if link["repo"] is None else (str(link["repo"]), int(link["number"]))
     return {
         "task_id": task,
         "url": weblinks.task_url(account, link.get("org_id"), task),
@@ -130,7 +131,7 @@ def pr_auto_merge(
         "epoch": link["epoch"],
         "tag": link["tag"],
         "auto_merge": answer,
-        "auto_merge_line": pulls.auto_merge_line(answer),
+        "auto_merge_line": pulls.auto_merge_line(answer, pull=pull),
     }
 
 

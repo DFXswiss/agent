@@ -1449,6 +1449,32 @@ Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable co
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
 There is no new feature switch; the owner asked for none.
 
+## Addendum of 2027-01-02: a link whose auto-merge is not in effect says why and who set it
+
+On 2027-01-02 finished pull requests stayed open with an `off` that sessions had set for their persons, and their links showed neither a state nor a reason nor who it was.
+Others changed rules documents alone and waited for a release, but the reason alternated with `not_read_yet`, and no place named the whole command.
+No merge condition changes here: an `off` stays a hold, and a merge still needs fresh facts.
+
+- **Who holds it**: a link's answer carries `auto_merge_held` beside the unchanged `auto_merge` (contracts/changes/PR-LINK-HELD.md, `agent_hub.automerge.holding`): the `off` that holds the pull request with its person, time, origin and last reason before, the closed task, or the head that waits for a release.
+  Of several `off` the own one is named first, then the newest of the same workgroup, then any one of another workgroup, of which no task ID is told.
+- **Beside, not inside**: released agent tools and pages refuse a row whose `auto_merge` holds an unknown key and ignore an unknown key of the row.
+  So the field is new and optional on the row, and both clients leave out a form of it they do not know.
+- **Who sees it**: a reader of the workgroup sees, of an `off` of another workgroup, its person, time and origin, and no task ID.
+  A member may see that: every reader with access of their own is a member of the same organization and can list its members (`agent_hub.orgs.rights.wg_access`).
+  A support person reads a released workgroup without being a member ([ADR-096](096-support-release.md)), so `by` is null for them there: another workgroup's link holds it, and nobody is named (`holding.for_reader`).
+- **Stored with the row** ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `contexts.link_states` reads the holders, one statement only for links set `off` and one only for those of closed tasks; no request and no decision reads them.
+  A request that stores a row keeps the stored holder while the link's `auto_merge` is the same and it changed no setting, and leaves it out otherwise; the pass it wakes after its commit stores the holder and sends the frame `pr_links`.
+- **A person confirms**: a person who sets what a session had set is recorded with their time and `person`, like a change; a session that repeats a person's setting changes nothing.
+- **Through what**: `hub.pr_link_auto_merge.set_via` and the audit detail `via` of `pr.auto_merge_setting` say `person` or `session`.
+  The actor stays the person, and the hosted orchestrator, which sets with its user's word (ADR-1528), counts as the person.
+- **A reason that rests on the files of the head stays** (`protected_path`, `rules_mixed`, `rules_release`; `store._holds_rules`) while the facts of the same head are only too old, without an audit row or a notice.
+  A new head ends it, and so does the release of the head for `rules_release`.
+- **The command**: `pr show`, the page and the notice of the session name `agent-platform pr release-rules` with the repository, the number and the exact head; the notice still says that no session gives the release ([ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md)).
+
+Data: hub migration `20270102151500_pr_link_auto_merge_via` adds the nullable column after its lock step `20270101060002_auto_merge_setting_lock_order`; no row changes, and null means set before the column.
+A hub rolled back to before the column leaves it as it is when it changes a setting, so `via` of such a row may name the setting before.
+There is no feature switch.
+
 ## Addendum of 2027-01-02: a creation is compared with the ID the reader keeps
 
 - **The comparison**: `admins.creation_counts` first compares the creation's ID (`hub.core_pull_task.pull_id`) with GitHub's ID of the present pull request (`hub.core_pull.github_id`), which every delivery and every read writes together with the rest of that row.

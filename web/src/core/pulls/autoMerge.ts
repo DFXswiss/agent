@@ -7,6 +7,8 @@
 //   `refusals` and the time; anything else is null. A link row whose field is present and
 //   malformed is refused as a whole (`isAutoMergeField`, used by `isLinkRow`). Nothing here computes whether the link
 //   is a candidate or what it waits for: the browser shows what the hub decided (KONZEPT E-58).
+// - `parseAutoMergeHeld`: the row's `auto_merge_held` beside it (contracts/changes/PR-LINK-HELD.md): who set a link of the
+//   pull request `off`, its closed task, or the head whose rules documents an admin releases (`releaseCommand`).
 // - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`, or an
 //   admin of the organization while the workgroup is not archived; a session may only set `off`, which the hub
 //   enforces); the answer replaces the link's `autoMerge` in the store.
@@ -17,14 +19,22 @@ import { isRecord } from '../registry';
 import {
   type AutoMerge,
   type AutoMergeConditions,
+  type AutoMergeHeld,
   type AutoMergeSetting,
   type PullLink,
   parseReadDetail,
 } from '../store/slices/pulls';
 import type { TasksContext } from '../tasks/pull';
+import type { PullRef } from './address';
 import { setLinkAutoMerge } from './state';
 
-export type { AutoMerge, AutoMergeConditions, AutoMergeDetail, AutoMergeSetting } from '../store/slices/pulls';
+export type {
+  AutoMerge,
+  AutoMergeConditions,
+  AutoMergeDetail,
+  AutoMergeHeld,
+  AutoMergeSetting,
+} from '../store/slices/pulls';
 
 export const AUTO_MERGE_SETTINGS: readonly AutoMergeSetting[] = ['on', 'off', 'inherit'];
 export const AUTO_MERGE_STATES = ['waiting', 'merging', 'merged', 'stopped'] as const;
@@ -228,6 +238,43 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
 /** A link row's `auto_merge`: absent or null (a hub before ADR-695, or no record), or of the contract's form. */
 export const isAutoMergeField = (value: unknown): boolean =>
   value === undefined || value === null || parseAutoMerge(value) !== null;
+
+const HELD_KEYS: Readonly<Record<AutoMergeHeld['kind'], readonly string[]>> = {
+  off: ['kind', 'link', 'by', 'at', 'via', 'task_id', 'reason'],
+  task_closed: ['kind', 'at', 'reason'],
+  rules_release: ['kind', 'head_sha'],
+};
+const HEAD = /^[0-9a-f]{40}$/;
+
+/** What holds the link's auto-merge where `auto_merge` cannot say it (`pr_link_auto_merge_held`,
+ *  contracts/changes/PR-LINK-HELD.md), or null: nothing does, an older hub, or a form the browser does not know - the row
+ *  then says what `auto_merge` says. */
+export function parseAutoMergeHeld(value: unknown): AutoMergeHeld | null {
+  if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(HELD_KEYS, value.kind)) return null;
+  const kind = value.kind as AutoMergeHeld['kind'];
+  const keys = HELD_KEYS[kind];
+  if (Object.keys(value).length !== keys.length || !keys.every((key) => key in value)) return null;
+  const { at, reason, link, by, via, task_id: taskId, head_sha: headSha } = value;
+  if (kind === 'rules_release') {
+    return typeof headSha === 'string' && HEAD.test(headSha) ? { kind, headSha } : null;
+  }
+  if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) return null;
+  if (!(reason === null || (AUTO_MERGE_REASONS as readonly unknown[]).includes(reason))) return null;
+  const last = { at, reason: reason as string | null };
+  if (kind === 'task_closed') return { kind, ...last };
+  if (link !== 'own' && link !== 'other' && link !== 'other_workgroup') return null;
+  if (via !== null && via !== 'person' && via !== 'session') return null;
+  // only a link of another workgroup names no task, and to a support person not who set it
+  const elsewhere = link === 'other_workgroup';
+  if (!(typeof by === 'string' && UUID.test(by)) && !(by === null && elsewhere)) return null;
+  if (elsewhere ? taskId !== null : !(typeof taskId === 'string' && UUID.test(taskId))) return null;
+  return { kind, link, by: by as string | null, via, taskId: taskId as string | null, ...last };
+}
+
+/** The one command with which an admin of the repository releases the rules documents of `ref` at `headSha` (ADR-4767);
+ *  the agent tool's line names the same one (`release_command` of `agent_platform/pulls.py`). */
+export const releaseCommand = (ref: PullRef, headSha: string): string =>
+  `agent-platform pr release-rules --repo ${ref.repo} --pr ${ref.number} --head ${headSha}`;
 
 /** The conditions as the hub takes them (`github_approvals`, `checks`, `quiet_minutes`). */
 export function conditionsBody(conditions: AutoMergeConditions): Record<string, unknown> {

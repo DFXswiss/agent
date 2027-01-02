@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import holding
 from agent_hub.contexts import jobs, linkstates, store, watch
 from agent_hub.contexts.linkstates import Fact, LinkStates, age_class, rows_of
 from agent_hub.crypto.encoding import format_time
@@ -336,6 +337,101 @@ def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoin
     desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
     link_pass(checkpoints)
     assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None] * 4
+
+
+def test_the_list_names_who_holds_a_link_as_the_read_of_it_does(checkpoints: Checkpoints) -> None:
+    """The pass stores what holds a link with its row (`automerge.holding`), so the list and the read of one link say
+    the same; the next pass takes it back with the setting."""
+    task, _session = checkpoints.outbox.session()
+    links = [linked(checkpoints, task, number) for number in (1, 2)]
+    for link in links:
+        tied(checkpoints, link)
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer.id
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, set_via)"
+        " VALUES (%s, 1, %s, 'off', '{}', %s, now(), 'session')",
+        desk.wg,
+        links[0],
+        writer,
+    )
+    link_pass(checkpoints)
+    rows = {row["tag"]: row.get("auto_merge_held") for row in page(checkpoints, state="open")["items"]}
+    assert rows[links[1]] is None
+    found = rows[links[0]]
+    assert (found["kind"], found["link"], found["by"], found["via"]) == ("off", "own", writer, "session")
+    status, one = error(checkpoints.scene.reader.browser.get(f"{path(checkpoints)}/1/{links[0]}"))
+    assert (status, one["auto_merge_held"]) == (200, found)
+    desk.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit'")
+    link_pass(checkpoints)
+    assert [row.get("auto_merge_held") for row in page(checkpoints, state="open")["items"]] == [None, None]
+
+
+def test_a_request_leaves_who_holds_a_link_to_the_pass_it_wakes(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No request runs the two statements of `automerge.holding`, which read every link of the pull request in every
+    workgroup: here each of them fails. A request keeps the stored holder while the link's auto-merge is the same, and
+    leaves it out after a change of the setting; the pass stores it and tells the readers."""
+    task, _session = checkpoints.outbox.session()
+    link, writer = linked(checkpoints, task, 1), checkpoints.scene.writer
+    listed, _pull = tied(checkpoints, link)
+    link_pass(checkpoints)
+
+    def held() -> Any:
+        [row] = page(checkpoints, state="open")["items"]
+        return row["auto_merge"]["setting"], row.get("auto_merge_held")
+
+    def passed() -> int:
+        """The frames `pr_links` of the next pass."""
+        published.clear()
+        link_pass(checkpoints)
+        return sum(entry.frame == linkstates.FRAME for entry in published.items())
+
+    def put(setting: str) -> None:
+        answer = error(writer.browser.put(f"{path(checkpoints)}/1/{link}/auto-merge", json={"setting": setting}))
+        assert answer[0] == 200, answer
+
+    with monkeypatch.context() as requests:
+        for statement in ("_HOLDERS", "_CLOSED"):
+            requests.setattr(holding, statement, "no statement of a request")
+        put("off")
+        assert held() == ("off", None)  # stored by the request, without who holds it
+    assert passed() == 1
+    setting, found = held()
+    assert (setting, found["link"], found["by"], found["via"]) == ("off", "own", writer.id, "person")
+    with monkeypatch.context() as requests:
+        for statement in ("_HOLDERS", "_CLOSED"):
+            requests.setattr(holding, statement, "no statement of a request")
+        assert put_person(checkpoints, link, checkpoints.scene.reader.id)[0] == 200
+        assert held() == ("off", found)
+        put("inherit")
+        assert held() == ("inherit", None)
+    put("off")
+    passed()
+    assert held()[1] is not None
+    # the hub reads the pull request as merged: the ended link names nothing that holds it
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = now(), closed_at = now() WHERE repo_id = %s", listed
+    )
+    link_pass(checkpoints)
+    status, one = error(checkpoints.scene.reader.browser.get(f"{path(checkpoints)}/1/{link}"))
+    assert (status, one["state"], "auto_merge_held" in one) == (200, "ended", False)
+
+
+def test_a_link_of_a_closed_task_keeps_its_line_through_a_request(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    tied(checkpoints, link)
+    checkpoints.outbox.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
+    link_pass(checkpoints)
+    [before] = page(checkpoints, state="open")["items"]
+    assert before["auto_merge_held"]["kind"] == "task_closed"
+    monkeypatch.setattr(holding, "_CLOSED", "no statement of a request")
+    assert put_person(checkpoints, link, checkpoints.scene.reader.id)[0] == 200
+    [after] = page(checkpoints, state="open")["items"]
+    assert after["auto_merge_held"] == before["auto_merge_held"]
 
 
 def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(

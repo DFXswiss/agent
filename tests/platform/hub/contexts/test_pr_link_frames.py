@@ -175,7 +175,7 @@ def test_the_frame_follows_what_a_row_means_and_not_its_times(
     task, _session = checkpoints.outbox.session()
     link = made(checkpoints, task, 1, outcome="merged")
     facts = {**SHOWN, "auto_merge": None, "obligation": None}
-    monkeypatch.setattr(linkstates, "shown_of", lambda *_args: {(1, link): facts})
+    monkeypatch.setattr(linkstates, "shown_of", lambda *_args, **_read: {(1, link): facts})
     link_pass(checkpoints)
     told(published)
     facts = {**facts, part: None if change is None else {**SHOWN[part], **change}}

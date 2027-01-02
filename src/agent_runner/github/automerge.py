@@ -682,6 +682,8 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
+RULES_RELEASE = "rules_release"
+"""The reason whose words name the command that ends it, with the pull request and its head (`tell_text`)."""
 NOT_ADMIN = "not_admin"
 NOT_ADMIN_TEXT = (
     "Pull request {repo}#{number} is finished at head {head}, and nothing else holds it, but it comes from no admin of"
@@ -733,9 +735,10 @@ REASON_TEXTS: Mapping[str, str] = {
         "it changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files; put the"
         " rules documents into a pull request of their own (ADR-4767)"
     ),
-    "rules_release": (
+    RULES_RELEASE: (
         "it changes rules documents, so it waits until an admin of the repository releases exactly this head"
-        " (ADR-4767); no session gives that release, so say in your last answer that it waits for it"
+        " (ADR-4767) with `{command}`; no session gives that release, so say in your last answer that it waits for it"
+        " and name that command"
     ),
     "files_unread": (
         "the hub does not know all its changed files, so it cannot rule out a protected path or a rules document; it"
@@ -787,6 +790,10 @@ def tell_text(tell: object, repo: str, number: int) -> str | None:
     words = REASON_TEXTS.get(str(reason), "")
     if reason == "guard":
         words = GUARD_TEXTS.get(str(guard_source), words)
+    if reason == RULES_RELEASE:
+        # without a head in the clear the command releases the present one
+        at = "" if head is None else f" --head {head}"
+        words = words.format(command=f"agent-platform pr release-rules --repo {repo} --pr {number}{at}")
     shown = UNKNOWN_HEAD if head is None else head
     workflow = _field(tell, "workflow")
     named = workflow if isinstance(workflow, str) and WORKFLOW_RE.fullmatch(workflow) else "of the CI gate"

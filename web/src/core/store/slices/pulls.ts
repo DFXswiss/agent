@@ -66,6 +66,9 @@ export interface PullLink {
   /** The link's auto-merge as the hub decided it (ADR-695 §10, `core/pulls/autoMerge.ts`); absent from a hub before
    *  it. The client computes none of it (E-58). */
   readonly autoMerge?: AutoMerge;
+  /** What holds auto-merge where `autoMerge` cannot say it (contracts/changes/PR-LINK-HELD.md); absent where nothing
+   *  does and from a hub before it. */
+  readonly autoMergeHeld?: AutoMergeHeld;
   /** The merge state the platform keeps for the link (ADR-608, the row's `watch`); absent before the first report
    *  and from a form of the row without it. Shown at once; a device read replaces it when it arrives (PR-LIST-OPEN). */
   readonly watch?: PullWatch;
@@ -427,6 +430,24 @@ export interface AutoMerge {
   /** The person's merge order that covers the link (ADR-1433); absent where none does. */
   readonly mergeOrder?: string;
 }
+
+/** `pr_link_auto_merge_held` of contracts/api/objects.json: a link of the pull request set `off` (whose link, who set it
+ *  and when, whether a session did it for them, null for an older setting, and the task of that link, null for one of
+ *  another workgroup), the closed task of the link, or the head whose rules documents an admin releases. `reason` is the
+ *  last reason the hub stored before, or null. */
+export type AutoMergeHeld =
+  | {
+      readonly kind: 'off';
+      readonly link: 'own' | 'other' | 'other_workgroup';
+      /** Null only for a link of another workgroup, for a support person who is no member. */
+      readonly by: string | null;
+      readonly at: string;
+      readonly via: 'person' | 'session' | null;
+      readonly taskId: string | null;
+      readonly reason: string | null;
+    }
+  | { readonly kind: 'task_closed'; readonly at: string; readonly reason: string | null }
+  | { readonly kind: 'rules_release'; readonly headSha: string };
 
 /** `auto_merge_read_detail` of contracts/api/objects.json: each value only when the hub names it. */
 export interface AutoMergeDetail {

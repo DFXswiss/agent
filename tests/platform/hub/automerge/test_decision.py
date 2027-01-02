@@ -490,12 +490,14 @@ def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     assert setting(checkpoints, "inherit")[1]["conditions"] == NO_AUTO_MERGE["conditions"]
     rows = audit_rows(desk, store.AUDIT_SETTING)
     assert {(row[0], str(row[1]), row[2]) for row in rows} == {("user", scene_.writer.id, TAG)}
+    by_person = {"epoch": 1, "via": "person"}
     assert [row[3] for row in rows] == [
-        {"epoch": 1, "setting": "on", "github_approvals": 1, "checks": 2, "quiet_minutes": 30},
-        {"epoch": 1, "setting": "on", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
-        {"epoch": 1, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
-        {"epoch": 1, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 0},
+        {**by_person, "setting": "on", "github_approvals": 1, "checks": 2, "quiet_minutes": 30},
+        {**by_person, "setting": "on", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
+        {**by_person, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
+        {**by_person, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 0},
     ]
+    assert desk.rows("SELECT set_via FROM hub.pr_link_auto_merge") == [("person",)]
     assert desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT_SETTING) == [(task,)] * 4
     assert [kept[0] for kept in history(desk.hub.pool, "pr_link_auto_merge")] == ["update"] * 3
     # a check name: 1-200 printable characters without a space at either end
@@ -1013,7 +1015,8 @@ def test_the_hosted_orchestrator_sets_a_link_for_its_user(checkpoints: Checkpoin
     assert (status, body["setting"], body["conditions"]) == (200, "on", conditions)
     assert (shown(checkpoints)["setting"], shown(checkpoints)["conditions"]) == ("on", conditions)
     rows = audit_rows(desk, store.AUDIT_SETTING)
-    assert (len(rows), rows[-1][3]["setting"]) == (before + 1, "on")
+    # it acts with its user's word, so the detail says what it says of the user
+    assert (len(rows), rows[-1][3]["setting"], rows[-1][3]["via"]) == (before + 1, "on", "person")
 
 
 def test_a_session_may_only_switch_a_link_off(checkpoints: Checkpoints) -> None:
@@ -1055,6 +1058,9 @@ def test_a_session_may_only_switch_a_link_off(checkpoints: Checkpoints) -> None:
     assert desk.rows("SELECT state, refusals FROM hub.auto_merge_state") == [("stopped", 3)]
     rows = audit_rows(desk, store.AUDIT_SETTING)
     assert (len(rows), rows[-1][3]["setting"]) == (5, "off")
+    # the actor is the person either way; the detail and the row say that a session did it
+    assert (rows[-1][0], [row[3]["via"] for row in rows]) == ("user", ["person"] * 4 + ["session"])
+    assert desk.rows("SELECT set_via FROM hub.pr_link_auto_merge") == [("session",)]
     # off again changes nothing; a link that does not exist is not found for a session either
     assert error(agent.put(path, json={"setting": "off"}))[0] == 200
     assert len(audit_rows(desk, store.AUDIT_SETTING)) == 5

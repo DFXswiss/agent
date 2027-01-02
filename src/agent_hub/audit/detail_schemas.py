@@ -3543,6 +3543,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 10}],
             "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
             "quiet_minutes": [{"type": "integer", "minimum": 0, "maximum": 1440}],
+            "via": [{"type": "string", "enum": ["person", "session"]}],
         },
         "required": ["epoch", "setting", "github_approvals", "checks", "quiet_minutes"],
     },

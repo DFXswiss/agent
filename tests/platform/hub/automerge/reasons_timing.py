@@ -5,10 +5,15 @@ production's.
 - `POST /v1/device/pr-watch`: the report's prefetch reads `reads.rows` for its candidates (one statement for every
   link, over each link's newest involvement row with a core pull request's task link, the repository and the pull
   request) and writes the reason with its `reason_detail`; measured with a report without facts, with facts, and one
-  that alternates between them (every call a new reason: the state row, its audit row and the notice change).
+  that alternates between them (every call a new reason: the state row, its audit row and the notice change), and with
+  facts that are only too old of a head that waits for the release of its rules documents (the reason stays).
 - `GET /v1/workgroups/{wg}/pr-links` and `GET /v1/device/pr-watch`: the link reads, which select `reason_detail`.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: a person's setting, which answers the link's
-  `auto_merge` with its detail; set by an admin without write access of their own.
+  `auto_merge` with its detail; set by an admin without write access of their own. Measured with `inherit` and `on` in
+  turn, with `off` and back in turn, and of a link that an `off` of another workgroup holds (`held_elsewhere`). Of that
+  link also `PUT .../assignee`, the renew of a row by another request (`linkstates._renewed`), and the read of it, which
+  asks whether its reader is a member (`automerge.holding.for_reader`). Of these routes (`HELD`) every call counts, the
+  cold first ones as well.
 
 The volume is the core pull requests' own timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), an involvement
@@ -30,13 +35,15 @@ the assertion of the reason, which is `unread` there and reads and writes no det
 The routes are measured one per test, each on its own seed (`measured_route`), in four files so each fits a run of
 its own: `test_read_reasons_timing.py` (the reports),
 `test_read_reasons_candidates_timing.py` (the report of `CANDIDATES` links), `test_read_reasons_links_timing.py` (the
-link reads of a person) and `test_read_reasons_watch_timing.py` (the device's read and a person's setting).
+link reads of a person) and `test_read_reasons_watch_timing.py` (the device's read, a person's setting and `HELD`).
 """
 
 from __future__ import annotations
 
 import gc
-from collections.abc import Callable
+import itertools
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -50,7 +57,7 @@ from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, 
 from tests.platform.hub.automerge.support import LINK_ONLY, by_admin
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, stored_states
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass, stored_states
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links_timing import seed as seed_links
 from tests.platform.hub.contexts.test_pr_watch import TARGET
@@ -210,7 +217,6 @@ def prepare(
     [(head,)] = owner.execute(current, {"number": NUMBER, "repo": REPO}).fetchall()
     many = candidates(checkpoints, owner, values, build=build, kept=kept)
     turns = iter([True, False] * 1_000_000)
-    flips = iter(["inherit", "on"] * 1_000_000)
     first = ok(device.post(TARGET, json=sent))["items"][0]["auto_merge"]
     # tied to its read core pull request with kept facts of its head: decided on them (the check still runs)
     assert (first["state"], first["reason"]) == ("waiting", "checks"), first
@@ -226,15 +232,7 @@ def prepare(
 
         return call
 
-    # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
-    owner.execute(
-        "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
-        {"wg": wg, "user": scene.admin.id},
-    )
-
-    def flip() -> Any:
-        assert setting(checkpoints, next(flips), actor=scene.admin, extensions=NOT_CONTRACT)[0] == 200
-
+    persons = setting_routes(checkpoints, owner, links)
     stored_states(checkpoints)
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -242,15 +240,92 @@ def prepare(
         "POST /v1/device/pr-watch (no facts)": report(False),
         "POST /v1/device/pr-watch (facts)": report(True),
         "POST /v1/device/pr-watch (no facts and facts in turn)": report(),
+        "POST /v1/device/pr-watch (rules documents, facts too old)": rules(checkpoints, owner, head, kept),
         f"POST /v1/device/pr-watch ({len(many['items'])} candidates)": report(True, many),
         "GET /v1/workgroups/{wg}/pr-links": lambda: ok(reader.get(links, extensions=NOT_CONTRACT)),
         "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200": lambda: ok(
             reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT)
         ),
         "GET /v1/device/pr-watch": lambda: ok(device.get(TARGET, extensions=NOT_CONTRACT)),
-        "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge": flip,
+        **persons,
     }
     return timer, routes
+
+
+def setting_routes(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], links: str
+) -> dict[str, Callable[[], Any]]:
+    """The calls of a person's setting and of `HELD` by their routes; `links`: the address of the workgroup's links."""
+    scene = checkpoints.scene
+    # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
+    owner.execute(
+        "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
+        {"wg": str(checkpoints.outbox.desk.wg), "user": scene.admin.id},
+    )
+    flips, offs = itertools.cycle(["inherit", "on"]), itertools.cycle(["off", "inherit"])
+    persons = itertools.cycle([scene.reader.id, None])
+
+    def flip(values: Iterator[str] = flips) -> Any:
+        assert setting(checkpoints, next(values), actor=scene.admin, extensions=NOT_CONTRACT)[0] == 200
+
+    def assign() -> Any:
+        body = {"assignee_id": next(persons)}
+        ok(scene.writer.browser.put(f"{links}/1/{TAG}/assignee", json=body, extensions=NOT_CONTRACT))
+
+    def read_held() -> Any:
+        found = ok(scene.reader.browser.get(f"{links}/1/{TAG}", extensions=NOT_CONTRACT))
+        assert found["auto_merge_held"]["link"] == "other_workgroup", found
+
+    off_and_back, held, assignee, one = HELD
+    return {SETTING: flip, off_and_back: lambda: flip(offs), held: flip, assignee: assign, one: read_held}
+
+
+def held_elsewhere(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
+    """A link of another workgroup tied to the measured link's pull request and set `off`, and the pass that stores who
+    holds the measured link (`automerge.holding`)."""
+    tie, wg = uuid7(), uuid7()
+    values = {"id": tie, "wg": wg, "tag": "H" * 42 + "A", "own": checkpoints.scene.wg, "of": TAG, "sealed": SEALED}
+    for statement in (
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT %(wg)s, 1, %(tag)s, task_id, session_id, now() FROM hub.pr_link"
+        " WHERE wg_id = %(own)s AND epoch = 1 AND tag = %(of)s",
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %(id)s, wg_id, epoch, tag, task_id, session_id, 'pushed', %(sealed)s, now(), now() FROM hub.pr_link"
+        " WHERE wg_id = %(wg)s",
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT %(id)s, p.org_id, p.repo_id, p.number, l.task_id, l.session_id, %(id)s, 'pushed', 'operation',"
+        " now() FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.full_name = %(repo)s"
+        " CROSS JOIN hub.pr_link l WHERE p.number = %(number)s AND l.wg_id = %(wg)s",
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, set_via)"
+        " VALUES (%(wg)s, 1, %(tag)s, 'off', '{}', %(user)s, now(), 'session')",
+    ):
+        more = {"repo": REPO, "number": NUMBER, "user": checkpoints.scene.writer.id}
+        assert owner.execute(statement, {**values, **more}).rowcount == 1
+    link_pass(checkpoints)
+
+
+def rules(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], head: str, kept: dict[str, Any]
+) -> Callable[[], Any]:
+    """A report of the measured link whose head changes only rules documents: the first one decides on fresh facts,
+    every later one on facts that are only too old, which keep the reason (`store._holds_rules`) after the read of the
+    head's release."""
+    device, clock = checkpoints.client(), checkpoints.outbox.hub.clock
+    sent = {"items": [merge_item(None)]}
+    only = Jsonb({"heavy_rows_v2": "success", **kept, "checks": "success", "rules_files": "only"})
+    ages = itertools.chain([timedelta(0)], itertools.repeat(timedelta(days=1)))
+
+    def call() -> Any:
+        clock.advance(1)
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = %(facts)s, head_sha = %(head)s, built_at = %(at)s"
+            " WHERE number = %(number)s AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
+            {"facts": only, "head": head, "at": clock() - next(ages), "number": NUMBER, "repo": REPO},
+        )
+        answer = ok(device.post(TARGET, json=sent, extensions=NOT_CONTRACT))["items"][0]["auto_merge"]
+        assert (answer["state"], answer["reason"]) == ("waiting", "rules_release"), answer
+
+    return call
 
 
 CANDIDATES = 50
@@ -325,11 +400,22 @@ REPORTS = (
     "POST /v1/device/pr-watch (no facts)",
     "POST /v1/device/pr-watch (facts)",
     "POST /v1/device/pr-watch (no facts and facts in turn)",
+    "POST /v1/device/pr-watch (rules documents, facts too old)",
 )
 MANY = "POST /v1/device/pr-watch ("
 """The beginning of the name of the report of `CANDIDATES` links (its count follows)."""
 LINKS = ("GET /v1/workgroups/{wg}/pr-links", "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200")
-WATCH = ("GET /v1/device/pr-watch", "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge")
+SETTING = "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge"
+WATCH = ("GET /v1/device/pr-watch", SETTING)
+ELSEWHERE = "(held elsewhere)"
+"""The end of the name of a route measured with the link held by an `off` of another workgroup (`held_elsewhere`)."""
+HELD = (
+    f"{SETTING} (off and back)",
+    f"{SETTING} {ELSEWHERE}",
+    f"PUT /v1/workgroups/{{wg}}/pr-links/{{epoch}}/{{tag}}/assignee {ELSEWHERE}",
+    f"GET /v1/workgroups/{{wg}}/pr-links/{{epoch}}/{{tag}} {ELSEWHERE}",
+)
+"""The routes that store or read a link somebody set `off`, every call of which counts, the first ones included."""
 
 
 def measured_route(
@@ -341,12 +427,18 @@ def measured_route(
 ) -> None:
     """Seed the volume (`prepare`), quiet the database (`tests/platform/hub/quiet.py`), measure the one route `route`
     (`measure`), print its figures and hold its bound: every call below `BOUND_SECONDS`, the report of `CANDIDATES`
-    links included, and for that report also the median per link below `PER_LINK_SECONDS`."""
+    links included, and for that report also the median per link below `PER_LINK_SECONDS`. Of a route of `HELD` the
+    calls before the measured ones count as well, and the first one is printed."""
     timer, routes = prepare(checkpoints, owner, monkeypatch)
+    if route.endswith(ELSEWHERE):
+        held_elsewhere(checkpoints, owner)
     quiet(database, *SEEDED)
     many = next(name for name in routes if name.startswith(MANY) and "candidates" in name)
     name = many if route == MANY else route
     durations = measure(timer, routes[name])
+    if name in HELD:
+        durations = list(timer.seen)
+        print("ms first", name, round(durations[0] * 1000, 1))
     print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     if name == many:
         # the hub's facts, reasons and links of a report are read in one statement each for all of its candidates

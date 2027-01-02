@@ -24,8 +24,9 @@ every workgroup epoch it holds and names them all in one request instead of one 
 The work is one statement for the rights of every named workgroup (`rights.readable_wgs`: the caller's own access and
 the support release, whose first accesses a second one records), one read of every named place
 (`involvement.read_places`: one statement each for the links, the rows, the tasks and their sessions, the link facts
-once for all links) and one for the answer's tasks - never a statement per workgroup, place or task (E-87, owner order
-of 2026-12-16); no GitHub call.
+once for all links) and one for the answer's tasks, and one more only where an `off` of another workgroup holds a named
+link (`automerge.holding.for_reader`) - never a statement per workgroup, place or task (E-87, owner order of
+2026-12-16); no GitHub call.
 
 With `before` or `limit` the answer is one page of the tasks of all named places together, newest first, with
 `next_before` and `total` (`agent_hub.contexts.took_part`): `tasks` in the order of the page, and `places` only the
@@ -49,6 +50,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.automerge import holding
 from agent_hub.contexts import involvement, took_part
 from agent_hub.events import paging
 from agent_hub.events.read import stored_json
@@ -146,6 +148,7 @@ def lookup(
             extra["made"] = [
                 {"wg_id": str(wg), "epoch": epoch, "tag": tag, "row": row} for (wg, epoch, tag), row in part.made
             ]
+    holding.for_reader(connection, user, ((place[0], answer["link"] or {}) for place, answer in answers.items()))
     found: list[dict[str, Any]] = []
     for (wg, epoch, tag), answer in answers.items():
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})

@@ -13,7 +13,9 @@ their pull request, as in production: the planner's estimate of a workgroup's li
 
 Measured, each call asserted below the maximum (ADR-1191 section 1): the facts of a batch of open links
 (`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
-stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
+stores) and what the rows show of their auto-merge (`store.views`) with who set the `off` that holds them
+(`holding.shown`, the same job, whose statement no request runs: the requests on a held link are measured in
+`test_read_reasons_watch_timing.py`), the links of a report of 50 links (`store.links`,
 `_LINKS` with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK` and
 `store._TAKE_BACK_NAMED`, each rolled back after each call), and a new involvement row with its task link of a link with
@@ -32,7 +34,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import store
+from agent_hub.automerge import holding, store
 from agent_hub.contexts import linkstates
 from agent_hub.contexts.store import NO_JIT
 from agent_hub.crypto.ids import uuid7
@@ -251,6 +253,20 @@ def timed(call: Any) -> list[float]:
     return durations
 
 
+def held_batch(connection: psycopg.Connection[Any], wg: UUID, places: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """A batch of the job whose links are all held by an `off` (`holding.shown`), half of them by their own one and half
+    by another link's: the most the statement of the holders has to do for one batch."""
+    own: list[tuple[int, str]] = []
+    other: list[tuple[int, str]] = []
+    for start in range(0, len(places), linkstates.BATCH):
+        for place, row in holding.shown(connection, wg, places[start : start + linkstates.BATCH]).items():
+            if "auto_merge_held" in row:
+                (own if row["auto_merge_held"]["link"] == "own" else other).append(place)
+    chosen = own[: linkstates.BATCH // 2] + other[: linkstates.BATCH // 2]
+    assert len(chosen) == linkstates.BATCH
+    return chosen
+
+
 @pytest.mark.timing
 def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -295,6 +311,10 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
         shown = [(epoch, tag) for _wg, epoch, tag in batch]
         measured["the auto-merge of a batch of open links"] = timed(
             lambda: store.views(connection, UUID(str(scene.wg)), shown)
+        )
+        named = held_batch(connection, UUID(str(scene.wg)), [(epoch, tag) for _wg, epoch, tag in every_open])
+        measured["what holds the auto-merge of a batch of held links"] = timed(
+            lambda: holding.shown(connection, UUID(str(scene.wg)), named)
         )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))

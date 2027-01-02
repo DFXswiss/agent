@@ -38,7 +38,9 @@ builds the facts itself (`agent_hub.automerge.hubfacts`), so a device's read is 
    `not_mergeable`. Before, a pull request that only waited for its checks read as `not_read_yet`.
 10. `not_read_yet` without detail - the hub has no fresh facts of the current head (`hubfacts.fresh`): none built yet,
    or built before the reader's newest change of the pull request, its checks or its review comments, or more than
-   `hubfacts.MAX_AGE_S` ago (the reader builds them again within its next passes, `hubfacts.due`).
+   `hubfacts.MAX_AGE_S` ago (the reader builds them again within its next passes, `hubfacts.due`). What the last
+    build found of rules documents and protected paths stays shown for its head instead
+    (`agent_hub.automerge.store._holds_rules`).
 
 The rules 3 to 6 apply also while the hub keeps facts of the current head: those are not decided on while the reader
 cannot read the repository (`hubfacts.fresh`), so its state is the reason.
@@ -107,7 +109,10 @@ class Read:
     (`agent_hub.automerge.mergerules.FACT`)."""
     head_sha: str | None = None
     """The current head by the reader's row: whether a reason the hub stored still speaks of it
-    (`agent_hub.automerge.store._holds_draft`)."""
+    (`agent_hub.automerge.store._holds_draft`, `_holds_rules`)."""
+    rules_released: bool | None = None
+    """Whether an admin of the repository released the rules documents at the current head
+    (`agent_hub.automerge.rulesrelease.CORE`): a stored `rules_release` is over then, also before the next build."""
 
 
 NOT_TIED = Read(mapped=False)
@@ -207,8 +212,8 @@ _ROWS = (
     " p.review1_on_head IS TRUE AND p.review1_result = 'no_defect' IS TRUE,"
     " p.review2_on_head IS TRUE AND p.review2_result = 'no_defect' IS TRUE,"
     " p.ci, p.mergeable_current AND p.mergeable = 'conflict',"
-    f" CASE WHEN p.id IS NOT NULL THEN {owners.ADMIN_OR_OWNER} OR {rulesrelease.CORE} END,"
-    f" {mergerules.FACT}, p.head_sha"
+    f" CASE WHEN p.id IS NOT NULL THEN {owners.ADMIN_OR_OWNER} OR given.released END,"
+    f" {mergerules.FACT}, p.head_sha, given.released"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)
@@ -218,6 +223,8 @@ _ROWS = (
     " LEFT JOIN hub.core_repo r ON r.id = c.repo_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = c.repo_id AND f.number = c.number"
+    # two columns read it: `OFFSET 0` keeps the planner from copying the search into each of them
+    f" LEFT JOIN LATERAL (SELECT {rulesrelease.CORE} AS released OFFSET 0) given ON p.id IS NOT NULL"
 )
 
 

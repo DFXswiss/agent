@@ -3,9 +3,10 @@ PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 
 The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state`,
 `hub.pr_link_figure` and `hub.pr_link_task_total`; the lists of `agent_hub.contexts.store` select and sort these rows
-and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and
-the obligation, and `fork` for an open pull request whose checks the hub does not start), read in the same snapshot as
-the values it is filtered and counted by, so a row never contradicts the figure it is counted in.
+and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge
+with what holds it where it cannot say so itself, the obligation, and `fork` for an open pull request whose checks the
+hub does not start), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts
+the figure it is counted in.
 
 **The state of a pull request** (`_state_of`), of all its links together (`agent_hub.contexts.same`, one root), the
 first that applies:
@@ -108,6 +109,12 @@ state would end them, the links reported as closed beside one that goes on, whic
 on, and those reported as open again. What a request names beyond it follows in the pass it
 wakes. Of an end of a whole pull request a report stores the state and what is counted by it; what else the row holds
 and shows follows in that pass as well.
+
+No request reads who holds a link's auto-merge, which is `auto_merge_held` (`automerge.holding`): the statement asks for
+every link of the pull request in every workgroup. A request keeps what the stored row says of it while the link's
+`auto_merge` is the same and the request changed no setting (`_still_held`), and leaves it out otherwise. The pass it
+wakes after its commit, which works out every link that goes on, reads and stores it and sends the frame `pr_links`. An
+ended link shows none, so no row that could keep an old one is left out of the passes.
 
 **What a reader learns** (`tell`; contracts/changes/PULLS-LINKS-FRAME.md, KONZEPT E-105): after the commit that stored
 another state, membership of a list or figure of a workgroup, the readers of that workgroup get the content-free live
@@ -234,6 +241,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import PoolTimeout
 
+from agent_hub.automerge import holding
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.contexts.store import NOBODY, PEOPLE, UNREAD
@@ -733,6 +741,8 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
         own, why = _own(link, links, pulls, state, reason)
         if own == OPEN and _from_fork(link, pulls, forks):  # only then a key of the row: every other row stays
             seen = {**seen, "fork": True}
+        if own == ENDED:  # its state says why nothing merges it, and no pass looks at it again to take this back
+            seen = {name: value for name, value in seen.items() if name != holding.FIELD}
         row = Row(
             link.epoch,
             link.tag,
@@ -1058,20 +1068,22 @@ def _facts(connection: Connection, wg: UUID, keys: Sequence[Key]) -> list[list[F
 
 
 def shown_of(
-    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int, *, read_holders: bool = True
 ) -> dict[Key, dict[str, Any]]:
     """What a row of a list shows of each link `keys` besides its state: `watch` (ADR-608), `untold`, `auto_merge`
-    (ADR-695) and `obligation` (ADR-1153); `online`: the seconds a device counts as online after its last sign."""
+    (ADR-695), for a link whose auto-merge something holds that this does not say `auto_merge_held`
+    (`automerge.holding`), and `obligation` (ADR-1153); `online`: the seconds a device counts as online after its last
+    sign. Without `read_holders` (a request) who set an `off` and a closed task are not read (module docstring)."""
     links = list(keys)
     kept = watch.watches(connection, wg, links, now=now)
     untold = watch.untold(connection, wg, links, now=now, online_seconds=online)
-    merges = automerge.views(connection, wg, links)
+    merges = holding.shown(connection, wg, links, read_holders=read_holders)
     owed = obligations.views(connection, wg, links)
     return {
         key: {
             "watch": kept.get(key),
             "untold": untold.get(key),
-            "auto_merge": merges[key],
+            **merges[key],
             "obligation": owed[key],
         }
         for key in links
@@ -1080,10 +1092,10 @@ def shown_of(
 
 
 def _work_out(
-    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int, *, read_holders: bool = True
 ) -> tuple[list[Group], dict[Key, str]]:
     """The rows of a batch of whole pull requests, and the links whose end only the hub's own rows say."""
-    shown = shown_of(connection, wg, keys, now, online)
+    shown = shown_of(connection, wg, keys, now, online, read_holders=read_holders)
     groups: list[Group] = []
     ends: dict[Key, str] = {}
     for links in _facts(connection, wg, keys):
@@ -1129,12 +1141,25 @@ News = dict[UUID, int]
 decision stored since says it (`_decided_since`), 0 for none."""
 
 
+def _still_held(row: Row, stored: Mapping[str, Any] | None) -> Row:
+    """`row`, which a request worked out without reading who holds the link, with the `auto_merge_held` the `stored` row
+    shows while the link's auto-merge is the same one and it goes on (module docstring, "A change of a request")."""
+    held = (stored or {}).get(holding.FIELD)
+    if stored is None or held is None or row.state == ENDED:
+        return row
+    seen = json.loads(row.shown or "{}")
+    if holding.FIELD in seen or seen.get("auto_merge") != stored.get("auto_merge"):
+        return row
+    return replace(row, shown=json.dumps({**seen, holding.FIELD: held}))
+
+
 def _keep(
     connection: Connection,
     wg: UUID,
     groups: Sequence[Group],
     *,
     whole: bool,
+    same_setting: bool = False,
     tasks: Iterable[UUID | None] = (),
     news: News | None = None,
     marked: list[Key] | None = None,
@@ -1143,15 +1168,19 @@ def _keep(
     whose links they are or were, all under the caller's `hold`; the number of rows written, and whether a list or a
     figure is another one now (`_seen`, `figures`). A pull request with a row another transaction wrote, or removed,
     since the facts were read is left out as a whole: what that one stored is newer. With `whole` (`renew`, whose facts
-    are read under the lock) every row is written, and the figures and the totals of `tasks` always. `news` gets the
-    workgroup when a row that showed an auto-merge shows another reason now. The links whose written row says `fork` and
-    whose row before did not are added to `marked`."""
+    are read under the lock) every row is written, and the figures and the totals of `tasks` always. With `same_setting`
+    (a request that set no auto-merge) the rows keep what the stored ones say of who holds them (`_still_held`). `news`
+    gets the workgroup when a row that showed an auto-merge shows another reason now. The links whose written row says
+    `fork` and whose row before did not are added to `marked`."""
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
     before = {(row[0], row[1]): {"shown": _meant(row[3]), **dict(zip(_SEEN, row[4:], strict=True))} for row in found}
     current = [group for group in groups if all(versions.get(row.key) == version for row, version in group)]
     rows = {row.key: row for group in current for row, _version in group}
+    if same_setting:
+        stored = {(row[0], row[1]): row[3] for row in found}
+        rows = {key: _still_held(row, stored.get(key)) for key, row in rows.items()}
     written: list[Key] = []
     if rows:
         values = {name: [getattr(row, name) for row in rows.values()] for name in COLUMNS}
@@ -1222,13 +1251,16 @@ def _renewed(
     now: datetime,
     online: int,
     tasks: Iterable[UUID | None] = (),
+    setting: bool = False,
 ) -> Stored:
-    """`renew`, with whether a list or a figure is another one now (`_keep`)."""
+    """`renew`, with whether a list or a figure is another one now (`_keep`); `setting`: the auto-merge setting of the
+    links changed, so who held them before says nothing any more. Who holds them now is not read here: the pass that
+    every caller wakes after its commit does (module docstring, "A change of a request")."""
     connection.execute(store.NO_JIT)
     batch = [key for links in next(_batches(connection, wg, keys[:BATCH], BATCH), []) for key in links]
-    groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
+    groups = _work_out(connection, wg, batch, now, online, read_holders=False)[0] if batch else []
     marked: list[Key] = []
-    _written, changed = _keep(connection, wg, groups, whole=True, tasks=tasks, marked=marked)
+    _written, changed = _keep(connection, wg, groups, whole=True, same_setting=not setting, tasks=tasks, marked=marked)
     if marked:
         MARKED.leave(wg, marked)  # a mark is no news of a decision, so it announces none
         wake()  # the pass waits for the caller's `hold`, so for its commit (`_still_marked`)
@@ -1565,7 +1597,8 @@ def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, onli
     if keys:
         if setting:
             SETTINGS.leave(wg, keys)
-        _afterwards(pool, wg, keys, functools.partial(_renewed, wg=wg, keys=keys, now=now, online=online), HOLD_WAIT_MS)
+        work = functools.partial(_renewed, wg=wg, keys=keys, now=now, online=online, setting=setting)
+        _afterwards(pool, wg, keys, work, HOLD_WAIT_MS)
 
 
 def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now: datetime, online: int) -> None:

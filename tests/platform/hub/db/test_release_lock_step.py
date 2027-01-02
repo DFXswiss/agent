@@ -1,8 +1,8 @@
-"""MIG-01 for the migrations 20270101060005_core_check_lock_order, 20270101060010_list_totals_lock_order,
-20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
-20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
-20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060002_auto_merge_setting_lock_order, 20270101060005_core_check_lock_order,
+20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
+20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060005_core_check_lock_order"
+STEP = "20270101060002_auto_merge_setting_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 DELIVERED = 810
@@ -29,6 +29,8 @@ DELIVERED = 810
 a new migration belongs into `PENDING`, also one whose number is below `NEWEST`."""
 PENDING = frozenset(
     {
+        "auto_merge_setting_lock_order",
+        "pr_link_auto_merge_via",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
@@ -131,6 +133,8 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         ("core_pull_wait", "core_pull"),
         ("core_pull", "core_check"),
         ("core_check", "core_pull"),
+        ("core_pull", "pr_link_auto_merge"),
+        ("pr_link_auto_merge", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -197,7 +201,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 24
+    assert len(tables) == 25
     assert tables == sorted(tables)
 
 

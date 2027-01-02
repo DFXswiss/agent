@@ -444,7 +444,7 @@ export function PullRow({
         </p>
       )}
       {writer && <PersonChange org={org} link={link} />}
-      <AutoMergeBlock link={link} writer={setter} part="settings" said={said} />
+      <AutoMergeBlock org={org} link={link} writer={setter} part="settings" said={said} />
       <AutoFixBlock org={org} link={link} writer={setter} part="details" />
       <Involved org={org} link={link} />
     </div>
@@ -540,7 +540,7 @@ export function PullRow({
         </span>
       </div>
       <div className={`${CELL} text-sm text-gray-700`} data-testid="pulls.cell.next">
-        <AutoMergeBlock link={link} writer={writer} part="line" said={said} />
+        <AutoMergeBlock org={org} link={link} writer={writer} part="line" said={said} />
       </div>
       {/* above the row's hit area, as the notes and the menu: the time is a control of its own (C7) that the area
           would cover */}

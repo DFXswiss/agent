@@ -160,6 +160,18 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
     return {UUID(str(wg)): UUID(str(org)) for wg, org, own, release in rows if own or release}
 
 
+def own_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]) -> set[UUID]:
+    """The workgroups of `wg_ids` the user reads as a member (`wg_access` is not None), in one statement: the others
+    that `readable_wgs` names only a support release opens."""
+    rows = connection.execute(
+        "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+        " WHERE a.wg_id = ANY(%s::uuid[]) AND a.user_id = %s AND a.revoked_seq IS NULL",
+        (wg_ids, user_id),
+    ).fetchall()
+    return {UUID(str(row[0])) for row in rows}
+
+
 def _holding(holds: str) -> str:
     """The statement of `readable_holding`. Whether an access is noted is a subquery with `LIMIT`: PostgreSQL looks it
     up in the primary key per release, but answers an `EXISTS` by hashing every access the person ever had (28 ms, not

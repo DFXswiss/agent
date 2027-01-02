@@ -9,21 +9,32 @@ merged the pull request through it."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import store
+from agent_hub.automerge import holding, store
 from agent_hub.contexts import linkstates
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER, SEALED, _mapped
-from tests.platform.hub.automerge.test_decision import decided, facts, merge_item, ready, setting, shown
+from tests.platform.hub.automerge.test_decision import (
+    decided,
+    facts,
+    merge_item,
+    ready,
+    session_agent,
+    setting,
+    shown,
+)
 from tests.platform.hub.automerge.test_executor_handover import kept, merging_policy_configure
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.support import Checkpoints, error, shown_now
 from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import links
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -529,3 +540,201 @@ def test_a_link_held_by_the_off_of_another_link_shows_no_state(checkpoints: Chec
     task = covered(checkpoints)
     other_link(checkpoints, task, epoch=2, value="off")
     assert shown(checkpoints)["state"] is None
+
+
+# --- what holds it (contracts/changes/PR-LINK-HELD.md) ---
+
+
+def held(checkpoints: Checkpoints) -> Any:
+    """The `auto_merge_held` of the scene's link in the list, which the read of the one link repeats; None without."""
+    [row] = [entry for entry in links(checkpoints) if entry["tag"] == TAG]
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}"
+    status, one = error(checkpoints.scene.reader.browser.get(path))
+    assert status == 200, one
+    assert one.get("auto_merge_held") == row.get("auto_merge_held")
+    return row.get("auto_merge_held")
+
+
+def set_at(checkpoints: Checkpoints, key: tuple[str, int, str]) -> str:
+    [(at,)] = checkpoints.outbox.desk.rows(
+        "SELECT set_at FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s", *key
+    )
+    return format_time(at)
+
+
+def test_a_link_says_which_other_link_holds_it_and_who_set_it(checkpoints: Checkpoints) -> None:
+    """Red on the old state: a link held by an `off` of another task's link showed neither a state nor a reason, and
+    nothing said whose `off` it was. `via` is null for a setting of before the column."""
+    covered(checkpoints)
+    assert held(checkpoints) is None
+    other_task = checkpoints.outbox.session()[0]
+    key = other_link(checkpoints, other_task, epoch=2, value="off")
+    assert held(checkpoints) == {
+        "kind": "off",
+        "link": "other",
+        "by": checkpoints.scene.writer.id,
+        "at": set_at(checkpoints, key),
+        "via": None,
+        "task_id": other_task,
+        "reason": "guard",
+    }
+    # a person's `inherit` takes that `off` back: nothing holds the link, and the row says who did it last
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert held(checkpoints) is None
+    assert checkpoints.outbox.desk.rows("SELECT set_via FROM hub.pr_link_auto_merge WHERE epoch = 2") == [("person",)]
+
+
+def test_the_own_off_is_named_before_every_other_one(checkpoints: Checkpoints) -> None:
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="off")
+    assert setting(checkpoints, "off", actor=checkpoints.scene.admin)[0] == 200
+    found = held(checkpoints)
+    assert (found["link"], found["by"], found["via"], found["task_id"]) == (
+        "own",
+        checkpoints.scene.admin.id,
+        "person",
+        task,
+    )
+
+
+def test_an_off_of_a_session_says_so_beside_its_person(checkpoints: Checkpoints) -> None:
+    """A session acts for its person: `by` stays the person, `via` says that a session did it, in the answer and in the
+    audit row."""
+    covered(checkpoints)
+    [(session,)] = checkpoints.outbox.desk.rows("SELECT session_id::text FROM hub.pr_link WHERE tag = %s", TAG)
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+    assert error(session_agent(checkpoints, session).put(path, json={"setting": "off"}))[0] == 200
+    found = held(checkpoints)
+    assert (found["link"], found["by"], found["via"]) == ("own", checkpoints.scene.writer.id, "session")
+    assert audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)[-1][3]["via"] == "session"
+
+
+def test_a_person_confirms_the_off_of_a_session(checkpoints: Checkpoints) -> None:
+    """The person who sets what a session had set takes it over: who, when and through what are theirs from then on,
+    with an audit row. The same again changes nothing, nor does a session that repeats the person's setting."""
+    covered(checkpoints)
+    [(session,)] = checkpoints.outbox.desk.rows("SELECT session_id::text FROM hub.pr_link WHERE tag = %s", TAG)
+    agent, admin = session_agent(checkpoints, session), checkpoints.scene.admin
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+
+    def after(who: Any) -> tuple[Any, ...]:
+        checkpoints.outbox.hub.clock.advance(60)
+        assert error(who.put(path, json={"setting": "off"}))[0] == 200
+        found = held(checkpoints)
+        return found["by"], found["via"], found["at"], len(audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING))
+
+    by, via, at, rows = after(agent)
+    assert (by, via) == (checkpoints.scene.writer.id, "session")
+    confirmed = after(admin.browser)
+    assert (confirmed[0], confirmed[1], confirmed[3]) == (admin.id, "person", rows + 1)
+    assert confirmed[2] > at
+    assert audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)[-1][3]["via"] == "person"
+    assert after(admin.browser) == confirmed
+    assert after(agent) == confirmed
+
+
+def test_only_a_member_learns_who_set_a_link_of_another_workgroup_off(checkpoints: Checkpoints, world: Any) -> None:
+    """A support person reads the released workgroup without being a member of the organization (ADR-096): every read
+    that carries the field says that another workgroup's link holds it, and names nobody. An `off` of the workgroup
+    itself keeps its person for them, since they read that workgroup."""
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="off", wg=str(uuid7()))
+    shown_now(checkpoints)
+    desk, scene, support = checkpoints.outbox.desk, checkpoints.scene, world.user()
+    desk.execute("INSERT INTO hub.support_person (user_id, active, changed_at) VALUES (%s, true, now())", support.id)
+    desk.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'read', 0, now())",
+        scene.wg,
+        scene.org,
+    )
+    base = f"/v1/workgroups/{scene.wg}"
+
+    def read(who: Any) -> list[Any]:
+        def get(path: str) -> Any:
+            status, body = error(who.browser.get(path))
+            assert status == 200, body
+            return body
+
+        [row] = [row for row in get(f"{base}/pr-links")["items"] if row["tag"] == TAG]
+        answers = [get(f"{base}/pr-involvement/1/{TAG}{query}") for query in ("", "?limit=5")]
+        answers += [place["answer"] for place in get(f"/v1/me/pr-involvement?at={scene.wg}.1.{TAG}")["places"]]
+        links = [row, get(f"{base}/pr-links/1/{TAG}"), *(answer["link"] for answer in answers)]
+        assert len(links) == 5
+        return [link["auto_merge_held"] for link in links]
+
+    known = read(scene.reader)
+    assert {(found["link"], found["by"]) for found in known} == {("other_workgroup", scene.writer.id)}
+    assert read(support) == [{**found, "by": None} for found in known]
+    other_link(checkpoints, task, epoch=3, value="off")
+    shown_now(checkpoints)
+    assert {(found["link"], found["by"]) for found in read(support)} == {("other", scene.writer.id)}
+
+
+def test_an_off_of_another_workgroup_names_no_task(checkpoints: Checkpoints) -> None:
+    """A reader of this workgroup learns no ID of another workgroup's task; an `off` of the own workgroup goes first,
+    since its person can take it back here, and of several there the newest is named."""
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="off", wg=str(uuid7()))
+    found = held(checkpoints)
+    assert (found["kind"], found["link"], found["task_id"]) == ("off", "other_workgroup", None)
+    older, newer = (other_link(checkpoints, task, epoch=epoch, value="off") for epoch in (3, 4))
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link_auto_merge SET set_at = set_at - interval '1 hour' WHERE epoch = 3"
+    )
+    found = held(checkpoints)
+    assert (found["link"], found["at"]) == ("other", set_at(checkpoints, newer))
+    assert found["at"] != set_at(checkpoints, older)
+
+
+@pytest.mark.parametrize("known", ["watch row", "name"])
+def test_an_off_found_without_a_task_link_is_named_too(checkpoints: Checkpoints, known: str) -> None:
+    """The holder is found by the searches that hold the merge, so also where only the watch row or the name of its link
+    says which pull request it is."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    assert held(checkpoints) is None
+    (watched if known == "watch row" else named)(checkpoints, key)
+    found = held(checkpoints)
+    assert (found["link"], found["at"]) == ("other", set_at(checkpoints, key))
+
+
+def test_a_link_of_a_closed_task_says_so(checkpoints: Checkpoints) -> None:
+    task = covered(checkpoints)
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    [(at,)] = checkpoints.outbox.desk.rows("SELECT closed_at FROM hub.task WHERE id = %s", task)
+    assert held(checkpoints) == {"kind": "task_closed", "at": format_time(at), "reason": "guard"}
+
+
+def test_an_ended_link_names_nothing_that_holds_it(checkpoints: Checkpoints) -> None:
+    covered(checkpoints)
+    assert setting(checkpoints, "off")[0] == 200
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
+    )
+    assert held(checkpoints) is None
+
+
+def test_what_holds_a_link_is_left_out_where_its_row_moved_since(checkpoints: Checkpoints) -> None:
+    """Between the statements of the job another transaction may take the `off` back or open the task again: the field
+    is left out, never guessed. The stop of an older head is no last reason."""
+    task = covered(checkpoints)
+    assert setting(checkpoints, "off")[0] == 200
+    place = (1, TAG)
+    off = link_of(checkpoints, (str(checkpoints.scene.wg), *place))
+    view = store.view(off)
+    assert holding.held_of(off, view, {}, {}) is None
+    now = checkpoints.outbox.hub.clock()
+    row = ("own", checkpoints.scene.writer.id, now, "person", task)
+    stopped = replace(off, state=store.State("stopped", "stopped"), moved=True)
+    for link, reason in ((off, "guard"), (stopped, None), (replace(off, state=None), None)):
+        found = holding.held_of(link, view, {place: row}, {})
+        assert found is not None
+        assert found["reason"] == reason
+    closed = replace(off, setting="inherit")
+    assert holding.held_of(closed, view, {place: row}, {}) is None
+    assert holding.held_of(closed, view, {}, {off.task_id: None}) is None
+    release = {**view, "state": "waiting", "reason": "rules_release"}
+    for state in (None, store.State("waiting", "rules_release")):
+        assert holding.held_of(replace(closed, state=state), release, {}, {}) is None

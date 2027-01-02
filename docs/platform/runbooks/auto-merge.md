@@ -308,6 +308,12 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 
 ## Faults
 
+- Shown: `Auto-merge: off (not in effect)` with who set it
+  - Meaning: a link of the pull request is set `off`, this one or another one, by the named person or a session acting for them; nothing sets `off` by default
+  - Remedy: a person with write access takes it back with `agent-platform pr auto-merge --task <task> --pr <owner>/<name>#<n> inherit`; one of another workgroup only there
+- Shown: `Auto-merge: inherit (not in effect)` with a closed task
+  - Meaning: the hub merges a pull request only for an open task
+  - Remedy: link the pull request to an open task
 - Shown: `workgroup_off`
   - Meaning: the workgroup switch is off
   - Remedy: step 5
@@ -328,7 +334,9 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
   - Meaning: the pull request changes rules documents alone, and nobody whose release counts released exactly this head: neither an admin of the organization the repository belongs to nor an admin of the repository on GitHub
-  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every new head needs a new release.
+  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n> --head <sha>`; every new head needs a new release.
+    `pr show`, the "Details" of the pull request's row on the page and the session's notice name this command with the exact head; no session gives the release.
+    The reason stays while the hub's facts of the same head are only too old, and ends with the release or a new head.
     A person whom GitHub lets merge can also merge it with their own GitHub account, past this condition; the merge of an admin with one of the two roles is their release by that act.
     The role in the organization gives no right on GitHub, which such a merge needs
 - Shown: `not_eligible: no_class`

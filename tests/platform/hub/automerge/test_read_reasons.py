@@ -34,9 +34,10 @@ from tests.platform.hub.automerge.test_decision import (
     reported,
     shown,
 )
+from tests.platform.hub.automerge.test_hubdecide import released
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
-from tests.platform.hub.contexts.test_pr_watch import item, watched
+from tests.platform.hub.contexts.test_pr_watch import item, links, watched
 from tests.platform.hub.contexts.test_pr_watch import report as watch_report
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -446,6 +447,73 @@ def test_the_condition_named_without_facts_is_audited_once_per_change(checkpoint
         {"event": "waiting", "reason": "checks"},
         {"event": "waiting", "reason": "not_mergeable"},
     ]
+
+
+def too_old(checkpoints: Checkpoints) -> None:
+    """The kept facts of the head are older than the hub decides on (`hubfacts.fresh`); the head is the same."""
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+
+
+def again(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The answer to a report on the facts as they are kept (`full` would write them anew)."""
+    status, body = watch_report(checkpoints, item("clean", auto_merge={"attempt": None}))
+    assert status == 200, body
+    return dict(body["items"][0]["auto_merge"])
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"rules_files": "only"}, "rules_release"),
+        ({"rules_files": "mixed"}, "rules_mixed"),
+        ({"protected": True}, "protected_path"),
+    ],
+    ids=["rules-documents", "mixed", "protected"],
+)
+def test_what_the_files_of_a_head_hold_stays_named_while_its_facts_are_only_too_old(
+    checkpoints: Checkpoints, changes: dict[str, Any], reason: str
+) -> None:
+    """Red on the old state: every pause between two builds turned the reason into `not_read_yet` and back, each time
+    with an audit row and a notice, so nobody saw that the pull request waits for a person. The files of one head do not
+    change, so the reason stays; a new head ends it. Nothing is ordered without fresh facts."""
+    ready(checkpoints)
+    assert decided(checkpoints, merge_item(facts(**changes))) == waiting(reason)
+    rows = read_rows(checkpoints)
+    too_old(checkpoints)
+    for _ in range(2):
+        found = again(checkpoints)
+        assert (found["state"], found["reason"], found["attempt"], found["tell"]) == ("waiting", reason, None, None)
+    assert (shown(checkpoints)["reason"], read_rows(checkpoints)) == (reason, rows)
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    # another head: nothing the hub knew of the old one speaks of it
+    assert decided(checkpoints, merge_item(None)) == waiting("not_read_yet")
+
+
+def test_a_reason_of_no_file_gives_way_while_the_facts_are_too_old(checkpoints: Checkpoints) -> None:
+    """The bound of the one before: whatever else held the head may have changed since."""
+    ready(checkpoints)
+    assert decided(checkpoints, merge_item(facts(guard="pending"))) == waiting("guard")
+    too_old(checkpoints)
+    assert again(checkpoints)["reason"] == "not_read_yet"
+
+
+def test_the_release_of_the_head_ends_the_wait_for_it_before_the_next_build(checkpoints: Checkpoints) -> None:
+    """The link names the head to release (`auto_merge_held`) also while its facts are too old. An admin's release of
+    another head changes nothing; that of exactly this head ends the reason at once, though a merge still waits for
+    fresh facts."""
+    ready(checkpoints)
+    assert decided(checkpoints, merge_item(facts(rules_files="only"))) == waiting("rules_release")
+    too_old(checkpoints)
+    released(checkpoints, "e" * 40)
+    assert again(checkpoints)["reason"] == "rules_release"
+    [row] = [entry for entry in links(checkpoints) if entry["tag"] == TAG]
+    assert row["auto_merge_held"] == {"kind": "rules_release", "head_sha": support.sha_of(HEAD)}
+    released(checkpoints)
+    found = again(checkpoints)
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None)
+    [row] = [entry for entry in links(checkpoints) if entry["tag"] == TAG]
+    assert "auto_merge_held" not in row
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 
 def test_a_members_pull_request_waits_for_a_person_with_and_without_facts(checkpoints: Checkpoints) -> None:

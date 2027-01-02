@@ -3,7 +3,7 @@
 // ended link, every reason of the closed list in both languages, and the workgroup's switch with its merge account for
 // the organization's admins (read-only for everybody else).
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import de from '../../src/core/i18n/lazy/pulls.de.json';
 import en from '../../src/core/i18n/lazy/pulls.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -394,6 +394,104 @@ describe('the auto-merge of a linked pull request', () => {
     expect(within((openAll(), fifth!)).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
       "the device's read · no cause named",
     );
+  });
+
+  describe('what holds it (contracts/changes/PR-LINK-HELD.md)', () => {
+    const AT = '2027-01-02T00:51:00.000Z';
+    const NO_STATE = { ...MERGE, setting: 'off', effective: false, state: null, reason: null };
+    const setOff = (by: string, more: Record<string, unknown> = {}) => ({
+      kind: 'off',
+      link: 'own',
+      by,
+      at: AT,
+      via: 'person',
+      task_id: TASK,
+      reason: 'guard',
+      ...more,
+    });
+
+    it.each(['en', 'de'] as const)('names who set the pull request off, through what and when (%s)', async (locale) => {
+      const t = await taskWorld();
+      const rows = [];
+      for (const number of [7, 8, 9]) {
+        rows.push(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number } }));
+      }
+      const held = [
+        setOff(t.me.id),
+        setOff(t.ada.id, { link: 'other', via: 'session', reason: null }),
+        setOff(t.ada.id, { link: 'other_workgroup', via: null, task_id: null, reason: null }),
+      ];
+      await tab(
+        t,
+        rows.map((row, at) => ({ ...row, auto_merge: NO_STATE, auto_merge_held: held[at] })),
+        t.wg,
+        locale,
+      );
+      openAll();
+      const [own, other, elsewhere] = screen.getAllByTestId('pulls.item').map((row) => within(row));
+      const session = locale === 'en' ? /through a session/ : /über eine Session/;
+      const line = own!.getByTestId('pulls.auto-merge.held');
+      expect(line).toHaveTextContent(locale === 'en' ? /^set by \S.*, \S/ : /^eingestellt von \S.*, \S/);
+      expect(line).not.toHaveTextContent(session);
+      expect(line).toHaveAttribute('data-by', t.me.id);
+      expect(line).toHaveAttribute('data-via', 'person');
+      // an ID is never shown (calm pages C8), and the own link needs no word of whose it is
+      expect(line).not.toHaveTextContent(t.me.id);
+      expect(own!.queryByTestId('pulls.auto-merge.held.link')).toBeNull();
+      expect(own!.getByTestId('pulls.auto-merge.held.last')).toHaveAttribute('data-reason', 'guard');
+      expect(other!.getByTestId('pulls.auto-merge.held')).toHaveTextContent(session);
+      expect(other!.getByTestId('pulls.auto-merge.held.link')).toHaveAttribute('data-link', 'other');
+      expect(other!.queryByTestId('pulls.auto-merge.held.last')).toBeNull();
+      // nobody knows through what: a setting of before the hub kept it
+      expect(elsewhere!.getByTestId('pulls.auto-merge.held')).toHaveAttribute('data-via', '');
+      expect(elsewhere!.getByTestId('pulls.auto-merge.held')).not.toHaveTextContent(session);
+      expect(elsewhere!.getByTestId('pulls.auto-merge.held.link')).toHaveAttribute('data-link', 'other_workgroup');
+    });
+
+    it('names nobody where the hub does not say who set a link of another workgroup', async () => {
+      const t = await taskWorld();
+      const row = await sealedRow(t, { task: TASK, ref: REF });
+      const held = { ...setOff(t.ada.id), link: 'other_workgroup', by: null, task_id: null };
+      await tab(t, [{ ...row, auto_merge: NO_STATE, auto_merge_held: held }]);
+      const line = opened().getByTestId('pulls.auto-merge.held');
+      expect(line).toHaveTextContent(/^set in another workgroup, \S/);
+      expect(line).toHaveAttribute('data-by', '');
+    });
+
+    it('says that the task is closed, also with the default setting', async () => {
+      const t = await taskWorld();
+      const row = await sealedRow(t, { task: TASK, ref: REF });
+      const held = { kind: 'task_closed', at: AT, reason: 'checks' };
+      await tab(t, [{ ...row, auto_merge: { ...NO_STATE, setting: 'inherit' }, auto_merge_held: held }]);
+      const line = opened().getByTestId('pulls.auto-merge.held');
+      expect(line).toHaveTextContent(/^its task is closed since \S/);
+      expect(line).not.toHaveAttribute('data-by');
+      expect(opened().getByTestId('pulls.auto-merge.held.last')).toHaveTextContent(
+        'The last reason before: the checks are not green',
+      );
+    });
+
+    it('names the one command that releases the rules documents of exactly this commit, and copies it', async () => {
+      const t = await taskWorld();
+      const row = await sealedRow(t, { task: TASK, ref: REF });
+      const plain = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+      const waiting = { ...MERGE, reason: 'rules_release' };
+      await tab(t, [
+        { ...row, auto_merge: waiting, auto_merge_held: { kind: 'rules_release', head_sha: 'a'.repeat(40) } },
+        // an older hub names no head, so the page names no command
+        { ...plain, auto_merge: waiting },
+      ]);
+      openAll();
+      const [first, second] = screen.getAllByTestId('pulls.item').map((item) => within(item));
+      const command = `agent-platform pr release-rules --repo Org/App --pr 7 --head ${'a'.repeat(40)}`;
+      expect(first!.getByTestId('pulls.auto-merge.release')).toHaveTextContent(command);
+      expect(first!.queryByTestId('pulls.auto-merge.held')).toBeNull();
+      const writeText = vi.fn(async (_text: string) => undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      fireEvent.click(first!.getByTestId('pulls.auto-merge.release.copy'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+      expect(second!.queryByTestId('pulls.auto-merge.release')).toBeNull();
+    });
   });
 
   it('has a text for every reason, state and setting in both languages', () => {

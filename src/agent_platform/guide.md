@@ -1778,6 +1778,8 @@ Nor one that mixes rules documents with other files, or changes them without the
 `heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` or `ready_unread`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
 also says what comes next and who does it, or who can merge it when only a person can (`not_admin`, `protected_path`,
 `release_base` ...).
+Where the link is set `off` or its task is closed, `auto_merge_held` and the line say who set which link `off`, when, through a session or not, the last reason before, and the command that takes it back.
+For `rules_release` the line names the one command an admin releases exactly this head with; you never give that release yourself, so tell your user the command.
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.

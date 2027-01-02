@@ -221,10 +221,11 @@ def listed(row: Json) -> Json:
     """A row of the list, of the single read and the `link` of the involvement read: with `watch`, the merge state the
     platform keeps (ADR-608; null before a device reported one), `untold` once a test set it (ADR-608 amendment of
     2026-12-12: past the bound, with the hub's reason; absent like from a hub before it), and `auto_merge` once a test
-    or the route below set one (ADR-695; absent like from a hub before it), and `obligation` once a test set it
+    or the route below set one (ADR-695; absent like from a hub before it), `auto_merge_held` once a test set it (what
+    holds it, PR-LINK-HELD; absent like from a hub before it), and `obligation` once a test set it
     (ADR-1153: what the merge left open, as the hub serves it in all three reads; absent like from a hub before
     it). It carries nothing of auto-fix (ADR-1088: read by repository and number)."""
-    merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
+    merge: Json = {key: row[key] for key in ("auto_merge", "auto_merge_held") if key in row}
     untold = {"untold": row["untold"]} if "untold" in row else {}
     owed = {"obligation": row["obligation"]} if "obligation" in row else {}
     # the stored state once a test set it (PULLS-LINK-STATES; absent like from a hub before it)
