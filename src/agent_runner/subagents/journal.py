@@ -23,7 +23,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.operations.journal import storable
+from agent_runner.jsontext import storable
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.subagents.controller import controller_for
 

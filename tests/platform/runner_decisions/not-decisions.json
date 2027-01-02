@@ -566,6 +566,12 @@
       "_STALE_ERRORS": "transport",
       "_retry_after": "format"
     },
+    "agent_runner.sync.push": {
+      "SERIES_S": "transport"
+    },
+    "agent_runner.sync.starts": {
+      "AGAIN_S": "transport"
+    },
     "agent_runner.sync.tasks": {
       "LISTEN_RETRY_S": "transport"
     },

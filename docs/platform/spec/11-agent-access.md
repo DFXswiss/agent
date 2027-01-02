@@ -938,13 +938,15 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `browser open [--url U] [--session S | --wg W] [--idle N] [--wait N]`, `browser close --session S`
   - Effect: ADR-5285: a sandbox browser without a prompt and without a model, or the browser of a session; answers `session_id`, `task_id`, `browser_id`, `page_url`, the snapshot, `session_vm` and `closes_at`; waits up to 600 s (`--wait` 1 to 900) and takes a second sandbox when the first one is gone or its VM stands still.
     A page that did not load is `browser_failed` `action_failed` with the `session_id` and `task_id` of the browser, which stays open.
-    `close` ends the browser, and the task when `browser open` made it and nobody prompted it (`task_closed`).
+    `close` ends the browser, and the task when `browser open` made it for the caller and nobody prompted it (`task_closed`; 03-api.md §4.6, `unprompted`).
 - Command: `browser navigate|snapshot|click|hover|type|select|press|scroll|wait|screenshot|tabs|upload|download|evaluate|dialog --session S …`
   - Effect: one action of 13-work-vm.md §13.4 through the tunnel of §13.4a; answers the page after it, `human_check` with `human_note`, and `closes_at`.
     `type` takes `--text` or `--item [--field]`, a vault value typed only on the `https` origin of the item's `url`.
     A failed action is `browser_failed` `action_failed` with `message` and the page (`failed`).
+    A value the device would refuse is `invalid_argument` `step_value` before anything runs.
+    `--output` is always a new file with mode 0600 in the place of a former one; a link is `output_unwritable`.
 - Command: `browser run --session S [--file F]... [--output DIR] < steps.json`
-  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
+  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; all are checked before the first one runs; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
 - Command: `browser handover --session S [--wait N]`
   - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
 - Command: `vnc (--join R | --pass R)`
@@ -1427,7 +1429,7 @@ A task that waits after a turn is waited for until its main session's final mess
 When that message did not arrive in time, `timed_out` is true.
 `task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
 Both also name `agent_since` (the record's `since`), `stands_since` (since when nothing of the task has worked), `wait_until` and `hub_next` (what the hub does next, ADR-4783) as the hub sends them, null from an older hub.
-`task show`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
+`task show`, `task wait`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.
