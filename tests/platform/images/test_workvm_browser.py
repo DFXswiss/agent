@@ -146,6 +146,7 @@ document.getElementById('squeeze').onclick = () => {
 };
 document.getElementById('group').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
+  code.addEventListener('keydown', (event) => { if (event.key === 'Enter') said.textContent = 'Sent'; });
 };
 document.getElementById('former').onclick = () => { document.getElementById('short').value = 'former'; };
 document.getElementById('capitals').onclick = () => {
@@ -791,9 +792,10 @@ def test_what_a_field_adds_makes_up_for_no_character_of_a_vault_secret(
 ) -> None:
     fresh.call("browser_navigate", url=f"{site}/fields")
     fresh.call("browser_click", target="#group")  # two characters and a hyphen: as long as the value it cut
-    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value))
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value), submit=True)
     assert typed["ok"] is kept, typed["error"]
     assert kept or "takes fewer characters" in typed["error"]
+    assert ("Sent" in typed["snapshot"]) is kept  # a part is found before anything is submitted
     told = fresh.call("browser_click", target="#tell")
     assert ("It is \u2022\u2022\u2022\u2022" in told["snapshot"]) is kept  # the field holds it, or nothing
 
