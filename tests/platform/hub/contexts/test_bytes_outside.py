@@ -365,10 +365,7 @@ def test_the_end_to_end_hook_makes_the_hub_hand_out_other_bytes(
     hook = importlib.import_module("orchestrator.routes.session_context")
     for before in (False, True):
         task, session = checkpoints.outbox.session()
-        if before:
-            sealed = checkpoints.stored(checkpoints.seal(task, session))
-        else:
-            sealed = checkpoints.saved(task, session)
+        sealed = checkpoints.stored(checkpoints.seal(task, session)) if before else checkpoints.saved(task, session)
         with migrated_db.admin() as connection:
             found = connection.execute(hook.tamper_sql(task, "corrupt", [])).fetchall()
         assert [str(row[0]) for row in found] == [sealed.object_id]

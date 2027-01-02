@@ -87,7 +87,7 @@ def test_the_memory_of_synced_directories_is_bounded(tmp_path: Path, monkeypatch
     store = blobs.DirectoryStore(tmp_path)
     store.put(KIND, NAME, 0, b"one")
     store.put(KIND, OTHER, 0, b"other")
-    assert blobs._ENTERED == {store.directory(KIND, OTHER)}
+    assert list(blobs._ENTERED) == [store.directory(KIND, OTHER)]
 
 
 def test_files_and_directories_belong_to_the_hub_alone(tmp_path: Path) -> None:

@@ -362,8 +362,7 @@ def test_the_check_reads_pages_and_names_a_bounded_number_of_findings(
     with caplog.at_level(logging.ERROR, logger="agent_hub.storage"):
         # two statements of two rows: the pass ends inside the round and shows no figure yet
         assert check(store, directory, state, rows=2, statements=2) == 4
-        assert (state.rounds, gauges(figures)) == (0, {})
-        assert state.after is not None
+        assert (state.rounds, gauges(figures), state.after is None) == (0, {}, False)
         assert check(store, directory, state, rows=2, statements=2) == 1
     assert (state.rounds, state.after, state.sums) == (1, None, {})
     assert gauges(figures)["missing"] == 5
