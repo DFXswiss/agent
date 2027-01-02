@@ -9,7 +9,8 @@ Who is needed:
 - An admin of the organization, who switches the setting of a workgroup; no agent of a session may do that.
 - A person with access to the monitoring, for the queries.
 - A platform admin (`platform:admin`), who reads one figure of the whole hub.
-- A person who can read the hub's log lines, for its starts and its passes (section 6.1); without them no stage starts.
+- A person who can read the hub's log lines, for its starts, its passes and its response times (section 6.1); without them no stage starts.
+- A platform operator with the hub's read-only owner connection, for the recorded starts (section 6.1).
 
 Three values are written down for every stage and used by every command and query below:
 
@@ -27,20 +28,19 @@ Precondition 8 is made once, before the first stage and before the small task of
 3. The repository's trial of the coordinator in a test VM passed at that commit, at its full size and with every disturbance.
 4. The command of section 5 answers `computed` for a finished set of tasks without the mode.
 5. The way back works: one small task gets the mode as in stage 1, opens one pull request, loses the mode again by the steps of section 9, and its session leads on.
-6. Every metric query of sections 6.1, 6.2 and 7.4 returns values for the week before.
-   The log has lines of passes for the hours of precondition 5, because the hub counts no pass while no task has the mode.
-   The limits of section 6.1 hold for the week before or an earlier one; where they never hold, nothing can be measured.
+6. Every metric query of sections 6.1 and 7.4 returns values for the week before, and the recorded starts can be read.
+   The log has lines of passes for the hours of precondition 5, because a pass writes none while no task has the mode.
+   The week before or an earlier one is measured (section 6.1); where none is, no stage starts.
    How often the monitoring collects the hub's file is not known from this repository and is checked here, in an hour without a start of the hub:
    the collection interval in seconds is 3600 divided by the answer of `count_over_time(agent_hub_textfile_timestamp_seconds[1h])`.
    Where the greatest age of the file stays above 90 seconds although the hub is healthy, the person with access to the monitoring raises that limit to the collection interval plus 60 seconds.
    They write the new limit down before `<start>`; it holds for the stage and for the earlier week, and it is never changed while a stage runs.
-   With an interval of 60 seconds or more a file can be replaced before it was collected, and its longest request with it: then section 6.2 cannot be measured.
 7. No other trial and no known disturbance of GitHub or the platform runs.
    Releases of the hub go on during a stage, because a coordinator that survives them is part of what the trial shows; section 6.1 judges each start.
    A release whose migration is expected to keep the hub stopped for longer than section 6.1 allows is made before `<start>` or after `<end>`.
 8. The usual change from one week to the next is known.
-   The three newest whole weeks that hold no hour of a trial (section 7) and fulfil section 6.1 form two pairs: the newest with the second, the second with the third.
-   Where a week does not fulfil section 6.1, the next earlier one that does takes its place; where there are not three such weeks, no stage starts.
+   The three newest whole weeks that hold no hour of a trial (section 7) and are measured (section 6.1) form two pairs: the newest with the second, the second with the third.
+   Where there are not three such weeks, no stage starts; an agent can read the log of at most the last 30 days (section 8).
    The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
    Where a value of sections 7.1 to 7.3, or the one of all requests together in section 7.4, differs by more than 10 per cent within a pair, no stage starts.
    The values of the single routes are written down for section 7.4.
@@ -266,161 +266,138 @@ A figure without a number goes by section 5.5.
 
 ## 6. The hub itself
 
+The log of the hub decides about its starts, its passes and its response times; the metrics measure the gap of each start and the values of section 7.4.
 The metrics are described in [08-monitoring.md](../spec/08-monitoring.md).
-The metric queries run in Prometheus or in Grafana's view "Explore", as an instant query with the time `<end>`, while a stage runs with the present.
-None of them compares with a limit by itself, because an empty answer would then look the same for a healthy hub and for missing data.
-An empty answer to any of them is therefore "not measured", and the criterion is not met; a log query without a line counts as none found only when the log is complete (section 6.1).
+Their queries run in Prometheus or in Grafana's view "Explore", as an instant query with the time `<end>`, while a stage runs with the present.
 
-### 6.1 The log and the samples are unbroken, and each start of the hub is known
+### 6.1 The period is measured
 
-Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
-Where one point does not hold for the period of a stage, the values of this section and of sections 6.3 and 7.4 are not measured, and their criteria are not met.
-Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
+Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own start and end.
 
-**The log lines.**
-The log of the hub is the one source for its starts and for the time of its passes:
+**The log lines to read.**
+
+| Text of the line | What it proves |
+|---|---|
+| `Started server process [` | a process of the hub started; it is written before its jobs begin |
+| `Finished server process [` | the process that started last before this line ended in order |
+| `coordinator.sweep pass seconds=` | a pass with a task ended; `seconds` is how long it took |
+| `hub.request` | the log runs; each request writes one line |
+| `hub.request` with `budget=over` | a request took longer than the maximum of its own endpoint |
+| `hub.statement` with a method at the start of `owner` | a statement of a request took longer than its maximum |
+| `hub.timing failed` | from here to the next start some request or statement may be unmeasured |
+
+As queries, in the same order; the fourth one counts the requests of each minute, with a step of 60 seconds:
 
 ```text
 {<hub stream>} |= "Started server process ["
-{<hub stream>} |= "coordinator.sweep pass seconds=" | regexp "seconds=(?P<seconds>[0-9.]+)" | seconds >= 60
-{<hub stream>} |= "hub.request " != "kind=long_poll" | regexp " ms=(?P<ms>[0-9.]+)" | ms >= 500
+{<hub stream>} |= "Finished server process ["
+{<hub stream>} |= "coordinator.sweep pass seconds="
 sum(count_over_time({<hub stream>} |= "hub.request " [1m]))
+{<hub stream>} |= "hub.request " |= "budget=over"
+{<hub stream>} |= "hub.statement owner=" |~ "owner=\"(GET|HEAD|POST|PUT|DELETE|OTHER) "
+{<hub stream>} |= "hub.timing failed"
 ```
 
-- The first query gives the starts, the second one the long passes, the third one the long requests, the fourth one the number of requests in each minute.
-  Each process of the hub writes its line before its jobs begin; each pass and each request writes its line when it ends.
-  The lines name no time themselves: their time is the one the log store or `docker logs --timestamps` gives them.
-- The lines are rounded: a request of `ms=500.0` is over 500 ms when it says `budget=over`, and a pass of `seconds=60.000` counts as over 60 seconds.
 - `<hub stream>` are the labels of the hub's stream in the log store.
-  The queries run in parts of at most 24 hours, and an answer as long as its limit is asked for again in shorter parts.
+- One query covers at most 24 hours; whenever the answer says `truncated` true, it is asked for again in shorter parts until none does.
+- The time of a line is the one the log store or `docker logs --timestamps` gives it.
+  A pass, a request and a long poll write their line at their end, a stream at the start of its response, a WebSocket when it is accepted or refused.
 - Without a log store the same lines come from the container's log, which holds only a few minutes and ends with each release.
-  It is therefore followed from before the first period that is judged, and again after each start; a line that is there twice counts once:
+  It is therefore followed from before the first period that is judged, and again after each start; a line that is there twice counts once, and each query is a search for the same text in the file:
 
   ```sh
-  docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |hub\.start |coordinator\.sweep pass seconds=|Started server process' >> coordinator-trial.log
+  docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |hub\.statement |hub\.timing failed|coordinator\.sweep pass seconds=|(Started|Finished) server process' >> coordinator-trial.log
   ```
 
-- The log is complete when both of these hold:
-  - Every minute has a line `hub.request`, except in the gap of a listed start; the fourth query shows it as a graph with a step of one minute.
-  - While a task has the mode, a pass or a start has a line at least every three minutes, as the second query without its part from `| regexp` on shows with the first one; only a long pass may end a longer pause.
-- A log that is incomplete or that nobody can read fails this section, and it stops a running stage (section 9.1).
+**The recorded starts.**
+The hub also records its starts in its database, which shows a start whose line is missing.
+A platform operator reads them over the hub's read-only owner connection, with both times in UTC:
+
+```sql
+SELECT at, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at >= '<start>' AND at <= '<end>' ORDER BY at;
+```
+
+**The log is complete** when all three hold.
+The last five minutes before the present are not judged yet, because their lines may still be on the way or a start may be going on; the log up to `<end>` is therefore judged five minutes after it.
+
+1. Every minute has a line `hub.request`, except in the gap of a start.
+2. Every recorded start has a line `Started server process` of its own: before it, and after the recorded start before it.
+   A start is recorded some time after its line, so for an earlier period the lines are read from ten minutes before it.
+   A line without a recorded start is a start too: its process ended before it could record it.
+3. While at least one task that is not closed has the mode, no pass can have run unseen for more than a minute; a pass without such a task writes no line.
+   - From one pass to the next: the time between their lines, less the `seconds` of the later one, is at most 120 seconds.
+   - To the first pass of a process, or after the first task got the mode: the same, counted from the first line `hub.request` of the process or from that moment.
+   - From the last pass of a process to its last line `hub.request`, to `<end>`, or to the moment no such task is left: at most 120 seconds; without a pass it is counted as for the first one.
+   - While the stage runs, a time that no such line has ended yet is judged at the next read.
 
 **The starts.**
-Each line `Started server process` is one start of the hub.
+Each line `Started server process` is one start of the hub, written down with its time and its commit.
 
-- Each start is written down with its time and the commit that `/v1/health` names after it, and is compared with the releases of the hub to production, as the operator who made them recorded them.
-  For an earlier period the commit comes from that record too.
+- The commit is the one of its recorded start; without one it is that of the release the start belongs to.
+- Each start is compared with the releases of the hub to production, as the operator who made them recorded them.
   A release that turned red and took its way back can explain two starts.
-- A start without a release or another named cause is a finding.
-  It is explained before the stage counts; until then the stage has not passed.
-  The line `hub.start` that follows a start says with `clean` whether the process before it stopped in order.
-  A hub process that was killed, also for memory, shows `clean=no` with `oom_kill=0`, because the count begins at 0 again after such an end; `clean=no` alone does not say why the process ended.
-  `oom_kill` above 0 names the kill of another process in the same container, not of the hub's own.
-- For an earlier period a start that nobody can explain means that the next earlier week is taken.
+- Where no line `Finished server process` stands between a start and the one before it, the process before was killed or crashed.
+- A start without a release or another named cause is a finding: it is explained before the stage counts, and until then the stage has not passed.
+  For an earlier period it means that the next earlier week is taken.
 
-**The gap around each start.**
+**The gap of each start.**
 The hub writes its metrics into a file every minute, and `agent_hub_textfile_timestamp_seconds` is the time of that file.
-Four minutes after `<at>`, the time of the start in seconds since 1970, as an instant query:
+At least four minutes after `<at>`, the time of the start in seconds since 1970, as an instant query with the time `<at>` plus four minutes:
 
 ```text
 min_over_time((max(agent_hub_textfile_timestamp_seconds) > <at>)[5m:15s]) - max_over_time((max(agent_hub_textfile_timestamp_seconds) <= <at>)[5m:15s])
 ```
 
-- The answer is the time in seconds from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
+- The answer is the time in seconds from the last file before the start to the first one after it; all of it counts as missing in the metrics.
   Starts without a file between them share one gap, which counts once; a gap over the edge of the period counts whole.
 - Each gap is at most 180 seconds.
   At a stop the last file is up to 60 seconds old, the hub takes up to about 10 seconds to end, and the new one writes its first file 30 to 40 seconds after its jobs began.
   That is just under two minutes, and the third one is left for the change of the version, a short migration and the start itself.
-  A longer gap is no usual release.
 - All gaps together are at most 1 per cent of the seconds in `<range>`, judged at `<end>`.
   This is an assumption with a reason: were 1 per cent of the requests missing, they would have to be 11 times as slow as the others on average to hide a rise of 10 per cent in section 7.4.
   In a stage of one day it leaves room for four gaps of full length; a stage with one such gap has to last at least five hours.
 
-**The rest of the time.**
+**The samples of the metrics.**
 
 ```text
 count_over_time(max(agent_hub_textfile_timestamp_seconds)[<range>:15s])
 max_over_time((time() - max(agent_hub_textfile_timestamp_seconds))[<range>:15s])
-sum(increase(agent_hub_timing_failures_total[<range>]))
 ```
 
 - The first value is at least four times the number of minutes in `<range>`, less one.
-  Fewer are allowed only where the missing samples lie in the gap of a listed start, as the graph of `max(agent_hub_textfile_timestamp_seconds)` shows; at most 12 per gap.
+  Fewer are allowed only where the missing samples lie in the gap of a start, as the graph of `max(agent_hub_textfile_timestamp_seconds)` shows; at most 12 per gap.
 - The second one, the greatest age of the file in seconds, is at most 90, or the limit written down in precondition 6.
-  Where it is higher, the graph of `time() - max(agent_hub_textfile_timestamp_seconds)`, in parts of at most one day with a step of 15 seconds, shows when: each time above the limit has to lie in the gap of a listed start.
-  A gap without a start fails, however short it is.
-- The third one, the failures of the hub's own measurement, is 0.
+  Where it is higher, the graph of `time() - max(agent_hub_textfile_timestamp_seconds)`, in parts of at most one day with a step of 15 seconds, shows when: each time above the limit has to lie in the gap of a start.
 
-**What the counting queries miss at a start.**
-The counters of the hub begin at 0 with each start.
+**A period is not measured** when one of these holds:
 
-- `increase` adds up the parts before and after a start, because it takes a smaller value for a new beginning; the queries therefore form `increase` first and the sum after it.
-- What the old process counted after its last file is missing: at most the time from that file to its end, about a minute.
-  Nothing is missing after the start, because the first file of the new process holds everything since its beginning.
-- `increase` does not see a start when the first value after it is not smaller than the last one before it; then it counts too little.
-  The number over a limit is the difference of two such counters, all less those within the limit, and `increase` can see the start in one and miss it in the other.
-  That number can therefore be too small or too large after a start: a count above 0 is possible although nothing was over the limit.
-  That can happen to an endpoint that is seldom called; the query of the longest request does not depend on it and judges such an endpoint too.
-- In a period with a start the log lines `hub.request` therefore decide about a number over a limit.
-- The lines `hub.request` of each gap show what the queries miss, and a request over its maximum in them fails the criterion too.
+- The log is not complete, or nobody can read it or the recorded starts.
+- It has a line `hub.timing failed`.
+- A gap or the samples are outside their limits.
+- A metric query of this section or of section 7.4 has an empty answer.
 
-**A number over a limit is confirmed before it counts.**
-`increase` extends each counter to the edges of the period, but never below 0, so a counter near 0 is extended less than a larger one.
-The number over a limit is the difference of two counters, and without any start of the hub it can therefore be above 0 although nothing was over the limit.
-It is never too small for this reason, so only a number above 0 is confirmed, in one of two ways:
-
-- **Aligned raw counters**, in a period without a start of the hub: the raw query of section 6.2.
-  Both counters come from the same file of the hub, so their difference at one moment is the exact number over the limit since the start of the hub.
-  The difference between `<end>` and `<start>` is then a whole number: 0 clears the finding, and 1 or more confirms it.
-  At `<start>` the newest file can be up to about two minutes old, so the raw number can hold what ended just before the stage; only a log line with its time clears that.
-- **The log lines**, always in a period with a start of the hub: a line over the limit (section 6.2) with a time from `<start>` to `<end>` confirms the finding, and a complete log without one clears it.
-
-Where neither way is open, the number above 0 stands and the criterion is not met.
+For a stage the criteria of sections 6.2, 6.3 and 7.4 are then not met.
+An earlier week is then not used: the next earlier one that is measured and holds no hour of a trial takes its place.
+A query for log lines that finds none proves that there was none only in a complete log.
 
 ### 6.2 No endpoint over its maximum
 
-```text
-sort_desc(max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{kind!="long_poll"}[<range>])))
-sort_desc(sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_count{kind!="long_poll"}[<range>])) - sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"}[<range>])))
-sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[<range>])))
-```
+The lines of section 6.1 with a time from `<start>` to `<end>` decide, and no metric does:
 
-- The first query gives the longest request of each endpoint in seconds, the second one the number of its requests over 500 ms, the third one the longest run of each statement of a request.
-- Both queries of the requests decide, each alone: an endpoint fails the criterion when its longest request is above 0.5, or when its number, rounded to a whole one, is above 0 and not cleared as section 6.1 says.
-  In a period with a start of the hub the number can be too large or too small, so there the lines `hub.request` of the endpoint decide about it (section 6.1); the longest request always counts.
-- A statement above 0.5 fails the criterion.
-- A higher maximum counts only with a written reason.
-  It stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
-  Without these columns, without a value or without a reason 500 ms hold.
-- An endpoint with a higher maximum is asked for alone in the second query, with the smallest limit of 1, 2.5, 5 and 10 seconds that is not below its maximum; its longest request is compared with the maximum itself.
-  The limit takes the place of `le="0.5"` as `le=~"1([.]0)?"`, `le="2.5"`, `le=~"5([.]0)?"` or `le=~"10([.]0)?"`.
-- A whole number in `le` is stored as `1` or as `1.0`, depending on the collector, so every query here with a whole limit matches both; `0.5` and `2.5` have one spelling.
-- The same queries for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
-
-The raw query that confirms the number of the second one, in a period without a start of the hub; it stands on several lines and is one query:
-
-```text
-sort_desc(
-  (sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"}) - sum by (method, route, kind) (agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"}))
-  -
-  (
-    (sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"} offset <range>) - sum by (method, route, kind) (agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"} offset <range>))
-    or
-    0 * sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"})
-  )
-)
-```
-
-- An endpoint without a value at `<start>` had no request since the start of the hub, so its counters began at 0; the part after `or` says so.
-- For an endpoint with a higher maximum the limit is replaced in both places.
+- One line `hub.request` with `budget=over` fails the criterion, for every endpoint and every `kind`, long polls included.
+  The hub compares the exact time with the endpoint's own maximum, so the rounded `ms` and `max_ms` of the line can look equal.
+- One line `hub.statement` of a request fails it too.
+- The maximum is 500 ms, or the higher `max_ms` of the endpoint in `docs/platform/measurements/response-times.csv` of the running commit, for example 60 seconds for the download of the runner.
+  A higher one needs its reason in `max_reason` beside it; the checks of the repository refuse a row without one.
+- The same lines for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
 
 ### 6.3 No pass over its minute
 
-The lines `coordinator.sweep pass seconds=` of section 6.1 from `<start>` to `<end>` decide:
+The lines `coordinator.sweep pass seconds=` with a time from `<start>` to `<end>` decide:
 
-- One long pass fails the criterion.
-- Without any line of a pass, or with an incomplete log, nothing was measured and the criterion is not met.
-- The comparison group has no such figure, because a pass without a task in the mode is not counted.
+- One line with `seconds` of 60 or more fails the criterion; the value is rounded, so `60.000` counts as over.
+- Without any such line nothing was measured, and the criterion is not met.
+- The comparison group has no such figure, because a pass without a task in the mode writes no line.
 
 ## 7. Nobody else slower
 
@@ -429,7 +406,7 @@ Each value of the stage is compared with the same hours of an earlier week, `<sh
 - `<shift>` is a number of whole weeks, for example `7d` or `14d`: the smallest one for which the period from `<start - shift>` to `<end - shift>` holds no hour of a trial and ends before `<start>`.
   A stage longer than 7 days therefore has a `<shift>` of at least 14 days and never overlaps itself.
 - Hours of a trial are those from `<start>` of a stage, passed or not, or from the start of the small task of precondition 5, until the last step of section 9 for it.
-- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section.
+- For section 7.4 the earlier period has to be measured as well (section 6.1), with its own starts and gaps; where the week of `<shift>` is not, the next earlier one that meets both conditions is taken for that section.
 - `<shift>` is written down before the first value is compared and not changed afterwards.
 - A value fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
 
@@ -502,20 +479,21 @@ sort_desc(
 ```
 
 - The last query stands on several lines and is one query.
+- The counters begin at 0 with each start of the hub; `increase` adds up the parts before and after it, so it stands inside the sum.
+  What the old process counted after its last file is missing, which the limits of the gaps bound.
 - A route is compared when it has at least 100 requests in each of the two periods; the others are listed as not compared, and section 6.2 still judges them.
 - A route above 1.10 fails.
-  The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests in each week of both pairs, each of which fulfils section 6.1: then this change is usual for it.
+  The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests in each week of both pairs: then this change is usual for it.
 
 ## 8. Limits of these reads
 
 - Only a person with access to the monitoring can run the metric queries: the agent tool has no command for them and the platform no operation.
 - An agent reads the log lines with the operation `loki.query`, only where the production logs are open to its workgroup and task, and at most 30 days back.
-- A pass that a start cut off leaves no line; the three minutes of section 6.1 bound how long it can have run unseen.
-- This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
-- `increase()` misses the first value of a new counter: the first request of a route the monitoring did not know before shows only in the query of the longest request.
-  What it misses at a start of the hub stands in section 6.1.
+- A pass or a request that the end of its process cut off leaves no line; section 6.1 bounds how long such a pass can have run, and nothing here judges such a request.
+- A process that ended before it recorded its start, and whose line `Started server process` was lost as well, is not seen as a start of its own.
+- This repository does not say how long the monitoring and the log store keep their values, so those of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
+- `increase()` misses the first value of a new counter, so section 7.4 lacks the first request of a route the monitoring did not know before; section 6.2 sees it.
 - The result of a stage holds for the commits that ran in it, which the list of the starts names.
-- A long poll holds its answer on purpose and is measured to that answer, so no query here judges it.
 - A statement of a background job belongs to no endpoint and has no maximum of its own here; the coordinator's job is judged by its passes.
 - The figures count only pull requests of the core repositories; those of other repositories are looked at on GitHub, and what was found is written down.
 - No read shows how long a test run or a work VM outside the trial waited for its start.
@@ -568,13 +546,12 @@ In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
   Two sessions that both push for one job stop the stage also where the entry is `repeated`, because the job was ordered again 15 minutes or more after its delivery, in the same task or after a hand-over to another one (section 5.4).
-- An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
+- One request or statement over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
 - A pull request that rests for more than 30 minutes without a named reason: an entry `wait` with `seconds` above 1800.
   In stage 3 an entry with `at` before the enrolment of its task is left out; only what lasted more than 1800 seconds after the enrolment stops the stage (section 5.4).
 - A task of stage 3 that the setting does not enrol within 10 minutes after its first push (section 5.2).
-- Two long passes of the sweep at most 10 minutes apart, also across a start of the hub.
-  The second query of section 6.1 is read from `<start>` to the present, and the time of each line is compared with the time of the next one.
-- A log of the hub that is incomplete or that nobody can read (section 6.1), because it could hide such a pair.
+- Two passes of the sweep with `seconds` of 60 or more whose lines are at most 10 minutes apart, also across a start of the hub (section 6.3).
+- A log of the hub that is not complete or that nobody can read (section 6.1), because it could hide one of these.
 
 ## 10. Repeat a stage
 
