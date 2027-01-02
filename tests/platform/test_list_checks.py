@@ -784,6 +784,18 @@ def test_the_release_gate_alone_judges_staging_and_main(tmp_path: Path, ref: str
     assert (done.returncode, calls) == (0, [])
 
 
+def test_contributing_says_that_the_release_gate_judges_the_lists_of_staging_and_main() -> None:
+    """Both places of CONTRIBUTING.md that say what `platform-pr-check` does with the two lists name the exception the
+    test above shows; without it a green light check there reads as a verdict on the lists."""
+    lines = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").splitlines()
+    [early] = [i for i, line in enumerate(lines) if line.startswith("- `platform-pr-check` judges both lists early")]
+    assert lines[early + 1].startswith(
+        "  On `staging` and `main` it judges neither list and posts neither status: the release gate judges them there"
+    )
+    [part] = [line for line in lines if line.startswith("  `platform tests` runs the JSON and Markdown checks")]
+    assert part.endswith("and, except on `staging` and `main`, the two lists of the release gate.")
+
+
 def test_a_script_that_wrote_no_verdict_fails_the_step(tmp_path: Path) -> None:
     done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=None)
     assert done.returncode == 1
