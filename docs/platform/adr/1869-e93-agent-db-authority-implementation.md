@@ -73,6 +73,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
    A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
    Three keep their turn: one whose decision failed, one whose write stored nothing because its inputs moved on (`superseded`), and one the batch found ended, since the batch does not write its reviews into the view.
+   The last decision alone counts: when one that wrote all it had to is followed by one that failed, was `superseded` or could not write the reviews of an ended one, the pull request has its turns again, as a find, in the batch and in the walk (`decide._Pass._count`).
+   One named during a walk whose decision does so after its turn among the ended ones is decided once more as a find, since the cycle never writes these reviews.
    What a look finds while it runs beside the decision of the same pull request is no find when that decision stored a view of facts that can decide (`decide._Pass.seen`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
    One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).

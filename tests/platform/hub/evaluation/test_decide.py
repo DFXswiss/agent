@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import timedelta
+from functools import partial
 from itertools import combinations, pairwise, product
 from types import SimpleNamespace
 from typing import Any
@@ -570,6 +571,150 @@ def test_an_ended_one_of_the_batch_keeps_its_turn_in_the_walk(monkeypatch: pytes
     pool.paged = decide._EVERY[0] = True
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
     assert decided == [41, 42, 42]
+
+
+WHOLE = ("wait", "ended")
+"""The outcomes that wrote all they had to; `ended` with the reviews of the ended pull request."""
+NOT_WHOLE = ("failed", decide.SUPERSEDED, "reviews failed")
+"""Those that did not; the last one is `not_open`, and then its second transaction fails (`review_after_end`)."""
+IN_BATCH = "ended in the batch"
+"""An ended pull request the batch decided, which writes no reviews: not whole either."""
+
+
+def answering(monkeypatch: pytest.MonkeyPatch, answer_of: Callable[[int], str]) -> list[int]:
+    """Every decision from here on has the outcome `answer_of` its number; the numbers decided."""
+    decided, answers = list[int](), list[str]()
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        answers.append(answer_of(number))
+        if answers[-1] == "failed":
+            raise RuntimeError("the decision failed")
+        return answers[-1] if answers[-1] in ("wait", decide.SUPERSEDED) else "not_open"
+
+    def reviews(*_args: Any) -> None:
+        if answers[-1] == "reviews failed":
+            raise RuntimeError("the reviews failed")
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    monkeypatch.setattr(decide, "review_after_end", reviews)
+    return decided
+
+
+@pytest.mark.parametrize("turn", ["a find", "the batch", "the walk", "the walk past the ended ones"])
+def test_a_turn_is_left_out_only_while_the_last_decision_was_whole(monkeypatch: pytest.MonkeyPatch, turn: str) -> None:
+    """Review 2 of #5758. 42 is decided one to three times before its turn, with every sequence of outcomes: it has the
+    turn exactly when the last decision did not write all it had to. Red before: one whole decision left the turn out
+    for good, so after `ended` and then `reviews failed` the view of an ended pull request kept its old reviews."""
+    key, wrong, count = (REPO_ID, 42), dict[tuple[str, ...], int](), 0
+    outcomes = (*WHOLE, *NOT_WHOLE, *((IN_BATCH,) if turn in ("a find", "the walk") else ()))
+    for sequence in (found for length in (1, 2, 3) for found in product(outcomes, repeat=length)):
+        known = [outcome for outcome in sequence if outcome not in ("failed", decide.SUPERSEDED)]
+        ended = bool(known) and known[-1] != "wait"
+        answers = iter([*sequence, "ended" if ended else "wait"])
+        pool = FakePool([] if ended else [key], {})
+        pool.ended_views, pool.paged = [key] if ended else [], True
+        statements = {"the walk": (decide._OPEN, decide._ENDED_VIEWS), "the walk past the ended ones": (decide._OPEN,)}
+        decide._WALK[0] = decide._Walk(dict.fromkeys(statements[turn], decide.FIRST)) if turn in statements else None
+        decided = answering(monkeypatch, partial(lambda left, _number: next(left), answers))
+        work = decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE))
+        if turn == "a find":
+            work.find([key])
+        for outcome in sequence:
+            work._decide(key, named=outcome != IN_BATCH)
+        if turn == "the batch":
+            work.turn(key, work.decided, named=False)
+        elif turn == "a find":
+            work.late()
+        else:
+            work.everything()
+        turns, count = len(decided) - len(sequence), count + 1
+        if turns != (sequence[-1] not in WHOLE):
+            wrong[sequence] = turns
+    print(f"{turn}: {count} sequences of outcomes")
+    assert wrong == {}
+
+
+@pytest.mark.parametrize("second", [*WHOLE, *NOT_WHOLE])
+def test_a_later_decision_that_wrote_nothing_gives_an_ended_one_its_turn_in_the_walk_back(
+    monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """Review 2 of #5758, its order. During the walk an event names the ended 7, whose decision writes its reviews; then
+    a new review names it again, and that decision fails once, in either transaction, or is superseded. Red before: the
+    walk left its turn out, and no cycle writes the reviews of an ended one."""
+    answers = iter(["ended", second])
+    decided = answering(monkeypatch, lambda number: next(answers, "ended") if number == 7 else named(number))
+
+    def named(number: int) -> str:
+        if number in (41, 42):
+            decide.again(REPO_ID, 7)
+        return "wait"
+
+    pool = FakePool([(REPO_ID, number) for number in (41, 42, 43)], {})
+    pool.ended_views, pool.paged, decide._EVERY[0] = [(REPO_ID, 7)], True, True
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE), batch=False)
+    assert decided == [41, 7, 42, 7, 43, *([] if second in WHOLE else [7])]
+
+
+@pytest.mark.parametrize("fails", [1, 9], ids=["once", "each time"])
+def test_an_ended_one_the_walk_passed_is_decided_once_more_after_a_failure(
+    monkeypatch: pytest.MonkeyPatch, fails: int
+) -> None:
+    """Review 2 of #5758, the same class. The walk passed the ended ones while a page of the open ones failed, so it is
+    left to the next pass; then a review names the ended 7, and writing it fails. Its own turn as a find follows, once,
+    also when that fails too. Red before: no turn was left, where a walk begun anew would have had one."""
+    left = [fails]
+
+    def answer(number: int) -> str:
+        if number == 7:
+            left[0] -= 1
+        return "wait" if number != 7 else "reviews failed" if left[0] >= 0 else "ended"
+
+    decided = answering(monkeypatch, answer)
+    pool = FakePool([(REPO_ID, 41)], {})
+    pool.paged, decide._WALK[0] = True, decide._Walk({decide._OPEN: decide.FIRST})
+    decide.again(REPO_ID, 7)
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE), batch=False)
+    assert decided == [7, 7, 41]
+
+
+def test_a_find_decided_beside_its_look_is_one_again_when_a_later_decision_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #5758, the same class: what the decision beside a look settled (`_Pass.seen`) is left out only while
+    no later decision failed."""
+    decided = answering(monkeypatch, lambda _number: "failed" if len(decided) == 1 else "wait")
+    work = decide._Pass(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY))
+    look = decide._Look(work.context)
+    look.renewed = [(REPO_ID, 42)]
+    work.seen(look, {(REPO_ID, 42)})
+    work.late()
+    assert decided == []
+    work.decide((REPO_ID, 42))
+    for _call in range(2):
+        work.late()
+    assert decided == [42, 42]
+
+
+def test_an_error_after_the_commit_keeps_what_the_pages_are_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same class, an error outside the transactions: the decision is stored, so it counts, and its frame goes out
+    with the end of the pass. Red before: the frame was lost."""
+
+    def one(*_args: Any, told: Any) -> str:
+        told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID, ages=NOW))
+        return "wait"
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("after the commit")
+
+    sent = frames_of(monkeypatch)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    monkeypatch.setattr(decide, "stored", broken)
+    decide._BATCH_AT[0] = decide._monotonic() + decide.INTERVAL_SECONDS
+    decide.again(REPO_ID, 42)
+    with pytest.raises(RuntimeError, match="after the commit"):
+        decide.run(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY))
+    assert sent == [{ORG_ID}]
 
 
 @pytest.mark.parametrize(

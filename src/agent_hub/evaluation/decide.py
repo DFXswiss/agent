@@ -621,7 +621,8 @@ class _Walk:
     """The statements that are not done yet, each with the last key whose turn came: its next page begins after it."""
     decided: dict[tuple[UUID, int], str] = field(default_factory=dict)
     """Those decided otherwise since the walk began, by their name, as a find or in the batch, each with the statement
-    that lists it, which did not pass it yet; at most `ASKED_MAX`: one more has its turn all the same."""
+    that lists it, which did not pass it yet; at most `ASKED_MAX`: one more has its turn all the same. A later decision
+    that fails or stores nothing takes its key out (`_Pass._count`)."""
 
     def ahead(self, key: tuple[UUID, int], statement: str) -> bool:
         """Whether the turn of `key` in the range of `statement` can still come. One that ends after its turn among the
@@ -1640,8 +1641,11 @@ class _Pass:
         self.undecided: dict[tuple[UUID, int], None] = {}
         """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
         error would lose."""
+        self.answered: set[tuple[UUID, int]] = set()
+        """The finds something else than their own turn decided: each is a find again when a later decision of it is not
+        whole (`_count`)."""
         self.decided: set[tuple[UUID, int]] = set()
-        """Those decided since the sweep began, for the turns of its batch; not one whose write stored nothing."""
+        """Those decided since the sweep began, for the turns of its batch, while the last decision was whole."""
         self.looked = False
         """Whether a look alone, or what events named, went ahead of the next step already, so it runs beside any
         further look (`_next`)."""
@@ -1661,11 +1665,12 @@ class _Pass:
         """What a look that ended found, also before it failed; one that failed took nothing out and is owed
         (`_first_age`). It found a view beside newer facts; when the decision beside this look stored a view of facts
         that can decide (`settled`), it read those, whichever of the two committed first, and facts built since name
-        their pull request themselves. So that one is no find."""
+        their pull request themselves. So that one is a find already decided."""
         if look.aged:
             self.counted[AGED] = self.counted.get(AGED, 0) + look.aged
             self._late(look)
         self.find([key for key in look.renewed if key not in settled])
+        self.answered.update(key for key in look.renewed if key in settled)
         if look.failed:
             with _ASKED_LOCK:
                 _FAILED[0] += 1
@@ -1677,9 +1682,10 @@ class _Pass:
         _LOOKED[0] = (look.begins_at, look.now)
 
     def find(self, found: list[tuple[UUID, int]]) -> None:
-        """Keep what a look or the step back found until it is decided."""
+        """Keep what a look or the step back found, or what is to be decided once more (`_count`), until it is."""
         self.renewed.extend(found)
         self.undecided.update(dict.fromkeys(found))
+        self.answered.difference_update(found)
 
     @staticmethod
     def _late(look: _Look) -> None:
@@ -1766,7 +1772,7 @@ class _Pass:
     def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> None:
         """The turn of a pull request in the batch, or `named` in the walk over every one, after what happened since.
         Not when it is among those `decided` since that began, as a find or by its name, also right before this step:
-        that decision read all that the turn stands for."""
+        that decision read all that the turn stands for, unless a later one was not whole (`_count`)."""
 
         def work() -> None:
             if key not in decided:
@@ -1788,10 +1794,9 @@ class _Pass:
             self.step(work, at)
 
     def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
-        """One decision, whose failure is logged and counted. One that failed or was `SUPERSEDED`, so that its write
-        stored nothing, leaves the turns of its pull request: a find stays `undecided` for its `own` one, and the batch
-        and the walk keep theirs. When the own turn stores nothing either, the next event or the cycle follows, so it is
-        no loop."""
+        """One decision, whose failure is logged and counted, and what it means for the turns still to come (`_count`).
+        It is whole when it wrote everything it had to: not when it failed, in either transaction, nor `SUPERSEDED`,
+        whose write stored nothing, nor in the batch for an ended one, whose reviews only a `named` one writes."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
@@ -1808,25 +1813,43 @@ class _Pass:
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome, changed, reviewed = "failed", [], None
-        done = outcome not in ("failed", SUPERSEDED)
-        if own or done:
-            self.undecided.pop(key, None)
         if any(decision.ages is not None for decision in changed):
             self.settled.add(key)
-        if done:
-            self.decided.add(key)
-            walk, lists = _WALK[0], _ENDED_VIEWS if outcome == "not_open" else _OPEN
-            written = named or lists is _OPEN  # the batch writes no reviews of an ended one, which keeps its turn
-            if walk is not None and written and len(walk.decided) < ASKED_MAX and walk.ahead(key, lists):
-                walk.decided[key] = lists
+        ended = outcome == "not_open"
+        whole = outcome not in ("failed", SUPERSEDED) and (named or not ended)
+        self._count(key, _ENDED_VIEWS if ended else _OPEN, whole=whole, retries=named)
+        if own:  # its turn has come, whatever became of it: the next event or the cycle follows, so it is no loop
+            self.undecided.pop(key, None)
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
+        self.orgs |= {org for org in (reviewed, *(decision.tell for decision in changed)) if org is not None}
         for decision in changed:
             stored(decision, self.context.clock)
-        self.orgs |= {org for org in (reviewed, *(decision.tell for decision in changed)) if org is not None}
         if not named and any(decision.found for decision in changed):
             # the cycle is the safety net alone: what it finds is a defect of the event path (KONZEPT E-105)
             LOG.warning("evaluation.decide repo=%s number=%d changed without an event that named it", repo_id, number)
         self._tell_due()
+
+    def _count(self, key: tuple[UUID, int], lists: str, *, whole: bool, retries: bool) -> None:
+        """The one place where a decision leaves out turns of its pull request, which the statement `lists` names now,
+        or gives them back: only while the last one was `whole` has it none as a find, in the batch and in the walk. One
+        that was not takes the key out of each, and a find the pass decided before is one again. So is, with `retries`,
+        one whose turn among the ended ones a walk that is left has passed: no other turn would write its reviews."""
+        walk = _WALK[0]
+        if whole:
+            if key in self.undecided:
+                del self.undecided[key]
+                self.answered.add(key)
+            self.decided.add(key)
+            if walk is not None and len(walk.decided) < ASKED_MAX and walk.ahead(key, lists):
+                walk.decided[key] = lists
+            return
+        self.decided.discard(key)
+        passed = False
+        if walk is not None:
+            walk.decided.pop(key, None)
+            passed = retries and not walk.ahead(key, _ENDED_VIEWS)
+        if key not in self.undecided and (passed or key in self.answered):
+            self.find([key])
 
     def events(self, seen: _Snapshot) -> None:
         """What happened since the pass began, before its next pull request: those named meanwhile are decided now, and
@@ -1867,9 +1890,10 @@ class _Pass:
         """After an overrun of the names (`again`): every pull request one of them can have named, the open ones and
         then the ended ones whose kept view a review still changes, each as one an event named, in pages of `BATCH`
         from the first key to the last, so it holds no more than a page of them. What is named meanwhile is decided
-        before the next one; what was decided since the walk began has no turn, so those opened meanwhile, each named
-        by its event, do not prolong it. After an error the other statement follows all the same, and the next pass
-        goes on after the last turn (`_WALK`), after `_retry` at the earliest; only a further overrun begins anew."""
+        before the next one; what was decided since the walk began has no turn while its last decision was whole
+        (`_count`), so those opened meanwhile, each named by its event, do not prolong it. After an error the other
+        statement follows all the same, and the next pass goes on after the last turn (`_WALK`), after `_retry` at the
+        earliest; only a further overrun begins anew."""
         _begin_walk()
         walk = _WALK[0]
         if walk is None or _monotonic() < _walk_at():
