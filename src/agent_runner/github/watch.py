@@ -69,8 +69,8 @@ every watching session in every live state itself, and computes nothing of a con
 3. **One row per conflict** (`Row`, `_conflict_row`; `runner.branch_keeper`, outcome `conflict`; the table keeps the
    branch keeper's name and rows), without a file list. A conflict is a session, a pull request and a head since the
    pull request was last read `clean`. A commit of the base is never a new conflict: the row keeps the base tip it was
-   first read on, which is part of its key, its prompt ID and its text, so however often the base moves, the session gets
-   one notice, and no time starts anew. New is a head without a row, once the session's agent took the prompt of the
+   first read on, which is part of its key, its prompt ID and its text, so however often the base moves, the session
+   gets one notice, and no time starts anew. New is a head without a row, once the session's agent took the prompt of the
    head before (while that one waits, only the row's head moves), and a conflict that returns after a clean read. That
    read ends the rows of the pull request in the store (`_clean`, outcome `stale`), so a restart of the daemon tells
    nothing twice and loses nothing; a clean read only the hub knows of counts by its time (`_clean_since`).
@@ -1282,11 +1282,11 @@ async def _hand_row(
 # -- step 4a: a conflict that stands still ----------------------------------------------------------------------------
 
 REMINDER = (
-    "These pull requests of this task still conflict with their base and their heads have not moved since you were told:"
-    " {pulls}. If this task still works on them, fix each one now with a signed merge commit of its base into its branch"
-    " (for a pull request from a fork, its branch in the fork), never with a rebase or a forced push:"
-    " github.merge_base (it names the conflicting files), resolve, github.commit with merge: true, github.push. Then run"
-    " the checks your repository's rules require for each new head; never wait for a base to stop moving."
+    "These pull requests of this task still conflict with their base and their heads have not moved since you were"
+    " told: {pulls}. If this task still works on them, fix each one now with a signed merge commit of its base into its"
+    " branch (for a pull request from a fork, its branch in the fork), never with a rebase or a forced push:"
+    " github.merge_base (it names the conflicting files), resolve, github.commit with merge: true, github.push. Then"
+    " run the checks your repository's rules require for each new head; never wait for a base to stop moving."
 )
 
 

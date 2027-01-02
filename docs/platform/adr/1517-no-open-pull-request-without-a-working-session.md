@@ -13,6 +13,7 @@ Amended on 2026-12-31 (section 10): a wake names the next step, none is given fo
 Amended on 2026-12-31 (section 11): a pull request the hub takes the base into is left alone meanwhile.
 Amended on 2026-12-31 (section 13): the mode `coordinator` of a closed task counts for nothing, a pull request the hub drives for another open task is left alone, and one the hub no longer leads because the mode went off is ordered at once.
 Amended on 2027-01-01 (section 12): the guard and the status of a task follow an event or a deadline by themselves, and the pass of every minute is the safety net.
+Amended on 2027-01-02 (section 14): the prompt a conflict had already is the guard's first notice, and one notice names all due conflicts of a task.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -315,6 +316,21 @@ The pass of every minute was the way by which a change reached the guard and the
   An order that waited while the hub drove the pull request for another task is told to its device again then.
   The interval of `openpulls.sweep` stays the safety net.
 - The rules of the switch-off are in the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The way back".
+
+### 14. A conflict that was told, and one notice for all of them (2027-01-02)
+
+- A conflict has a prompt of its own: the order of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) or the notice of the conflict watch ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+  There is one per pull request and head until a clean read.
+- For an own pull request of section 10 whose next step is the conflict, that prompt counts as the guard's first notice.
+  The guard orders none beside it, and its own follows one hour (`REPEAT_AFTER`) after the prompt reached the task, or after it was ordered when no device took it.
+- A conflict nobody was told of yet has the ten minutes of section 2 for its prompt; then the guard tells it.
+- No commit of the base moves either time.
+- The hour is the interval of section 6, and the limit of section 10 holds as before: after it the task shows the pull request to a person.
+- The notice of a conflict also orders, in the same transaction and by the same rules, the notices of the task's other own pull requests whose conflict is due, at most 25 (`OTHERS_MAX`).
+  The device gets them as one prompt that names all of them, and its `covers` holds each stored notice.
+- A conflict that becomes due within the hour after such a prompt waits for the next one, so a task hears of its conflicts once an hour and not once per pull request.
+- Nothing of this pauses or limits a session: a task that works is left alone as in section 2.
+- Not chosen: a second timer in the conflict watch for these pull requests, because the guard already knows whether the task works, waits or was stopped.
 
 ## Consequences
 

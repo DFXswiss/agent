@@ -24,7 +24,8 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
   `agent_hub.coordinator.store`), one prompt per session with every due job.
 - `pull` (`pull`): the notices of the guard of open pull requests to the newest main session of the responsible task
   once its turn has ended (ADR-1517, stored in `hub.core_pull_order` by `agent_hub.openpulls.store`), one prompt per
-  order and one for all orders of a session that only name a conflict with the base; listed only while the switch `open_pull_guard` is on.
+  order and one for all orders of a session that only name a conflict with the base; listed only while the switch
+  `open_pull_guard` is on.
 - `supervision` (`supervision`): the wakes of the hub's supervision of unfinished pull request work to the task's own
   main session once its turn has ended (ADR-1490 section 3, stored in `hub.task_supervision` by
   `agent_hub.supervision.store`), one prompt per wake. The same kind carries the continuations of a main session the

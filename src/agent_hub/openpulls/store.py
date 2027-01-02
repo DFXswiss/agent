@@ -1117,8 +1117,9 @@ agent of the task works (rule 3)."""
 _CONFLICT_TOLD = (
     "SELECT k.key, max(x.until) FROM unnest(%(keys)s::uuid[], %(pulls)s::uuid[], %(tasks)s::uuid[],"
     " %(after)s::timestamptz[]) AS k(key, pull, task, after) JOIN hub.core_pull p ON p.id = k.pull CROSS JOIN LATERAL"
-    " (SELECT coalesce(f.taken_at, 'infinity'::timestamptz) AS at, coalesce(f.taken_at, f.ordered_at) + %(again)s AS until"
-    " FROM hub.pr_fix f WHERE f.pull_id = p.id AND f.head_sha = p.head_sha AND f.task_id = k.task"
+    " (SELECT coalesce(f.taken_at, 'infinity'::timestamptz) AS at,"
+    " coalesce(f.taken_at, f.ordered_at) + %(again)s AS until FROM hub.pr_fix f"
+    " WHERE f.pull_id = p.id AND f.head_sha = p.head_sha AND f.task_id = k.task"
     " AND f.state IN ('ordered', 'handed', 'taken') AND f.cleared_at IS NULL"
     " UNION ALL SELECT coalesce(t.told_at, w.conflict_at), coalesce(t.told_at + %(again)s, w.conflict_at + %(first)s)"
     " FROM hub.pr_link_watch w LEFT JOIN LATERAL (SELECT w.told_at FROM hub.session s WHERE s.id = w.told_session_id"
@@ -1129,7 +1130,8 @@ _CONFLICT_TOLD = (
 """Until when the conflict of each pull request is told by its own prompt (module docstring, "A conflict that was
 told"): `again` after auto-fix's order of the head was taken, or ordered while nobody took it, and after the watch told
 a session of the task, or `first` after the watch first saw a conflict nobody of the task was told of; of a prompt given
-after `after`, where one is named; an open order is still to come, whatever its time. By the indexes `pr_fix_pull` and `pr_link_watch_pull` and the primary keys."""
+after `after`, where one is named; an open order is still to come, whatever its time. By the indexes `pr_fix_pull` and
+`pr_link_watch_pull` and the primary keys."""
 
 
 def _conflict_told(
@@ -1179,7 +1181,9 @@ def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) 
     )
     found: set[UUID] = set()
     for one in offered:
-        if one.order in told or one.session in left or (one.model is not None and review2_due(connection, one.pull) != one.model):
+        if one.order in told or one.session in left:
+            continue
+        if one.model is not None and review2_due(connection, one.pull) != one.model:
             continue
         if one.order in words:
             found.add(one.order)
@@ -1359,8 +1363,9 @@ def _notice(
     """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
     its notice already (its `start` order). Again (module docstring, "Again") once the newest notice or start of this
     head to this session was handed and is at least `REPEAT_AFTER` old, or at once for a refused row it was not told of
-    or a pull request the hub stopped leading (`_told_at_once`), unless the pull request rests (`_rests`) or its conflict
-    was told (`_conflict_rests`); the notice of a conflict brings those of the task's others (`_with_others`)."""
+    or a pull request the hub stopped leading (`_told_at_once`), unless the pull request rests (`_rests`) or its
+    conflict was told (`_conflict_rests`); the notice of a conflict brings those of the task's others
+    (`_with_others`)."""
     at_once = _told_at_once(connection, pull, newest)
     order = None if at_once else _newest_order(connection, pull, (NOTICE, START), newest[0])
     if order is not None and not _due(order, now, delivered=True):
@@ -1491,9 +1496,10 @@ def _review2_first(
     """The first order of a head whose Review 2 names another model (module docstring, "Review 2 of another model"):
     at once a notice to the session whose turn has ended, or a new main session of a closed task or of one whose
     session ended; None while a notice of the head still waits undelivered for that session (the told one follows
-    once it was handed) or its conflict was told (`_conflict_rests`), or while a person has the next step of an own pull request or something runs for it (`_holds`:
-    a step before Review 2, or the merge that waits in the queue and is refused there). Of an own one the order keeps
-    the open step, so it counts as a wake of that state like any other ("The limit")."""
+    once it was handed) or its conflict was told (`_conflict_rests`), or while a person has the next step of an own
+    pull request or something runs for it (`_holds`: a step before Review 2, or the merge that waits in the queue and is
+    refused there). Of an own one the order keeps the open step, so it counts as a wake of that state like any other
+    ("The limit")."""
     found = _known(pull, model)
     word = wakes.step(found)
     if _holds(pull, now, found) is not None:

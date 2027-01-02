@@ -39,7 +39,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - A session's request and a member without the right are `403 forbidden`; a pull request the central state does not hold in the organization is `404 not_found`, and so is every request of a person who is no active member of it and every request while the switch is off.
 - While another request holds the pull request longer than 50 ms the hub answers `503 unavailable` with `Retry-After: 1` and changes nothing; the client sends the setting again.
 - `off` outdates an order not handed yet (never sent, it uses up nothing); a handed one runs to its end.
-- `on` again: the hub's next decision orders a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before.
+- `on` again: the hub's next decision orders a conflict that is still open, also on the same head, unless an order of that head was handed before or its session was told of it otherwise (ADR-1088 section 4, as amended on 2027-01-02).
 - Audit `pr.auto_fix_setting {pull_id, setting}`.
 
 ## Link reads and the stream

@@ -90,8 +90,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a conflict is the pull request on one head until a report reads it `clean`. The device's
   `conflict_key` names the link and the head, never the tip of the base branch, so a push to the base branch is no new
-  conflict; a report that reads `clean` forgets what was told (`_FORGET`), so a conflict that comes back on the same head
-  is told again. A runner before this rule still names the base tip in its key and is served as before.
+  conflict; a report that reads `clean` forgets what was told (`_FORGET`), so a conflict that comes back on the same
+  head is told again. A runner before this rule still names the base tip in its key and is served as before.
   A notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read

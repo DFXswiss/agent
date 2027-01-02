@@ -1184,7 +1184,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them, or the hub's own write of a closed task's link from its reader (ADR-608 amendment of 2026-12-22), is at most 15 minutes old (counted from `checked_at`), `checking` never -,
     so no client computes that rule, KONZEPT E-58), `untold` `{since,basis,reason}` or null (ADR-608 amendment of 2026-12-12, `api/objects.json#/$defs/pr_untold`;
     `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
-    a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
+    a newer key of a conflict nobody was told of (the head moved) keeps it, the last report that read the link, or the link's creation without any report:
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
     the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended`, `reader` (with `read`),
     `untied` (a named pull request of a covered repository its records do not tie to the watching task) from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
@@ -1305,7 +1305,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `{setting}` (`on` or `off`) → the pull request's `auto_fix` (as the read above): a person switches auto-fix of one pull request of the hub's central state on or off (`hub.pr_fix_setting`, updated in place; a pull request without a row is `on`).
     A session's request (an agent whose pairing belongs to a session) is `403 forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
     `off` outdates an open order that was not handed yet (never sent, it is cleared and uses up nothing); a handed one runs to its end.
-    `on` again makes the hub's next decision order a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before (ADR-1088 §4).
+    `on` again makes the hub's next decision order a conflict that is still open, also on the same head, unless an order of that head was handed before or its session was told of it otherwise (ADR-1088 §4).
     The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a member without the right `403 forbidden`; a pull request the central state does not hold in the organization `404`, and every pull request for a person who is no active member of it; while the switch is off the route does not exist (`404`).
     While another request holds the pull request longer than 50 ms (`agent_hub.autofix.store.LOCK_WAIT_MS`, ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and changes nothing.
 - Endpoint: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` **(ADR-650)**
@@ -7787,6 +7787,10 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A broken text, a failed build and a pull request without facts ask the device as before.
     `changed_files` is the reader's count of the changed files of exactly `head_sha`.
     With both switches off the statement and the item are those of before.
+    **ADR-608 §7 (2027-01-02):** an item may carry `remind`, the hub's time of the last prompt of its conflict: the conflict was told, stands still on the same head, and its task rests since (`watch.REMIND_AFTER_S`, 3600 s).
+    The told conflicts of a task carry it together once the oldest is due, at most 50; none does while a session or an operation of the task works, after a person stopped or interrupted its newest main session, or for a pull request of a core repository (the guard of open pull requests names those, ADR-1517 §14).
+    The device hands one prompt that names all of them; an older one ignores the field.
+    One further small statement reads it, and only when a told conflict of a resting session outside the core repositories is in the page.
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
 - Endpoint: `POST /v1/device/pr-watch` **(ADR-608)**
@@ -7796,7 +7800,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     An item of a link the device does not watch (outside its workgroups, unknown, of a closed task or of a task whose newest main session is on another device; a `told_session_id` that is not that session) is `found:false` and changes nothing.
     Otherwise the state is stored (`pr_link_watch`: `checked_at` and `polled_at`, `conflict_since` from the first `conflict` report after a state that was not one - it stays across newer conflict keys); `checking` (pending data, or a link the device could not read) only renews `polled_at` of a stored state, which orders the assignment (`checked_at` stays the time the stored state was read;
     a link's first report creates its row, a first `checking` with both times of that report); `clean`, `merged` and `closed` drop the waiting notice.
-    With `told_session_id` the conflict counts as told (`told_key`, `told_at`; `wake` `told`) and the link's waiting notice goes.
+    With `told_session_id` the conflict counts as told (`told_key`, `told_at`; `wake` `told`) and the link's waiting notice goes; a report that reads `clean` clears both, so the next conflict is a new one also on the same head.
+    With `reminded` true (only with `conflict`, else `400 request_invalid` at `/items/<i>/reminded`; sent only for an item that carried `remind`) the device handed the prompt that names this told conflict again, and `told_at` is the time of the report (ADR-608 §7).
     With `notice` (a conflict no live session of the device could take): `wake` `told` when that key was told already (nothing kept); `wake` `waits` with nothing kept when another writer holds the task row (the report never waits for a task row; the device reports the conflict again with its next tick);
     else the notice is kept for the task (`pr_link_notice`, one per link, a new key replaces it) and `wake` is `live` (the newest main session lives:
     it gets the notice through `notices`), `started` (the newest main session ended `failed` or `stopped`, no person stopped it, for a failure HOT-51 would start an attempt itself and has not given up on the task, the closing of the task did not end it (ADR-608 §3), that session was not itself started for a notice, and the task is open:
@@ -7841,7 +7846,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     only for a listed coordinated core repository of the core organization, ignores any other name, and a later item without it keeps what is kept;
     the name is never the binding by itself (the `GET` serves the state only while `hub.core_pull_task` ties it to the watching task);
     the mark is kept with the judgement (`pr_link_watch.text_mark`, in the statement that keeps `text`, also without `text` for a repository that states no rule), and a judgement without one clears it.
-    The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.
+    The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the head moved) keeps it.
     A link of a closed task that an open task works on (the `GET` above) is found for that task: its notice is kept for it, a session of it is started for it and its sessions' reports count.
     **ADR-1088 (feature `auto_fix_conflicts`; contracts/changes/PR-AUTO-FIX.md):** while the switch is on, an item of the `GET` carries `auto_fix {open, fixing}`: `open` true while `fixing` is not empty, `fixing` the pull requests (`<owner>/<name>#<number>`, lower case, possibly none) of the watching task's orders that are open, or taken while their turn runs.
     The hub cannot read which pull request a link names: the device hands no conflict notice of its own only for a link whose opened pull request an open order's `chat {repo, number}` names (the same as in `fixing`), and reports that link `told_session_id` with the session that took the order; the hub marks and deletes no link notice for it.
@@ -7917,6 +7922,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     An order retired by a hub of #5420 or later has no `session_id` any more (`retired_session` keeps it), so no release of the hub lists it, also not one that serves devices during a deployment.
     One a hub of #4958 up to #5420 retired keeps its `session_id`: a hub of #4958 or later does not list it, an older one still does (ADR-1517 section 10, "A hub from before the retirement").
     Each is one prompt with the hub's text, `id` the order's ID, `covers` that ID and then the mark of each refused row the text names or counts (`hub.core_pull_order.refused`), `prompt_id` derived from the order and the session.
+    The orders of one session that only name a conflict with the base are one prompt whose text names every pull request (ADR-1517 section 14): `id` and `prompt_id` are those of the oldest order, `covers` the IDs of all.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     A wake for the open to-dos of a task whose pull requests all ended (ADR-4681 section 3) is one of this kind too; its text names the to-dos still open, and it is not listed once none is.
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
@@ -7947,6 +7953,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `kind` `coordinator` (ADR-1417 §5): `delivered` marks each job of `covers` delivered once, in one write (audit `task.mode_driver {mode, step}` per job by the device); `held` and `refused` change nothing.
     A job of another pull request of the task is marked the same way, and its audit row also names its `number` (ADR-1417, addendum "Every open pull request").
     `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once and its `refused` to the marks in `covers`, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
+    The further orders `covers` names, of the same session and not delivered yet, are delivered with it, each with its own audit row.
     A `delivered` of an order that was retired after the device fetched it counts as well and gives the order its `session_id` back.
     An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`, `covers` that does not begin with `id` `400`; a repeat of a delivered one answers `delivered`.
     A prompt of which no job is a current job of a session the device runs is `404`, `covers` without `id` `400`; a job of `covers` that is no longer current changes nothing beside the others; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.

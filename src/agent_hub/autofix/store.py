@@ -41,10 +41,11 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     none while one of the same pull request and head exists that no clean read cleared; a push to the base makes no new
     order, and neither ends nor renews the open one, whose session merges the newest base anyway. Of a conflict that
     came back on the same head a new order waits until the newest one a session took was ordered at least `SAME_HEAD_S`
-    ago, its turn ended and the task waits for no person's answer (decision 4). An open order of another head is `superseded` by the new one, else `outdated`: a pull request never
-    has two open orders. `pr_fix_once` holds one order of a pull request, head and base against a concurrent decision.
-    A conflict that stays although its order was taken is told again by the guard of open pull requests alone
-    (ADR-1517, "Again"), never by a second order.
+    ago, its turn ended and the task waits for no person's answer (decision 4). An open order of another head is
+    `superseded` by the new one, else `outdated`: a pull request never has two open orders. `pr_fix_once`
+    holds one order of a pull request, head and base against a concurrent decision. A conflict that stays
+    although its order was taken is told again by the guard of open pull requests alone (ADR-1517 section 14), never by
+    a second order.
 - A blocked occasion is told once per pull request, head and reason (`pr.conflict_unfixable`, `notify`) to the task's
   assignee, else its owner.
 

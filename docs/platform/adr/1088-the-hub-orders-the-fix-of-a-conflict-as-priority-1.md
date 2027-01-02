@@ -11,17 +11,18 @@ A conflict the coordinator ordered on a head while the setting was on gets no or
 Amended on 2026-12-31 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "The way back"):
 where another open task in the mode drives the pull request, because the responsible one is closed, out of the mode or missing, the workgroup of the driving task decides, and its conflict gets no order and no `no_task` report here.
 The same holds for a head whose conflict job a session still works on after its task left the mode or was closed.
+Amended on 2027-01-02 (#5760): an order is made once per conflict, which is the pull request on one head until a clean read, and none is made for a conflict a session of the task was told of otherwise (sections 4, 6 and 7, decision 4).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
 - Summary: Behind the feature switch `auto_fix_conflicts`, the hub turns a conflict of a task's pull request into an order.
-  It reads the conflict from its own central pull request state (no device reads GitHub for it), picks the responsible task and orders the platform instruction "fix merge conflicts" (v2) for that task's newest main session, once per pull request, head commit and base commit.
+  It reads the conflict from its own central pull request state (no device reads GitHub for it), picks the responsible task and orders the platform instruction "fix merge conflicts" (v2) for that task's newest main session, once per pull request and head commit until the pull request was read clean.
   The hub builds the instruction text itself; the device of the session only hands it over as priority 1: ahead of every waiting prompt, after the step the session is in.
   A task that is not running is woken like a person's prompt would wake it; a branch the task cannot write and a pull request without an open responsible task are reported once per head to a person, with the step that unblocks it.
   A person switches it off and on per pull request; the task's chat, `pr show` and the web's pull request row show it.
 
 The owner's order of 2026-12-14 is the task "Hub: resolve merge conflicts of task pull requests automatically, as priority 1", in eight points that sections 2 to 10 take in their order.
-In short: the hub notices that a linked pull request turned conflicting and sends the existing instruction "fix merge conflicts" to the responsible task as priority 1, never twice for the same pull request, head and base.
+In short: the hub notices that a linked pull request turned conflicting and sends the existing instruction "fix merge conflicts" to the responsible task as priority 1, never twice for the same pull request and head, and never beside a notice of the same conflict.
 It wakes a task that is not running, reports what cannot be done, and a person can switch it off per pull request; the owner excluded DFXswiss/agent#842 and DFXswiss/agent#947.
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -140,14 +141,15 @@ On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by
 1. A consistent `conflict` makes an order (`hub.pr_fix`, state `ordered`, a new UUIDv7 `id`) when all of these hold:
    - a responsible task exists (section 3);
    - the branch is not known to be unwritable (section 8);
-   - no order of the pull request with the same `head_sha` and `base_sha` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between), enforced by the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` (a blocked row is no order and holds no key);
+   - no order of the pull request with the same `head_sha` exists whose `cleared_at` is null, whatever its `base_sha` and however it ended after its hand-over (point 4: never twice for the same conflict);
+     a commit of the base makes no new order, and it neither ends nor renews the open one, because `github.merge_base` merges the newest base tip anyway;
+     the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` guards against a concurrent decision (a blocked row is no order and holds no key);
      an order that ends (`outdated`, `superseded`) before it was handed was never sent and is cleared with its end (`store.end` sets `cleared_at`), so it uses up nothing;
-   - no order of the pull request is open (`ordered`, `handed`) for the same `head_sha` - a newer base of the same head waits until that order ended (section 6), because `github.merge_base` merges the newest base tip anyway;
-   - for the same `head_sha`, the newest order that reached a device (handed, taken, or ended `lost` because the device refused it) was ordered at least `SAME_HEAD_S` (3600 s) ago;
-     an order that ended before it was handed was never sent and starts no hour, and one that was not taken stops counting once a clean read or a change of the responsible task cleared it;
-     when an order of that head was taken, the newest taken one's turn ended (the order's turn of section 8) and the task waits for no person's answer (no open `human.question` or `human.approval` of the task);
-     so a session that waits for a person on that head, or a device that refuses the order, is not ordered again with every push to the base (decision 4).
-2. An open order (`ordered` or `handed`) of another head, and an order not handed yet of another base of the same head, is `superseded` by the new one, or `outdated` when there is no new one, so a pull request never has two open orders; a handed order of the same head and another base runs to its end, because `github.merge_base` merges the newest base tip anyway.
+   - no session of the responsible task was told of this conflict by the conflict watch of its device (ADR-608 section 7) or by the guard of open pull requests (ADR-1517) in the last hour (`store._told_otherwise`);
+     an order no device got yet ends `outdated` then, so a notice and an order never both reach a session for one conflict;
+   - for a conflict that came back on the same head after a clean read, the newest order a session took was ordered at least `SAME_HEAD_S` (3600 s) ago, its turn ended (the order's turn of section 8) and the task waits for no person's answer (no open `human.question` or `human.approval` of the task, decision 4).
+   A conflict that stays although its order reached the session is told again by the guard of open pull requests alone (ADR-1517 section 14), never by a second order.
+2. An open order (`ordered` or `handed`) of another head is `superseded` by the new one, or `outdated` when there is no new one, so a pull request never has two open orders.
 3. A consistent `clean` sets `cleared_at` on every order of the pull request, and an open order becomes `outdated`.
    `merged` or `closed` makes an open order `outdated` too.
 4. No responsible task, or a branch known to be unwritable: no order, but a row in state `blocked` with its `reason` (section 8).
@@ -183,11 +185,12 @@ The hub hands an order to the device of the responsible task's newest main sessi
   While the pull request is no longer in effect (section 7) `lost` ends the order `outdated` instead.
   `refused` ends it in state `lost`, audited `lost` with the guest's `code`.
   The audit rows of an outcome are appended last, so the request holds the global audit lock only from its append to its commit.
-- Before the hand-over the device asks nothing of GitHub; the hub outdates an order whose head or base moved (section 4 point 2) and the device's next fetch no longer lists it.
+- Before the hand-over the device asks nothing of GitHub; the hub outdates an order whose head moved (section 4 point 2) and the device's next fetch no longer lists it.
 
 The device also writes the chat entry of point 8 (section 10) with the hand-over.
 The hub cannot read which pull request a link names (I-1), so it marks no link: each item of ADR-608's assignment carries `auto_fix {open, fixing}`, whether the watching task has an order that is open or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders (`store.fixing`).
 The device opens the link's sealed body and hands neither the keeper's nor the watch's conflict notice only for a link whose pull request an open order names (its `chat {repo, number}`, the same as in `fixing`; `watch.extra`): one prompt per conflict, and every other link of the task is told as before.
+The order and the watch share the conflict's row on the device (`runner.branch_keeper.order_prompt_id`), so an order whose conflict the watch told already is not handed, and the watch tells none an order told, also after the order ended.
 For such a link the device reports `told_session_id` with the session that took the order (ADR-608's report), so `untold` and `blocked/conflict_untold` see it; the hub writes and deletes no link notice of its own (E-66).
 
 #### 6a. Wake (point 5)
@@ -212,7 +215,7 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
   A person who is no active member of the organization gets `404 not_found` for every pull request, so the answer never tells them whether one exists.
   A session's request is refused (`forbidden`): a session neither switches it on nor off.
 - `off` takes effect at once: no new order, an open order not handed yet becomes `outdated` (and, never sent, cleared: section 4), and a handed one runs to its end.
-- `on` again takes effect with the next decision (the sweep of section 11): a conflict that is still open is ordered again, also on the same head and base, unless an order of that head and base was handed before (section 4).
+- `on` again takes effect with the next decision (the sweep of section 11): a conflict that is still open is ordered again, also on the same head, unless an order of that head was handed before or its session was told otherwise (section 4).
   ADR-608's telling applies to such a pull request as before.
 - Every change is audited `pr.auto_fix_setting {pull_id, setting}`; the row is updated in place and never deleted (E-66).
 - The owner's exclusions DFXswiss/agent#842 and DFXswiss/agent#947 are set `off` by a person with the agent tool once the feature is on in an environment; no list of pull requests is built into the code.
@@ -382,7 +385,8 @@ The main session of the task decided the points the draft left open; the section
 3. **Report recipient**: the task's assignee, else its owner; for `no_task` the assignee, else the owner, of the task of the pull request's newest `created` link (the pull request's owner), also when that task is closed.
    Without a `created` link it is the task of the newest `pushed`, `rebased` or `resolved_conflicts` link; with neither, nobody is notified and the hub audits `no_task` once per pull request and head.
    A link by reading, commenting or asking never makes a task the recipient.
-4. **Same head, new base**: a new order only after the previous order was taken and its turn ended, never while the task waits for a person's answer (an open `human.question` or `human.approval`), and at most once per hour per pull request and head.
+4. **Same head** (as amended on 2027-01-02): a new base makes no new order.
+   A conflict that came back after a clean read is ordered again only after the previous order was taken and its turn ended, never while the task waits for a person's answer (an open `human.question` or `human.approval`), and at most once per hour per pull request and head.
 5. **Wake**: start the session like a person's prompt, also after a person's stop or a failure HOT-51 would not retry, at most one start per pull request and head; then `blocked` with reason `wake_failed`, reported once.
 6. **A stalled session** is a device that is away: the failover of ADR-087 handles it, and there is no extra mechanism.
 7. **The instruction text v2** replaces v1 for every sender (a person's "Fix conflicts", `pr fix-conflicts`, the hub's order); the hub's order adds the reason line (pull request, head, base).

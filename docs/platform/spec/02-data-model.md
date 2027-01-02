@@ -1142,7 +1142,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),
     `polled_at` (the newest report at all or the hub's own write below, whichever came last;
-    orders the assignment), `conflict_since` NULL, `told_key` text NULL, `told_at` NULL, `told_session_id` uuid NULL, `conflict_at` NULL (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it;
+    orders the assignment), `conflict_since` NULL, `told_key` text NULL, `told_at` NULL, `told_session_id` uuid NULL, `conflict_at` NULL (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the head moved) keeps it;
     read as `GREATEST(conflict_at, conflict_since)`, so a `conflict_at` the previous hub code left behind never outlives a newer `conflict_since`), `reason` text NULL (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`, `handed`, `waiting`, `in_turn`, `keeper`; hub migration `20261212151132_pr_watch_bound`),
     `text_codes` text[] NULL (the codes of the rules the pull request's title and text break under its repository's rule, empty when they keep it; the comment gate's codes)
     and `text_at` NULL (the report that judged them; both or none; hub migration `20261214113029_pr_watch_text`, CONTRIBUTING.md "Pull request text");
@@ -1153,8 +1153,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     CHECK `conflict_key` and `conflict_since` exactly with `conflict`, the three `told_*` all or none
   - Keys: index `pr_link_watch_reader` (`wg_id`, `epoch`, `tag` COLLATE "C") WHERE `repo_id` IS NOT NULL AND `state` <> `merged` (hub migration `20261222225014_pr_link_watch_reader`: the candidates of `watch.reader_ended` in the order it locks them);
     partial index `pr_link_watch_pull` (`repo_id`, `number`) WHERE `repo_id` IS NOT NULL (hub migration `20270101174000_pr_link_watch_pull`, built concurrently: the links of a pull request that only their watch row names, for the settings `merging.requests.settings_of` reads)
-  - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
-    `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
+  - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over head and tag (`04-crypto.md` §4.11b), never a SHA;
+    `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions), cleared by a report that reads `clean`; `told_at` is the time of the conflict's last prompt, so a report `reminded` moves it (ADR-608 §7); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
     Three jobs of the hub write it, not a device (ADR-608 amendment of 2026-12-22): first, the job `contexts.pr_watch_outcomes` (`watch.reader_ended`, ADR-608 amendment of 2026-12-22, at most 200 rows per pass) takes a row whose link has no `outcome` and belongs to a closed task,
     whose `repo_id` and `number` name a `core_pull` that `core_pull_task` ties to the link's own task, in a `core_repo` that is listed, coordinated, without `read_error` or `read_failure` and whose `reader` is `ok`,
     and whose `state` is not `merged`; it stores the reader's `merged` or `closed` when that differs from the stored `state`, or `checking` when the stored `state` is `closed` and the reader's is `open` (reopened);
@@ -5085,10 +5085,13 @@ account's GitHub App may not write for lack of `workflows` names the path `.gith
 ADR-608 the central conflict watch (`github.watch`) writes `conflict` rows too, also for pull requests the device did
 not open (the links the hub assigns, and those the task continues with `github.merge_base`);
 since ADR-1316 P9a (pull request #1965) the branch keeper is gone and only the watch (task `github_pr_watch`, every
-`events.TICK_S`) writes the table, `conflict` rows without paths: a conflict row of the tip made after the pull request
-was last read `clean` is the same conflict on a new head (only `head_sha` moves); a row of the tip made before that
-read, or of another outcome an older runner's keeper wrote, is replaced by the new conflict (new head, `created_at`,
-`merge_sha`, `conflicts` and `notified_at` cleared); the watch clears `notified_at` of a conflict row whose notice the
+`events.TICK_S`) writes the table, `conflict` rows without paths, one per conflict (ADR-608 §7): the session, the pull
+request and a head until a clean read, under the base tip the conflict was first read on, so a new tip writes no row; while
+the agent did not take the row's prompt yet, a new head only moves `head_sha`; a clean read sets the rows of the pull
+request to `stale`, and a conflict on a tip that has such a row, or one of another outcome an older runner's keeper wrote,
+replaces it (new head, `created_at`, `merge_sha`, `conflicts`, `notified_at` and `order_prompt_id` cleared); the column
+`order_prompt_id` (migration `20270102091500_conflict_order_prompt`) names the prompt of the hub's order that told the
+conflict (ADR-1088), null when the watch's own notice does; the watch clears `notified_at` of a conflict row whose notice the
 session's agent will not take any more (the session ended, or the notice was withdrawn), and the columns of the
 keeper's outcomes stay for the rows an older runner wrote; and the cause
 `branch` of `platform_prompt` (also the hub's answer of the moved-target check, a notice of the kind `moved_target`,

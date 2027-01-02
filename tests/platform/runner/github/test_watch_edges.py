@@ -326,7 +326,7 @@ def test_a_working_session_gets_no_second_notice_for_a_new_tip_nor_for_a_new_hea
         await state(r, sid, "idle")
         await watch.run_once(deliverer)  # idle: the new head's conflict is told
         assert len(files.prompts) == 2
-        # an older runner wrote one row per base tip: of several of this head a told one is the conflict, never told anew
+        # an older runner wrote one row per base tip: a told one of this head is the conflict, never told anew
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.branch_keeper SET head_sha = %s", (github_ref(github, "feature"),))
             await conn.execute(

@@ -2295,11 +2295,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, local-state, measure-decide
-  - Where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
-  - Decides: whether a conflict is told (again): a conflict row of the tip and head is the current one;
-    a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794);
-    a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID;
-    a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`).
+  - Where: `src/agent_runner/github/watch.py` `ROW_LOCK`, `ROW_WHERE`, `_clean`, `_conflict_row`, `claim_order`, `_clean_since` (926-1050, 1345-1360)
+  - Decides: whether a conflict is told (again), by the rule of ADR-608 section 7 the hub applies as well: a conflict is the pull request on one head until a clean read, whatever the base tip (`_conflict_row`);
+    a new head is a new conflict once the agent took the prompt of the head before, and before that only the row's head moves;
+    a clean read ends the rows of the pull request (`stale`), so a conflict that comes back gets a new notice ID;
+    a session in a turn that took the conflict of an earlier head is not asked again before its turn ends.
     The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
   - Package: WP-28
 - ID: GB-47
@@ -2309,6 +2309,7 @@ covers that.
   - Where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
   - Decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
     that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
+    When a conflict that stands still is told again the hub decides (`remind` of the assignment, ADR-608 section 7); the device only hands that prompt.
   - Package: WP-28
 - ID: GU-02
   - Risk: medium
