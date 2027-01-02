@@ -46,9 +46,10 @@ from tests.platform.hub.operations.support import Ops
 CALLS, WARM = 4, 2
 WORK_STATEMENTS = {"core-reviews": 2, "core-pulls": 2}
 """The statements of the route's own work per call (`_device_read`): the device's view, then the facts."""
-GATE = ("SELECT d.state, d.sig_pub", "INSERT INTO hub.request_nonce", "hub.audit", "hub.read_wait", "COMMIT", "BEGIN")
-"""Starts and words of the statements that are no work of the route: the signature gate's key and nonce, the read log's
-first row of a window and the commands of their transactions."""
+GATE = ("WITH device (state, sig_pub", "hub.audit", "hub.read_wait", "COMMIT", "BEGIN")
+"""Starts and words of the statements that are no work of the route: the signature gate's key and nonce in one statement
+(`agent_hub.device.keys.RESOLVE_AND_RECORD`), the read log's first row of a window and the commands of their
+transactions."""
 HEAD_INDEXES = ("pull_record_review", "pull_record_carried", "pull_record_head")
 """The indexes of the records that lead with the pull request and its head (`repo_id`, `number`, `head_sha`). A review
 carried over to the head decides as well (`records.lists.DECIDING`), so the condition names two kinds and the partial

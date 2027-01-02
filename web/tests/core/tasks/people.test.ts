@@ -121,6 +121,10 @@ describe('the hub figures per person', () => {
     expect(parsePeople(ANSWER)!.workStates).toBeUndefined();
     const nobody = { by_work_state: states, people: { items: [], complete: true } };
     expect(parsePeople(nobody)).toEqual({ order: [], counts: new Map(), complete: true, workStates: true });
+    // a hub from before a wait or an unknown state names none of them: they count 0
+    const before = { ...states, pending: undefined, unknown: undefined };
+    const older = { people: { items: [{ ...item(P1, 4, 1), by_work_state: before }], complete: true } };
+    expect(parsePeople(older)?.counts.get(P1)).toEqual({ open: 4, active: 1, byWorkState: states });
     for (const bad of [
       { ...states, done: undefined },
       { ...states, no_agent: 0, noagent: undefined },

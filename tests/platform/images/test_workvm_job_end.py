@@ -125,6 +125,29 @@ def test_a_running_job_is_answered_without_asking_systemd(
     assert calls == []
 
 
+def test_the_list_names_a_running_job_however_many_started_after_it(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ADR-093 addendum PR-5764: the list holds `LISTED` jobs, newest first, and leaves out ended ones alone."""
+    systemd(monkeypatch, job)
+    assert job.LISTED == jobs.LISTED == 50
+    running = {"state": "running", "started_at": 1, **alive_supervisor(job)}
+    ended = {"state": "exited", "exit_code": 0, "started_at": 1, "ended_at": 2}
+    names = [f"j-{at:012x}" for at in range(job.LISTED + 5)]  # the first one is the oldest
+    for at, name in enumerate(names):
+        directory = job_dir(job, name, running if at == 0 else ended)
+        os.utime(directory, (1000 + at, 1000 + at))
+    job.cmd_list()
+    listed = json.loads(capsys.readouterr().out)
+    assert [entry["job_id"] for entry in listed] == [*reversed(names[6:]), names[0]]
+    assert [entry["state"] for entry in listed] == ["exited"] * 49 + ["running"]
+    for name in names:
+        (Path(job.ROOT) / name / "state.json").write_text(json.dumps(running))
+    job.cmd_list()
+    listed = json.loads(capsys.readouterr().out)
+    assert [entry["state"] for entry in listed] == ["running"] * job.LISTED  # full of them: it may leave one out
+
+
 def test_a_supervisor_that_is_gone_is_recorded_lost_once_with_its_reason(
     job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

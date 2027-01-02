@@ -481,6 +481,13 @@ describe('agentsPlanner and agentAddOf', () => {
     }
   });
 
+  it('never brings an agent of a stated kind of access back with a certificate that names none (ADR-4880)', () => {
+    const elsewhere = fake('o2', [], [], [added('b', 2)]);
+    const stated = { gen: 2, removedSeq: 3, removedWithUser: true, alongside: true, access: 'full' } as const;
+    const log = fake('o1', [principal('b', stated)]);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [log, elsewhere])(log, 'me')).toBeNull();
+  });
+
   it('reads the agent member of genesis and accept', async () => {
     const [user, bot] = [await actor('member user'), await actor('member bot')];
     const pub = bot.identity.public();

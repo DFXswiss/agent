@@ -627,7 +627,8 @@ What each queued read fetches:
 - For `outdated` the hub's reader orders the read itself (`Reader._ask_again`): an answer took back a result it knows.
   It runs a minute after the last read, at most three times without news or without an answer, then every ten minutes until an answer settles the result.
   Where a run was seen with two results whose ends have no order, it goes on every ten minutes until the head changes, also once an answer settled the run (`Answer.unordered`).
-  What is awaited stands in `hub.core_pull_awaited`, so a reader that starts or takes the reconciliation over reads each such pull once more at once (`Reader._recall`).
+  What is awaited stands in `hub.core_pull_awaited` (`Reader._recall`): after a start the hub's reader reads each such pull once more at once.
+  A process that takes the reconciliation over takes it up when the repository is next due, and reads the pull where its stored CI still differs from what is awaited (`Reader._judged`).
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.

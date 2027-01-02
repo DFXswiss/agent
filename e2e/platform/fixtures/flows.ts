@@ -206,9 +206,9 @@ export async function githubChain(
   );
   for (const op of operations) {
     expect(await operationStates(orchestrator, op.id)).toEqual(['received', 'accepted', 'executing', 'succeeded']);
-    // change rows only: a browser that opened the operation meanwhile adds a `read.operation` row (read log, R-8.9)
+    // one change row per operation, the one of its end (ADR-063 section 4): a browser that opened the operation meanwhile adds a `read.operation` row (read log, R-8.9)
     const changes = (await operationAudit(orchestrator, op.id)).filter((action) => !action.startsWith('read.'));
-    expect(changes).toEqual(['operation.accepted', 'operation.executing', 'operation.succeeded']);
+    expect(changes).toEqual(['operation.succeeded']);
   }
   const devices = await orchestrator.hubQuery<{ device_id: string }>(
     `SELECT DISTINCT device_id FROM hub.operation WHERE task_id = '${uuid(task)}'`,

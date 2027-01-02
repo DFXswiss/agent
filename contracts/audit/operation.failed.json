@@ -63,6 +63,28 @@
         }
       ],
       "description": "the human the operation followed (KOR-47); missing on rows written before"
+    },
+    "accepted_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "when the hub accepted the operation; null when it never did; missing on rows written before 2027-01-01"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "when the start of its execution was reported; null when it never was; missing on rows written before 2027-01-01"
     }
   },
   "required": [

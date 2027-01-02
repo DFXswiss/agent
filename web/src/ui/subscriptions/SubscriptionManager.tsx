@@ -238,8 +238,7 @@ function OwnAll() {
   const sorts = useMemo<readonly SortDef<Managed>[]>(() => {
     // titled by the address, as the rows are; over the whole list, which reads its parts by itself
     const placed = new Map((last ?? []).map((item) => [item.id, item]));
-    const byName = (a: Managed, b: Managed): number => byTitle(a.item, b.item, locale);
-    const known = (a: Managed, b: Managed): number => {
+    const byName = (a: Managed, b: Managed): number => {
       const [first, second] = [placed.get(a.item.id), placed.get(b.item.id)];
       if (first === undefined || second === undefined)
         return Number(first === undefined) - Number(second === undefined);
@@ -247,7 +246,7 @@ function OwnAll() {
     };
     return [
       { id: 'attention', label: t('subscription-login.sort.attention'), compare: (a, b) => attention(a.item, b.item) },
-      { id: 'name', label: t('subscription-login.sort.name'), compare: last === null ? ofWhole(byName) : known },
+      { id: 'name', label: t('subscription-login.sort.name'), compare: last === null ? ofWhole(byName) : byName },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },
     ];
