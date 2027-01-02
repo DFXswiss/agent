@@ -26,6 +26,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    Named pull requests come before those a push to the base changed.
    Amended on 2026-12-27 (#3536): a check that ended names its pull requests also when the CI state of the head stayed the same, because the merge may wait for that check alone; GitHub is asked nothing for it.
    Amended on 2026-12-28 (#3568): a check that fails on a head with a clean Review 1 is built at once as well, until the kept facts say so, because a decision would otherwise still find them without a failed check (`hubfacts._REDDENED`).
+   Amended on 2027-01-02 (#5917): while the checks of a head run, a step of one of them alone is no longer a build of its own ("No build per step of a check" below).
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.
    A build checks and decides as before; a remembered read that is missing or fails only costs time.
 4. The job reads with a client of its own under the reader's rate guard: one budget, one hold.
@@ -73,6 +74,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   On 2026-12-27 from 10:01 to 10:05 UTC `core` budget 1 fell from 3,551 to 2,820 of 7,850, below the reserve, while the guard held the fresh budget 2 (reset 11:00:57).
   The job went on with about 135 counted requests a minute, 70 of them in budget 1.
   In the hour from 09:00 UTC the hub alone spent 6,970 of budget 2 (`pulls.ready` 4,895, `pulls.read` 2,075) and 4,506 of budget 1.
+- Amended on 2027-01-02 (#5917): while the checks of a head run, what the hub shows of its facts may be up to 95 seconds older than the newest step of a check ("No build per step of a check" below).
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
 
@@ -309,6 +311,46 @@ The counts stand in the memory of the hub process, and the job `storage.textfile
 No statement and no request of the API runs any of it, and a restart begins at zero.
 The limits of the cache and what it drops first stay as they were.
 The process's two stores beside the clients (`hubfacts.SETTLED`, `standing.Standing`) send no ETag and are not counted here.
+
+## No build per step of a check
+
+Added on 2027-01-02 (#5917).
+
+Every step of a check run or a commit status of a head is a change of its pull request: the row of the check changes, and the trigger `hub.core_pull_changed_by()` moves `changed_at`.
+Each such step made the pull request due, and both jobs built it at once.
+A build that soon after a change is never proven whole by the mirror, because the ledger must have looked 65 seconds beyond the newest change (`mirrored.PROVEN_S`), so it asks GitHub.
+In production on 2027-01-02 the trigger `changed` caused 19,587 of the 25,687 builds of 24 hours and 123,800 of their 196,810 counted requests, and 6,442 builds with 52,823 requests were proven only in part or not at all because the ledger was behind the change.
+The measurement of 2026-12-27 ("What a build cost and why it ran" above) had already shown it: 61 of 234 repeated builds came less than 30 seconds after the one before, and for 86 of them only `changed_at` had moved.
+
+The rule (`agent_hub.automerge.pendingwait`, `hubfacts._waits`): a pull request that is due only for a change is not built before 95 seconds passed since its last build (`pendingwait.WAIT_S`), as long as all of the following holds.
+
+1. The reader's row says that checks of the head are pending, and said so at the last build.
+   The end of the last check and the first failed check change that state, so both are built at once, as is a green head whose checks run again.
+2. Nothing but checks changed since the last build.
+   Three witnesses say so, each equal to its value at that build: the reader's row of the pull request without the columns its own trigger leaves out, the mirror's rows of the pull request, its comments, reviews, review threads, draft events and head, and the reader's tip of the base branch.
+   So a new head, a review, a comment, a label, a Ready, a return to draft and a push to the base are built at once as before.
+3. No live merge request names the pull request, and it is not the release pull request.
+4. No build of it was asked for once more, and its last build neither failed nor left a fact unread.
+
+The 95 seconds are no free number: they are `mirrored.PROVEN_S` and one pass of the delivery ledger (`ledger.PASS_SECONDS`), the time after which the ledger can have looked far enough beyond the changes that came up to one pass after the last build.
+The later build is then proven whole where no further step came shortly before it.
+
+The hub remembers what the last build stood on in the memory of its process, so there is no new column and no new statement on a request of the API.
+The pull request is left out of the due ones only while the reader's newest time of it is the one the wait was judged at: every further change makes it due at once and is judged again, by one statement by the key of the pull request and the mirror's rows, without a request to GitHub.
+Whatever the hub does not know is built as before: after a restart, for a pull request the mirror does not hold or whose lists it is not sure of, for a base without a known tip, and while the mirror's switches are off.
+A pull request that waits is no build and is not counted as one (`buildhours.uncounted`); each job logs how many it left, and the effect shows as fewer builds of the trigger `changed`.
+
+Nothing is decided on older facts because of this.
+The rule moves only the time of a build.
+Every decision takes kept facts only while they were built after the reader's newest change of the pull request (`hubfacts.current`), and the facts of a pull request that waits are older than that change, so a merge, a Ready or an order waits for the build.
+The state of the pull request says meanwhile that its facts are waited for (`hub.core_pull_merge_state()`, `facts_waiting`).
+
+What it costs:
+
+- The merge conditions the hub shows from the facts may be up to 95 seconds older than the newest step of a check while the checks of the head run.
+  This is an exception to the rule that every event reaches the user in under one second ([KONZEPT E-105](../KONZEPT.md#e-105)) for the facts alone: the check rows, the CI state and its counts follow every delivery as before, and only what a build derives from them follows later.
+- A decision that needs only some of the checks, such as a Ready or a review that waits for the light checks while others still run, follows the check that ended by up to 95 seconds.
+- The alert for facts that are late fires after 120 seconds (`hubfacts.LATE_S`), 25 seconds after the longest wait of this rule.
 
 ## Alternatives
 

@@ -274,6 +274,9 @@ STATEMENTS = (
 )  # fmt: skip
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
+APART = 7
+"""How many of the rows of `Mirrored.digest` say nothing of a check (`load`): the two digests of the pull request's row,
+its newest draft event, its newest head, its review threads, its comments and its reviews (`Mirrored.apart`)."""
 _LAST = 2**62
 """Beyond every ID of GitHub: a page of a list after it names the list's count and version alone."""
 _COMMIT_RE = re.compile(r"/commits/([0-9a-f]{40})/")
@@ -340,6 +343,10 @@ class Mirrored:
     """Until when the ledger proves these rows: a delivery lost before shows as a gap (module docstring)."""
     lists: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
     merges: dict[str, heldchecks.Head | None] = field(default_factory=dict)
+    apart: str = ""
+    """The rows of `digest` but the checks of the head, hashed: equal while no delivery changed the pull request, its
+    comments, its reviews, its review threads, its draft events or its head (`agent_hub.automerge.pendingwait`). Empty
+    where the mirror's list of the comments or of the reviews is not certain, so nothing is said of them."""
 
     @property
     def owner(self) -> str:
@@ -745,11 +752,13 @@ def load(
         # the lists of an unknown commit are empty whatever the mirror stores of it
         (checks.reasons, newest) if checks.state == ci.UNKNOWN else None,
     )
+    sure = comments is not None and reviews is not None
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
         mergeable=row[10] if row[11] else None, head=None if lost or torn else head,
         doubted=head if lost or torn else None, now=now, proven_at=_reached(listed),
+        apart=hashlib.sha256(repr((sha, base, draft, *rows[:APART])).encode()).hexdigest() if sure else "",
     )  # fmt: skip
     if proven:
         found = replace(found, comments=comments, reviews=reviews, timeline=True)

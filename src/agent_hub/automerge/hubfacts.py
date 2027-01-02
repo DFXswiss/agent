@@ -211,7 +211,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   open pull request, a draft included, stay within `BOUND_S`: older than `OVERDUE_S` they take the renewals' turns after
   the reviewed ones, and the job `pulls.ready` builds them while nothing a merge waits for is due (`OVERDUE_PER_CALL`).
   While its guard is slow one build reads at a time and, but for one renewal every `SLOW_RENEW_S`, only changes are
-  built. The builds run on the reader's loop and budget (`agent_hub.pulls.reader`), in the lane `read` of
+  built. A pull request whose checks still run and of which nothing but a check changed since its last build is
+  built at most once in `pendingwait.WAIT_S` (`_waits`, `_WAITS`, ADR-2939, amendment of 2027-01-02): every step of a
+  check moves `changed_at`, and a build so soon after it asks GitHub for what the mirror cannot prove yet. Until then
+  its kept facts are older than its newest change, so nothing is decided on them ("Decided on"), and what a page shows
+  of them may be that much older than the newest step of a check. Every other change is built at once as before. The
+  builds run on the reader's loop and budget (`agent_hub.pulls.reader`), in the lane `read` of
   the hub's meter, and REST (resource `core`) but for one GraphQL read: the merge settings of a repository whose REST
   answer hides them (`AppRead.merge_settings`). The build of a coordinator's pull request whose head GitHub
   reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
@@ -275,6 +280,7 @@ from agent_hub.automerge import (
     mergerules,
     mirrored,
     owners,
+    pendingwait,
     readied,
     release_hold,
     review_columns,
@@ -4006,6 +4012,19 @@ _SKIP = (
     " AND (p.repo_id, p.number) NOT IN (SELECT * FROM unnest(%(skip_repos)s::uuid[], %(skip_numbers)s::int[])) ORDER BY"
 )
 """Not the pull requests a build of this pass already took (`due(skip=...)`, `build_due`)."""
+_WAITS = (
+    f" AND NOT (p.ci = '{pendingwait.PENDING}' AND NOT ({_REQUESTED} OR {_RELEASE})"
+    " AND (p.repo_id, p.number, GREATEST(p.read_at, p.changed_at)) IN (SELECT * FROM"
+    " unnest(%(wait_repos)s::uuid[], %(wait_numbers)s::int[], %(wait_times)s::timestamptz[]))) ORDER BY"
+)
+"""Not the pull requests that wait with their build while only their checks change (`due(waits=...)`, `_waits`,
+`agent_hub.automerge.pendingwait`): each only while the reader's newest time of it is still the one its wait was
+judged at, so any further change makes it due again, and only while its checks are pending and neither a live merge
+request names it nor it is the release pull request, which are never left out. It decides when a build runs and
+nothing else: the kept facts of such a pull request are older than its newest change, and no decision takes those
+(`current`)."""
+_SCENE = pendingwait.SCENE.format(awaited=f"({_REQUESTED} OR {_RELEASE})")
+"""`pendingwait.SCENE` with whether a merge or a release waits for the facts of the pull request (`_job_of`)."""
 LATE_S = 120
 """The facts of an open head are late when their head changed more than this long ago and no build since read it
 (`waiting`): the reader logs an error and the gauge `agent_hub_pull_facts_wait_seconds` shows it."""
@@ -4108,6 +4127,7 @@ def due(
     asked: Collection[tuple[UUID, int]] = (),
     awaited: bool = False,
     overdue: bool = False,
+    waits: Mapping[tuple[UUID, int], datetime] | None = None,
 ) -> list[Due]:
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
@@ -4118,7 +4138,8 @@ def due(
     one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`, with `renew`
     `_TOLD_RENEWAL_RANK`), and with it `asked` makes these due whatever their last build says (`_DUE_ASKED`), and
     `awaited` leaves only the ones of `_AWAITED`; `overdue` (without `told`) leaves only those whose facts are older
-    than `OVERDUE_S`."""
+    than `OVERDUE_S`; `waits` leaves out the pull requests that wait with their build while only their checks change,
+    each with the reader's time its wait was judged at (`_WAITS`, `pendingwait.Waits.waiting`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
@@ -4148,6 +4169,12 @@ def due(
         taken = sorted(skip, key=lambda key: (str(key[0]), key[1]))
         statement = statement.replace(" ORDER BY", _SKIP, 1)
         params["skip_repos"], params["skip_numbers"] = [key[0] for key in taken], [key[1] for key in taken]
+    if waits:
+        held = sorted(waits.items(), key=lambda item: (str(item[0][0]), item[0][1]))
+        statement = statement.replace(" ORDER BY", _WAITS, 1)
+        params["wait_repos"] = [key[0] for key, _ in held]
+        params["wait_numbers"] = [key[1] for key, _ in held]
+        params["wait_times"] = [at for _, at in held]
     rows = connection.execute(statement, params).fetchall()
     return [
         Due(
@@ -4410,13 +4437,14 @@ _SLOW_RENEWED: dict[str, datetime] = {}
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
     and cost (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `readied.DRAFTS`, `buildhours.BUILDS`, `_SEEN`,
-    `_DUE_SEEN`, `_AGED_SEEN`, `_REPO_MEASURED`, `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`): the
-    state a process starts with, for a test."""
+    `_DUE_SEEN`, `_AGED_SEEN`, `_REPO_MEASURED`, `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`,
+    `pendingwait.WAITS`): the state a process starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
     unchanged.UNCHANGED.clear()
     readied.DRAFTS.clear()
+    pendingwait.WAITS.clear()
     buildhours.BUILDS.clear()
     _SEEN.clear()
     _DUE_SEEN.clear()
@@ -4512,6 +4540,9 @@ class _Pass:
     undecided: Exception | None = None
     """The first failure of a decision after a build (`_decide`): it ends no build and is raised at the end of the
     call."""
+    waited: int = 0
+    """The pull requests taken and not built, because only their checks changed while they run (`_waits`): no build,
+    so none of `kept`."""
 
     def going(self, limit: int) -> bool:
         """Whether a builder takes another pull request: no failure ended the call, something may still be due, fewer
@@ -4535,7 +4566,9 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     (`_follow`, `agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9, ADR-3487), while the others still build; a
     decision that fails ends none of them and is raised at the end of the call (`_decide`).
     With `urgent` the call first measures what waits (`watch`), also with no repository in scope, so what was observed
-    of the repositories that left it is forgotten (`waiting`, Review 2 of #5222). The number of builds kept."""
+    of the repositories that left it is forgotten (`waiting`, Review 2 of #5222). A pull request of which only checks
+    changed while they run is taken and not built before `pendingwait.WAIT_S` passed since its last build (`_waits`):
+    it counts as no build and nothing follows it. The number of builds kept."""
     if urgent:
         watch(context, org_of.keys())
     if not org_of:
@@ -4557,10 +4590,13 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                     return
                 state.flying += 1
                 state.most = max(state.most, state.flying)
+                waits = False
                 try:
                     with buildhours.measured(buildhours.READ, job.pull.trigger):
                         job = await _mirror(context, job)
-                        if not _renew(context, state, job):
+                        renewed = _renew(context, state, job)
+                        waits = not renewed and _waits(context, state, job)
+                        if not renewed and not waits:
                             with one_build():
                                 if not await _carry(context, read, state, job):
                                     await _build_one(
@@ -4568,6 +4604,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                                     )
                 finally:
                     state.flying -= 1
+                if waits:
+                    continue  # no build, so nothing to decide, to name or to step on
                 _follow(context, state, job)
             except Exception as error:  # kept to end the other builds, raised once every builder ended
                 state.stop = state.stop or error
@@ -4586,6 +4624,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             read.held,
             _monotonic() - state.began,
         )
+    _waited(buildhours.READ, state)
     return _ended(state)
 
 
@@ -4712,6 +4751,9 @@ class _Job:
     since: datetime | None = None
     """Since when the change of the pull request waits for its facts (`_since`); None for a build of facts that merely
     aged or failed, whose lag is not measured (`_lagged`)."""
+    scene: pendingwait.Scene | None = None
+    """The reader's row of the pull request as the rule of the pending checks reads it (`pendingwait.SCENE`), read when
+    the build was taken; None while the mirror's switches are off, where that rule holds nothing back."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -4724,7 +4766,8 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
     by `_RENEWAL_RANK` on a renewal's turn with `state.renewals`, without them once every `SLOW_RENEW_S`), taken for its
     build, with whether one of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of
     its head (ADR-1525, while `visual_carry.on`), in one transaction; None when nothing is due. Never one the job
-    `pulls.ready` builds right now (`_IN_LANE`)."""
+    `pulls.ready` builds right now (`_IN_LANE`), and none that waits while only its checks change
+    (`pendingwait.WAITS`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -4743,6 +4786,7 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
             urgent=changes,
             skip=state.taken | set(_IN_LANE.copy()),
             renew=renew,
+            waits=pendingwait.WAITS.waiting(now),
         )
         if not found:
             return None
@@ -4775,9 +4819,11 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     repairing = mergerules.repairing(connection, org_id, pull.full_name)
     noticing = mergerules.noticing(connection, org_id, pull.full_name)
     verified = mergerules.verified_rows(connection, org_id, pull.full_name)
+    scene = pendingwait.scene(connection, _SCENE, pull.repo_id, pull.number) if mirrored else None
     return _Job(
-        pull, org_id, fell_back, tuple(visual), now, held, tips, gated, repairing, noticing, verified, _since(pull, now)
-    )
+        pull, org_id, fell_back, tuple(visual), now, held, tips, gated, repairing, noticing, verified,
+        _since(pull, now), scene,
+    )  # fmt: skip
 
 
 def _since(pull: Due, now: datetime) -> datetime | None:
@@ -4845,6 +4891,50 @@ async def _mirror(context: Any, job: _Job) -> _Job:
             return _unproven(job, proof)
         through = found.through if through is None else through
         await asyncio.sleep(PROJECTED_POLL_S)
+
+
+def _ground(context: Any, job: _Job) -> pendingwait.Ground | None:
+    """What a build of `job` stands on beside the checks of its head (`pendingwait.Ground`), None where a witness of
+    it says nothing."""
+    return pendingwait.ground(_inputs(context, job), job.scene, job.held, job.at)
+
+
+def _waits(context: Any, state: _Pass, job: _Job, *, asked: bool = False) -> bool:
+    """Whether the taken pull request is not built yet, because nothing but checks of its head changed since its last
+    build while they run, and that build was taken less than `pendingwait.WAIT_S` ago (the module
+    `agent_hub.automerge.pendingwait`, ADR-2939, amendment of 2027-01-02). Then it is left out of the due pull
+    requests until that time, or until the reader's newest time of it moves (`_WAITS`), and it counts as no build
+    (`buildhours.uncounted`).
+
+    Never one that is due for anything but a change (`buildhours.CHANGED`: a moved head, a retry, aged facts), one
+    asked for once more (`asked`), one a live merge request names or the release pull request (`Scene.awaited`), one
+    whose last build in this process failed, left a fact unread or is not known, and one the mirror does not hold:
+    those are built at once.
+
+    Nothing is decided on the facts that stay meanwhile: they are older than the newest change of the pull request,
+    and every decision asks for facts built after it (`current`: `changed_at` not after `source_read_at`), so a merge,
+    a Ready or an order waits for the build, which comes at the latest `pendingwait.WAIT_S` after the one before, and
+    at once when the checks end, one of them fails or anything else changes."""
+    pull, found = job.pull, job.scene
+    if asked or pull.trigger != buildhours.CHANGED or found is None or found.awaited:
+        return False
+    key = (pull.repo_id, pull.number)
+    last = pendingwait.WAITS.of(key)
+    if last is None or not isinstance(job.held, mirrored.Mirrored) or job.held.sha != found.sha:
+        return False
+    if not pendingwait.only_checks(last, _ground(context, job)):
+        return False
+    pendingwait.WAITS.wait(key, pull.source_read_at, last.until())
+    buildhours.uncounted()
+    state.waited += 1
+    return True
+
+
+def _waited(job: str, state: _Pass) -> None:
+    """Log how many pull requests a call of `job` took and did not build (`_waits`), so the effect of the rule shows
+    beside the count of the builds (`buildhours`), which leaves them out."""
+    if state.waited:
+        LOG.info("%s waited=%d: only checks changed while they run", job, state.waited)
 
 
 def _unread(built: Built) -> bool:
@@ -5091,6 +5181,8 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     unchanged.UNCHANGED.renewed(key, seen, proven)
     readied.DRAFTS.renewed(key, seen.built_at, proven)  # a Ready after it still finds these facts
     _renewed(state, job, context.clock(), waited=waited, finished=seen.finished)
+    # facts kept anew stand like built ones: the next step of a check alone waits from here (`_waits`)
+    pendingwait.WAITS.built(key, _ground(context, job))
     return True
 
 
@@ -5343,6 +5435,9 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     # the hub's own base merge is proven before the head is decided (`takenin`)
     unsure = not await takenin.prove(context, read.app, job.org_id, pull, built) or unsure
     _remember(context, read, job, None if unsure else built, asks, finished=finished, used=used)
+    # what the next change of its checks alone is compared with (`_waits`); nothing after a build that is not sure
+    sound = built is not None and not unsure and not _unread(built)
+    pendingwait.WAITS.built((pull.repo_id, pull.number), _ground(context, job) if sound else None)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
         _note_uncomputed(state, (pull.repo_id, pull.number), built)
@@ -5387,12 +5482,14 @@ class _Lane(_Pass):
 def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
     """The next pull request a merge waits for (`due` with `told`); None when there is none now, and then the
     announcements the statement saw are served: what they named is not due here. Before None, unless the budget is
-    scarce, the oldest overdue facts of any open pull request (`OVERDUE_PER_CALL`)."""
+    scarce, the oldest overdue facts of any open pull request (`OVERDUE_PER_CALL`). None that waits while only its
+    checks change (`pendingwait.WAITS`), unless it was asked for once more."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     known, asked = TOLD.known(), TOLD.asked()
     skip = state.skip(known)
     now = context.clock()
+    waits = {key: at for key, at in pendingwait.WAITS.waiting(now).items() if key not in asked}
     with transaction(context.pool) as connection:
         prepared = basemerge.enabled(context.config.features)
         found = due(
@@ -5406,6 +5503,7 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
             told=known.keys(),
             asked=asked.keys(),
             awaited=state.scarce,
+            waits=waits,
         )
         if not found:
             for key, number in known.items():
@@ -5422,6 +5520,7 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
                 skip=skip | state.taken,
                 renew=True,
                 overdue=True,
+                waits=waits,
             )
             if not found:
                 return None
@@ -5465,7 +5564,10 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
     while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
     its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
+    built once more, but one of which only checks change while they run at most once in `pendingwait.WAIT_S`
+    (`_waits`): its announcement is served without a build, and the build follows when that time passed, at once when
+    the checks end or one fails, and at once for any other change.
+    `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
     requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
     (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
     changes first, and renewed nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
@@ -5491,7 +5593,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             before = state.kept
             with buildhours.measured(buildhours.READY, job.pull.trigger):
                 job = await _mirror(context, job)
-                if not _renew(context, state, job):
+                if not _renew(context, state, job) and not _waits(context, state, job, asked=key in state.asked):
                     with one_build():
                         if not await _carry(context, read, state, job):
                             await _warm(read, job)
@@ -5531,6 +5633,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             "pulls.ready built=%d renewed=%d at_once=%d requests=%d seconds=%.1f",
             state.kept, state.renewed, state.most, asked, _monotonic() - state.began,
         )  # fmt: skip
+    _waited(buildhours.READY, state)
     return _ended(state)
 
 

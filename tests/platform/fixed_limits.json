@@ -449,6 +449,9 @@
    "CHAIN_MAX": "size",
    "OWNERS_MAX": "setting"
   },
+  "src/agent_hub/automerge/pendingwait.py": {
+   "KEPT_MAX": "size"
+  },
   "src/agent_hub/automerge/readied.py": {
    "DRAFTED_MAX": "size"
   },
