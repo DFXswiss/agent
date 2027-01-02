@@ -151,7 +151,8 @@ such as a conflict or a row refused since, is ordered at once, as beside a sessi
 cannot be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red at the
 attempt it names: GitHub starts the newest attempt once more, so an offer without that proof could start a third one.
 Facts that prove less than the time of the loss are no such proof (`Facts.before_loss`). One no session got yet is
-hidden while nobody knows the red attempts (`hidden`, `_rerun_hidden`).
+hidden while nobody knows the red attempts (`hidden`, `_rerun_hidden`). Both only delay the offer, by `CHECKS_WAIT` at
+most: then the job is offered without that proof (`_proof_waits`).
 It ends once their retry has shown or the head can have none any more, as another check is red beside them, also before
 a session got it or confirmed it (`_rerun_over`, `_renewed`). While nobody knows the red attempts it waits for them, at
 most `CHECKS_WAIT` after the loss, and no review and no other job takes its place (`_rerun_left`, `_rerun_held`).
@@ -329,9 +330,10 @@ every decision is the one above):
 - The wait for the checks has one deadline per head: `CHECKS_WAIT` counts from the first time the head waited for them
   (`State.checks_since`), not anew with every return to the step; a wait for a red base in between is none for the
   checks, so it moves that deadline by its time (`_base_over`). The wait of a lost job `rerun` for them is one, from
-  the delivery of that job at the latest (`_rerun_held`), and so is that of one no session got, from the pass that hid
-  it (`_rerun_hidden`). Neither is cut short by a deadline that began before it: the head would lose its one retry to a
-  single pass with stale facts. Once it ends, no second six hours follow. Where nothing makes them green by itself
+  the delivery of that job at the latest (`_rerun_held`). It is not cut short by a deadline that began before it: the
+  head would lose its one retry to a single pass with stale facts. Once it ends, no second six hours follow. One no
+  session got waits from the pass that hid it and is on offer after that (`_rerun_hidden`). Where nothing makes the
+  checks green by itself
   (`_stuck`: `checks_held`, or light checks without a run) the job `ask` comes after `LIGHT_WAIT`
   (`State.stuck_since`), counted for missing light checks from the hub's newest start of them (`Facts.light_tried`),
   and at once when the planner's recovery was lost as well (`Facts.light_lost`). Once a check runs, that job is over
@@ -1177,9 +1179,13 @@ class Order:
     """The `State.hub_since` that ended in this job `NOT_MERGED`, later by the time the facts were stale since
     (`_fresh`): a merge request that starts before a session got the job goes on from it (`_merges_again`); kept only
     with that reason."""
+    unproven: bool = False
+    """A job `rerun` no session got is on offer although nobody knows the red attempts, since its wait for that proof is
+    over (`_rerun_hidden`); kept only until a pass knows them."""
 
     def json(self) -> dict[str, Any]:
         return {
+            **({"unproven": True} if self.unproven else {}),
             **({"hub_since": format_time(self.hub_since)} if self.hub_since is not None else {}),
             **({"refused": [list(item) for item in self.refused]} if self.refused else {}),
             **({"notice": True} if self.notice else {}),
@@ -1282,6 +1288,7 @@ class Order:
             offered=None if value.get("offered") is None else parse_time(value["offered"]),  # nor before ADR-4700
             held=value.get("held"),
             mid=value.get("mid") is True,
+            unproven=value.get("unproven") is True,
             requests=tuple(int(item) for item in value.get("requests") or ()),
             refused=tuple((str(item[0]), str(item[1])) for item in value.get("refused") or ()),
             notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
@@ -2341,14 +2348,17 @@ def hidden(facts: Facts, state: State) -> bool:
     """The state's job no session got yet is one the hub's facts of the head do not prove now. For the rows of the heavy
     runs the facts are stale (`Facts.checks_stale`): they prove neither that the head still waits for its rows alone nor
     that it no longer does. For a job `rerun` nobody knows which attempts are red (`_checks_known`): GitHub starts the
-    newest attempt once more, so a session that got the job then could start a third one. No device gets the job
+    newest attempt once more, so a session that got the job then could start a third one; it is hidden only until the
+    wait for that proof is over (`Order.unproven`, `_rerun_hidden`). No device gets the job
     (`store.rows_waited`) and no session is started for it (`store._one_wake`), but it stays the same job. Withdrawn, it
     came back as a new one, and the hour of ADR-3370 (`TAKE_WAIT`) and the growing waits between two starts
     (`start_wait`) and two hints (`retold`) began again with every push to the base branch."""
     if not state.waiting:
         return False
     order = cast(Order, state.order)
-    return not _checks_known(facts) if order.kind == RERUN else facts.checks_stale and rows_job(order)
+    if order.kind == RERUN:
+        return not (order.unproven or _checks_known(facts))
+    return facts.checks_stale and rows_job(order)
 
 
 def _hiding(facts: Facts, state: State, now: datetime) -> State:
@@ -2373,19 +2383,22 @@ def _rerun_hidden(facts: Facts, state: State, now: datetime) -> State:
     (`hidden`): a run of it that is red is offered then, and else the job is over (`_rerun_over`). It waits
     at most `CHECKS_WAIT` after the first pass that saw it hidden, as in `_hiding`, however long the head waited for its
     checks before, and while the hub leads `LIGHT_WAIT` where nothing makes the checks green by itself (`_stuck`). Then
-    the job is withdrawn and the head is in the step `checks` as if it had waited there all that time; so it is at once
-    where a review found defects, whose fix is a new head whatever the retry says. The time begins anew only after a
-    pass that had the proof, with which the job is on offer again (`State.hidden_since`): stale facts alone never move
-    that end."""
+    the job is on offer without that proof (`Order.unproven`, `_proof_waits`), until a pass has it: only after such a
+    pass the time begins anew, so stale facts alone never move that end. Where a review found defects the job is
+    withdrawn at once and the head is in the step `checks`: their fix is a new head whatever the retry says."""
     since = state.hidden_since or now
     state = replace(state, hidden_since=since)
     until = since + CHECKS_WAIT
     if facts.leads and _stuck(facts):
         state = replace(state, stuck_since=state.stuck_since or now)
         until = min(until, cast(datetime, state.stuck_since) + LIGHT_WAIT)
-    if _defective(facts) or now > until:
-        # the review the job left running keeps its tries (`_retried`)
-        return replace(_step(_withdrawn(state), CHECKS, since), tries=state.tries)
+    if _defective(facts):
+        # the review the job left running keeps its tries (`_retried`); the head is replaced, so it gets no other retry
+        return replace(_step(_withdrawn(state), CHECKS, since), tries=state.tries, reran=state.reran)
+    if now > until:
+        order = replace(cast(Order, state.order), unproven=True)
+        state = replace(state, order=order, hidden_since=None, stuck_since=None)
+        return _undelivered(facts, _waiting(state, NO_WHY), now)
     return _waiting(_unconfirmed(facts, state, now), (RERUN_PENDING, None, ()), until)
 
 
@@ -2406,8 +2419,7 @@ def _withdrawn(state: State) -> State:
     """The state without its job no session got (`_overtakes`), and without what the head remembers of that job: when
     the conflict ends without a new head, the job comes again. A fix job offered again keeps its round: a session got it
     before. So does the job for the rows of the heavy runs, also as a new order after one a session got
-    (`State.rows_got`). A job `rerun` that is hidden (`hidden`) may have reached a session whose confirmation was lost,
-    so it stays the head's one retry (`State.reran`)."""
+    (`State.rows_got`)."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     back = order.kind == WRITE_BACK
     unused = order.kind in (FIX_REVIEW, FIX_CHECKS) and (order.rested, order.reoffered) == (0, 0)
@@ -2421,7 +2433,7 @@ def _withdrawn(state: State) -> State:
         hidden_since=None,
         lit=state.lit and not order.light,
         closed_head=state.closed_head and order.kind != CLOSING,
-        reran=() if order.kind == RERUN and state.hidden_since is None else state.reran,
+        reran=() if order.kind == RERUN else state.reran,
         rounds=state.rounds - unused,
         total=max(state.total - unused, 0),
         spent=max(state.spent - unused, 0),
@@ -2718,7 +2730,9 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
     # its retry has shown, or nobody knows, or the fix of a review's findings brings a new head anyway
-    unproven = order.kind == RERUN and (facts.before_loss or not _still_red(facts, order) or _defective(facts))
+    unproven = order.kind == RERUN and (
+        _proof_waits(facts, state, now) or not _still_red(facts, order) or _defective(facts)
+    )
     over = _rows_over(facts, state) or _checks_passed(facts, order)
     if merges or unproven or over or _answered(facts, order):
         return state
@@ -2761,6 +2775,7 @@ def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
         parked=False,
         waited=False,  # the turn the job before waited for says nothing of the one this job reaches
         offered=None,
+        unproven=False,
         held=None,
         mid=False,
         told=0,
@@ -2811,7 +2826,7 @@ def _renewed(facts: Facts, order: Order) -> Order:
         return replace(order, code=facts.merge_code, merging=facts.merging)
     if order.kind == RERUN:
         red = tuple(run for run in order.runs if run in facts.rerun)
-        return replace(order, runs=red or order.runs)
+        return replace(order, runs=red or order.runs, unproven=order.unproven and not _checks_known(facts))
     if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
         return order
     named = facts.reviewed[cast(int, order.run) - 1]
@@ -2859,7 +2874,7 @@ def _rerun_left(facts: Facts, state: State, now: datetime) -> datetime | None:
     if order is None or order.kind != RERUN or _rerun_over(facts, order):
         return None
     own, named = state.step == RERUN, _still_red(facts, order)
-    red = named and not facts.before_loss
+    red = named and not _proof_waits(facts, state, now)
     waits = facts.lost and facts.checking and (own or red)
     unproven = (facts.lost or facts.gone) and not red and (own or named or facts.rerun_unread)
     held = (waits or unproven) and order.reoffered < REOFFERS
@@ -2875,6 +2890,15 @@ def _lost_from(facts: Facts, state: State) -> datetime:
     leaves it as it is, so a chain of failing ones never holds the head without an end."""
     began = _rerun_began(facts, state)
     return began if facts.gone_at is None else max(began, facts.gone_at)
+
+
+def _proof_waits(facts: Facts, state: State, now: datetime) -> bool:
+    """The facts of the head are from before the loss of its delivered job `rerun` (`Facts.before_loss`), and the wait
+    for newer ones is not over: `CHECKS_WAIT` after the loss (`_lost_from`)."""
+    # The rule of every proof a job `rerun` waits for, here and in `_rerun_hidden`: the proof only ever delays the
+    # offer. Once its wait is over, the decision is the one without that proof, so the head never loses its retry to it;
+    # `REOFFERS` limits the offers of a lost job.
+    return facts.before_loss and now <= _lost_from(facts, state) + CHECKS_WAIT
 
 
 def _rerun_held(facts: Facts, state: State, reviews: Mapping[int, Review | None], now: datetime) -> State | None:
@@ -2906,7 +2930,9 @@ def _rerun_again(facts: Facts, state: State, now: datetime) -> Order | None:
     order = state.order
     if order is None or order.kind != RERUN or order.delivered_at is None or order.reoffered >= REOFFERS:
         return None
-    if not (facts.gone or facts.lost) or facts.before_loss or not _still_red(facts, order) or _defective(facts):
+    if not (facts.gone or facts.lost) or not _still_red(facts, order) or _defective(facts):
+        return None
+    if _proof_waits(facts, state, now):
         return None
     waits = facts.checking and not facts.gone and now - order.delivered_at <= CHECKS_WAIT
     return None if waits else replace(order, reoffered=order.reoffered + 1)

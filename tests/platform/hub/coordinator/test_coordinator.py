@@ -1890,6 +1890,16 @@ def test_a_rerun_is_listed_only_while_a_run_of_it_is_proven_red(ops: Ops, unknow
     assert (hidden.order.id, hidden.hidden_since is not None, _jobs(ops)) == (order.id, True, [])
     built(red)
     assert [item["id"] for item in _jobs(ops)] == [str(order.id)]  # the same job
+    # once its wait for that proof is over it is listed without it (`machine._rerun_hidden`), until a pass has it
+    offered = "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,unproven}', 'true')"
+    ops.desk.execute(f"{offered} WHERE task_id = %s", task)
+    built(nobody_knows[unknown])
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).hidden_since, [item["id"] for item in _jobs(ops)]) == (None, [str(order.id)])
+    built(red)
+    _sweep(ops, _now(ops))
+    assert "unproven" not in _driver(ops, task)["order"]
     built({**red, "rerun": [[77, 2]]})
     assert _jobs(ops) == []
     _sweep(ops, _now(ops))

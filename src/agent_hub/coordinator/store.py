@@ -413,8 +413,9 @@ def rows_waited(
 
 
 def proved(order: machine.Order) -> bool:
-    """The job `order` is listed only while the kept facts of its head still prove what it asks for (`rows_waited`)."""
-    return machine.rows_job(order) or order.kind == machine.RERUN
+    """The job `order` is listed only while the kept facts of its head still prove what it asks for (`rows_waited`); a
+    job `rerun` no longer once its wait for that proof is over (`machine.Order.unproven`)."""
+    return machine.rows_job(order) or (order.kind == machine.RERUN and not order.unproven)
 
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
