@@ -361,6 +361,14 @@ VALUES (%(expired)s, %(org)s, %(wg)s, 'dfxswiss/agent', 502, 'b-expired', repeat
   (%(waiting)s, %(org)s, %(wg)s, 'dfxswiss/agent', 503, 'b-waiting', repeat('b', 40), 'user', %(admin)s, 'api',
   %(waiting)s, 'v1', 'waiting-key', 'running', 'merge_unconfirmed', %(now)s - interval '1 minute', %(waiting)s,
   %(now)s, %(now)s);
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, reason, attempts, lease_until, claim_id, created_at, updated_at)
+VALUES (%(unclear)s, %(org)s, %(wg)s, 'dfxswiss/agent', 504, 'b-unclear', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(unclear)s, 'v1', 'unclear-key', 'running', 'unclear', 1, %(now)s - interval '1 minute', %(unclear)s, %(now)s,
+  %(now)s),
+  (%(unread)s, %(org)s, %(wg)s, 'dfxswiss/agent', 505, 'b-unread', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(unread)s, 'v1', 'unread-key', 'running', 'read_failed', 1, %(now)s - interval '1 minute', %(unread)s, %(now)s,
+  %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,
@@ -447,8 +455,9 @@ ANALYZE hub.gh_pull;
 ANALYZE hub.pull_record_pull
 """
 """The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
-request the assessor's read is measured on, two running requests whose lease ran out a minute ago - an ordinary one and
-one that waits after a refusal that may hide a merge -, which `executor._EXPIRED` changes on each measured call (Review
+request the assessor's read is measured on, four running requests whose lease ran out a minute ago - an ordinary one,
+one that waits after a refusal that may hide a merge and one each that waited because GitHub gave no answer
+(`requests.PASSING_ENDS`) -, which `executor._EXPIRED` changes on each measured call (Review
 2 of #4418 at fb803c50, finding 2: before, its only running request had a lease of exactly the hub's now, which the
 strict `<` leaves alone, so the measured update changed no row), the hub's facts of the 1,000 pull requests of
 `dfxswiss/agent`, 20,000 check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those
@@ -469,6 +478,9 @@ RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 EXPIRED_REQUEST = "01a28f29-0000-7000-8000-0000000005ac"
 WAITING_REQUEST = "01a28f29-0000-7000-8000-0000000005ad"
 """Two running requests whose lease ran out, an ordinary one and one waiting with `merge_unconfirmed` (`_EXPIRED`)."""
+UNCLEAR_REQUEST = "01a28f29-0000-7000-8000-0000000005ae"
+UNREAD_REQUEST = "01a28f29-0000-7000-8000-0000000005af"
+"""Two more whose lease ran out after one attempt GitHub gave no answer to: `unclear` and `read_failed`, which stay."""
 BLOCKERS = ["draft", "review1", "review2", "checks", "not_mergeable", "changes_requested", "pr_text", "merge_criteria",
             "protected_path", "merge_method", "approvals", "named_checks", "quiet_time", "guard", "migrations", "fork",
             "draft_hold", "base_not_allowed", "release_base", "closed"]  # fmt: skip
@@ -564,6 +576,8 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     values["running"] = RUNNING_REQUEST
     values["expired"] = EXPIRED_REQUEST
     values["waiting"] = WAITING_REQUEST
+    values["unclear"] = UNCLEAR_REQUEST
+    values["unread"] = UNREAD_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     filled = ("hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
@@ -764,13 +778,16 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         assert core[1] is not None, core
         outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
         assert outside.fetchone() == (True, "e" * 40)
-        # the measured expiry changed both expired claims, each as `_EXPIRED` changes it (Review 2 of #4418, finding 2)
+        # the measured expiry changed all four expired claims, each as `_EXPIRED` changes it (Review 2 of #4418,
+        # finding 2): an answer GitHub did not give stays the reason, with one more attempt
         with connection.transaction(force_rollback=True):
             expired = connection.execute(executor._EXPIRED, {"now": now}).fetchall()
             assert connection.execute(executor._ANY_WAITING).fetchone() == (True,)  # the one it put back
         changed = {str(row[executor.ID]): (row[executor.REASON], row[executor.ATTEMPTS]) for row in expired}
         assert changed.get(EXPIRED_REQUEST) == ("lease_expired", 1), changed
         assert changed.get(WAITING_REQUEST) == (executor.MERGE_UNCONFIRMED, 0), changed
+        assert changed.get(UNCLEAR_REQUEST) == (executor.UNCLEAR, 2), changed
+        assert changed.get(UNREAD_REQUEST) == (executor.READ_FAILED, 2), changed
         assert RUNNING_REQUEST not in changed  # its lease is the hub's now: not run out
         _base_waits_found(connection, ran_out, statements["basetake._STATE"][1])
     over = {

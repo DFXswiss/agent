@@ -146,9 +146,18 @@ def test_the_incident_a_session_asks_and_the_hub_merges_exactly_the_head(checkpo
 def test_the_hubs_request_that_gives_way_to_a_session_is_noted(
     checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red before: nothing noted the end of the hub's request. A refusal puts that request back, so it notes nothing."""
+    """Red before: nothing noted the end of the hub's request. A refusal puts that request back, so nobody looks it up:
+    red before too, where the lookup would have noted an end another transaction made meanwhile."""
     notes = noted.Noted()
     monkeypatch.setattr(noted, "NOTED", notes)
+    looked_up: list[str] = []
+    real = requests.note_ended
+
+    def note_ended(pool: Any, request: UUID) -> None:
+        looked_up.append(str(request))
+        real(pool, request)
+
+    monkeypatch.setattr(requests, "note_ended", note_ended)
     session = finished(checkpoints, ops)
     assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
     hubs = automatic(checkpoints, FINISHED, Engine())
@@ -161,10 +170,12 @@ def test_the_hubs_request_that_gives_way_to_a_session_is_noted(
         _operation, answer = merge(ops, session)
     assert answer["merge_request"] == {"error": "merge_outdated", "reason": "duplicate"}
     assert state(checkpoints, hubs)[:2] == ("queued", None)
+    assert looked_up == []
     assert notes.take()[0] == []
     _operation, answer = merge(ops, session)
     assert answer["merge_request"]["merge_request"]["state"] == "queued"
     assert state(checkpoints, hubs)[:2] == ("cancelled", "superseded")
+    assert looked_up == [str(hubs)]
     assert notes.take()[0] == [(UUID(repo_id(checkpoints)), FINISHED)]
 
 
