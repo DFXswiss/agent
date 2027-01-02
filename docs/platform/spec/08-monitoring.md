@@ -1830,15 +1830,19 @@ Four things reach the page no faster than the hub can notice them:
 ### 8.5 What a lost event costs
 
 The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
-An older reading never replaces a newer one: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+A pass stores nothing older than what stands there while the clock runs forward: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
 The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
 Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 Clocks that are set back or more than a second apart are not provided for.
+After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself; no alert is lost, for no rule of §6.5 reads these rows.
+Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
+These are accepted limits.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
 It is judged when the next pass begins, so an event that was still on its way counts.
-The watch counts the wakes of its job and remembers no reading, so the line is a hint and no proof:
+The watch counts the wakes of its job and not the changes, so the line is a hint and no proof.
+Of a source it remembers what was last reported of each result, since the line of the page shows only the one that decides:
 
 | The timed pass finds | Logged |
 |---|---|
@@ -1849,6 +1853,7 @@ The watch counts the wakes of its job and remembers no reading, so the line is a
 | a renewed measurement, the data volume, the version of the hub | no: these have no event |
 | `unknown` or `outdated` | no: time alone brings them |
 | a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
-| a source whose next result decides after the first one ended | yes, though no event was lost |
+| another result of a source, also one that does not decide its line | yes, with the key of the source |
+| a source whose next result decides after the first one ended, or that reports the same result again after its end | no: no other result was reported |
 
 A change that a pass woken by the event of another item finds is not logged, and neither is one the first pass of a process finds or the one after a failed pass an event woke.

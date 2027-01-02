@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -42,12 +43,18 @@ def refresh_backup_state(context: Any) -> bool:
     directory = context.config.backup_status_dir
     if directory is None:
         return False
-    before = backup.STATES.served(directory, context.clock()).state
+    before = backup.STATES.served(directory, context.clock())
     backup.STATES.put(directory, backup.compute(directory, context.clock))
-    after = backup.STATES.served(directory, context.clock()).state
-    if (before.status, before.last_success_at) != (after.status, after.last_success_at):
+    after = backup.STATES.served(directory, context.clock())
+    if _shown(before) != _shown(after):
         wake(COLLECT_JOB)  # the operations page shows it now (ADR-4753)
     return True
+
+
+def _shown(served: backup.Served) -> tuple[bool, str, datetime | None]:
+    """What the operations page shows of a read: also whether there is one, for a file that cannot be read is another
+    state there than no read at all, and both have the same status here."""
+    return served.read_at is not None, served.state.status, served.state.last_success_at
 
 
 def refresh_subscription_state(context: Any) -> bool:

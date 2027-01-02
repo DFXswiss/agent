@@ -15,6 +15,7 @@ would learn of it.
 - What no event can tell is left out: the kinds a job only samples (`sampled`), a renewed measurement, also one after a
   row had ended (`agent_hub.ops.store.Written.moved`), and a state that says itself that data is missing or has ended
   (`PASSED`), which the clock alone brings.
+- The job of the sources judges the results of a source and not its line (`Reported`).
 
 The counts are those of this process. While two hub processes overlap in a rollout, a change whose event reached the
 other one may be logged here when this one's timed pass stores it first."""
@@ -22,7 +23,8 @@ other one may be logged here when this one's timed pass stores it first."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from typing import Any
 
 from agent_hub.jobs import wakes
 from agent_hub.ops.store import Written
@@ -71,7 +73,37 @@ class Watch:
 
     def ended(self, written: Written) -> None:
         """The pass stored what it found."""
+        moved = (item for item in written.moved if item.kind not in self.sampled and item.state not in PASSED)
+        self._found(tuple(item.key for item in moved))
+
+    def _found(self, keys: tuple[str, ...]) -> None:
         self._owed = False
         if self._timed:
-            found = (item for item in written.moved if item.kind not in self.sampled and item.state not in PASSED)
-            self._late = tuple(item.key for item in found)
+            self._late = keys
+
+
+class Reported(Watch):
+    """The passes of the job of the sources. A line shows the one result that decides its colour, so here every result
+    of a source is judged by what was last reported of it: a changed one counts under the key of its source, also where
+    another one decides, and one that ended and is reported again as it was does not."""
+
+    def reset(self) -> None:
+        super().reset()
+        self._reports: dict[str, tuple[str, dict[str, Any]]] = {}
+
+    def stored(self, sources: Collection[Mapping[str, Any]]) -> None:
+        """The pass stored the lines of these live sources (`agent_hub.opssources.store.listed`)."""
+        reports = {}
+        for source in sources:
+            key = f"{source['kind']}:{source['id']}"
+            _name, before = self._reports.get(key, ("", {}))
+            said = {
+                result["kind"]: before.get(result["kind"])
+                if result["state"] in PASSED
+                else (result["state"], result["colour"])
+                for result in source["items"]
+            }
+            reports[key] = (source["name"], said)
+        keys = [*reports, *(key for key in self._reports if key not in reports)]
+        self._found(tuple(key for key in keys if reports.get(key) != self._reports.get(key)))
+        self._reports = reports

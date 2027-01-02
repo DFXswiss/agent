@@ -63,11 +63,12 @@ class SearchBody(Strict):
 async def _read(
     context: HubContext, principal: Principal, order: str, limit: int, search: store.Search | None = None
 ) -> dict[str, Any]:
-    user, now = cast(UUID, principal.principal_id), context.clock()
+    user = cast(UUID, principal.principal_id)
 
     def work(connection: store.Connection) -> dict[str, Any]:
         require_admin(connection, user)
-        return store.read(connection, now, order=order, limit=limit, search=search)
+        # read once the snapshot stands: the time of a request that waited for its connection is older than the rows
+        return store.read(connection, context.clock(), order=order, limit=limit, search=search)
 
     return await asyncio.to_thread(snapshot.read, context.pool, work)
 
