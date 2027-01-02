@@ -964,6 +964,71 @@ def test_a_rerun_no_session_got_is_hidden_until_a_run_of_it_is_proven_red(unknow
     assert (order_of(late).kind, late.reran) == ("ask" if unknown is PENDING else "fix_checks", ((5, 1), (6, 1)))
 
 
+def _red_late() -> tuple[machine.Facts, State]:
+    """A head whose wait for its checks began at `NOW` and that is red at hour five, with its job `rerun` no session got
+    yet."""
+    red = led(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1),), helpers_read=True)
+    waiting = step(replace(red, **PENDING), State())
+    first = step(red, waiting, timedelta(hours=5))
+    assert (order_of(first).kind, first.checks_since) == ("rerun", NOW)
+    return red, first
+
+
+@pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
+def test_stale_facts_end_no_undelivered_rerun_of_a_head_that_waited_long_for_its_checks(
+    unknown: dict[str, Any],
+) -> None:
+    """Red on the old state: the head's wait for its checks was older than six hours, so the first pass with such facts
+    withdrew the job, and the head lost its one retry."""
+    red, first = _red_late()
+    found, seven = replace(red, **unknown), timedelta(hours=7)
+    waits = step(found, first, seven)
+    assert (order_of(waits).id, waits.hidden_since) == (order_of(first).id, NOW + seven)
+    assert (waits.wait_reason, waits.wait_until) == (machine.RERUN_PENDING, NOW + seven + machine.PROOF_WAIT)
+    still = step(found, waits, seven + 50 * MINUTE)  # further passes without the proof do not move that end
+    assert (order_of(still).id, still.wait_until) == (order_of(first).id, waits.wait_until)
+    again = step(red, still, seven + 55 * MINUTE)
+    assert (order_of(again).id, order_of(again).delivered_at, again.hidden_since) == (order_of(first).id, None, None)
+    over = order_of(step(found, still, seven + machine.PROOF_WAIT + MINUTE))
+    assert over.kind == ("ask" if unknown is PENDING else "fix_checks")
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+@pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
+def test_a_lost_rerun_has_its_hour_for_the_proof_within_six_hours_of_its_delivery(
+    end: str, unknown: dict[str, Any]
+) -> None:
+    """Red on the old state: nothing waited for the proof where the head's wait for its checks was older than six
+    hours, and another job took the place of the retry."""
+    red, first = _red_late()
+    seven = timedelta(hours=7)
+    given = replace(first, order=replace(order_of(first), delivered_at=NOW + seven))
+
+    def lost(after: timedelta) -> machine.Facts:
+        """The facts without a proof, of a job lost `after` its delivery."""
+        ended: dict[str, Any] = {end: True, f"{end}_at": NOW + seven + after}
+        return replace(red, **unknown, **ended)
+
+    held = step(lost(15 * MINUTE), given, seven + 20 * MINUTE)
+    assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+    assert held.wait_until == NOW + seven + 15 * MINUTE + machine.PROOF_WAIT
+    over = order_of(step(lost(15 * MINUTE), held, seven + 16 * MINUTE + machine.PROOF_WAIT))
+    assert over.kind == ("ask" if unknown is PENDING else "fix_checks")
+    # a loss that moves on and on never moves the end past six hours after the delivery
+    late = timedelta(hours=5, minutes=50)
+    held = step(lost(late), given, seven + late + 5 * MINUTE)
+    assert held.wait_until == NOW + seven + machine.CHECKS_WAIT
+
+
+def test_the_findings_of_review_1_wait_for_no_delivered_rerun() -> None:
+    """Red on the old state: the fix waited up to 15 minutes for a retry of a head it replaces."""
+    red, given = _rerun_given(review1=None, review2=None)
+    assert step(red, given, 5 * MINUTE).wait_reason == machine.RERUN_PENDING
+    found = replace(red, review1=machine.Review(machine.DEFECTS, 51, NOW + 4 * MINUTE))
+    order = order_of(step(found, given, 5 * MINUTE))
+    assert (order.kind, order.comment_id, order.delivered_at) == ("fix_checks", 51, None)
+
+
 def test_a_hidden_rerun_makes_room_for_a_new_head_and_for_checks_nothing_turns_green() -> None:
     red, _given = _rerun_given(review1=None, review2=None)
     first = step(red, State())
