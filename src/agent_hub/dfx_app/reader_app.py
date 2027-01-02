@@ -165,8 +165,9 @@ class ReaderApp(GitHubApp):
         raise GitHubAppError("forbidden", message="dfx_app token_refused")  # no raw token leaves the provider
 
     async def actions_enabled(self, repo: str) -> bool:
-        """Whether GitHub Actions is on in `repo`, by GitHub's own word (`GET /repos/{owner}/{name}/actions/permissions`,
-        `enabled`): the one read of the operation `SETTINGS` (ADR-1759 section 3, amended on 2027-01-02)."""
+        """Whether GitHub Actions is on in `repo`, by GitHub's own word (`enabled` of
+        `GET /repos/{owner}/{name}/actions/permissions`): the one read of the operation `SETTINGS`
+        (ADR-1759 section 3, amended on 2027-01-02)."""
         path = f"/repos/{repo}/actions/permissions"
         answer = await self._call(repo, lambda client: client.request("GET", path), operation=SETTINGS)
         if answer.status != 200:

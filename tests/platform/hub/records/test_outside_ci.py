@@ -1,6 +1,6 @@
 """U-HUB-records: whether GitHub can show a check for a head at all (`agent_hub.records.outside_ci`), and whether an
-earlier pull request a text names is open where no row of the hub says it (`agent_hub.records.outside_order`), against an
-inert client: every answer that does not say it leaves the head waiting."""
+earlier pull request a text names is open where no row of the hub says it (`agent_hub.records.outside_order`), against
+an inert client: every answer that does not say it leaves the head waiting."""
 
 from __future__ import annotations
 
@@ -288,7 +288,7 @@ class Pool:
 def first(client: Any, line: str, *known: int) -> bool:
     body = f"EN: x\n\n## Depends on\n\n- Merge order: {line}\n"
     org = UUID(int=1)
-    return asyncio.run(outside_order.unmerged(cast(Any, Pool(*known)), client, org, REPO, 7, body))
+    return asyncio.run(outside_order.unmerged(cast(Any, Pool(*known)), client, org, (REPO, 7), body))
 
 
 @pytest.mark.parametrize(

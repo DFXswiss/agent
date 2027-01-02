@@ -241,12 +241,16 @@ def test_whether_actions_is_on_is_read_with_the_one_operation_for_it(
 
 @pytest.mark.parametrize(
     ("answer", "code"),
-    [((200, {"enabled": "yes"}, {}), "invalid_answer"), ((200, [], {}), "invalid_answer"), ((404, {}, {}), "not_found")],
+    [
+        ((200, {"enabled": "yes"}, {}), "invalid_answer"),
+        ((200, [], {}), "invalid_answer"),
+        ((404, {}, {}), "not_found"),
+    ],
 )
 def test_an_answer_that_does_not_say_it_is_an_error(
     app: ReaderApp, github: GitHub, answer: tuple[int, object, dict[str, str]], code: str
 ) -> None:
-    github.answers[("GET", "/repos/DFXswiss/app/actions/permissions")] = answer  # type: ignore[assignment]
+    github.answers[("GET", "/repos/DFXswiss/app/actions/permissions")] = answer
     with pytest.raises(GitHubAppError) as raised:
         _run(app.actions_enabled("DFXswiss/app"))
     assert raised.value.code == code

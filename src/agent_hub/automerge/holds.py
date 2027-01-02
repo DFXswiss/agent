@@ -5,8 +5,9 @@
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
   and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word itself
   (`after PR #N`); `not after`, `never after`, `does not come after`, `not necessarily after`, `before or after`,
-  `before/after` and `not #N first` name no order. The answer may go on in the lines below its item. The own number holds
-  nothing, nor does a pull request of another repository in a core repository (below); an answer that starts with `none`
+  `before/after` and `not #N first` name no order. The answer may go on in the lines below its item. The own number
+  holds nothing, nor does a pull request of another repository in a core repository (below); an answer that starts with
+  `none`
   names no order, and a comment is never read, nor is inline code inside an answer (`rules.text.visible`); an answer
   that is inline code as a whole is read without its backticks (`rules.text`).
 - `no_change_yet`: the head adds nothing to its base, so there is nothing to review and nothing to merge, whatever the

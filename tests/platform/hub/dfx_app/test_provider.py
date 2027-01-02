@@ -1285,12 +1285,13 @@ def test_every_operation_works_on_every_selected_repository_with_the_narrow_toke
     for name, operation in operations.items():
         authorization = _merge(repo) if operation.protected else None
         client = made.role(operation.role).client(name, repo, tenant=TENANT, authorization=authorization)
-        client.request("GET", f"/repos/{repo}/pulls/7")
+        path = "actions/permissions" if name == identity_file.SETTINGS else "pulls/7"  # its one path (`READS`)
+        client.request("GET", f"/repos/{repo}/{path}")
         key = (operation.role, tuple(sorted(operation.permissions.items())))
         used.setdefault(key, set()).add(github.requests()[-1].authorization)
         other = next(other for other in REPOS if other != repo)
         with pytest.raises(DfxAppError):
-            client.request("GET", f"/repos/{other}/pulls/7")
+            client.request("GET", f"/repos/{other}/{path}")
     mints = github.mints()
     assert len(mints) == len(used)
     assert all(mint.body["repositories"] == [repo.split("/")[1]] for mint in mints)

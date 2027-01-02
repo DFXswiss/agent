@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-129 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-133 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -157,6 +157,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A new start of a check has it read once more.
   `cicontrol.links` takes it from the database and asks for the download link of that commit as well (H-114); no new exit.
   While GitHub names no merge base, the head is asked again after `RETRY_SECONDS` (30 s), as long as a check of it waits.
+- Amended on 2027-01-02: #5492 lets the read of a pull request outside the core list (H-97, `outside_read._beside`) ask three things more for a head without any check (H-130 to H-132) and the state of an earlier pull request no row of the hub names (H-133), over the same client and its rate guard; no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -326,6 +327,10 @@ One row per distinct call site: one endpoint in one function.
 | H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
 | H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
 | H-129 | src/agent_hub/pulls/mergebase.py | `read` | REST | `GET …/compare/{base}...{head}?per_page=1` without ETag | `pulls.ready` pass, `mergebase.read_due` (#5140) | Once per head and new start; ≤ 5 heads per pass | Reader, core bucket, always counted (note 1) | The merge base the check runs beside (`hub.ci_head.base_sha`) | Per head |
+| H-130 | src/agent_hub/records/outside_ci.py | `_trees` | GraphQL | `outside_ci.QUERY`: the workflow files of head, base and default branch | After H-97, an open head without any check (#5492) | Once per H-97 of such a head, ≤ 1 per 5 min | Reader guard, GraphQL points (note 1) | Whether a workflow runs for it (`no_ci`); no file is kept | 5 min per head and base |
+| H-131 | src/agent_hub/records/outside_ci.py | `_states` | REST | `GET …/actions/workflows?per_page=100` | With H-130 | As H-130 | Reader, core bucket (note 1) | The disabled workflows and those without a file | As H-130 |
+| H-132 | src/agent_hub/dfx_app/reader_app.py | `actions_enabled` | REST | `GET …/actions/permissions` | After H-130, where a workflow would run or that did not read | As H-130 | Reader, core bucket; DFX Agent App `actions.settings` | Whether Actions is on in the repository | As H-130 |
+| H-133 | src/agent_hub/records/outside_order.py | `_open` | GraphQL | `outside_order._query`: the states of the named pull requests | After H-97, a `Merge order` that names one without a row (#5492) | One per repository named, ≤ 5 per H-97 | Reader guard, GraphQL points (note 1) | Whether an earlier pull request is open (`after_unmerged`) | With each H-97, 5 min while open |
 
 Notes:
 
@@ -480,6 +485,7 @@ Notes:
     Amended on 2026-12-30: #4534 adds the operation `pull.release` of the role `coordinator` (metadata and contents read, pull requests write) with its one caller, the job `cicontrol.releases`; it takes only the two release pairs with their fixed title (`dfx_app.release_pull`).
     Amended on 2026-12-30: ADR-4550 adds the operation `ci.checks` of the role `coordinator` (metadata read, checks write) with its one caller, the job `cicontrol.statuses`; it takes only the names the CI controller reports (`dfx_app.ci_checks`).
     Amended on 2026-12-31: #4680 adds the operation `pull.base` of the role `coordinator` (metadata read; contents, pull requests and workflows write) with its one caller, the job `merging.execute`; it sends only H-128 (`dfx_app.base_take`).
+    Amended on 2027-01-02: #5492 adds the operation `actions.settings` of the role `reader` (metadata and administration read) with its one caller, the read of H-97; it sends only H-132.
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
@@ -491,8 +497,10 @@ Notes:
     `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
     Since [ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) the read also keeps the head it names; a verdict that waits for the head or moves it asks for no read and moves no row's turn.
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
+    Since #5492 a read of a head without any check brings at most H-130, H-131 and H-132 with it, and one that waits for an earlier pull request no row names at most five of H-133.
+    So they follow the 360 an hour: at most 360 each of H-130 to H-132, and in practice one each per 5 minutes, head and base.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
-    Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
+    Only a row whose last read of H-97 names it open, no draft, green (or without a check where GitHub can show none, #5492) and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
     A row never built goes first, then the oldest build; a build held for good (`held:release_base`, `held:person`, since #2687 `held:stage`, and since #3178 `held:asked`), or one whose merge request waits, runs or merged, is built again only once the row changed, and a row out of scope spends no build (#2598).
     Since #3178 a head whose request ended without the merge is built again for its age until nothing is open any more, within the same 30 builds an hour.
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
@@ -555,6 +563,8 @@ Notes:
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-75 to H-77, H-82 (note 11) |
 | `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows, H-104, H-118, H-121, H-122 and H-125: together at most 380 requests an hour (#2801, note 11) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
+| `MEMO_SECONDS` | `records/outside_ci.py` | 300 s | H-130 to H-132 (#5492) |
+| `REPOS_MAX` | `records/outside_order.py` | 5 | H-133 (#5492) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
 | `PENDING_SECONDS`, `RECHECK_SECONDS` | `records/outside_read.py` | 5 min, 7 days | The read budget of H-97 (the review findings of #2549, note 15) |
@@ -686,6 +696,8 @@ Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfac
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
 | H-129 | One per head of `light.PLATFORM` the hub checks and per new start; one more per 30 s while GitHub names none |
+| H-130 to H-132 | ≤ 1 each per H-97 of an open head without any check, ≤ 12 per hour, head and base; H-132 not where no workflow runs |
+| H-133 | ≤ 5 per H-97 of an open pull request whose text names an earlier one without a row |
 
 Notes to the formulas:
 
@@ -935,6 +947,10 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-127 | `b` | `push` names the files of a commit; no delivery names a merge base or a signature of a base merge | At a build of the facts, never at the merge | S8 |
 | H-128 | `write` | Its own `pull_request` delivery (`synchronize`) confirms it | The write | - |
 | H-129 | `c-key` | No delivery names a merge base | Once per head and new start, kept | S6 |
+| H-130 | `c-key` | `push` names the files of a commit, never their content | With the read of a head without any check, kept per head and base | S6 |
+| H-131 | `c-key` | No delivery names the state of a workflow | As H-130 | S6 |
+| H-132 | `c-key` | No delivery names the Actions setting of a repository | As H-130 | S6 |
+| H-133 | `b` | `pull_request` of the named repository, where the App is installed | With the read of the pull request that names it | S6 |
 
 Notes to the verdicts:
 
@@ -1007,11 +1023,11 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 12 |
+| `b` | 13 |
 | `c-event` | 10 |
-| `c-key` | 32 |
+| `c-key` | 35 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 19 |
 | `none` | 11 |
-| Total | 125 |
+| Total | 129 |

@@ -254,10 +254,11 @@ def test_what_else_holds_such_a_draft_is_named_and_it_stays_one(
 def test_a_release_base_is_never_merged_without_checks(ops: Ops, base: str) -> None:
     kept(ops)
     reads(ops, None, ci="off", baseRefName=base)
+    assert build(ops) == 1
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_base = %s", base)
-    build(ops)
     assert merged(ops) == {}
     assert asked(ops) == []
+    assert shown(ops) == ("release_base", "person")
 
 
 @pytest.mark.parametrize(("ci", "lifted"), [("off", True), ("none", False)])
@@ -297,6 +298,8 @@ def test_a_pull_request_of_no_admin_stays_a_draft_until_its_person_is_one(ops: O
     drafts(ops)
     assert (shown(ops), marked(ops)) == (("not_admin", "person"), NOT_MARKED)
     by_admin(ops, task)
+    outside_merge.follow(context(ops, ON))  # ends the hold and wakes the job, whose next pass marks the draft
+    assert shown(ops) is None
     outside_merge.follow(context(ops, ON))
     assert (shown(ops), marked(ops)) == (None, MARKED)
 
@@ -332,9 +335,7 @@ def test_a_ready_that_ended_while_github_shows_a_draft_is_named(ops: Ops, outcom
     kept(ops)
     drafts(ops)
     ops.hub.clock.advance(1)
-    ops.desk.execute(
-        "UPDATE hub.pull_record_pull SET ready_outcome = %s, updated_at = %s", outcome, ops.hub.clock()
-    )
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s, updated_at = %s", outcome, ops.hub.clock())
     later(ops)  # the read before the outcome says nothing of the Ready it wrote
     refused = ("ready_refused", "person") if outcome.startswith("refused") else None
     assert shown(ops) == refused
@@ -379,7 +380,7 @@ def test_a_row_another_transaction_holds_is_left_to_the_next_pass(ops: Ops) -> N
     read(ops, None)
     drafts(ops, "unread")
     row = "SELECT id FROM hub.pull_record_pull FOR UPDATE"
-    ops.desk.execute("UPDATE hub.pull_record_pull SET facts = facts || '{\"no_ci\": \"actions_off\"}'::jsonb")
+    ops.desk.execute('UPDATE hub.pull_record_pull SET facts = facts || \'{"no_ci": "actions_off"}\'::jsonb')
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute(row)
         assert later(ops).locked is True

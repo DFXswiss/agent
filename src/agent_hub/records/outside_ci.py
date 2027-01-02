@@ -1,5 +1,5 @@
-"""Whether GitHub can show a check for a head outside the core repositories at all (docs/platform/pull-request-records.md,
-"The hub acts outside the core repositories"; ADR-695, addendum of 2027-01-02).
+"""Whether GitHub can show a check for a head outside the core repositories at all
+(docs/platform/pull-request-records.md, "The hub acts outside the core repositories"; ADR-695, addendum of 2027-01-02).
 
 A head without any check is never green. But where GitHub can show none, because Actions is off in the repository or no
 workflow of it runs for a pull request on that base, no check ever comes, and the two clean review records of exactly
@@ -17,8 +17,8 @@ default branch, one GraphQL query. Head and base both count for `pull_request`: 
 or narrows its trigger is not merged without the check it took away. `push` counts of the head alone and
 `pull_request_target` of the base and the default branch. GitHub's own list of the workflows names the ones without a
 file (`dynamic/...`, such as the default setup of code scanning) and the ones a person disabled, which do not run. The
-trusted `lifecycle.light_workflows` count as well. Only where one of them would run is the setting of the repository read
-(`actions_enabled`), which needs the permission Administration at read.
+trusted `lifecycle.light_workflows` count as well. Only where one of them would run is the setting of the repository
+read (`actions_enabled`), which needs the permission Administration at read.
 
 **A trigger.** `_runs` decides each event by its name, its `branches` filters and its `types`. What it does not know
 counts as one that runs: an unknown event, a `paths` filter, a pattern beyond literals, `*`, `**` and `!`. A file that
@@ -63,9 +63,13 @@ QUERY: LiteralString = (
     " $basePath: String!, $mainPath: String!) { rateLimit { remaining resetAt }"
     " repository(owner: $owner, name: $name) { headCommit: object(oid: $head) { oid }"
     " baseRef: ref(qualifiedName: $base) { name } defaultBranchRef { name }"
-    " head: object(expression: $headPath)" + _TREE + " base: object(expression: $basePath)" + _TREE
-    # the default branch is read by GitHub's own word for it
-    + " main: object(expression: $mainPath)" + _TREE + " } }"
+    " head: object(expression: $headPath)"
+    + _TREE
+    + " base: object(expression: $basePath)"
+    + _TREE
+    + " main: object(expression: $mainPath)"
+    + _TREE
+    + " } }"
 )
 """The workflow files of the head, the base branch and the default branch. The commit and the two branches are asked
 beside them, so a directory that is not there is told from a commit GitHub does not show."""
@@ -157,7 +161,7 @@ def _triggers(text: str) -> dict[str, Any]:
     """The events of a workflow file with their filters; `Unread` for a file that is no workflow in form. YAML reads the
     bare key `on` as true."""
     try:
-        found = yaml.load(text, Loader=_LOADER)  # noqa: S506 - a safe loader, the one of C where it is there
+        found = yaml.load(text, Loader=_LOADER)  # a safe loader, the one of C where it is there
     except (yaml.YAMLError, ValueError, RecursionError):
         raise Unread("workflow_invalid") from None
     keys = [key for key in ("on", True) if isinstance(found, dict) and key in found]

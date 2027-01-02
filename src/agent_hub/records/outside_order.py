@@ -65,9 +65,10 @@ def _unknown(pool: Any, org: UUID, repo: str, numbers: list[int]) -> list[int]:
     return [number for number in numbers if number not in known]
 
 
-async def unmerged(pool: Any, client: Any, org: UUID, repo: str, number: int, body: object) -> bool:
-    """Whether the text `body` of `repo#number` names an earlier pull request that GitHub shows open and no row of the
-    hub answers for (module docstring)."""
+async def unmerged(pool: Any, client: Any, org: UUID, pull: tuple[str, int], body: object) -> bool:
+    """Whether the text `body` of `pull` (repository and number) names an earlier pull request that GitHub shows open
+    and no row of the hub answers for (module docstring)."""
+    repo, number = pull
     named = holds.named_first(body, repo, number)
     own = _unknown(pool, org, repo, named.pop(repo, []))
     asked = {**({repo: own} if own else {}), **named}

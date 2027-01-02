@@ -508,7 +508,7 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     took.setdefault("unchecked, to hold", []).append(ms)
     later = {"org": row[1], "after": UUID(int=0), "limit": outside_merge.LIMIT}
     found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
-    assert [one for one, _later in found.fetchall()] == [row[0]]
+    assert [(one, word) for one, _later, word in found.fetchall()] == [(row[0], "hold")]
     took.setdefault("finished later", []).append(ms)
     names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]))
     told_rows, ms = _timed(names)

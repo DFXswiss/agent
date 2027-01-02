@@ -1404,6 +1404,42 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 
 Data: hub migration `20261231064218_auto_merge_draft_holds` adds the five reasons and the column `noted`; no row changes.
 
+## Addendum of 2027-01-02: clean reviews stand in where GitHub can show no check
+
+The hub merges a finished pull request by itself in every repository it may work in.
+Outside the core repositories it did not where GitHub Actions is off: no check ever came, a head without a check is never green (`no_checks`), and a draft left draft only on a session's request, which that reason refused.
+
+Where GitHub can show no check for a head, the two clean review records of exactly that head stand in for the checks: the hub marks the pull request ready and merges it into `develop`.
+
+- **Read, never concluded.**
+  GitHub can show none where Actions is off in the repository (`actions_off`), or where no workflow runs for the pull request (`no_workflow`).
+  The hub reads both from GitHub (`agent_hub.records.outside_ci`); a check that has not appeared yet says nothing.
+- **Which workflows count.**
+  Those of the head and of the base alike, so a pull request that deletes a workflow or narrows its trigger is not merged without the check it took away.
+  A workflow a person disabled does not run; a trigger the hub cannot judge counts as one that runs.
+- **A failed read holds.**
+  Then the head waits as `ci_unread`, and the fact names the code, for example `unread:permission_missing` where an installation has not accepted Administration at read ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
+- **Any check ends it.**
+  As soon as a read or the build finds a check or a status at the head, only green checks count again.
+  A check of another app that will come later cannot be foreseen; until it is reported, the records stand in.
+- **The guard.**
+  Where Actions is off, a trusted `.github/pr-guard.json` is not waited for, since the guard is a workflow and cannot run.
+- **Ready.**
+  The hub marks such a draft ready itself, once per head, and only where it would merge it as well.
+- **Everything else stays**: both reviews without a merge blocker at the head, no conflict, no wait for a person, no earlier open pull request, no `off` of a link, an admin's or a merge owner's pull request, and never a merge into `main`, `master`, `staging` or another release base.
+  Where a workflow runs for the pull request, the hub still waits for green checks.
+- **The order of merges.**
+  The line `Merge order` of the text (addendum of 2026-12-25) is what holds a pull request until another one is merged.
+  Outside the core repositories it held only while the hub kept an open row of the earlier one.
+  Now the hub asks GitHub for one without a row, and for one of another repository (`after owner/name#12`), and holds `earlier_open` while it is open or does not read.
+  In the core repositories a pull request of another repository still holds nothing.
+- **Visible holds.**
+  A draft the hub does not lift is held with its reason on its page and in the audit (`pr.merge_held`), as a ready one is.
+
+The core repositories are unchanged: a head without a check is not green there, since their checks are required.
+
+`tests/platform/hub/contexts/test_no_check_outside_hub.py` and `tests/platform/hub/records/test_outside_ci.py` hold each case in both directions.
+
 ## Addendum of 2026-12-31: a creation counts only for the pull request it created
 
 The hub keeps one pull request per repository name and number (`hub.core_pull`), and a device named a created pull request only by name and number.

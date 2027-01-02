@@ -231,8 +231,8 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
     assert merged(ops) == {}
 
 
-RUNS = "on:\n  pull_request:\n    branches: [develop, main]\njobs: {}\n"
-"""A workflow that runs for a pull request into `BASE`."""
+RUNS = "on:\n  pull_request:\n    branches: [develop, main, master, staging, 'feature/**']\njobs: {}\n"
+"""A workflow that runs for a pull request into `BASE` and into every other base of these tests."""
 
 
 class Answers:

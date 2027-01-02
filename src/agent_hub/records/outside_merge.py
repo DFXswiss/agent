@@ -10,8 +10,8 @@ the one merge executor carries it out.
    whose last read names it open, no draft, its checks `success` - or none, where GitHub can show none
    (`outside_ci.STANDS`) - and GitHub able to merge its head, with no open merge
    blocker and a Review 1 and a Review 2 record of its head without one (`BUILD_DUE`, one range of
-   `pull_record_pull_merge_finished`), gets the facts of auto-merge of its head from the builder of the core repositories
-   (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
+   `pull_record_pull_merge_finished`), gets the facts of auto-merge of its head from the builder of the core
+   repositories (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
    docs/platform/github-request-inventory/hub.md) over the reader's client of the outside read, which shares the
    reader's rate guard. At most `PER_PASS` rows per pass and
    `HOUR_MAX` in any hour are built (`BUILDS`), a row never built first, then the oldest build; a row the installation
@@ -81,8 +81,8 @@ the one merge executor carries it out.
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
 only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
 person, since no merge order reaches outside the core repositories. Such a pull request leaves draft by the Ready
-check H3e on a session's request (`agent_hub.records.outside_ready`), and by the hub's own decision only where GitHub can
-show no check for its head (`_lift`, under the same check). A pull request of
+check H3e on a session's request (`agent_hub.records.outside_ready`), and by the hub's own decision only where GitHub
+can show no check for its head (`_lift`, under the same check). A pull request of
 a person whose pull requests the hub merges at once (the owner's decision of 2026-12-28, `owners.OUTSIDE`, fact
 `from_owner`) is no longer held for a protected path or as `not_admin`; a fork still is (`LEFT_TO_A_PERSON`, decision D3
 of ADR-695).
@@ -248,9 +248,10 @@ BUILD_DUE: LiteralString = (
 """The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
 build: one range of `pull_record_pull_merge_finished` (migration `20270102010000_pull_record_pull_no_ci`, which holds
 the heads GitHub can show no check for as well, `outside_ci.STANDS`), each record by its unique index
-(`outside.BLOCKERS_1`). A build of the row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
-the profile's path, a head asked before or rules documents alone), or whose head is asked and not held while its request
-lives (`LIVE`), is not rebuilt for its age, only once the row changed (the review findings of #2558 and #2665).
+(`outside.BLOCKERS_1`). A build of the row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a
+person gives, a pair of branches off the profile's path, a head asked before or rules documents alone), or
+whose head is asked and not held while its request lives (`LIVE`), is not rebuilt for its age, only once
+the row changed (the review findings of #2558 and #2665).
 One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
 (`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
 held for a link set `off` (`held:opt_out`) never while that hold stands - its end is no build's work
@@ -326,8 +327,9 @@ FINISHED_LATER: LiteralString = (
     " FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open'"
     " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND " + _UNCHECKED + " IN ('hold', 'ready')"
-    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at, 'end' FROM hub.pull_record_pull p"
-    " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND p.merge_facts = '{}'::jsonb"
+    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at, 'end'"
+    " FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open'"
+    " AND p.merge_facts = '{}'::jsonb"
     " AND " + _UNCHECKED + " = 'end' ORDER BY p.id LIMIT %(limit)s)) f ORDER BY f.id LIMIT %(limit)s"
 )
 """The rows of one organization without a build an event after their last read may change (`UNCHECKED`, the third
@@ -835,7 +837,7 @@ def unchecked(context: Any, row_id: Any) -> None:
     except Exception:  # one row's failure never stops the reads
         LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
         return
-    step = {("hold",): _unchecked, ("ready",): _lift}.get(found)
+    step = None if found is None else {"hold": _unchecked, "ready": _lift}.get(found[0])
     if step is not None and step(context, row_id) == "locked":
         outside_hold.wake()
 
@@ -942,12 +944,11 @@ def _lift_step(connection: Any, row_id: Any, scope: Any, now: datetime) -> tuple
         return None if before == HELD_PREFIX + reason else ("hold", reason)
     if before is not None:
         return "end", ""
-    if settled:
-        return None
-    if outside_ready.fresh(kept, now) is None:
+    if not settled and outside_ready.fresh(kept, now) is not None:
+        return "ready", ""
+    if not settled:
         outside_ready.due_now(connection, kept, outside_ready.FACTS_UNAVAILABLE, now)
-        return None
-    return "ready", ""
+    return None
 
 
 def _lift(context: Any, row_id: Any, *, follow: bool = True) -> str | None:

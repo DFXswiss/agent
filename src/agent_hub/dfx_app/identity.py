@@ -13,9 +13,9 @@ the hub's own key comes from (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 
 - a permission outside `PERMISSIONS` (no members, secrets, variables or organization permission ever), a level other
   than `read` or `write`, and an operation without `metadata: read`;
-- `administration` outside the one operation `actions.settings` (`SETTINGS`) of the role `reader`, which holds it at read
-  and nothing else (`SETTINGS_PERMISSIONS`) and sends no GraphQL: it reads whether GitHub Actions is on in a repository
-  and the provider sends it nowhere else (`provider.READS`; ADR-1759 section 3, amended on 2027-01-02);
+- `administration` outside the one operation `actions.settings` (`SETTINGS`) of the role `reader`, which holds it at
+  read and nothing else (`SETTINGS_PERMISSIONS`) and sends no GraphQL: it reads whether GitHub Actions is on in a
+  repository and the provider sends it nowhere else (`provider.READS`; ADR-1759 section 3, amended on 2027-01-02);
 - a reader that writes;
 - `checks: write` outside the role `approval`, but for the two operations `run.display` (`DISPLAY`) and `ci.checks`
   (`CI_CHECKS`) of the role `coordinator`, which hold nothing else (`DISPLAY_PERMISSIONS`) and send no GraphQL: no other
@@ -49,8 +49,8 @@ LEVELS = {"read": 1, "write": 2}
 PERMISSIONS = frozenset(
     {"metadata", "contents", "pull_requests", "checks", "statuses", "actions", "workflows", "issues", "administration"}
 )
-"""The repository permissions an operation may ask for; every other one (members, secrets, variables, environments, hooks
-and every organization permission) is refused, and `administration` for every operation but `SETTINGS`."""
+"""The repository permissions an operation may ask for; every other one (members, secrets, variables, environments,
+hooks and every organization permission) is refused, and `administration` for every operation but `SETTINGS`."""
 ADMINISTRATION = "administration"
 SETTINGS = "actions.settings"
 """The one operation that holds `administration`, at read: whether GitHub Actions is on in a repository."""

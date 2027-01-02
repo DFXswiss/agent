@@ -33,10 +33,10 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
 - `no_checks`: the head has no check run and no status at all although a workflow runs for it, which is never green;
-- `ci_unread`: it has none, and GitHub did not say whether it can show one (`agent_hub.records.outside_ci`). Where GitHub
-  says that it can show none, because Actions is off or no workflow runs for the pull request, the two review records
-  stand in for the checks, and where Actions is off the guard of `guard_sets_ready`, a workflow as well, is not waited
-  for (ADR-695, addendum of 2027-01-02);
+- `ci_unread`: it has none, and GitHub did not say whether it can show one (`agent_hub.records.outside_ci`). Where
+  GitHub says that it can show none, because Actions is off or no workflow runs for the pull request, the two review
+  records stand in for the checks, and where Actions is off the guard of `guard_sets_ready`, a workflow as well, is not
+  waited for (ADR-695, addendum of 2027-01-02);
 - `checks_not_green`: the checks of the head are not `success`;
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 

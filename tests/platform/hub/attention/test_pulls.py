@@ -169,7 +169,10 @@ def _outside(**fields: Any) -> dict[str, Any]:
         (_outside(facts={**CLEAR, "checks": "none", "no_ci": "no_workflow", "draft": True}), "pull_undecided"),
         (_outside(facts={**CLEAR, "checks": "none", "no_ci": "applies", "draft": True}), "pull_draft"),
         (_outside(facts={**CLEAR, "checks": "none", "no_ci": "unread:failed"}), "pull_checks_missing"),
-        (_outside(facts={**CLEAR, "checks": "none", "no_ci": "actions_off", "draft": True}, review2=None), "pull_draft"),
+        (
+            _outside(facts={**CLEAR, "checks": "none", "no_ci": "actions_off", "draft": True}, review2=None),
+            "pull_draft",
+        ),
         (
             _outside(
                 facts={**CLEAR, "checks": "none", "no_ci": "actions_off", "draft": True}, hold="held:guard_sets_ready"

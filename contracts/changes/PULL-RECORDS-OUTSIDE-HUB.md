@@ -12,6 +12,8 @@ While any of the three is off the hub answers no new value, and every existing a
 - Contract: `api/device-operations.response.json` (`ready_target.refused`)
   - Added: the reasons `guard_sets_ready`, `merge_blockers`, `no_checks` (#2549: a head without any check run or status, never green), `checks_not_green`, `conflict` and `mergeability_unknown`, only for a pull request outside the core repositories with a row of `hub.pull_record_pull`.
   - Added on 2026-12-25 (ADR-695, addendum of that day): `waits_for` (the label `waits-for:<login>`) and `earlier_open` (the line `Merge order` names an earlier pull request of the repository with an open row), as for a core repository.
+  - Added on 2027-01-02 (ADR-695, addendum of that day): `ci_unread`, a head without any check while the hub could not read whether GitHub can show one; `no_checks` is then only a head a workflow runs for.
+    An older runner words it generically, as any reason it does not know.
   - Such a pull request is decided from its row, its review records and the hub's own read of it instead of `not_coordinated`; an accepted one answers `{accepted: true}` as for a core repository, and the hub marks it ready itself.
   - A runner of ADR-1939 already takes any reason of the form `^[a-z][a-z0-9_]{0,63}$` and words one it does not know generically, so no runner release is needed; this change adds the runner's own sentences for the five reasons, and #2549 the one for `no_checks`.
 - Contract: `api/objects.json` (`merge_request.origin`) and `audit/pr.merge_request.json` (`origin`) (#2558)

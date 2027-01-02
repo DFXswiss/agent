@@ -17,8 +17,8 @@ partial index `pull_record_pull_changed`) - and that read is older than `READ_SE
 (`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, a merge waits for
 it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
 minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
-`PENDING_SECONDS` while the checks of its head are
-pending or it waits for an earlier pull request only GitHub answers for, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
+`PENDING_SECONDS` while the checks of its head are pending or it waits for an earlier pull request only GitHub answers
+for, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
 
@@ -261,9 +261,9 @@ def _get(value: object, key: str) -> Any:
 
 def _checks(pull: Mapping[str, Any], head: str) -> str:
     """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit): `none` when GitHub names
-    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`; whether
-    GitHub can show one at all is a fact of its own, `outside_ci`) -
-    and `unknown` when the newest commit is not the head or the state is out of form."""
+    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`;
+    whether GitHub can show one at all is a fact of its own, `outside_ci`) - and `unknown` when the newest
+    commit is not the head or the state is out of form."""
     nodes = _get(pull.get("commits"), "nodes")
     commit = _get(nodes[-1], "commit") if isinstance(nodes, list) and nodes else None
     if _get(commit, "oid") != head:
@@ -394,16 +394,17 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
 
 
 async def _beside(
-    context: Any, client: Any, org: UUID, repo: str, number: int, data: Mapping[str, Any], facts: dict[str, Any]
+    context: Any, client: Any, pull: tuple[UUID, str, int], data: Mapping[str, Any], facts: dict[str, Any]
 ) -> dict[str, Any]:
-    """The facts an open pull request needs further reads for (module docstring, "Further reads"): whether GitHub can
-    show a check for a head that has none, and whether an earlier pull request its text names is open where no row of
-    the hub says it."""
+    """The facts an open pull request `pull` (organization, repository, number) needs further reads for
+    (module docstring, "Further reads"): whether GitHub can show a check for a head that has none, and
+    whether an earlier pull request its text names is open where no row of the hub says it."""
+    org, repo, number = pull
     found: dict[str, Any] = {}
     if facts["checks"] == "none":
         found[outside_ci.KEY] = await outside_ci.verdict(client, repo, facts, context.clock())
     body = _get(_get(_get(data, "repository"), "pullRequest"), "body")
-    if await outside_order.unmerged(context.pool, client, org, repo, number, body):
+    if await outside_order.unmerged(context.pool, client, org, (repo, number), body):
         found[holds.AFTER_UNMERGED] = True
     return found
 
@@ -427,7 +428,7 @@ async def _read(
     state, facts = facts_of(answer.data, repo, number)
     if state == "open" and facts is not None:
         org = UUID(str(scope.org_id))
-        facts |= await _beside(context, client, org, repo, number, answer.data, facts)
+        facts |= await _beside(context, client, (org, repo, number), answer.data, facts)
     return state, facts
 
 
