@@ -103,8 +103,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
    statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
    an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
-   a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
-   refused in its place.
+   a savepoint per item, so it is answered, logged and audited as before. An item that wrote nothing is refused in its
+   place, since there is nothing to undo: one whose chain runs no statement, a `session_transition` the state machine
+   refused (`agent_hub.sessions.transitions.TransitionRefused`) and a `metrics` item whose samples are not the device's
+   (`ItemContext.unwritten`). A device whose queue is late reports many steps of sessions the hub ended meanwhile, and
+   each of them ran its part twice under the lock the whole hub waits for. The rows such an item locked stay locked to
+   the part's commit, as those of an item that is taken.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged and
    the audit holds every read of a session, ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else:
    it is neither checked nor stored, no handler runs, no scope head is taken for it and it ends no part. Every runner
@@ -825,7 +829,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
     entry of `parse_all` (None parses its body here). In a part that runs its items without a savepoint each
-    (`PushContext.bare`) a refusal of an item that ran statements is `SavepointsFirst` instead: nothing is logged or
+    (`PushContext.bare`) a refusal of an item that may have written is `SavepointsFirst` instead: nothing is logged or
     answered for it before the part has run again."""
     silent = True
     try:
@@ -836,8 +840,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
-        code = _content_refusal(error)
-        _undone(item, silent, error)
+        code = _content_refusal(error)  # raised before the step wrote anything: refused in its place
         LOG.warning(
             "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
             item.device,
@@ -849,7 +852,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         return Refusal(code, error.current)
     except HubError as error:
         code = _content_refusal(error)
-        _undone(item, silent, error)
+        _undone(item, silent or item.unwritten, error)
         return Refusal(code)
     except DATA_REFUSALS as error:
         _undone(item, silent, error)
@@ -858,9 +861,9 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
 
 
 def _undone(item: ItemContext, silent: bool, error: Exception) -> None:
-    """`SavepointsFirst` for a content refusal of an item that ran statements outside a savepoint (`PushContext.bare`):
-    only a rollback of the whole part undoes what the item wrote, and a statement the database refused has ended the
-    transaction. An item whose chain runs no statement left nothing and is refused in its place."""
+    """`SavepointsFirst` for a content refusal of an item that may have written outside a savepoint
+    (`PushContext.bare`): only a rollback of the whole part undoes what the item wrote, and a statement the database
+    refused has ended the transaction. A `silent` item left nothing and is refused in its place."""
     if item.push.bare and not silent:
         raise SavepointsFirst from error
 
