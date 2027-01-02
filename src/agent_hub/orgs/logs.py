@@ -280,6 +280,17 @@ def org_row(connection: Connection, org_id: UUID, *, lock: bool = False, share: 
     return None if record is None else _org(record)
 
 
+def lock_orgs(connection: Connection, org_ids: Iterable[UUID]) -> None:
+    """The rows of these organizations locked as `org_row` does with `lock`, in the order of their IDs: for a
+    transaction that appends to several logs or takes the global audit lock before its first append, called before that
+    lock (`append_batch` takes the row first as well). No statement without an ID."""
+    wanted = sorted({str(org) for org in org_ids})
+    if wanted:
+        connection.execute(
+            "SELECT 1 FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (uuid_array(wanted),)
+        ).fetchall()
+
+
 def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow | None]:
     """The org row `FOR KEY SHARE`, its answer read by the returned call, for a statement that goes out in a pipeline:
     the lock of every stored event. An append to the organization's log (`lock`) waits for it and it for the append, as

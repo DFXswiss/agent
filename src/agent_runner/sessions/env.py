@@ -55,6 +55,8 @@ class Vms(Protocol):
 
     async def wait_reconciled(self) -> None: ...
 
+    def handles_unhealthy(self, vm_id: str) -> bool: ...
+
 
 async def _no_refresh() -> None:
     return None

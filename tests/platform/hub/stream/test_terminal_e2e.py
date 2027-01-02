@@ -277,7 +277,7 @@ class DeviceRequests(RequestService):
         client = SimpleNamespace(
             signer=Signer(_key(desk.scene.device, desk), live),
             origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
-            request=DeviceHub(desk.client(desk.scene.device)).request,
+            request=DeviceHub(desk.client(desk.scene.device)).request,  # `Flow.confirm` asks the real hub
         )
         sync: Any = SimpleNamespace(client=client)
         super().__init__(SimpleNamespace(log=io.StringIO(), host=host), sync, {})
