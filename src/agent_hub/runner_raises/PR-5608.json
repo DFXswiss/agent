@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "After a restart of its daemon the runner asks the work VMs for the jobs still running there before it reports the jobs of a child placed for a parent on another device; an older runner reports such a job as ended, and the devices above may end the child with it."}
