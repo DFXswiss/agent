@@ -295,7 +295,7 @@ def test_task_failures_are_logged_by_type(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_vm_unreachable_fails_its_active_sessions(rig: Rig) -> None:
+def test_vm_unreachable_fails_a_session_that_is_still_starting(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await kit(env)
         svc = make_service(found)
@@ -304,6 +304,80 @@ def test_vm_unreachable_fails_its_active_sessions(rig: Rig) -> None:
         assert row is not None
         await svc.vm_unreachable(row)
         assert (await found.transitions(sid))[-1] == ("failed", "guest_unreachable")
+        assert f"runner.session vm_unreachable session_id={sid} state=failed reason=guest_unreachable" in found.lines
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("event", ["vm_unreachable", "vm_lost"])
+def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: Rig, event: str) -> None:
+    """2027-01-01: three VMs failed their health probes and every session of them that had not ended was failed
+    `guest_unreachable`, most of them `suspended` ones and resting subagents that ran nothing. An unreachable VM and a
+    lost one (HOT-38) treat their sessions by one rule: what rests is left as it is, a working or idle main session
+    is suspended with the reason the hub knows as the platform's cut, and only a session still starting, one that is
+    stopping and a child that was not resting fail."""
+    from agent_hub.sessions.derive import ALLOWED, CUT_REASONS, step  # noqa: PLC0415 - the hub's state machine decides
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        ids = [await start_one(found, svc, n) for n in range(1, 11)]
+        working, idle, suspended, resuming, starting, idle_child, suspended_child, working_child, stopping, moved = ids
+        async with env.pool.connection() as conn:
+            for sid, state in (
+                (working, "working"),
+                (idle, "idle"),
+                (suspended, "suspended"),
+                (resuming, "resuming"),
+                (idle_child, "idle"),
+                (suspended_child, "suspended"),
+                (working_child, "working"),
+                (stopping, "stopping"),
+                (moved, "working"),
+            ):
+                await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+            children = [idle_child, suspended_child, working_child]
+            await conn.execute("UPDATE runner.session SET depth = 1 WHERE id = ANY(%s)", (children,))
+            await conn.execute("UPDATE runner.session SET vm_id = 'vm-0000ffff' WHERE id = %s", (moved,))
+        before = {sid: len(await found.transitions(sid)) for sid in ids}
+        row = await vm_records.get(env.pool, "vm-00000001")
+        assert row is not None
+        changed = await getattr(svc, event)(row)
+        assert changed == (5 if event == "vm_lost" else None)
+        assert (await found.transitions(working))[before[working] :] == [("idle", "vm_lost"), ("suspended", "vm_lost")]
+        assert (await found.transitions(idle))[before[idle] :] == [("suspended", "vm_lost")]
+        for sid in (starting, working_child, stopping):
+            assert (await found.transitions(sid))[before[sid] :] == [("failed", "guest_unreachable")]
+        # what rests, what is being resumed and what runs on another VM is left exactly as it was
+        kept = {suspended: "suspended", resuming: "resuming", idle_child: "idle", suspended_child: "suspended"}
+        for sid, state in {**kept, moved: "working"}.items():
+            assert len(await found.transitions(sid)) == before[sid]
+            assert (await found.stored(sid)).state == state
+        told = [line for line in found.lines if line.startswith(f"runner.session {event} session_id=")]
+        assert sorted(told) == sorted(
+            [
+                f"runner.session {event} session_id={working} state=suspended reason=vm_lost",
+                f"runner.session {event} session_id={idle} state=suspended reason=vm_lost",
+                f"runner.session {event} session_id={starting} state=failed reason=guest_unreachable",
+                f"runner.session {event} session_id={working_child} state=failed reason=guest_unreachable",
+                f"runner.session {event} session_id={stopping} state=failed reason=guest_unreachable",
+            ]
+        )
+        # a second report of the same VM changes nothing more
+        again = await getattr(svc, event)(row)
+        assert again == (0 if event == "vm_lost" else None)
+        assert {sid: len(await found.transitions(sid)) for sid in ids} == {
+            **before,
+            working: before[working] + 2,
+            idle: before[idle] + 1,
+            starting: before[starting] + 1,
+            working_child: before[working_child] + 1,
+            stopping: before[stopping] + 1,
+        }
+        # the hub takes every step, and reads the reason of the pause as a turn the platform cut off
+        assert service.VM_LOST in CUT_REASONS
+        for current, new in (("working", "idle"), ("idle", "suspended"), ("stopping", "failed")):
+            assert step(current, new) == ALLOWED
 
     run(rig, body)
 

@@ -16,7 +16,21 @@ of `sessions.extensions`.
   * a local session left in a start state before `agent_starting` without a start task (the daemon restarted during
     its start) fails with `device_shutdown`;
   * subagent sessions (depth > 0) belong to RUN-11 and are left alone.
-- `vm_unreachable(row)` (VM-02 health pass): the active sessions of the VM fail with `guest_unreachable`.
+- `vm_unreachable(row)` (VM-02 health pass: the guest of a running VM failed its probes, and the VM manager stops
+  the VM and starts it again right after this call) and `vm_lost(row)` (HOT-38: the VM's instance is gone, and the VM
+  manager rebuilds the VM) treat the sessions of the VM by one rule (`_vm_away`): a session that runs nothing there
+  is never failed.
+  * a `suspended` session, one being resumed right now (`resuming`) and a resting child (`idle` or `suspended`) are
+    left as they are;
+  * a `working` or `idle` main session becomes `suspended` with the reason `vm_lost` - a `working` one through
+    `idle`, as in `vms_stopped` -, which the hub reads as a turn the platform cut off
+    (`agent_hub.sessions.derive.CUT_REASONS`);
+  * only a session still starting, one that is `stopping` and a child that was not resting fail `guest_unreachable`.
+  What follows differs. A lost VM is rebuilt, and its sessions continue from their checkpoints on another VM. An
+  unreachable VM runs again with its own disk: a session its guest had suspended (the idle rule, a pause) is still
+  `suspended` there and its next prompt resumes it on that VM with its own conversation, while a session whose agent
+  ran when the VM stopped - the `working` or `idle` main session suspended here, an `idle` child - is reported
+  `failed` with `agent_exited` by the guest of the VM that runs again, as `vms_stopped` says below.
 - `vms_lost()` (task `guestlink`, once after the startup reconciliation of the VM area, ADR-087 section 3.7): a
   session that has not ended and ran in a VM whose instance is gone (a host reboot or a deleted instance: its row is
   `deleted` or missing) fails with `guest_unreachable`, so the hub places a successor instead of showing the task
@@ -83,7 +97,9 @@ STRANDED_START = frozenset({"agent_starting", "prompt_delivering"})
 """Of those, the start states: the hub's state machine leads them only forward (`agent_hub.sessions.derive.step`)."""
 DEVICE_RESTART = "device_restart"
 VM_LOST = "vm_lost"
-"""Reason of a session suspended because the instance of its VM is gone (HOT-38, `vm_lost`)."""
+"""Reason of a session suspended because its VM answers no more: the instance is gone (HOT-38, `vm_lost`) or the guest
+failed its health probes and the VM is stopped and started again (`vm_unreachable`). The hub knows the reason as a cut
+of the platform (`agent_hub.sessions.derive.CUT_REASONS`)."""
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local session is expected: not started yet (`requested`, started by
 `schedule_start`) or ended."""
@@ -275,13 +291,20 @@ class SessionService:
                 yield conn, session
 
     async def vm_unreachable(self, row: VmRow) -> None:
-        async for conn, session in self._each(row.id):
-            await fail(conn, self.env.outbox, session.id, "guest_unreachable", at=self.env.at())
+        """The VM's guest failed its health probes (VM-02; `VmManager` stops the VM and starts it again): its sessions
+        are treated as those of a lost VM (`_vm_away`), so a session that rests there is not failed. What the guest of
+        the VM that runs again reports of them says the module docstring."""
+        await self._vm_away(row, "vm_unreachable")
 
     async def vm_lost(self, row: VmRow) -> int:
         """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
-        checkpoints on another VM of the workgroup. A suspended session, one being resumed right now (it moves) and a
-        resting child are left as they are; a
+        checkpoints on another VM of the workgroup (`_vm_away`). Returns the number of sessions changed."""
+        return await self._vm_away(row, "vm_lost")
+
+    async def _vm_away(self, row: VmRow, event: str) -> int:
+        """The sessions of a VM that answers no more, for `vm_unreachable` and `vm_lost` alike; `event` names the
+        caller in the fact lines. A suspended session, one being resumed right now (it moves, or its resume tries
+        again) and a resting child are left as they are; a
         working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
         session still starting, or a child that was not resting (its conversation exists only on its VM), fails
         `guest_unreachable`. Returns the number of sessions changed."""
@@ -289,7 +312,7 @@ class SessionService:
         ended: list[tuple[str, str]] = []
         async for conn, session in self._each(row.id):
             if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
-                continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
+                continue  # resting, or being resumed right now (`prompts.resume`)
             if session.depth == 0 and session.state in ("working", "idle"):
                 if session.state == "working":
                     await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
@@ -299,7 +322,7 @@ class SessionService:
                 await fail(conn, env.outbox, session.id, "guest_unreachable", at=env.at())
                 ended.append((session.id, "failed reason=guest_unreachable"))
         for session_id, outcome in ended:
-            env.line(f"vm_lost session_id={session_id} state={outcome}")
+            env.line(f"{event} session_id={session_id} state={outcome}")
         return len(ended)
 
     async def vms_lost(self) -> int:

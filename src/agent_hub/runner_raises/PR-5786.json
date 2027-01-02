@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner fails every session of a VM whose guest answers no more, also the suspended ones and the resting subagents, which ran nothing and continue once the VM runs again"}
