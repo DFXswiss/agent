@@ -16,9 +16,11 @@ request is due where that matters (`PARKED`, `RETRY`), and which ones waited for
 Both live in the hub process only. A restart loses them: the first round of `openpulls.sweep` decides every open pull
 request and sets the deadlines again, and one whose facts are still to come waits for them as before
 (`agent_hub.openpulls.jobs._park`). The round begins within seconds of the start and takes one page a pass, at most
-`agent_hub.openpulls.jobs.SWEEP_LIMIT` (500) with those a lock left over, a pass every minute: with up to 500 open pull
-requests the first pass decides them all, and each further 500 take one pass more, so of 1,200 the last ones are decided
-about two minutes after the first. What is dropped at the bound waits for the sweep as well.
+`agent_hub.openpulls.jobs.SWEEP_LIMIT` (500) with those a lock left over, a pass every minute: where no lock holds a
+decision back, the first pass decides up to 500 open pull requests and each further 500 take one pass more, so of 1,200
+the last ones are decided about two minutes after the first. A lock makes it more passes: one it cuts short comes again
+within seconds, and what it left over takes places of new ones. One that waits for its facts is decided with them. What
+is dropped at the bound waits for the sweep as well.
 """
 
 from __future__ import annotations
@@ -89,6 +91,15 @@ class Deadlines:
         with self._lock:
             if self._at.get(key) == seen:
                 self._put(key, at, now, why)
+
+    def at_work(self, key: Key) -> None:
+        """An event finds the task of `key` at work, so it has no deadline any more. Only a decision another writer held
+        back (`RETRY`) keeps its time: the event does not repeat it, and the end of the turn may be long away."""
+        with self._lock:
+            held = self._at.get(key)
+            if held is None or held[1] != RETRY:
+                self._at.pop(key, None)
+                self._waited.discard(key)
 
     def _put(self, key: Key, at: datetime | None, now: datetime, why: str | None) -> None:
         held = self._at.get(key)

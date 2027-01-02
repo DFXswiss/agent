@@ -20,7 +20,8 @@ open, whose task works, which linked tasks rest, and whether the facts of the ne
 
 A pass takes at most `PASS_LIMIT` pull requests and tasks, and the next one follows at once with the rest. One part of a
 pass that fails is logged and costs no other. A decision a lock held back is repeated alone, without what was worked out
-for it before.
+for it before; neither an event while the task works nor a read that failed takes that repetition away. The decisions of
+tasks at work come last in a pass, and a part of it is always open for what is new.
 
 **`openpulls.sweep`**, every `SWEEP_INTERVAL_SECONDS` while the switch `open_pull_guard` is on, is the safety net: it
 decides at most `SWEEP_LIMIT` open pull requests per pass, those left over and then new ones (`store.candidates`, going
@@ -49,7 +50,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -86,7 +87,9 @@ NOTED_LEFT: Turns[Key] = Turns(noted.JOB)
 """`LEFT` of the job `openpulls.step`."""
 PASS_LIMIT = 50
 """The most pull requests and the most tasks one pass of `openpulls.step` takes, one page of the stored next steps
-(`nextstore.PAGE`); the next pass takes the rest (`_take`)."""
+(`nextstore.PAGE`); the next pass takes the rest (`_take`). Left-over ones may make it more (`ROOM_PART`)."""
+ROOM_PART = 5
+"""One fifth of `PASS_LIMIT` is open for what was not left over, so such a pass reads that many more."""
 UNREAD_S = 5.0
 """When `openpulls.step` tries again after it could not read what was noted."""
 ORDERS = (store.NOTICE, store.START, store.GAVE_UP, wakes.LIMIT, wakes.UNHEARD)
@@ -316,9 +319,11 @@ class _Taken:
 
 def _take(now: datetime) -> _Taken:
     """At most `PASS_LIMIT` pull requests and as many tasks: the left-over ones first, then those whose time has come,
-    then the notes, the oldest first. What does not fit stays noted, and the next pass follows right after this one."""
+    then the notes, the oldest first. However many are left over, a part of `PASS_LIMIT` (`ROOM_PART`) is open for
+    others, so a lock that stays busy never keeps a new event out. What does not fit stays noted, and the next pass
+    follows right after this one."""
     left = list(NOTED_LEFT.left())
-    room = max(0, PASS_LIMIT - len(left))
+    room = max(PASS_LIMIT // ROOM_PART, PASS_LIMIT - len(left))
     ripe = noted.DUE.ripe(now, room)
     pulls, tasks = noted.NOTED.take()
     known = {*left, *ripe}
@@ -385,7 +390,9 @@ def step_noted(context: Any) -> dict[str, int]:
                 found = _read(connection, taken.keys, taken.tasks)
         except Exception:
             LOG.exception("openpulls.step reading what was noted failed")
-            noted.NOTED.back(taken.keys, taken.tasks)
+            noted.NOTED.back([key for key in taken.keys if key not in taken.again], taken.tasks)
+            for key in taken.repeated:  # a note alone would not repeat the decision of a task at work
+                noted.DUE.put(key, now + timedelta(seconds=UNREAD_S), now, noted.RETRY)
             wake(noted.JOB, after=UNREAD_S)
             return counted
         new = [each for each in found if each.key not in taken.again]
@@ -434,7 +441,8 @@ def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken
     """The guard's decision of each open pull request whose task rests and whose facts are there, never come, or were
     waited for as long as it may (module docstring), and of one whose task works only when it is repeated. The next step
     of those in `taken.again` was worked out before, and the one of a task at work is nobody's to take. Nobody waits for
-    the decision of a task at work, so it never waits for a lock longer than `HOLDING_MS`."""
+    the decision of a task at work, so it comes behind all others and never waits for a lock longer than `HOLDING_MS`.
+    """
     due: list[_Found] = []
     for each in found:
         until = _facts_until(each, now)
@@ -442,6 +450,8 @@ def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken
             noted.DUE.put(each.key, until, now, noted.PARKED)
         elif each.open and (not each.works or each.key in taken.repeated):
             due.append(each)
+        elif each.open:
+            noted.DUE.at_work(each.key)
         else:
             noted.DUE.put(each.key, None, now)
     stored = {each.pull_id: each.org_id for each in due if not each.works and each.key not in taken.again}
@@ -450,7 +460,7 @@ def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken
     counted: dict[str, int] = {}
     at_work = {each.key for each in due if each.works}
     with NOTED_LEFT.round() as pass_:
-        for key in pass_.turns(each.key for each in due):
+        for key in pass_.turns((each.key for each in due), last=at_work):
             with pass_.step(key, most_ms=HOLDING_MS if key in at_work else WAITS_MS[-1]) as wait_ms:
                 kind = _decide(context, *key, now, wait_ms)
                 if kind is not None:

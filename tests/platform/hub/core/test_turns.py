@@ -137,6 +137,28 @@ def test_the_job_runs_again_soon_while_steps_are_left(woken: list[float]) -> Non
     assert woken[-1] == AGAIN_S
 
 
+def test_the_job_runs_again_however_many_passes_in_a_row_finished_nothing(woken: list[float]) -> None:
+    """Red before: the doubled pause left the range of a float after 1,025 passes, and the pass raised instead of waking
+    the job."""
+    found: Turns[int] = Turns("test.turns")
+    for _ in range(1_100):
+        one_pass(found, [1], {1})
+    assert woken[-1] == AGAIN_MAX_S
+    assert len(woken) == 1_100
+
+
+def test_steps_nobody_waits_for_come_last_also_when_they_are_left_over(woken: list[float]) -> None:
+    found: Turns[int] = Turns("test.turns")
+    one_pass(found, [1, 2, 3], {1, 2, 3})
+    seen = []
+    with found.round() as pass_:
+        for key in pass_.turns([1, 2, 3, 4], last={1, 3}):
+            with pass_.step(key):
+                seen.append(key)
+    assert seen == [2, 4, 1, 3]
+    assert found.left() == {}
+
+
 def test_a_pass_that_finished_a_step_is_followed_soon(woken: list[float]) -> None:
     """Only passes that finish nothing are put off longer and longer: a job that gets on keeps its short pause."""
     found: Turns[int] = Turns("test.turns")

@@ -518,6 +518,74 @@ def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_tas
     assert asked == []
 
 
+def test_an_event_before_its_time_keeps_the_repetition_for_a_task_at_work(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the event found the task at work and took the deadline away, so the rest waited for the sweep."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, _sessions = _at_work_behind_former_orders(ops)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    told.announce([_key(scene)])
+    assert _step(ops, at + 0.3 * noted.AGAIN) == {}
+    assert _due(scene) == at + noted.AGAIN
+    assert _step(ops, at + noted.AGAIN) == {"busy": 1}
+    assert _left_to_retire(ops) == 1
+
+
+def test_a_failed_read_keeps_the_repetition_for_a_task_at_work(
+    ops: Ops, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: only a note came back, which decides nothing for a task at work."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, _sessions = _at_work_behind_former_orders(ops)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    at += noted.AGAIN
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "_NOTED", "SELECT nothing")
+        assert _step(ops, at) == {}
+    assert woken[-1] == (noted.JOB, jobs.UNREAD_S)
+    assert noted.NOTED.take() == ([], [])  # nothing is new of it
+    at += timedelta(seconds=jobs.UNREAD_S)
+    assert _step(ops, at) == {"busy": 1}
+    assert _left_to_retire(ops) == 1
+
+
+def test_a_new_event_comes_before_the_left_over_decisions_of_tasks_at_work(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: a full page of them left the new pull request no place, and with one they used up the refusals of the
+    pass before it."""
+    monkeypatch.setattr(jobs, "PASS_LIMIT", jobs.ROOM_PART)
+    monkeypatch.setattr(nextstore, "store_now", lambda *_args: None)
+    at_work = [(UUID(int=number), 1) for number in range(1, jobs.PASS_LIMIT + 1)]
+    new, at = (UUID(int=99), 1), _now(ops)
+    tried: list[Any] = []
+
+    def read(_connection: Any, keys: list[Any], _tasks: Any) -> list[Any]:
+        return [jobs._Found(key, key[0], UUID(int=100), True, key != new, None, True, []) for key in sorted(keys)]
+
+    def decided(_context: Any, repo_id: UUID, number: int, *_args: Any) -> str:
+        tried.append((repo_id, number))
+        if (repo_id, number) != new:
+            raise psycopg.errors.LockNotAvailable
+        return store.NOTICE
+
+    monkeypatch.setattr(jobs, "_read", read)
+    monkeypatch.setattr(jobs, "_decide", decided)
+    for key in at_work:
+        noted.DUE.put(key, at, at, noted.RETRY)
+    at += noted.AGAIN
+    assert _step(ops, at) == {}
+    assert set(jobs.NOTED_LEFT.left()) == set(at_work)
+    tried.clear()
+    noted.note_pulls([new])
+    assert _step(ops, at + noted.AGAIN) == {store.NOTICE: 1}
+    assert tried[0] == new
+    assert set(jobs.NOTED_LEFT.left()) == set(at_work)
+
+
 @pytest.mark.parametrize("contention", ["one holder", "a queue"])
 def test_the_repetition_for_a_task_at_work_waits_briefly_however_often_it_is_refused(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, contention: str

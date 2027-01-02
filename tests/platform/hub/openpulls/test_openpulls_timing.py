@@ -668,8 +668,9 @@ def test_an_ended_wait_and_the_failed_tasks_of_a_pass_stay_below_the_maximum(
     repo = _orders(ops, owner)
     _free(ops, owner, repo)
     found = ops.desk.rows("SELECT task_id FROM hub.core_pull_task WHERE repo_id = %s ORDER BY number", repo)
-    failed = [UUID(str(task)) for (task,) in found][: jobs.PASS_LIMIT]
-    keys = [(UUID(repo), number) for number in range(1, jobs.PASS_LIMIT + 1)]
+    full = jobs.PASS_LIMIT + jobs.PASS_LIMIT // jobs.ROOM_PART  # with a whole page of left-over ones
+    failed = [UUID(str(task)) for (task,) in found][:full]
+    keys = [(UUID(repo), number) for number in range(1, full + 1)]
     owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
     attention_jobs.backfill(ops.hub.app.state.hub)  # each record without what the orders `limit` below would say
 
