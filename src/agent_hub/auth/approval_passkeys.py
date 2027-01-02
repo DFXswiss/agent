@@ -58,6 +58,7 @@ from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import FLAG_ED, verify_registration
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.agents import production
+from agent_hub.agents.fullaccess import require_active_full
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth import approval_agent, approval_keys
 from agent_hub.auth.ceremonies import (
@@ -271,12 +272,16 @@ def listing(
     """`GET /v1/me/approval-passkeys` (module docstring). Each read takes one row more than the page has room for, which
     says whether a further page follows. `agent_keys` (the query `agent_keys=true`): the first page also names the
     approval keys of the person's active agents; `agent_acts` (the query `agent_acts=true`): the first page also names
-    what those agents made with their own keys (`approval_agent.acted`), a later page names it empty. Without them the
+    what those agents made with their own keys (`approval_agent.acted`), a later page names it empty; an agent that asks
+    for it is active with full access (`require_active_full`), any other agent is `403 forbidden`. Without them the
     answer has the fields a client of ADR-849 knows."""
     user_id = _user(principal)
     place = after or _START[SIGN_IN]
     reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
     with transaction(context.pool) as connection:
+        if agent_acts and principal.kind == "agent":
+            # what the agents made is shown to the person and to their agent with full access, to no other agent
+            require_active_full(connection, principal)
         named = None if first is None else _named(connection, user_id, first)
         front = [named] if named is not None and after is None else []
         room = limit - len(front)
