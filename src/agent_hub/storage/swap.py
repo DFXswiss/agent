@@ -30,8 +30,9 @@ what the hub says is no longer stored is gone in the same moment.
 **The swap** (`_exchange`), one transaction of the first connection:
 
 1. `SHARE UPDATE EXCLUSIVE` on `hub.event`, without waiting (`_keep_vacuum_off`): a vacuum holds the same lock, and no
-   request of the hub is in its way. Under it the copy catches up (`_follow`), so no vacuum can begin any more. Then the
-   retention's place.
+   request of the hub is in its way. Under it the copy catches up (`_follow`), so no vacuum can begin any more. Then it
+   waits for a quiet moment (`_quiet`): an append that runs when the next lock is asked for would put a key into the
+   log, and every reader that waits behind it would hold a snapshot too old (step 4). Then the retention's place.
 2. `ACCESS EXCLUSIVE`, asked for once: every request for the table waits from here on. It is never reached over a weaker
    lock that stops the appends. A transaction that had read the table and then appends would wait for that weaker lock,
    this command for the transaction, and PostgreSQL would end the append (`deadlock detected`). So it goes first.
@@ -100,6 +101,8 @@ FEW = 20
 LAST_PASSES = 100
 """After that, so many more passes at most until one finds the log empty: then the exchange has nothing to apply."""
 MOST_PASSES = 10_000
+QUIET_SECONDS = 5.0
+"""How long an attempt looks for a quiet moment before it asks for the lock all the same."""
 SNAPSHOT_WAIT_SECONDS = 0.1
 APPLY_SECONDS = 0.1
 """How long the rest of the log may take while the appends wait, before the attempt is given up."""
@@ -176,6 +179,14 @@ SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND
 """
 """The snapshots at least as old as the last row of the copy, without those of the waiting appends. A session shows its
 type only to its own role, so the workers of the server are told apart by having no user (`usesysid`)."""
+
+QUIET = f"""
+SELECT NOT EXISTS (SELECT 1 FROM {NEW}.log) AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'relation'
+    AND l.relation = 'hub.event'::regclass AND l.granted AND l.mode = 'RowExclusiveLock'
+    AND l.pid <> ALL (%(own)s::int[]))
+  AND ({OLDER_SNAPSHOTS}) = 0
+"""
+"""Whether the log is empty, nobody writes the table and no snapshot is as old as the copy's last row."""
 
 COVERED = (
     """EXISTS (SELECT 1 FROM hub.event_audit_cover c WHERE c.scope_id = a.scope_id AND a.scope_seq <= c.covered_seq)"""
@@ -465,7 +476,7 @@ def _retry(
             psycopg.errors.QueryCanceled,
         ) as error:
             failed += 1
-            run.emit("busy", attempt=failed, reason=type(error).__name__)
+            run.emit("busy", attempt=failed, reason=type(error).__name__, text=str(error).partition("\n")[0])
             if failed >= run.settings.attempts:
                 raise Busy(f"{schema}.event stayed busy") from None
             run.sleep(RETRY_SECONDS)
@@ -802,11 +813,19 @@ def copy(run: Swap, free_bytes: int) -> list[str]:
     return columns
 
 
+def _last(run: Swap) -> dict[str, Any]:
+    """What `OLDER_SNAPSHOTS` asks for: the sessions of the run and the transaction of the copy's last row."""
+    return {"own": [run.holder.info.backend_pid, run.worker.info.backend_pid], "xid": run.last_xid % 2**32}
+
+
 def _await_snapshots(run: Swap, held: Bounded) -> None:
-    """Wait until no session can hold a snapshot from before the last row written into the copy (module docstring)."""
-    values = {"own": [run.holder.info.backend_pid, run.worker.info.backend_pid], "xid": run.last_xid % 2**32}
+    """Wait until no session can hold a snapshot from before the last row written into the copy (module docstring).
+    A transaction keeps what it first read of the sessions, so each look begins by forgetting that."""
     deadline = time.monotonic() + SNAPSHOT_WAIT_SECONDS
-    while _one(held, OLDER_SNAPSHOTS, values):
+    while True:
+        held.execute("SELECT pg_stat_clear_snapshot()")
+        if not _one(held, OLDER_SNAPSHOTS, _last(run)):
+            return
         if time.monotonic() >= deadline:
             raise Busy("a session still reads from a snapshot older than the copy")
         time.sleep(0.01)
@@ -849,6 +868,18 @@ def _follow(run: Swap, columns: list[str]) -> None:
     _catch_up(run, columns)
 
 
+def _quiet(run: Swap, columns: list[str]) -> None:
+    """Wait for a moment in which the lock is had at once and nothing is left to apply under it (`QUIET`), at most
+    `QUIET_SECONDS`. The hub works on meanwhile."""
+    deadline = time.monotonic() + QUIET_SECONDS
+    while True:
+        _apply(run, columns)
+        # by the connection without an open transaction: each look sees the sessions anew
+        if _one(run.worker, QUIET, _last(run)) or time.monotonic() >= deadline:
+            return
+        time.sleep(0.002)
+
+
 def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
     """One attempt of the swap (module docstring); how long a request may have waited for it, in seconds, and the number
     of rows left out."""
@@ -857,6 +888,7 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
         _keep_vacuum_off(holder)
         _follow(run, columns)
         _lock_timeout(holder, run.settings.lock_timeout_ms)
+        _quiet(run, columns)
         if run.place is not None:
             # before the table, in the order of the retention, which holds its place while it deletes
             holder.execute("SELECT 1 FROM hub.event_expiry_cursor WHERE id = 1 FOR UPDATE")

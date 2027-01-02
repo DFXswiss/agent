@@ -353,6 +353,7 @@ def test_a_busy_table_is_left_alone(
     store: Store, migrated_db: HubDatabase, isolation: str, statement: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(swap, "SNAPSHOT_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(swap, "QUIET_SECONDS", 0.05)
     filled(store, 60)
     before = rows(store)
     with migrated_db.connect(migrated_db.writer_role) as reader:
@@ -599,6 +600,7 @@ def test_a_waiting_reader_with_an_older_snapshot_misses_nothing(
                 until(lambda: waiting(store, "AccessShareLock"))
             return apply(run, columns, held)
 
+        monkeypatch.setattr(swap, "QUIET_SECONDS", 0)  # this reader lets no moment be quiet
         monkeypatch.setattr(swap, "_catch_up", caught_up)
         monkeypatch.setattr(swap, "_apply", applied)
         with run_of(migrated_db) as run:
@@ -610,6 +612,56 @@ def test_a_waiting_reader_with_an_older_snapshot_misses_nothing(
     assert store.count("event") == 61
 
 
+@pytest.mark.parametrize("statement", ["SELECT count(*) FROM hub.task", "LOCK TABLE hub.event IN ROW EXCLUSIVE MODE"])
+def test_the_exchange_asks_for_its_lock_in_a_quiet_moment(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, statement: str
+) -> None:
+    """An older snapshot or a writer that goes away costs no attempt: no request waited for the lock meanwhile."""
+    filled(store, 60)
+    quiet, ended = swap._quiet, list[float]()
+    with migrated_db.connect(migrated_db.writer_role) as other:
+
+        def end() -> None:
+            ended.append(time.monotonic())
+            other.rollback()
+
+        timer = threading.Timer(0.5, end)
+
+        def awaited(run: swap.Swap, columns: list[str]) -> None:
+            other.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            other.execute(statement.encode())
+            store.event(store.session(), "session.output")  # so the copy gets a row the snapshot does not see
+            timer.start()
+            quiet(run, columns)
+            assert ended
+
+        monkeypatch.setattr(swap, "_quiet", awaited)
+        with run_of(migrated_db) as run:
+            swap.swap(run, ROOM)
+        timer.join()
+    assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [1]
+    assert store.count("event") == 61
+
+
+def test_a_snapshot_that_ends_under_the_lock_is_seen(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PostgreSQL shows a transaction the sessions as it first read them; the wait has to look anew."""
+    monkeypatch.setattr(swap, "SNAPSHOT_WAIT_SECONDS", 20)
+    with migrated_db.connect(migrated_db.writer_role) as reader, run_of(migrated_db) as run:
+        reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        reader.execute("SELECT count(*) FROM hub.task")
+        row = run.worker.execute("SELECT pg_current_xact_id()::text").fetchone()
+        assert row is not None
+        run.last_xid = int(row[0])
+        timer = threading.Timer(0.3, reader.rollback)
+        with run.holder.transaction():
+            held = swap.Bounded(run, run.holder, time.monotonic() + 30)
+            timer.start()
+            began = time.monotonic()
+            swap._await_snapshots(run, held)
+        timer.join()
+    assert 0.2 < time.monotonic() - began < 15
+
+
 def test_only_one_run_works_on_the_table(store: Store, migrated_db: HubDatabase) -> None:
     """A second run, and an `--abort` beside a run, are refused and take nothing from the first."""
     filled(store, 5)
@@ -617,7 +669,12 @@ def test_only_one_run_works_on_the_table(store: Store, migrated_db: HubDatabase)
     with run_of(migrated_db) as other:
 
         def sleep(_seconds: float) -> None:
-            for what in (lambda: swap.swap(other, ROOM), lambda: swap.abort(other), lambda: swap.drop_old(other)):
+            second: list[Callable[[], None]] = [
+                lambda: swap.swap(other, ROOM),
+                lambda: swap.abort(other),
+                lambda: swap.drop_old(other),
+            ]
+            for what in second:
                 with pytest.raises(swap.SwapError) as stopped:
                     what()
                 refused.append(str(stopped.value))
