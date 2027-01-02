@@ -14,7 +14,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubdecide, hubfacts
 from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
 from agent_hub.device import runner_version
 from agent_hub.operations import readying
@@ -151,6 +151,31 @@ def test_a_ready_the_hubs_facts_allow_is_accepted_and_written_by_the_hub(ops: Op
     # a repetition answers the same and records nothing more
     assert ops.register(found).json() == {**answer, "replayed": True}
     assert len(intents(ops)) == 1
+
+
+def test_an_accepted_ready_begins_its_facts_and_its_write_after_the_commit(
+    ops: Ops, facts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5550: both jobs are woken, once the order can be read, and a repetition wakes nothing."""
+    TOLD.clear()
+    woken: list[tuple[str, int]] = []
+
+    def wake(job: str) -> bool:
+        woken.append((job, len(intents(ops))))
+        return True
+
+    monkeypatch.setattr(hubdecide, "wake", wake)
+    task, session = ops.session()
+    link(ops, task, session)
+    repo = seed(ops, task, session)
+    found = ops.request(session, TYPE, ready_target=target())
+    assert ops.register(found).json()["state"] == "accepted"
+    assert woken == [("pulls.ready", 1), ("prflow.ready", 1)]
+    assert set(TOLD.known()) == {(repo, 7)}
+    TOLD.clear()
+    assert ops.register(found).json()["replayed"] is True
+    assert len(woken) == 2
+    assert TOLD.known() == {}
 
 
 @pytest.mark.parametrize(

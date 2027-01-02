@@ -2322,6 +2322,8 @@ def _answer_work(
             outcome.body.update(readying.answer(request.type, request.ready_target))
             if decided.readied is not None and decided.readied.outside is not None:
                 outside_hold.tell(connection, outcome.effects)  # a new Ready ends the hold of a refused one
+            else:
+                readying.tell(decided.readied, outcome.effects)  # its facts and its write begin after the commit
         # H3f: the review record and its findings (nothing compares it with a review comment) and, with
         # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
         review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
