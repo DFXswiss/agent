@@ -54,6 +54,7 @@ from agent_hub.dfx_app import ci_checks, display
 from agent_hub.ghmirror import cireports
 from agent_hub.prflow import live
 from agent_hub.prflow.checkrun import DONE, GONE, SENDING, UNCLEAR, stamp
+from agent_hub.pulls import ownresult
 
 LOG = logging.getLogger("agent_hub.cicontrol")
 PATIENCE = timedelta(hours=1)
@@ -235,14 +236,22 @@ class Writes:
         elif outcome == RATE_LIMITED:
             self.budget.hold(self.now + live.HOLD)
 
-    def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
+    def send(
+        self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]
+    ) -> tuple[str, int | None, Mapping[str, Any]]:
+        """The outcome, GitHub's ID and the check run as GitHub's answer shows it (`CheckWriter.sent`)."""
         try:
-            outcome, made = self.writer.send(org, repo, ident, body)
+            outcome, made, shown = self.writer.sent(org, repo, ident, body)
         except Exception:
             self.budget.spend(1)  # the request may have gone out
             raise
         self.took(outcome)
-        return str(outcome), made
+        return str(outcome), made, shown
+
+    def tell(self, repo: str, name: str, event: str, answer: Mapping[str, Any]) -> None:
+        """GitHub took a report of `name` and answered so: the hub stores a result at once and decides on it
+        (`agent_hub.pulls.ownresult`). A merge may wait for the aggregate alone."""
+        ownresult.accepted(self.pool, self.clock, repo, event, answer, decides=name == texts.AGGREGATE)
 
 
 def ahead(words: Words, runs: Sequence[Run]) -> int | None:
@@ -321,13 +330,14 @@ def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, 
     """Bring the check run to `words`; False where GitHub changes it no more, which ends it for the hub."""
     writes.room()
     body = _body(run.name, words.description, phase, conclusion, now=writes.now, target=target)
-    outcome, _ = writes.send(target.org, target.repo, run.ident, body)
+    outcome, _, shown = writes.send(target.org, target.repo, run.ident, body)
     if outcome in GONE:
         _keep(writes, replace(run, phase=COMPLETED, said=""))
         return False
     if outcome != DONE:
         raise NotShown(outcome)
     _keep(writes, replace(run, phase=phase, said=words.text))
+    writes.tell(target.repo, run.name, "check_run", {"check_run": shown})
     return True
 
 
@@ -360,14 +370,16 @@ def _create(
     if phase == IN_PROGRESS:
         body["started_at"] = stamp(writes.now if began is None else began)
     try:
-        outcome, made = writes.send(target.org, target.repo, None, body)
+        outcome, made, shown = writes.send(target.org, target.repo, None, body)
     finally:
         _SENT[run.id] = writes.clock()
     if outcome != DONE:
         _keep(writes, run, failure=outcome)
         raise NotShown(outcome)
     del _SENT[run.id]
-    return _keep(writes, replace(run, ident=made))
+    kept = _keep(writes, replace(run, ident=made))
+    writes.tell(target.repo, run.name, "check_run", {"check_run": shown})
+    return kept
 
 
 def _waited(writes: Writes, run: Run) -> timedelta:
@@ -490,7 +502,7 @@ def close(writes: Writes) -> None:
         end = NEUTRAL if name == ci_checks.MIGRATIONS else CANCELLED
         body = _body(name, texts.LEFT, COMPLETED, end, now=now, target=None)
         try:
-            outcome, _ = writes.send(org, repo, int(ident), body)
+            outcome, *_ = writes.send(org, repo, int(ident), body)
         except Exception:  # one check run's failure is logged and never stops the others' ends
             LOG.exception("cicontrol.statuses repo=%s head=%s context=%s not_ended", repo, sha, name)
             _TRIED[int(ident)] = now + TRIED_FOR

@@ -8,6 +8,9 @@ claims the head first (`post_after`), so two hub processes never write it at onc
 after `AGAIN`. The checks come before the aggregate, so the aggregate never says more than they do. An unexpected error
 of one head is logged and ends neither the pass nor the writes of the other heads.
 
+**What GitHub took the hub knows at once** (`Writes.tell`, `agent_hub.pulls.ownresult`): the result of a check or of the
+aggregate is stored from GitHub's answer, without a wait for the delivery, and the decision on the merge follows it.
+
 **A commit status that stands is kept true.** A status can never be deleted, so one written before the hub reported
 check runs would stay `pending`, or red after the check passed. Where one of a name stands on the commit, from the hub
 or from a device's controller (`_STANDING`), every later report goes there as well (operation `status.hub`). No other
@@ -186,18 +189,22 @@ class ReportWriter(CheckWriter, Access):
 
     operation = CI_CHECKS
 
-    def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
+    def sent(
+        self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]
+    ) -> tuple[str, int | None, Mapping[str, Any]]:
         if not (self.known() and self.permits(org, repo)):
-            return "held:not_permitted", ident
-        return super().send(org, repo, ident, body)
+            return "held:not_permitted", ident, {}
+        return super().sent(org, repo, ident, body)
 
-    def post(self, head: Head, entry: Entry, url: str) -> None:
-        """`NotWritten` or `DfxAppError` when GitHub did not take the status; writing one twice changes nothing."""
+    def post(self, head: Head, entry: Entry, url: str) -> Any:
+        """The status as GitHub's answer shows it; `NotWritten` or `DfxAppError` when GitHub did not take it. Writing
+        one twice changes nothing."""
         client = self.client(head.org, head.repo, ROLE, OPERATION)
         body = {"state": entry.state, "context": entry.context, "description": entry.description, "target_url": url}
         answer = client.request("POST", f"/repos/{head.repo}/statuses/{head.sha}", json=body)
         if answer.status != 201:
             raise NotWritten(f"status_http_{answer.status}")
+        return answer.data
 
 
 WRITER: list[Any] = [ReportWriter()]
@@ -339,7 +346,7 @@ def _move(context: Any, head: Head, before: datetime, after: datetime) -> bool:
 def _status(writes: Writes, turn: Turn, entry: Entry, url: str) -> None:
     writes.room()
     try:
-        writes.writer.post(turn.head, entry, url)
+        answer = writes.writer.post(turn.head, entry, url)
     except (NotWritten, DfxAppError) as error:
         outcome = RATE_LIMITED if error.code in LIMITED else error.code
         writes.took(outcome)
@@ -347,6 +354,8 @@ def _status(writes: Writes, turn: Turn, entry: Entry, url: str) -> None:
     writes.took(DONE)
     with transaction(writes.pool) as connection:
         _keep(connection, turn.head, entry)
+    if isinstance(answer, dict):  # the answer names no commit, a delivery does
+        writes.tell(turn.head.repo, entry.context, "status", {**answer, "sha": turn.head.sha})
 
 
 def _beside(writes: Writes, turn: Turn, entry: Entry, url: str) -> NotShown | None:

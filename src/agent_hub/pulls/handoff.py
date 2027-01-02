@@ -456,12 +456,16 @@ def _state_change(old: str | None, new: str) -> str | None:
 
 
 def _change(
-    connection: Any, repo: Repo, number: int, kind: str, *, old: object, new: object, seq: int, now: datetime
+    connection: Any, repo: Repo, number: int, kind: str, *, old: object, new: object, seq: int | None, now: datetime
 ) -> None:
+    """A change row with the cause `delivery`, or `read` without a `seq`: GitHub's answer to a write of the hub
+    (`agent_hub.pulls.ownresult`)."""
+    cause = "read" if seq is None else "delivery"
+    values = derive.change_value(old), derive.change_value(new), cause, seq
     connection.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause,"
-        " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery', %s)",
-        (new_id(now), repo.org_id, repo.id, number, now, kind, derive.change_value(old), derive.change_value(new), seq),
+        " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (new_id(now), repo.org_id, repo.id, number, now, kind, *values),
     )
 
 
@@ -497,14 +501,15 @@ def store_pull(
     old: Mapping[str, Any] | None,
     *,
     values: Mapping[str, Any],
-    seq: int,
+    seq: int | None,
     now: datetime,
     read: bool = True,
 ) -> None:
     """Write the pull request `number` with `values` over `old` (None: a new row), its derived fields computed again,
     and a change row per changed state, head, draft, CI and class. `read` False: `values` hold no field of the pull
     request's payload (a check or a push of its base), so `read_at`, `written_by` and `delivery_seq` stay those of its
-    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`)."""
+    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`). Only then `seq` may be None
+    (`_change`)."""
     row = {**(old if old is not None else NEW_PULL), **values}
     previous_class = row["class"]
     row.update(derived(_facts(row), repo))
@@ -877,7 +882,7 @@ def _store(
 
 
 def recompute_head(
-    connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime, *, branches: list[UUID] | None = None
+    connection: Any, repo: Repo, head_sha: str, seq: int | None, now: datetime, *, branches: list[UUID] | None = None
 ) -> tuple[list[int], list[int]]:
     """Compute the CI of every pull request and listed branch with `head_sha` again; the open pull requests whose CI
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the

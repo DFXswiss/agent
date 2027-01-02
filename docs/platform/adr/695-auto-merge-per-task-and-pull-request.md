@@ -1489,6 +1489,11 @@ Data: no migration and no changed row.
   A review record changes nothing a build reads: Review 1, Review 2, the class and the end of a person's draft hold come from the review columns and the records at each decision.
 - **The figure** (`agent_hub.automerge.mergelag`): every merge of the hub's own orders counts the seconds from the last condition of its head, its newest review record or check, to the end of the merge request (`agent_auto_merge_condition_seconds`).
   One later than 30 seconds counts as late (`agent_auto_merge_late_total`) and is named in an error line `automerge.merge late`.
+- **A check result the hub writes itself decides at once** (`agent_hub.pulls.ownresult`): when GitHub accepted the end of a check of the hub's CI controller (`agent/<check>`, `agent/ci`), the hub stores it from GitHub's answer, as the delivery would, and no longer waits for that delivery or for the reader.
+  The end of the aggregate `agent/ci` then asks for the build of its pull requests without a wait; it is the first of the next pass of `pulls.ready`, which begins at once and decides at its end.
+  A build is needed there, because two parts of the facts do not follow from the hub's rows of the checks: GitHub's own word on whether the pull request can be merged, which changes with the check, and whether the result was reached under the definition of the checks at the tip of the base.
+  The status `agent/migrations` repeats the hub's own judgement and is never a condition a merge waits for; where the kept facts already let the head merge, it no longer makes them stale.
+  A result that says none (`cancelled`, `error`), an older run, or an answer that does not prove the hub's App waits for its delivery as before.
 - **What still reads GitHub**: the facts of a head whose last condition is a check, which a build reads; the merge state after the hub's own Ready, which GitHub computes only then (`agent_hub.automerge.readied`); and the writer's own requests of the Ready and the merge.
   Each of these is counted by the figure, and a merge they hold past the bound is a late one.
 
