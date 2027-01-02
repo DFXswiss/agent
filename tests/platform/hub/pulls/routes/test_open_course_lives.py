@@ -256,7 +256,7 @@ DAY, RETRY = lives.AGAIN.total_seconds(), lives.RETRY.total_seconds()
     [
         (True, None, (True, DAY, None), (False, False), 2),
         (True, covered_reader.Refused("forbidden"), (False, RETRY, "forbidden"), (True, False), 2),
-        (True, GitHubAppError("throttled"), (False, RETRY - 5, "not_installed"), (True, True), 2),
+        (True, GitHubAppError("throttled"), (False, RETRY - 5, "not_installed"), (True, False), 1),
         (False, None, (True, DAY, None), (False, False), 0),
         (False, covered_reader.Refused("forbidden"), (True, RETRY, "forbidden"), (True, False), 1),
         (False, GitHubAppError("throttled"), (True, DAY - 5, None), (False, False), 0),
@@ -280,8 +280,8 @@ def test_a_read_that_asked_later_counts_after_the_one_before(
     held: tuple[bool, bool],
     tells: int,
 ) -> None:
-    """The two hubs end in the order they asked: the later answer ends a failure, the later failure is kept, and the
-    later hold is said beside a failure. After an answer no read waits, so nothing is said of a hold."""
+    """The two hubs end in the order they asked: the later answer ends a failure, and the later failure is kept. After
+    an answer and in the pause after a failure no read waits, so nothing is said of a hold."""
     later = {"at": story.desk.hub.clock() + lives.AGAIN, "repo": story.repos[COVERED]}
     story.seed.run("UPDATE hub.pull_life_repo SET due_at = %(at)s WHERE repo_id = %(repo)s", later)
     other, ask = lives.Reader(story.app, story.scope), story.reader._page
@@ -358,6 +358,43 @@ def test_a_repository_due_again_while_a_read_waits_for_the_organization_is_read_
     assert story.read() == 0
     assert story.desk.fleet.rows(rows) == kept
     assert state(story, CORE) == (False, 0, "forbidden" if known else None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, DAY, None)
+
+
+@pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
+@pytest.mark.parametrize("taken", [True, False], ids=["another repository took the name", "counts again"])
+def test_an_answer_from_before_the_repository_became_due_again_delays_no_read(
+    story: Story, monkeypatch: pytest.MonkeyPatch, taken: bool, failed: bool
+) -> None:
+    """The answer is kept, and the next read comes as it would without it: at once, or with the next try of a failure
+    that asked later. Only another repository under the name moves that try. The failure stays said until then."""
+    assert story.read() == 2
+    story.due(CORE)
+    if taken:
+        story.github.repos[CORE].github_id = 9999
+    repo = story.repos[CORE]
+
+    async def meanwhile(other: lives.Reader) -> None:
+        if failed:
+            story.github.errors[CORE] = "FORBIDDEN"
+            assert await other.run(story.context) == 0
+            story.github.errors.clear()
+        story.desk.hub.clock.advance(1)
+        now = story.desk.hub.clock()
+        if taken:
+            story.seed.run("UPDATE hub.core_repo SET github_id = 9999 WHERE id = %(repo)s", {"repo": repo})
+        else:
+            before = {"at": now - lives.AWAY - timedelta(seconds=1), "repo": repo}
+            story.seed.run("UPDATE hub.pull_life_repo SET counted_at = %(at)s WHERE repo_id = %(repo)s", before)
+        with transaction(story.context.pool) as connection:
+            assert lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], now) == {}
+
+    overtaken(story, monkeypatch, meanwhile, None)
+    assert story.read() == 1
+    wait = RETRY - 1 if failed and not taken else 0.0
+    assert state(story, CORE) == (True, wait, "forbidden" if failed else None)
+    story.later(wait)
     assert story.read() == 1
     assert state(story, CORE) == (True, DAY, None)
 
