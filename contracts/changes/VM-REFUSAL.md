@@ -36,10 +36,10 @@ Producer: the runner; consumer: the hub.
 
 - `outbox/objects.json#/$defs/body_session_transition`, variant `failed` with the reason `capacity_exhausted`: optional
   `refusal {resource, need_mib, free_mib}` - the device could not hold the VM of this start.
-  `resource` is `memory`, `turn` (the free RAM goes to starts that wait already) or `disk`; `need_mib` what the VM needs;
-  `free_mib` what the device measured free for it.
+  `resource` is `memory` or `disk`; `need_mib` what the VM needs; `free_mib` what the device measured free for it.
   The transition names the session whose start was refused; the refusal says nothing else about a session.
-  A start refused without a measurement (no turn in time, no golden yet) carries none.
+  A start refused for anything else carries none: no turn, no golden yet, an incomplete order, or an order that fails the
+  checks against a dishonest hub (ADR-820 sections 3 and 4).
   An older hub refuses the field, so the runner sends it only when the device state names `refusal_reports`.
   Fixtures: `valid/failed-refusal.json`, `invalid/refusal-not-failed.json`, `invalid/refusal-unknown-resource.json`.
 

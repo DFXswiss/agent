@@ -298,7 +298,7 @@ class RefusalBody(Strict):
     """`refusal` of a failed transition (ADR-5880 section 2): the resource the device lacked for the VM, what the VM
     needs and what the device measured; nothing about the session beyond the transition that carries it."""
 
-    resource: Literal["memory", "turn", "disk"]
+    resource: Literal["memory", "disk"]
     need_mib: Positive
     free_mib: Count
 

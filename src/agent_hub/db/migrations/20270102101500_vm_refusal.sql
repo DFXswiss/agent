@@ -10,7 +10,7 @@
 CREATE TABLE hub.vm_refusal (
   session_id   uuid        PRIMARY KEY,
   device_id    uuid        NOT NULL,
-  resource     text        NOT NULL CHECK (resource IN ('memory', 'turn', 'disk')),
+  resource     text        NOT NULL CHECK (resource IN ('memory', 'disk')),
   need_mib     bigint      NOT NULL CHECK (need_mib > 0),
   free_mib     bigint      NOT NULL CHECK (free_mib >= 0),
   reported_mib bigint      CHECK (reported_mib >= 0),

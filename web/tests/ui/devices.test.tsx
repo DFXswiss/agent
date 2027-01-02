@@ -284,7 +284,7 @@ describe('device list', () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     const refusal = { refused_at: '2027-01-02T10:00:00.000Z', changed_at: null };
     devices[0] = hubRow(w.others.dev1.id, {
-      vm_refusal: { resource: 'turn', need_mib: 8400, free_mib: 2048, ...refusal },
+      vm_refusal: { resource: 'memory', need_mib: 8400, free_mib: 2048, ...refusal },
     });
     devices[1] = hubRow(w.others.dev2.id, {
       vm_refusal: { resource: 'disk', need_mib: 16384, free_mib: 0, ...refusal },

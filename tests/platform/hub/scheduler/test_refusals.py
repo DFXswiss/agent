@@ -206,7 +206,7 @@ def test_a_figure_the_device_no_longer_reports_ends_the_refusal(alone: Desk) -> 
 def test_the_figure_of_each_resource() -> None:
     assert refusals.reported_mib("memory", {}) is None
     assert refusals.reported_mib("disk", {}) is None
-    assert refusals.reported_mib("turn", {"memory_free_mib": 500, "memory_queued_mib": 200}) == 300
+    assert refusals.reported_mib("memory", {"memory_free_mib": 500, "memory_queued_mib": 200}) == 300
     both = {"memory_free_mib": 500, "memory_measured_free_mib": 900, "memory_queued_mib": 1000}
     assert refusals.reported_mib("memory", both) == 0
     assert refusals.reported_mib("disk", {"disk_free_mib": 700}) == 700
@@ -215,8 +215,8 @@ def test_the_figure_of_each_resource() -> None:
 
 
 def test_a_refusal_holds_back_a_vm_of_its_size_or_a_larger_one() -> None:
-    found = refusals.standing(["turn:8400:100", "disk:15360:50"])
-    assert found == (Refused("disk", 15360, 50), Refused("turn", 8400, 100))
+    found = refusals.standing(["memory:8400:100", "disk:15360:50"])
+    assert found == (Refused("disk", 15360, 50), Refused("memory", 8400, 100))
     assert refusals.standing(None) == ()
     assert refusals.holds((), NEED, START) == ""
     assert refusals.holds(found, 8399, 15359) == ""

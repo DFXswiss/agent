@@ -2422,7 +2422,7 @@ scheduler.
 A device that refused is not eligible (`refused`), for the refused workgroup and every other one alike (ADR-2928), **until its next heartbeat** after the refusal; then it is
 judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
 the former stay behind "until another session of the workgroup is placed there").
-The runner names the figures of a VM it could not hold (`refusal` of the `failed` transition, `contracts/changes/VM-REFUSAL.md`), and the hub stores them in `hub.vm_refusal` (`agent_hub.scheduler.refusals`).
+The runner names the figures of a VM for which memory or disk was short (`refusal` of the `failed` transition, `contracts/changes/VM-REFUSAL.md`), and the hub stores them in `hub.vm_refusal` (`agent_hub.scheduler.refusals`).
 While the device reports the figures it refused with, it gets no new VM that needs as much or more: `full(memory need_mib=… free_mib=… refused=unchanged)`, or `disk` in place of `memory`.
 The refusal ends once the reported figure moved by what was missing, at most by 208 MiB, and then never stands again.
 A session that joins a running VM, a smaller VM and every other device stay possible meanwhile.

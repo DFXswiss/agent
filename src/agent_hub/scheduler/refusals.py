@@ -1,8 +1,9 @@
 """The refused starts of session VMs (ADR-5880 sections 2 and 4, `hub.vm_refusal`, contracts/changes/VM-REFUSAL.md).
 
-A device refuses one thing alone: the order to make or start a VM its hardware cannot hold at that moment. Its `failed`
-transition then carries the refusal: the resource (`RESOURCES`), what the VM needs and what the device measured. The
-order is the start of the session the transition names.
+For want of room a device refuses only the order to make or start a VM for which memory or disk is short at that moment.
+Its `failed` transition then carries the refusal: the resource, what the VM needs and what the device measured. The
+order is the start of the session the transition names. Only this refusal is stored here: an incomplete order and one
+that fails the checks against a dishonest hub are refused as such, without figures (ADR-820 sections 3 and 4).
 
 - `record` stores it in the transaction of that transition (`agent_hub.sessions.transitions.apply`), before the next
   attempt is placed, with the figure the hub judged the device by then (`reported_mib`).
@@ -46,9 +47,8 @@ FRAME = "device_refusal"
 """The frame of `GET /v1/stream` that carries the newest refusal of one device."""
 REASON = "capacity_exhausted"
 """The failure reason of a refused start."""
-MEMORY, TURN, DISK = "memory", "turn", "disk"
-RESOURCES = (MEMORY, TURN, DISK)
-"""What was short: the free RAM, the free RAM less what goes to waiting starts first, or the free disk."""
+MEMORY, DISK = "memory", "disk"
+"""What was short: the free RAM or the free disk."""
 CHANGE_MIB = VM_HOST_MIB
 """The largest change of the reported figure a refusal waits for (`settle`): the host share of one VM."""
 
@@ -144,8 +144,7 @@ def holds(refusals: Iterable[Refused], memory_mib: int, disk_mib: int) -> str:
     for item in refusals:
         need = disk_mib if item.resource == DISK else memory_mib
         if need >= item.need_mib:
-            name = DISK if item.resource == DISK else MEMORY
-            return f"{name} need_mib={need} free_mib={item.free_mib} refused=unchanged"
+            return f"{item.resource} need_mib={need} free_mib={item.free_mib} refused=unchanged"
     return ""
 
 

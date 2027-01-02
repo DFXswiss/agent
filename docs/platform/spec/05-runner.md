@@ -1431,7 +1431,7 @@ idle VM of another workgroup (no running or suspended session younger than `deci
 request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again).
-Such a refusal carries what was short, what the VM needs and what was measured free, without the VM's own reservation (`vm.refused.VmRefused`); the `failed` transition of the start takes the figures to the hub at once, and the hub decides what follows.
+A refusal for `memory` or `disk` carries what was short, what the VM needs and what was measured free, without the VM's own reservation (`vm.refused.VmRefused`); the `failed` transition of the start takes the figures to the hub at once, and the hub decides what follows.
 A device without a ready golden and without a VM (a new one that
 still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0) and
 `pool_ready = 0`, so the hub places nothing on it until the golden is ready.

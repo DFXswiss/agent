@@ -1140,7 +1140,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: a main session whose start failed (`sandbox_failed`, `agent_start_failed`) before the agent it restored from checkpoint `object_id` ran, as its runner reported it (`restored_object`); the device state then does not offer that checkpoint to the task's next main session, and never after two rows (`agent_hub.contexts.start_failures`); no foreign key, rows go with their task;
     in the org export by task
 - Table: `vm_refusal` (migration `20270102101500_vm_refusal`, ADR-5880)
-  - Columns: `session_id` uuid PK, `device_id` uuid, `resource` CHECK in (`memory`,`turn`,`disk`), `need_mib` bigint, `free_mib` bigint, `reported_mib` bigint NULL, `refused_at` timestamptz, `changed_at` timestamptz NULL
+  - Columns: `session_id` uuid PK, `device_id` uuid, `resource` CHECK in (`memory`,`disk`), `need_mib` bigint, `free_mib` bigint, `reported_mib` bigint NULL, `refused_at` timestamptz, `changed_at` timestamptz NULL
   - Indexes: partial `vm_refusal_open` (`device_id`) WHERE `changed_at` IS NULL, `vm_refusal_device` (`device_id`,`refused_at` DESC,`session_id` DESC)
   - Notes: a start whose VM the device could not hold, as its runner reported it (`refusal` of the `failed` transition, `agent_hub.scheduler.refusals`); `reported_mib` is the figure of the heartbeat the hub judged the device by then.
     `changed_at` is set once, by the first heartbeat whose figure moved enough, or at once for a device that does not report the figure; until then the device gets no new VM that needs as much or more (`03-api.md` §4.6.2).

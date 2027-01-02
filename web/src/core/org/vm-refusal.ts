@@ -4,7 +4,7 @@
 import { isRecord } from '../registry';
 import { count } from './capacity';
 
-const RESOURCES = ['memory', 'turn', 'disk'] as const;
+const RESOURCES = ['memory', 'disk'] as const;
 
 /** `vm_refusal` of a device row: what was short, what the VM needed and what the device had free, in MiB. */
 export interface DeviceVmRefusal {

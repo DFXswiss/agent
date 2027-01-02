@@ -930,13 +930,12 @@
     },
     "vm_refusal_reported": {
       "type": "object",
-      "description": "ADR-5880 section 2, VM-REFUSAL.md: what a device measured when it refused the order to make or start a VM its hardware cannot hold. resource: what was short (memory: the free RAM; turn: the free RAM less what goes to the starts that waited before; disk: the free disk less the reserve and the VMs being started); need_mib: what the VM needs of it, its host share included; free_mib: what the device had free for it. It says nothing about the session.",
+      "description": "ADR-5880 section 2, VM-REFUSAL.md: what a device measured when it refused the order to make or start a VM for which memory or disk is short. resource: what was short (memory: the free RAM; disk: the free disk less the reserve and the VMs being started); need_mib: what the VM needs of it, its host share included; free_mib: what the device had free for it. It says nothing about the session.",
       "properties": {
         "resource": {
           "type": "string",
           "enum": [
             "memory",
-            "turn",
             "disk"
           ]
         },
@@ -964,7 +963,6 @@
           "type": "string",
           "enum": [
             "memory",
-            "turn",
             "disk"
           ]
         },

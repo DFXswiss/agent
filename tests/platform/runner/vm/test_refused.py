@@ -22,8 +22,11 @@ def test_a_refusal_names_what_the_vm_needs_and_what_was_free() -> None:
     assert refused.refusal_of(exc) == {"resource": "memory", "need_mib": 8400, "free_mib": 0}
 
 
-def test_another_error_carries_no_figures() -> None:
-    """A start that was not measured, as the one without a golden, names none."""
+def test_only_a_shortage_of_memory_or_disk_carries_figures() -> None:
+    """A start without a golden names none, and neither does one turned away for its turn: that is no shortage of the
+    VM, so the hub stores nothing of it."""
+    assert refused.refusal_of(refused.VmRefused("disk", 16384, 9000)) is not None
+    assert refused.refusal_of(refused.VmRefused("turn", 8400, 100)) is None
     assert refused.refusal_of(RunnerError(refused.REASON, "golden")) is None
 
 
