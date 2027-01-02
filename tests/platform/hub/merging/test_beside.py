@@ -1,6 +1,6 @@
 """U-HUB-merging (ADR-1660 section 4): the merge executor carries the bases of a pass beside each other
-(`agent_hub.merging.beside`), so a merge GitHub answers slowly holds up no request of another base, while the merges into
-one base stay one after the other.
+(`agent_hub.merging.beside`), so a merge GitHub answers slowly holds up no request of another base, while the merges
+into one base stay one after the other.
 
 Red before: `executor.run_pass` carried one base after the other on the thread of the job."""
 
@@ -129,7 +129,7 @@ def test_a_base_that_is_woken_while_a_pass_runs_is_carried_in_it() -> None:
 
 
 def test_a_further_request_of_a_base_under_way_follows_it_in_the_same_pass() -> None:
-    """The read after a wake leaves out a base under way; its end has the pass read once more, while another one runs."""
+    """The read after a wake leaves out a base under way; its end has the pass read once more while another runs."""
     reads, carried = list[int](), list[Any]()
     read_again, done = threading.Event(), threading.Event()
 

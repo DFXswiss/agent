@@ -1,17 +1,17 @@
 """The bases of one pass of the merge executor beside each other (ADR-1660 section 4, `executor.run_pass`).
 
-Before, a pass carried one base after the other, so a request waited for the writes of every base before it: a merge into
-one repository that GitHub answered slowly held up a finished pull request of another one. Now up to `WORKERS` bases of
-a pass are carried at the same time, each on a thread of its own. Nothing else of a request changes: each base is
-claimed under its own advisory lock, never while a request of it is running (`executor._claim`), and every check before
-the write is the same. Merges into one base stay strictly one after the other: a pass never carries a base on two
+Before, a pass carried one base after the other, so a request waited for the writes of every base before it: a merge
+into one repository that GitHub answered slowly held up a finished pull request of another one. Now up to `WORKERS`
+bases of a pass are carried at the same time, each on a thread of its own. Nothing else of a request changes: each base
+is claimed under its own advisory lock, never while a request of it is running (`executor._claim`), and every check
+before the write is the same. Merges into one base stay strictly one after the other: a pass never carries a base on two
 threads, and two processes never could.
 
 **What comes while a pass runs**: the job runs one pass at a time, so a request queued meanwhile would wait for the
 slowest base of the pass. While a base is still being carried, a wake of the job (`agent_hub.jobs.wake`) has the pass
-read the due bases once more, and the new ones take the free threads. So does the end of a base that was being carried at
-such a read, which left it out. After `PASS_SECONDS` a pass takes no more, so the steps before the claims (leases that
-ran out, requests that wait for facts) get their turn; the wake then begins the next pass."""
+read the due bases once more, and the new ones take the free threads. So does the end of a base that was being carried
+at such a read, which left it out. After `PASS_SECONDS` a pass takes no more, so the steps before the claims (leases
+that ran out, requests that wait for facts) get their turn; the wake then begins the next pass."""
 
 from __future__ import annotations
 
