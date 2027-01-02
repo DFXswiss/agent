@@ -433,10 +433,9 @@ describe('task tab CI', () => {
   it('takes no run behind the pages from before another order once their new read fails', async () => {
     const { t } = await logWorld();
     const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
-    // the last run, behind the first page, replaced the first one
-    const all = Array.from({ length: 12 }, (_, n) =>
-      entry(t, body({ number: n === 11 ? 1 : n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
-    );
+    const head = (n: number) => ({ number: n + 1, sha: n.toString(16).padStart(40, '0') });
+    // the last run, behind the first page, follows the head of the first one again
+    const all = Array.from({ length: 12 }, (_, n) => entry(t, body({ ...head(n % 11), state: 'passed' }), run(n)));
     t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
       for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
     });

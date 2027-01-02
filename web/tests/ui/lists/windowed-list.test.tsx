@@ -1230,14 +1230,20 @@ describe('the keyboard', () => {
 
   it('keeps the rows in view when the end gets the focus far away from them', () => {
     const original = HTMLElement.prototype.getBoundingClientRect;
+    let away = false;
     HTMLElement.prototype.getBoundingClientRect = function rect(this: HTMLElement) {
-      const top = this.dataset.key === undefined ? 10_000 : 0;
+      const top = away && this.dataset.key === undefined ? 10_000 : 0;
       return { top, bottom: top + 40, height: 40 } as DOMRect;
     };
     try {
-      mount({ items: newestFirst(8) });
+      mount({ items: newestFirst(10) });
+      // the window is as large as it gets: the next page drops rows
+      readOn('list');
+      const shown = ['t9', 't8', 't7', 't6', 't5', 't4'];
+      expect(texts()).toEqual(shown);
+      away = true;
       act(() => screen.getByTestId('list.older').focus());
-      expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
+      expect(texts()).toEqual(shown);
       expect(document.activeElement).toBe(screen.getByTestId('list.older'));
     } finally {
       HTMLElement.prototype.getBoundingClientRect = original;
