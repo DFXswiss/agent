@@ -1051,8 +1051,14 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
-- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
-  (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
+  A suspended session and one being resumed are left alone; every other session of the VM that has not ended fails `guest_unreachable`.
+  An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
+  The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
+  When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
+  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile suspends them as after every device restart.
+  A VM left `stopped` is started again by that prompt or instruction.
+  For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
   never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`).
   It stays `stopped`
@@ -1720,6 +1726,9 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
@@ -1905,7 +1914,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
     After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
-    Only a session that neither ended nor is ending takes this hold away.
+    The rows of the VMs say so from before the stop on (`delete_reason` `session_ended` while the row is live), so a restart keeps it (ADR-093 addendum PR-5764).
+    Only a session that neither ended nor is ending takes this hold away, and only while no session of the task ends for a move.
     Its row is locked and checked again in the transaction that removes the hold, so an end under way is waited for.
     A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
     Its hold stays only while a VM of the task, on this or another device, is neither gone nor marked and no session keeps it.
@@ -2955,6 +2965,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
 > This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
+>
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): the local files of a session are synchronized to the central store during the work, each once and with a reference for what git holds, and a restored session gets them back.
+> This section changes with the pull requests of steps 8, 9 and 10 of ADR-5898 and describes today's state until each of them is merged.
 
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
@@ -7188,8 +7201,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 - **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
-  It sends no `jobs` until they answered, counts an unreadable answer as a running job and asks again every 5 s until none runs.
-  A work VM that runs no more is forgotten within the same 5 s, and the questions under way end with the daemon task `subagents`.
+  It sends no `jobs` until they answered, counts an unreadable answer and a job list that may leave a running job out as a running job, and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, also while no child asks for it, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.
@@ -7568,8 +7581,11 @@ The mark is written with the pairing, and for a takeover (§17.7) before the new
 It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
 Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
 An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
-A session at rest is reported without waiting for a request from before the pairing, which is never taken.
-A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
+The same check drops an export that ends after the wipe of its task: the session's row is gone, so nothing of it is stored again.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken, and always as `unknown`: an answer about its workspace from before the pairing does not count.
+The pairing writes the session's row in `runner.context_session` where it has none, so a session paired before its first request is reported too.
+Once the mark is committed the export loop runs at once, so a session at rest is reported then and not at the loop's next poll.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8).
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

@@ -9,6 +9,8 @@ statements are read.
   the organizations that show a record of a named organization or of its members (`hub.access_candidate` by
   `owner_id`); and the passes after an entry of the large organization's log until the last of its rows is stored;
   row `WORK models.lists_named`.
+- Both jobs: `lists.FAILED`, by which a job stores that the computation of a pair failed, as an insert of a row that
+  carries the failure alone and as an update of the row a pair has; a figure of both rows.
 
 Each row takes the slowest of its figures: every statement called on its own, and the slowest statement the hub's own
 measure saw in the passes, which holds what the computation of a pair reads as well. The rows of the response times
@@ -25,7 +27,8 @@ ago, and `PENDING` rows of sessions in `hub.access_pending`.
 **What the plans say.** `lists.NEXT_DUE` reads the earliest time by the partial index `org_model_list_due`, and the
 search of the showing organizations reads `hub.access_candidate` by `access_candidate_owner` and the members of a named
 organization by the primary key of `hub.org_member` (migration `20270101235528_model_list_indexes`): none of them reads
-a table by a sequential scan. A person's kept changes are read by `access_pending_personal`, once for every member.
+a table by a sequential scan. A person's kept changes are read by `access_pending_personal`, once for every member,
+by the call of `lists.NAMED` without a name alone.
 `lists.DUE` and `lists.NAMED` themselves read every active human member of every organization and every stored row in
 each call (`WALKED`): a member without a row is found only by comparing both tables, and the conditions of
 `lists.NAMED` are alternatives over both. Their time grows with the members of the hub; their figures are the subject
@@ -39,7 +42,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -48,8 +51,10 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.models import listnames, lists
+from agent_hub.subscriptions.usagedays import NO_DISK_WAIT
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -119,11 +124,11 @@ _MEMBERS = (
     " LATERAL (VALUES (md5('large')::uuid), (md5('second')::uuid), (md5('own-' || n)::uuid)) AS v(org)"
 )
 _STORED = (
-    "INSERT INTO hub.org_model_list (org_id, user_id, listed, due_at, computed_at, access_keys)"
+    "INSERT INTO hub.org_model_list (org_id, user_id, listed, due_at, computed_at, access_keys, joined_seq)"
     " SELECT m.org_id, m.principal_id, %(listed)s, CASE WHEN m.place %% 10 = 0 THEN"
     " %(now)s + make_interval(mins => m.place::int) END, %(now)s - make_interval(secs => %(age)s),"
-    " jsonb_build_array('own:' || m.principal_id, md5('record-' || m.org_id))"
-    " FROM (SELECT org_id, principal_id, row_number() OVER (ORDER BY org_id, principal_id) AS place"
+    " jsonb_build_array('own:' || m.principal_id, md5('record-' || m.org_id)), m.joined_seq"
+    " FROM (SELECT org_id, principal_id, joined_seq, row_number() OVER (ORDER BY org_id, principal_id) AS place"
     " FROM hub.org_member WHERE kind = 'user' AND org_id IN"
     " (SELECT md5('org-' || n)::uuid FROM generate_series(1, %(orgs)s) AS n)) AS m"
 )
@@ -247,9 +252,11 @@ def _due(now: datetime, *, everyone: bool) -> dict[str, Any]:
 
 
 def _named(now: datetime, **names: list[Any]) -> dict[str, Any]:
-    """The values of `lists.NAMED` as `lists.Named._due` names them, with the names given taken at `now`."""
+    """The values of `lists.NAMED` as `lists.Named._rows` names them: the names given as a batch taken at `now`, or
+    without a name the urgent pairs."""
     return {
         "now": now,
+        "urgent": not names,
         "asked": now if names else None,
         "orgs": names.get("orgs", []),
         "users": names.get("users", []),
@@ -312,7 +319,8 @@ def _read_plans(connection: psycopg.Connection[Any], now: datetime, due: Values,
             # the prepared candidates and a person's kept changes are never walked
             assert "Seq Scan on access_candidate" not in plan, plan
             assert "Seq Scan on access_pending" not in plan, plan
-            assert "access_pending_personal" in plan, plan
+            if name == "NAMED, nothing named":  # only the urgent pairs read the kept changes
+                assert "access_pending_personal" in plan, plan
 
 
 def _found(connection: psycopg.Connection[Any], now: datetime, due: Values, named: Values) -> None:
@@ -360,6 +368,99 @@ def _followed(keys: Keys, now: datetime) -> tuple[list[float], int]:
     return followed, stored
 
 
+def _failures(keys: Keys, at: datetime) -> dict[str, float]:
+    """The slowest single call of `lists.FAILED` as a job stores a failure (`lists.Owed.mark`, a transaction of its
+    own): for a pair without a row, which inserts a row that carries the failure alone, and for a pair with a row,
+    which updates it. Every call takes a pair of its own, so each of the first inserts and each of the second changes
+    a row."""
+    without = iter([(_id(f"org-{place}"), _id(f"nobody-{place}")) for place in range(1, TRIES + 1)])
+    with_row = iter([(_id(f"org-{place}"), _id(f"user-{place}-1")) for place in range(1, TRIES + 1)])
+
+    def fail(pairs: Iterator[tuple[UUID, UUID]]) -> None:
+        org, user = next(pairs)
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(NO_DISK_WAIT)
+            assert connection.execute(lists.FAILED, {"org": org, "user": user, "now": at}).rowcount == 1
+
+    rows = "SELECT count(*), count(computed_at) FROM hub.org_model_list WHERE failed_at = %s"
+    found = {"FAILED, a pair without a row": _slowest(partial(fail, without))}
+    assert keys.rows(rows, at) == [(TRIES, 0)]
+    found["FAILED, a pair with a row"] = _slowest(partial(fail, with_row))
+    assert keys.rows(rows, at) == [(2 * TRIES, TRIES)]
+    return found
+
+
+@pytest.mark.timeout(1800)
+def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with_its_pauses(
+    keys: Keys, volume: None
+) -> None:
+    """The sweep over the volume for twice the time a row is answered by its age alone, on a clock that counts what
+    the job really spends: the pause after each pair and the measured work of each pass. It gets through a part of
+    the pairs only, so most rows grow older than that time - and every one of them is still answered, because the
+    jobs lived all the while (ADR-5092, decision 14). Then the sweep goes on through the full cycle, until it computed
+    every row once, and every list stays there. No time is judged here: the test asserts what is answered.
+    Red before: a row was answered by its age alone, and most lists of the volume were empty without any event."""
+    hub = keys.hub
+    job = lists.Pass()
+    began = hub.clock()
+    window = 2 * lists.STALE
+    stored = paused = 0.0
+
+    def pause(seconds: float) -> None:
+        nonlocal paused
+        paused += seconds
+        hub.clock.advance(seconds)
+
+    while hub.clock() - began < window:
+        started = time.perf_counter()
+        found = job(hub, sleep=pause)
+        hub.clock.advance(time.perf_counter() - started)
+        assert found == lists.PAIRS  # every row is asked for after a start, and a pass takes as many as it may
+        stored += found
+    now = hub.clock()
+    # the pauses alone bound what one worker gets through: far fewer pairs than there are
+    assert paused == pytest.approx(stored * lists.PAUSE_SECONDS)
+    assert stored <= window.total_seconds() / lists.PAUSE_SECONDS < PEOPLE_ROWS / 2
+    ages = (
+        "SELECT count(*), count(*) FILTER (WHERE l.computed_at <= %(fresh)s),"
+        " count(*) FILTER (WHERE " + lists.ANSWERED.format(row="l") + ") FROM hub.org_model_list l"
+    )
+    oldest = "SELECT org_id, user_id, computed_at FROM hub.org_model_list ORDER BY computed_at LIMIT 1"
+    with hub.pool.connection() as connection, connection.transaction():
+        [(rows, old, answered)] = connection.execute(ages, {"fresh": now - lists.STALE}).fetchall()
+        [(org, user, computed)] = connection.execute(oldest).fetchall()
+        served = lists.served(connection, org, user, now)
+    print(
+        f"\n{SWEEP_WORK}: {int(stored)} of {rows} rows computed in {(now - began).total_seconds():.0f} s on the job's"
+        f" clock, {paused:.0f} s of them pauses; {old} rows are older than {lists.STALE}, {answered} are answered"
+    )
+    assert rows >= PEOPLE_ROWS
+    assert old > rows / 2  # most rows are older than a row is answered by its age
+    assert answered == rows  # and every list is there
+    assert computed < began
+    assert (served["computed_at"], bool(served["models"])) == (format_time(computed), True)
+    # the full cycle: the sweep goes on until it computed every row once, and at every hundredth pass and at its end
+    # every list is there
+    passes = 0
+    while computed < began:
+        started = time.perf_counter()
+        found = job(hub, sleep=pause)
+        hub.clock.advance(time.perf_counter() - started)
+        assert found > 0
+        stored += found
+        passes += 1
+        with hub.pool.connection() as connection, connection.transaction():
+            [(org, user, computed)] = connection.execute(oldest).fetchall()
+            if passes % 100 == 0 or computed >= began:
+                [(rows, old, answered)] = connection.execute(ages, {"fresh": hub.clock() - lists.STALE}).fetchall()
+                assert answered == rows
+    cycle = (hub.clock() - began).total_seconds()
+    print(f"{SWEEP_WORK}: the full cycle of {rows} rows took {cycle:.0f} s on the job's clock, {paused:.0f} s pauses")
+    assert stored >= rows
+    assert paused == pytest.approx(stored * lists.PAUSE_SECONDS)
+    assert cycle >= paused > 4 * lists.STALE.total_seconds()  # a cycle is several times the age a row was answered by
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_the_statements_and_the_passes_of_the_jobs_of_the_model_lists_at_volume(
@@ -399,11 +500,14 @@ def test_the_statements_and_the_passes_of_the_jobs_of_the_model_lists_at_volume(
         f" the last row follows after {sum(followed):.1f} s of work and {pauses:.1f} s of the job's pauses"
         f"\n{SWEEP_WORK}: ms per pass of {lists.PAIRS} pairs {[round(value * 1000) for value in swept]}"
     )
+    # a failure either job stores, for a pair without a row and for one with a row: a statement of both jobs
+    failures = _failures(keys, keys.hub.clock() + timedelta(hours=1))
     # the rows `WORK models.…` take the slowest figure each; no test judges them
-    for name, seconds in sweep.items():
-        figure(SWEEP_WORK, seconds, name)
-    for name, seconds in of_named.items():
-        figure(NAMED_WORK, seconds, name)
+    for work, found in ((SWEEP_WORK, sweep | failures), (NAMED_WORK, of_named | failures)):
+        shown = {name: round(seconds * 1000, 1) for name, seconds in found.items()}
+        print(f"{work}: ms of each statement {shown}")
+        for name, seconds in found.items():
+            figure(work, seconds, name)
     for work in (SWEEP_WORK, NAMED_WORK):
         slowest = _slowest_statement(figures, work)
         figure(work, slowest.largest, f"in its passes: {slowest.shape.text[:120]}")
