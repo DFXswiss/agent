@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -376,6 +378,31 @@ def test_a_file_that_cannot_be_saved_names_the_step_and_those_before(
     assert sorted(path.name for path in out.iterdir()) == ["folder", "link", "target"]
 
 
+def test_a_new_file_that_cannot_take_its_place_leaves_the_former_one(
+    tool: Tool, device: Device, session: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "a").write_bytes(b"former content")
+    written: list[bytes] = []
+
+    replace = os.replace
+
+    def full(part: str, path: str) -> None:
+        if Path(path) != out / "a":
+            return replace(part, path)
+        written.append(Path(part).read_bytes())
+        raise OSError("no space")
+
+    device.answers = [({**page(), "file": {"name": "s", "bytes": 3}}, b"new")]
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", full)
+        code, found = act(tool, session, "screenshot", "--output", str(out / "a"))
+    assert (code, found["error"], found["reason"]) == (1, "invalid_argument", "output_unwritable")
+    assert written == [b"new"]
+    assert [(path.name, path.read_bytes()) for path in out.iterdir()] == [("a", b"former content")]
+
+
 def test_a_file_name_of_a_step_leads_nowhere_else(tmp_path: Path) -> None:
     (tmp_path / "one").mkdir()
     for path in (tmp_path / "a", tmp_path / "one" / "a"):
@@ -477,6 +504,34 @@ def test_an_item_the_tool_cannot_prove_is_never_typed(
     found = act(tool, session, "type", "--target", "e1", "--item", item)[1]
     assert (found["error"], found["reason"]) == ("hub_refused", "response_invalid")
     assert device.steps == []
+
+
+@pytest.mark.parametrize("value", ["", "x" * 4097, "\U0001f600" * 2049, "\x01" * 4096])
+def test_a_value_of_no_length_the_browser_takes_stops_the_run_before_its_first_step(
+    value: str, *, tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = ("--kind", "login", "--name", "x", "--generate", "--url", "https://a.test")
+    item = str(tool.run("vault", "add", *argv)[1]["item_id"])
+    open_item = vault.open_item
+
+    def holding(account: Any, meta: Any) -> Any:
+        header, body = open_item(account, meta)
+        return header, {**body, "fields": {**body["fields"], "password": value}}
+
+    monkeypatch.setattr(vault, "open_item", holding)
+    steps = [{"do": "click", "target": "e1"}, {"do": "type", "target": "e2", "item": item}]
+    code, found = act(tool, session, "run", stdin=json.dumps(steps))
+    assert (code, found["error"], found["reason"], found["item_id"]) == (1, "invalid_argument", "item_length", item)
+    assert device.steps == []
+    assert not [row for row in relay(hub).requests.values() if row["kind"] == devicereq.OPERATE_KIND]
+
+
+@pytest.mark.parametrize("value", ["x", "\u00fc" * 4096, "\U0001f600" * 2048])
+def test_the_longest_value_the_browser_takes_is_typed(value: str) -> None:
+    secret = operate.Secret("https://a.test/", value)
+    assert operate._typable(secret)
+    sealed = operate.seal_secret(b64u_encode(x25519_public_raw(X25519PrivateKey.generate())), secret)
+    assert len(b64u_decode(sealed)) == len(operate._plaintext(secret)) + operate.SEAL_BYTES
 
 
 @pytest.mark.parametrize(
@@ -934,4 +989,18 @@ def test_the_time_to_open_bounds_the_offer_the_other_end_and_the_step(
     monkeypatch.setattr(operate, "_offer", late)
     found = tool.run("browser", "open", "--session", session, "--wait", "3")[1]
     assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert device.steps == []
+
+
+def test_the_time_to_open_bounds_the_further_tries_and_the_question_why(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hubend, "PAUSES", (30.0,))
+    monkeypatch.setattr(operate, "REASON_SECONDS", 30.0)
+    device.refusals, device.reason = [HandshakeFailed(403), HandshakeFailed(403)], None
+    began = time.monotonic()
+    found = tool.run("browser", "open", "--session", session, "--wait", "1")[1]
+    assert time.monotonic() - began < 15
+    assert (found["reason"], found["failure"], found["may_have_run"]) == ("conversation_ended", "unreachable", False)
+    assert len(device.refusals) == 1  # no second try
     assert device.steps == []

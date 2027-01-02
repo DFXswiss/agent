@@ -13,6 +13,9 @@ exactly one target: a task, or a pull request of the same repository. One operat
 - `task_id`: an existing task, which the hub starts when it has no session an hour later and the entry is ignored;
 - `number`: an existing pull request of the entry's repository.
 
+The session that asks bounds what the hub starts for it: its profile and the owner of its task
+(`agent_hub.tasks.repair_due.allowed`).
+
 A target is open while its task is not `closed` or its pull request is `open`; the hub reads that from `hub.task` and
 `hub.core_pull` and keeps no second state, and asks GitHub nothing. While the entry's target is open, every request
 answers it (`existing`), captures no task and assigns nothing, whatever it names; once it is closed or merged the entry
@@ -56,6 +59,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import rights
+from agent_hub.profiles import store as profiles
 from agent_hub.records.todos import listed_repo
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -220,7 +224,8 @@ def assign(
 ) -> dict[str, Any]:
     """The answer of an accepted `task.capture` (module docstring; `refusal` passed `entry`): the entry's open
     target with `existing`, else the target it assigns, captured before when the request names none; `chosen`: what a
-    captured task runs (`requests.combination`)."""
+    captured task runs (`requests.combination`). A captured task takes the profile of the asking session, without the
+    one the hub computes for an orchestrator session, as a subagent does (`agent_hub.tasks.repair_due`)."""
     if entry.held is not None:
         return {"target": _shown(connection, entry.held, request, task, owner), "existing": True}
     target = None if request.task_id is None else UUID(request.task_id)
@@ -238,6 +243,7 @@ def assign(
             switches=switches,
             depth=depth,
             chosen=chosen,
+            profile=profiles.effective(connection, session, computed=False),
         )
         effects.signal(CAPTURED_SIGNAL)
     connection.execute(

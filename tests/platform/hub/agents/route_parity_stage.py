@@ -115,6 +115,11 @@ TOLD = "agent.account_change"
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
+CLOCK = frozenset({"counted_at"})
+"""Fields that hold a time of the database's clock as microseconds since 1970 (`agent_hub.push.store.counted`)."""
+CLOCK_FROM = 1_600_000_000_000_000
+"""The least number such a field is read as a time for (September 2020): a zero, or a time in seconds or milliseconds,
+stays visible."""
 SEALED = re.compile(r"(\\x[0-9a-f]*|[A-Za-z0-9_+/=-]{22,})")
 WORDS = re.compile(r"[a-z_-]+")
 DRAWN = re.compile(
@@ -133,7 +138,9 @@ def plain(value: Any, names: Mapping[str, str]) -> Any:
         # the header of a device request names its signer as `user`
         signer = {"user"} if "enc_alg" in value else set()
         return {
-            text(key, names): plain(item, names)
+            text(key, names): "<time>"
+            if key in CLOCK and isinstance(item, int) and item >= CLOCK_FROM
+            else plain(item, names)
             for key, item in sorted(value.items())
             if key not in ATTRIBUTION and key not in VOLATILE and key not in signer
         }

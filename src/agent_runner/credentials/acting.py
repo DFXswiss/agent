@@ -240,29 +240,38 @@ def needs(op_type: str) -> str | None:
 
 
 SENT_ITEMS = 20
-"""The entries `platform_prompt.notice_attempts` keeps at most (`sent_with`), the newest ones: what an older attempt
-named is then no longer known exactly, and `notice_covers` keeps what every registration named."""
+"""The entries `platform_prompt.notice_attempts` keeps at most (`sent_with`): beyond it the earliest ones and the newest
+one stay exact, and those between them share one entry."""
 
 
 def sent_with(
     sent: Sequence[Mapping[str, Any]] | None, attempt: str | None, covers: Sequence[str]
 ) -> list[dict[str, Any]]:
     """`platform_prompt.notice_attempts` with the registration `attempt` that names `covers`, about to be sent
-    (`notices.delivery._keeping`): one entry for all registrations in a row that name the same, so a guest that cannot
-    be reached for long does not push out what an earlier one named. Without an `attempt` (an older guest, which never
-    names one) nothing is added."""
+    (`notices.delivery._keeping`): one entry for all registrations in a row that name the same. Without an `attempt` (an
+    older guest, which never names one) nothing is added.
+
+    No entry is dropped, since the guest may have taken any of them: each answer was lost, and a registration the guest
+    refused is taken out with its refusal (`notices.delivery._BACK`). Beyond `SENT_ITEMS` the two entries before the
+    newest become one that names only what both name, so an item the session may not have got is handed again rather
+    than lost. The earliest ones stay exact: the guest keeps the text it took first."""
     found = [dict(entry) for entry in sent or ()]
     if attempt is not None and found and found[-1]["covers"] == list(covers):
         found[-1]["last"] = attempt
     elif attempt is not None:
         found.append({"first": attempt, "last": attempt, "covers": list(covers)})
-    return found[-SENT_ITEMS:]
+    if len(found) > SENT_ITEMS:
+        older, newer = found[-3:-1]
+        both = [item for item in older["covers"] if item in newer["covers"]]
+        found[-3:-1] = [{"first": older["first"], "last": newer["last"], "covers": both}]
+    return found
 
 
 def named_by(sent: Sequence[Mapping[str, Any]] | None, attempt: str) -> list[str] | None:
-    """What the registration `attempt` named, by `platform_prompt.notice_attempts`, None where that is not known: one
-    older than the entries kept, or one an older runner sent after them. The attempts ascend
-    (`notices.delivery._attempt`), and the text of a UUIDv7 has the order of its time."""
+    """What the registration `attempt` named, by `platform_prompt.notice_attempts`; of one in an entry that stands for
+    several lists (`sent_with`) only what all of them named. None for an attempt in no entry's range: one sent before
+    the list was kept, one the guest refused, or one an older runner sent before or after the entries. The attempts
+    ascend (`notices.delivery._attempt`), and the text of a UUIDv7 has the order of its time."""
     for entry in sent or ():
         if entry["first"] <= attempt.lower() <= entry["last"]:
             return [str(item) for item in entry["covers"]]
@@ -288,7 +297,7 @@ async def prompt_accepted(
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
     `20261210131326_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction.
     `attempt`: the registration the guest accepted, where its record names it. A prompt that keeps what each of its
-    registrations named (`notice_attempts`) then holds exactly what that one named, also when its answer was lost
+    registrations named (`notice_attempts`) then holds what that one named (`named_by`), also when its answer was lost
     (#5547); without it, or without an entry for it, `notice_covers` stays what every registration named."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
