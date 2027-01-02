@@ -614,6 +614,28 @@ def test_a_replay_that_marks_two_ended_links_same_reaches_the_one_with_the_oblig
     assert looked(0) == []
 
 
+def test_a_replayed_row_that_marks_two_ended_links_same_reaches_the_one_with_the_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored row names the newer key alone; its replay names the older one too and joins the two links."""
+    ops = Ops(checkpoints.outbox, fleet)
+    first = ops.session()[1]
+    assert rotated.link(ops, first, 1)[0] == 200
+    rotated.rotate(ops, 2)
+    second = ops.session()[1]
+    assert rotated.link(ops, second, 2)[0] == 200
+    read, row = involved.done(ops, second, "github.get_pull_request"), {"tag": rotated.tag(2), "epoch": 2}
+    assert involved.involve(ops, second, read, "read", **row) == (200, {"replayed": False})
+    assert report(checkpoints, owed.merged(first, review2="missing", tag=rotated.tag(1)))[0] == 200
+    assert report(checkpoints, owed.merged(second, tag=rotated.tag(2), epoch=2))[0] == 200
+    looked = looking(checkpoints, monkeypatch)
+    again = {**row, "aliases": rotated.aliases(1)}
+    assert involved.involve(ops, second, read, "read", **again) == (200, {"replayed": True})
+    assert (1, rotated.tag(1)) in looked(0)
+    assert involved.involve(ops, second, read, "read", **again) == (200, {"replayed": True})
+    assert looked(0) == []
+
+
 @pytest.mark.parametrize(
     ("operation", "role", "all_of_them"),
     [("github.get_pull_request", "read", False), ("github.merge_base", "resolved_conflicts", True)],

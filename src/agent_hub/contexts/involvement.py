@@ -310,7 +310,10 @@ def register(
         stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
     )
     if stored is None and not raised:
-        _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
+        row = (epoch, tag, role)
+        if _replay(connection, session, device, operation_id, row, aliases=aliases, now=now) and effects is not None:
+            # no new row, but fewer rows and other figures of the links under the other keys: the pass begins
+            effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=0)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
@@ -468,10 +471,11 @@ def _replay(
     *,
     aliases: Sequence[tuple[int, str]],
     now: datetime,
-) -> None:
+) -> bool:
     """A replay of the stored row of `operation_id` (`register`): the same session, role and pull request (the epoch and
     tag of `row`, or one of `aliases`: the row keeps the tag it was stored with after a rotation of the key), else
-    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
+    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`). Whether one
+    changed."""
     epoch, tag, role = row
     tags = [(epoch, tag), *aliases]
     found = cast(tuple[Any, ...], _find(connection, operation_id))
@@ -482,6 +486,7 @@ def _replay(
         _mark(connection, session, device, changes, now=now)
     else:
         recorder.unchanged()
+    return bool(changes)
 
 
 def _pull_rows(
