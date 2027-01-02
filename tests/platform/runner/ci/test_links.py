@@ -244,9 +244,7 @@ def test_a_link_alone_names_its_creator_unless_the_hub_says_otherwise(
 
 
 @pytest.mark.parametrize("older_first", [True, False])
-@pytest.mark.parametrize(
-    ("says", "counts"), [("created", True), (None, True), ("adopted", False), ("worked", False)]
-)
+@pytest.mark.parametrize(("says", "counts"), [("created", True), (None, True), ("adopted", False), ("worked", False)])
 def test_the_answers_of_two_hub_versions_are_read_together(
     world: World, says: str | None, *, counts: bool, older_first: bool
 ) -> None:
