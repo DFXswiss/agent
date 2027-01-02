@@ -497,13 +497,12 @@ CUT = {**STATUS, "total_count": 101}
 
 @pytest.mark.parametrize("between", ["nothing", "everything is evicted", "another process"])
 def test_what_the_process_forgets_renews_no_time(checkpoints: Checkpoints, real: Rules, between: str) -> None:
-    """Review 2 of #5589. Red before for both: the time was kept among the answers of the builds."""
+    """Review 2 of #5589. Red before for the last two: the time was kept among the answers of the builds."""
     real.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
-    hub, kept, link = Hub(judged(), {LIGHT: LOST}), KeptAnswers(), Link(checkpoints)
+    hub, kept, link = Hub(judged(), {STATUSES: CUT}), KeptAnswers(), Link(checkpoints)
     tells = []
     for after in BOUND:
         tells.append(link.told(after, built_at(hub, kept, after)[0]))
-        hub.row = {STATUSES: CUT}
         if between == "everything is evicted":
             kept.clear()
         elif between == "another process":
