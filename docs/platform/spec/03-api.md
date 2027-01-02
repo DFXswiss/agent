@@ -2046,7 +2046,8 @@ Both are derived with the record and stored in it, never while a request is answ
 A wait for a continuation (`model_retry`) always stands in `blocked`, `agent_state` `paused`, and only for a resting task (ADR-4686); a task of which something works shows that work.
 A resting task whose live main session holds a prompt no turn took yet is `pending/device`, `agent_state` `waits`, never `done/idle` (ADR-4783 section 2); the task's `state` stays `idle`, and `since` is when the prompt came or the turn it came in ended.
 A task without a session that the hub is to start for the repair of an ignored row is `pending/repair_place`, `agent_state` `waits`, never `done/unstarted`, while it waits for one of the few places ([ADR-5456](../adr/5456-the-hub-starts-the-task-that-repairs-an-ignored-row.md)).
-Its `state` stays `idle`, and `since` is when its start became due.
+Its `state` stays `idle`, and `since` is when its start became due, for a named task not before its row was ignored; it stays the same while that wait goes on, and begins anew after a gap the hub saw or the times of the rows prove.
+The job that starts such tasks decides and stores the wait in its pass (`hub.task_attention.repair_since`), and the record reads it: a request that makes a task due shows the wait with the next pass, which it wakes, and one that ends the wait shows that at once.
 `pulls_unfinished` (only ever `true`, else absent) stands on a `blocked` record of a failed task beside the reason of its failure: the hub used up its wakes for an open pull request of the task (ADR-1517 section 10).
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's
