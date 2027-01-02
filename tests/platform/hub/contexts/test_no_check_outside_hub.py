@@ -286,7 +286,7 @@ def test_a_merge_blocker_of_either_review_holds_it(ops: Ops, run: int) -> None:
 def test_the_review_that_finishes_a_draft_lifts_it_with_that_event(ops: Ops) -> None:
     _task, session = kept(ops, review2=False)
     drafts(ops)
-    assert later(ops) == outside_merge.Finished([], False, frozenset())
+    assert later(ops) == outside_merge.Finished([], frozenset(), frozenset())
     assert marked(ops) == NOT_MARKED
     recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
     assert told(recorded) == ACCEPTED
@@ -447,10 +447,11 @@ def test_a_row_another_transaction_holds_is_left_to_the_next_pass(ops: Ops) -> N
     drafts(ops, "unread")
     row = "SELECT id FROM hub.pull_record_pull FOR UPDATE"
     ops.desk.execute('UPDATE hub.pull_record_pull SET facts = facts || \'{"no_ci": "actions_off"}\'::jsonb')
+    [(held,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute(row)
-        assert later(ops).locked is True
-    assert later(ops).locked is False
+        assert later(ops).locked == {held}
+    assert later(ops).locked == frozenset()
     later(ops)
     assert marked(ops) == MARKED
 
