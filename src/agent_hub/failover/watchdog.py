@@ -340,7 +340,7 @@ CONNECTED_LAGS_SQL = (
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
 """JIT off for the rest of the transaction of `report_lags`, as `agent_hub.automerge.hubdecide.NO_JIT` for its
 statements: with hundreds of devices the planner counts `CONNECTED_LAGS_SQL` as expensive, and the first call of a
-connection then took up to 140 ms, the later ones 64 to 79 ms."""
+connection then took up to 140 ms, the later ones 64 to 79 ms. `unheard` sets it for `UNHEARD_SQL` as well."""
 
 
 ON_TIME_SECONDS = 10
@@ -526,7 +526,14 @@ class Unheard:
     def waits(self) -> bool:
         """The report still waits in the outbox of the device. The outbox is one queue in order, and the device writes
         the report with the change of the state itself, before a heartbeat names it. So a sample taken after `first`
-        that reached the hub shows that the queue passed the report: the hub refused it, and nothing is late."""
+        that reached the hub shows that the queue passed the report: the hub refused it, and nothing is late.
+
+        `passed` is the device's time and `first` the hub's, so the two clocks count: on a device whose clock runs ahead
+        a sample from before the standstill may look later, and its missing report is not found; on one whose clock
+        runs behind a refused report counts as missing for that much longer. A device that sends no such samples any
+        more (its backlog is too long for them, `agent_runner.metrics.outbox.BACKLOG_LIMIT`) keeps its last one, so
+        there a refused report counts as missing until the next report of the session. Either way the device only
+        comes last."""
         return self.passed <= self.first + timedelta(seconds=ON_TIME_SECONDS)
 
 
@@ -549,7 +556,9 @@ moment after the hub received that state (`requested`: after it placed the sessi
 frame said, and when one last said `working` (`device_presence.worked_at`, which also shows a turn that ended again).
 Both times are the hub's: of the frame, and of the newest transition (`session.active_at`). A state the hub set itself
 is no report of the device and left out. One row per device, and for each session its heartbeats name one read by the
-primary key of the session and, where the states differ for so long, one of its newest transition."""
+primary key of the session and, where the states differ for so long, one of its newest transition. A device names at
+most `agent_hub.stream.presence.KEPT_SESSIONS` sessions in each of the three places (twice as many from before a
+connect until its first frame), so the reads are bounded whatever it sends."""
 
 
 def unheard(connection: Connection, online_after: datetime, before: Mapping[str, Unheard]) -> dict[str, Unheard]:
@@ -560,7 +569,12 @@ def unheard(connection: Connection, online_after: datetime, before: Mapping[str,
 
     A heartbeat sent while a report was on its way may arrive after it, so the first `ON_TIME_SECONDS` of a state prove
     nothing. Left out is a device whose samples never came (`hub.device_vm_queue`), since nothing shows then whether its
-    outbox passed the report (`Unheard.waits`)."""
+    outbox passed the report (`Unheard.waits`). A session `before` does not hold begins anew with the time of the
+    frame that names it now: after a start of the hub, and after a read that did not find its device connected.
+
+    One statement however many devices are connected, without JIT as `report_lags`: the planner counts a read of every
+    session the heartbeats name as expensive, and compiling it anew with every pass costs more than it saves."""
+    connection.execute(NO_JIT)
     found: dict[str, Unheard] = {}
     for device, session, state, named, at, since, passed in connection.execute(
         UNHEARD_SQL, (online_after, ON_TIME_SECONDS)

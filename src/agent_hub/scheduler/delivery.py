@@ -41,7 +41,9 @@ and the hub does not hold (`watchdog.unheard`). The job keeps when it first saw 
 delay the report has at least; the larger of the two delays counts. A device that has nothing to report names its
 sessions as the hub reads them, so its silence is no delay. Neither is a report the hub refused: a later sample of the
 device came through the same outbox (`watchdog.Unheard.waits`). A new hub process begins to look anew, so it finds such
-a device `BEHIND_SECONDS` after its first measurement.
+a device `BEHIND_SECONDS` after its first measurement; so does the count of a device a measurement did not find
+connected. Such a device is never left out for it: like every delayed one it comes last, and takes the work when no
+other device can.
 
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in
 the hub process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a
