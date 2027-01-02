@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may report the files of a session that became the main orchestrator as saved from before the pairing or not at all, and may store a checkpoint after the wipe of its task"}
