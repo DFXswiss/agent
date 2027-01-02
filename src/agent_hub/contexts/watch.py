@@ -1136,11 +1136,10 @@ _FORGET = ", ".join(
 """A report that reads `clean` ends the conflict, so what was told of it is forgotten (module docstring, "Once per
 conflict") with the count of its reminders; every other state keeps it."""
 _CLEAN_AT = (
-    "clean_at = CASE WHEN EXCLUDED.state = 'clean' THEN hub.pr_link_watch.polled_at"
-    " ELSE hub.pr_link_watch.clean_at END"
+    "clean_at = CASE WHEN EXCLUDED.state = 'clean' THEN hub.pr_link_watch.polled_at ELSE hub.pr_link_watch.clean_at END"
 )
-"""From when the newest clean read of the link counts (`_guarded_sql`): the time of the report before it. A device reports
-each link once per assignment, so that report is older than the assignment this one answers, and a prompt the hub
+"""From when the newest clean read of the link counts (`_guarded_sql`): the time of the report before it. A device
+reports each link once per assignment, so that report is older than the assignment this one answers, and a prompt the hub
 ordered since belongs to a conflict the device did not see yet. An older runner needs nothing for it. A link's first
 report has none before it and sets no time."""
 _UPSERT_MANY = (

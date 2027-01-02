@@ -144,8 +144,7 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
     """Two conflicts told and not fixed: no reminder without the hub's `remind`, whatever the base does; with it one
     prompt that names both, also over a restart and a report the hub did not keep; none while the session works; another
     time of the hub is another reminder. The prompt is the hub's text with the two names in its one place and nothing
-    else of this device; without that text, or with one that has no such place or two, nothing is handed. A reminder
-    that fails ends only itself."""
+    else of this device; without that text, or with one that has no such place or two, nothing is handed."""
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
@@ -201,14 +200,6 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         assert (len(reminders(files)), reminded(hub)) == (2, [True, True])
         assert len({prompt[1] for prompt in files.prompts}) == 4  # two notices and two reminders, each its own prompt
 
-        async def broken(*_args: Any) -> bool:
-            raise RuntimeError("store gone")
-
-        monkeypatch.setattr(watch, "_remind", broken)
-        await watch.run_once(deliverer)
-        assert reminded(hub) == [False, False]
-        assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
-
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
@@ -217,7 +208,7 @@ def test_a_reminder_counts_once_its_session_took_it_and_no_second_one_waits_besi
 ) -> None:
     """A reminder the session did not take is reported of no round, and another time of the hub brings no second one
     beside it; after `REHAND_S` it is handed again. Taken while the session already works, when the hub names the
-    conflict as due no more, it is reported in the next round, once."""
+    conflict as due no more, it is reported in the next round, once. A reminder that fails ends only itself."""
     github = start_github(world=world())
     hub = RemindHub()
     with_hub(monkeypatch, hub)
@@ -246,6 +237,15 @@ def test_a_reminder_counts_once_its_session_took_it_and_no_second_one_waits_besi
         del hub.items[0]["remind"]
         assert (await told_so(), len(reminders(files))) == (True, 2)
         assert (await told_so(), len(reminders(files))) == (False, 2)
+
+        async def broken(*_args: Any) -> bool:
+            raise RuntimeError("store gone")
+
+        monkeypatch.setattr(watch, "_remind", broken)
+        await state(r, sid, "idle")
+        hub.items[0]["remind"] = "2027-01-02T09:30:00.000Z"
+        assert await told_so() is False
+        assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

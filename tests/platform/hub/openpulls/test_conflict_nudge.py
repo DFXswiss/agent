@@ -239,11 +239,10 @@ def test_the_audit_rows_of_the_others_are_one_append(ops: Ops, monkeypatch: pyte
     for word in ("second", "third", "fourth"):
         _other(ops, scene, f"invented-org/invented-{word}")
     appends: list[int] = []
-    append = store.append_audits
 
     def counted(connection: Any, rows: Any) -> Any:
         appends.append(len(rows))
-        return append(connection, rows)
+        return chain.append_audits(connection, rows)
 
     monkeypatch.setattr(store, "append_audits", counted)
     _sweep(ops, scene.ended + LATER)
