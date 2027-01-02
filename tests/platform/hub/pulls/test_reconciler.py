@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -244,6 +245,91 @@ def test_an_awaited_result_outlasts_a_failed_read_of_the_hub_s_reader(
     assert scene.pull(11, "ci") == ("success",)
     for _ in range(70):
         two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+def test_a_failure_is_read_again_where_an_answer_listed_the_heavy_status_alone(two: Two) -> None:
+    """Review 2 of #5614: the CI was `none` then, and no reader judged it."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), [LEFT]):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    awaited = scene.reader.answers[Key.pull(scene.repo().id, 11)].awaited
+    assert [(run.github_id, run.conclusion) for run in awaited] == [(22, "failure")]
+    for _ in range(70):
+        two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+@pytest.mark.parametrize("without", ["an_error", "no_pull_request"])
+def test_reads_without_an_answer_are_not_repeated_every_minute(
+    two: Two, monkeypatch: pytest.MonkeyPatch, without: str
+) -> None:
+    """Review 2 of #5614: no answer changed the count of the tries or its time, so the hub's reader asked every minute
+    for as long as its reads failed. It asks a minute apart three times, then every ten minutes, and the first right
+    answer ends it."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    at: list[datetime] = []
+
+    async def fails(_context: Any, _repo: store.Repo, number: int, *_: Any) -> bool:
+        if number == 11:
+            at.append(scene.clock())
+        if without == "an_error":
+            raise GitHubAppError("invalid_answer")
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.reader, "read_pull", fails)
+        for _ in range(600):
+            scene.run(5)
+    gaps = [(later - earlier).total_seconds() for earlier, later in pairwise(at)]
+    assert len([gap for gap in gaps if gap < reader.AGAIN_SECONDS]) < reader.TRIES
+    assert len(gaps) >= 4
+    assert all(gap <= reader.AGAIN_SECONDS + 5 for gap in gaps)
+    for _ in range(125):
+        scene.run(5)
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+def test_a_read_owed_for_later_keeps_no_other_reason_from_being_answered(two: Two) -> None:
+    """Review 2 of #5614: with the order for later in the queue, a merge state the other reader had already written was
+    asked for once more (ADR-4716 section 4)."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    key = Key.pull(scene.repo().id, 11)
+    assert scene.reader.owed[key] > scene.clock()
+    scene.reader.queue.enqueue(key, "mergeable")
+    scene.clock.advance(5)
+    with scene.writer.transaction():  # the other reader has read it since
+        scene.writer.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 11", (scene.clock(),))
+    count = len(scene.github.queries)
+    scene.run()
+    assert reads_of_11(scene, count) == 0
+    assert scene.reader.owed[key] > scene.clock(), "the awaited result is still asked for"
+    scene.run(reader.RETRY_SECONDS)
+    assert reads_of_11(scene, count) == 1
+
+
+def test_an_awaited_result_outlasts_a_full_queue(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5614: the order stood in the queue alone, which refused it while it was full."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.reader.queue, "bound", 0)
+        for _ in range(20):
+            scene.run(5)
+    assert scene.pull(11, "ci") == ("success",)
+    scene.run(5)
     assert scene.pull(11, "ci") == ("failure",)
 
 

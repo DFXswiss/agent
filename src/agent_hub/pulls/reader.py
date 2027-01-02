@@ -238,6 +238,8 @@ class Answer:
     ended: frozenset[derive.CheckRow] = frozenset()
     unordered: bool = False
     expected: frozenset[Expected] = frozenset()
+    tried: datetime | None = None
+    """When the newest read that got no answer since this one ended (`Reader._ask_again`)."""
 
 
 def _row(check: Check) -> derive.CheckRow:
@@ -250,12 +252,17 @@ def _said(check: Check | derive.CheckRow) -> derive.CheckState:
     return check.kind, check.github_id, check.conclusion
 
 
-def _settles(check: Check, run: derive.CheckRow) -> bool:
-    """Whether the listed `check` answers what the stored `run` is: it is that run, as stored or further on, or the
-    newer one of its workflow and name, beside which GitHub's answer holds no older one."""
+def _settles(check: Check, run: derive.CheckRow, checks: Collection[Check]) -> bool:
+    """Whether the `check` an answer lists among its `checks` answers what the stored `run` is: it is that run, as
+    stored or further on, or the newer one of its workflow and name, beside which GitHub's answer holds no older one. A
+    run whose workflow nobody named may be of any: a newer one of its name settles it where the answer lists no older
+    one beside that, which the run may have replaced."""
     if (check.kind, check.github_id) == (run.kind, run.github_id):
         return run.conclusion in (None, check.conclusion)
-    return (check.kind, check.workflow, check.name) == run[:3] and check.github_id > run.github_id
+    if (check.kind, check.name) != (run.kind, run.name) or check.github_id < run.github_id:
+        return False
+    older = any((one.kind, one.name) == (run.kind, run.name) and one.github_id < run.github_id for one in checks)
+    return check.workflow == run.workflow or (not run.workflow and not older)
 
 
 def _ended_last(run: derive.CheckRow, known: derive.CheckRow) -> derive.CheckRow:
@@ -291,7 +298,7 @@ def _named(run: derive.CheckRow, checks: Collection[Check]) -> derive.CheckRow:
     for check in sorted(checks, key=lambda check: check.github_id):
         if (check.kind, check.github_id) == (run.kind, run.github_id):
             run = _ended_last(_row(check), run)
-        elif _settles(check, run):
+        elif _settles(check, run, checks):
             run = _row(check)
     return run
 
@@ -345,7 +352,7 @@ def _expected(awaited: Collection[derive.CheckRow]) -> frozenset[Expected]:
 
 
 def _settled(awaited: Collection[derive.CheckRow], checks: Collection[Check]) -> bool:
-    return all(any(_settles(check, run) for check in checks) for run in awaited)
+    return all(any(_settles(check, run, checks) for check in checks) for run in awaited)
 
 
 def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
@@ -477,6 +484,8 @@ class Reader:
     (`store.Written.refused`): queued again, and no reconciliation counts that read (`_read_owned`)."""
     answers: dict[Key, Answer] = field(default_factory=dict)
     """GitHub's last answer on each open pull request (`_judged`, `_answer`)."""
+    owed: dict[Key, datetime] = field(default_factory=dict)
+    """From when on the hub's reader reads a pull request again for a result it awaits (`_ask_again`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -912,13 +921,14 @@ class Reader:
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
         answer keeps a wrong CI for good. So it is for the rest of a head on which a run had two results without an
-        order (`_unordered`), whichever of them is settled. A green CI is judged only then and while a run that failed
-        is awaited: an outdated answer took it back (`_taken_back`), and GitHub's rollup, red by the heavy check, does
-        not show it."""
+        order (`_unordered`), whichever of them is settled. A CI that is green, or none because the answer listed no
+        check, is judged only then and while a run that failed is awaited: an outdated answer took it back
+        (`_taken_back`), and GitHub's rollup, red by the heavy check, does not show it. A read of the hub's reader that
+        got no answer counts as one of the tries, and its time as that of an answer (`Answer.tried`)."""
         if stored is None:
             return stored
         last = self._last(key, stored.head_sha)
-        hidden = stored.ci == "success" and any(run.conclusion in derive.FAILURE for run in last.awaited)
+        hidden = stored.ci in ("success", "none") and any(run.conclusion in derive.FAILURE for run in last.awaited)
         if not stored.judged and not hidden and not last.unordered:
             return stored
         rows = [row for row in stored.judged if row.kind == "check_run"]
@@ -935,7 +945,8 @@ class Reader:
             missed = 0 if expected != last.expected else last.missed + again
             last = self.answers[key] = replace(last, awaited=awaited, missed=missed, expected=expected)
         open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
-        old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
+        newest = last.tried or last.at
+        old = newest is not None and now - newest >= timedelta(seconds=AGAIN_SECONDS)
         ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs) or last.unordered))
         return replace(stored, miscounted=stored.miscounted or ordered)
 
@@ -976,23 +987,29 @@ class Reader:
             unordered = last.unordered or _unordered(last.awaited | last.ended, rows)
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered, expected)
 
-    def _ask_again(self, context: Any, repo: store.Repo, number: int) -> None:
-        """Order the next read of a pull request on which this reader still waits for a known result, or knows two
-        without an order. The timed reconciliation orders it from the memory of its own reader (`_judged`), so only the
-        hub's reader beside that one asks here, by the same rule and as often: a minute after a read, also after one
-        that failed, and from the last of the tries on once its answer is `AGAIN_SECONDS` old."""
-        last = self.answers.get(key := Key.pull(repo.id, number))
+    def _ask_again(self, context: Any, repo: store.Repo, number: int, asked: datetime | None) -> None:
+        """Note when to read a pull request next on which this reader still waits for a known result, or knows two
+        without an order (`owed`). The timed reconciliation orders it from the memory of its own reader (`_judged`), so
+        only the hub's reader beside that one does it here, by the same rule and as often: a minute after a read, and
+        from the last of the tries on `AGAIN_SECONDS` after it. `asked` is when the read just ended began, None where
+        there was none: without an answer since then, whatever the reason, it is a try as well, so a read that fails
+        every time is not repeated every minute."""
+        self.owed.pop(key := Key.pull(repo.id, number), None)
+        last = self.answers.get(key)
         if not self.beside or self.reconciles or last is None or not (last.awaited or last.unordered):
             return
+        if asked is not None and (last.at is None or last.at < asked):
+            self.answers[key] = replace(last, missed=last.missed + 1, tried=context.clock())
         with transaction(context.pool) as connection:
             row = store.stored_pulls(connection, repo, number=number).get(number)
         if row is None:
             return
         row = replace(row, miscounted=False)  # what a row alone says the reconciliation reads for
         for delay in (RETRY_SECONDS, AGAIN_SECONDS):
-            judged = self._judged(key, row, context.clock() + timedelta(seconds=delay))
+            due = context.clock() + timedelta(seconds=delay)
+            judged = self._judged(key, row, due)
             if judged is not None and judged.miscounted:
-                self.queue.enqueue(key, "outdated", delay=delay)
+                self.owed[key] = due
                 return
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
@@ -1391,7 +1408,11 @@ class Reader:
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
         """Read the due keys; a key not read because the pass ended (a hold, a failure) waits again with its
-        reasons, and one another reader reads now comes with the next pass."""
+        reasons, and one another reader reads now comes with the next pass. What this reader owes itself (`owed`) is
+        ordered in every pass from its time on until it was read, so neither a full queue nor a hold loses it."""
+        now = context.clock()
+        for key in [key for key, due in self.owed.items() if due <= now and key.repo_id in repos]:
+            self.queue.enqueue(key, "outdated")
         pending = self.queue.take(TAKE)
         try:
             while pending:
@@ -1413,15 +1434,18 @@ class Reader:
         """Read one due key, or find it answered, while no other reader reads it; False when one does (`_owned`)."""
         with self._owned(context, item.key) as mine:
             if mine:
+                asked = None
                 read = self._answered(context, repo, item)
                 if not read:
+                    asked = context.clock()
                     read = await self._guarded(context, partial(self._read, context, repo, item), repo, changed)
                 overtaken = item.key in self.overtaken
                 self.overtaken.discard(item.key)
                 if read and not overtaken and item.key.kind == "pull":
                     self._written(context, repo, item.key)
                 if item.key.kind == "pull":
-                    self._ask_again(context, repo, item.key.number)
+                    # an answer a delivery overtook is asked again at once: no try
+                    self._ask_again(context, repo, item.key.number, None if overtaken else asked)
         return mine
 
     @contextmanager

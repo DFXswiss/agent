@@ -1110,6 +1110,53 @@ def test_a_settled_pass_an_outdated_answer_does_not_name_is_awaited(outdated: st
         found.loop.close()
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_failure_is_awaited_where_an_outdated_answer_lists_no_check(first: bool) -> None:
+    """Review 2 of #5614: A failed and B passed, one answer named B as unfinished, and the next one listed nothing but
+    the heavy check's status. The CI was `none`, which no rule judged, and no read followed."""
+    found = reader.Reader(None)
+    failed, passed = run_of(22, "CI", "failure", ended=2), run_of(24, "CI", "success", "lint", ended=2)
+    try:
+        model = Model([(failed, first), (passed, first)])
+        model.remember(found)
+        for answer in ([(failed, first), (run_of(24, "CI", None, "lint"), first)], []):
+            model.answer(answer)
+            model.read()
+            model.remember(found)
+        model.rows = {}  # as a head whose rows are gone
+        assert model.ci == "none"
+        model.answer([(failed, first), (passed, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_newer_run_settles_one_whose_workflow_nobody_named() -> None:
+    """Review 1 of #5614: 22 failed by a delivery that names no workflow, and an outdated answer listed the run before
+    it. The right answer lists 23 of the workflow `CI` alone: the head was read every ten minutes all the same."""
+    found = reader.Reader(None)
+    passed = run_of(23, "CI", "success", ended=3)
+    try:
+        model = Model([(run_of(21, "CI", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(22, "", "failure", ended=2)])
+        model.read()
+        model.remember(found)
+        assert {run.github_id for run in found.answers[KEY].awaited} == {22}
+        model.answer([(passed, False)])
+        model.read()
+        model.remember(found)
+        assert not found.answers[KEY].awaited
+        assert not model.reconcile(found, reader.AGAIN_SECONDS)
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(run_of(22, "", "success"))})
+    older = run_of(21, "CI", "failure")
+    assert reader._left(awaited, [older, run_of(23, "Nightly", "success")]) == awaited, "it may have replaced 21"
+
+
 @pytest.mark.parametrize("last", ["failure", "success"])
 def test_a_result_another_reader_read_is_known_from_the_rows(last: str) -> None:
     """Review 2 of #5296: each of the hub's two readers remembers its own answers. This one never read the last result
