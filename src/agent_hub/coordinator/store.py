@@ -792,16 +792,19 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
 
 _LEFT_CONFLICTS = (
     "SELECT s.state FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" JOIN hub.task_mode tm ON tm.mode = '{MODE}' AND tm.task_id IN (SELECT ct.task_id FROM hub.core_pull_task ct"
-    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number) JOIN hub.task lt ON lt.id = tm.task_id"
+    " CROSS JOIN LATERAL (SELECT tm.driver_state FROM (SELECT DISTINCT ct.task_id FROM hub.core_pull_task ct"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number) l JOIN hub.task lt ON lt.id = l.task_id"
+    f" JOIN hub.task_mode tm ON tm.task_id = l.task_id AND tm.mode = '{MODE}'"
+    " WHERE tm.state = 'off' OR lt.state = 'closed' OFFSET 0) tm"
     " CROSS JOIN LATERAL (SELECT CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
     f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
     f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END AS state) s"
-    " WHERE p.id = %s AND (tm.state = 'off' OR lt.state = 'closed') AND s.state -> 'order' ->> 'head' = p.head_sha"
+    " WHERE p.id = %s AND s.state -> 'order' ->> 'head' = p.head_sha"
     f" AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}' AND s.state -> 'order' ->> 'delivered_at' IS NOT NULL"
 )
 """The states with a delivered conflict job for exactly the present head of the pull request that tasks out of the
-machine (mode off, or closed) keep (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode."""
+machine (mode off, or closed) keep (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode. `OFFSET
+0` keeps the planner from unpacking the driver state of a task that is still in the machine."""
 _ON_CONFLICT = (
     "SELECT s.state, GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until),"
     " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
