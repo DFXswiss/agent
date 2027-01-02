@@ -77,11 +77,12 @@ WORK = "work"
 GZIP_LEVEL = 6
 GZIP_WBITS = 31
 READ_BYTES = 1024 * 1024
-PIECE_BYTES = 256 * 1024
+PIECE_BYTES = 1024 * 1024
 """The compressed bytes of one piece, each sealed and sent to the hub as one chunk. The hub takes chunks of up to
-`crypto.context.CHUNK_BYTES` (2 MiB), but receiving one counts towards the maximum of its answer (ADR-1191 section 2): a
-chunk of 2 MiB is 2.8 MB of JSON, 75 ms of transfer at 300 Mbit/s. A restore takes pieces of any size up to that
-limit, so checkpoints of older runners stay readable."""
+`crypto.context.CHUNK_BYTES` (2 MiB), and receiving one counts towards the 500 ms of its answer (ADR-1191 section 2,
+ADR-4525): a piece of 1 MiB is 1.4 MB of JSON, 37 ms of transfer at 300 Mbit/s and 112 ms at 100 Mbit/s. A smaller piece
+costs the hub more: each one is a request with its own transaction, whatever its size. A restore takes pieces of any
+size up to that limit, so checkpoints of older runners stay readable."""
 MAX_ENTRIES = 200_000
 BLOCK = 512
 ENTRY_OVERHEAD_BYTES = 3 * BLOCK + 2 * 4096
