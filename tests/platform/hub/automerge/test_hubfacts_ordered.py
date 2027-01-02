@@ -11,6 +11,7 @@ import logging
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -233,7 +234,7 @@ def test_an_order_whose_event_no_loop_takes_is_logged_as_lost_with_its_pull_requ
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, missing: str
 ) -> None:
     """KONZEPT E-105 point 6, for each of the two jobs."""
-    repo = uuid7()
+    repo = UUID(uuid7())
     monkeypatch.setattr(hubdecide, "wake", lambda job: job != missing)
     with caplog.at_level(logging.WARNING, logger="agent_hub.automerge"):
         hubdecide.begin_ready([(repo, 7)])
