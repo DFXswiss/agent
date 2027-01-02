@@ -278,6 +278,7 @@ def test_a_repository_that_becomes_a_core_repository_shows_with_the_list(
     asked.every()
     told: list[Any] = []
     monkeypatch.setattr(frames, "send", told.extend)  # the page has no answer for it yet
+    monkeypatch.setattr(frames, "tell_org", lambda _connection, org: told.append(org))
     page.run()
     told.clear()
     monkeypatch.setattr(core_repos, "load", lambda: (CoreRepo(GITHUB, None, ("develop",)),))
