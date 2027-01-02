@@ -766,6 +766,27 @@ describe('merge by the hub', () => {
     expect(t.client.of(`GET ${requestsPath(t)}`)).toHaveLength(reads);
   });
 
+  it('names the pull request a waiting one waits behind, since when, and when its turn comes', async () => {
+    const t = await taskWorld();
+    const behind = {
+      number: 77,
+      since: '2026-12-18T17:00:00.000Z',
+      waits_since: '2026-12-18T17:01:00.000Z',
+      turn_by: '2026-12-18T17:31:00.000Z',
+    };
+    t.client.on(pullPath(t), () => row());
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests: [request(t, { reason: 'base_place', waits_behind: behind })],
+      cut: false,
+    }));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    renderSection(t);
+    const line = await screen.findByTestId('merge.request.waits_behind');
+    expect(line).toHaveAttribute('data-number', '77');
+    expect(line).toHaveTextContent(/^#77 goes first since .+\. This one waits since .+; its turn comes by .+ at the/);
+    expect(screen.getByTestId('merge.request.reason')).toHaveTextContent('waits 30 minutes at most');
+  });
+
   it('lets the requester cancel, says a refused cancel, and shows the reason of a waiting request', async () => {
     const t = await taskWorld();
     let state = request(t, { reason: 'lease_expired' });

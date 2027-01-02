@@ -97,6 +97,8 @@ no task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-2
 workgroup, which stands for the link (`OWNER_PULL`); a head is asked again only after a refusal whose reason passes, at
 most three times (`agent_hub.automerge.unlinked.head_asked`, `merge_request_owner_head`)."""
 AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE, OWNER})
+PLACE = "base_place"
+"""The reason a request waits with behind another pull request that changes one of its files (`basetake.PLACE`)."""
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -173,9 +175,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
-        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
-        " minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub merges the base into it, and its"
+        " light checks have to pass again. This one keeps its place in line and waits 30 minutes at most for each one"
+        " ahead of it, then it takes its turn in any case."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -621,7 +623,7 @@ _STOPPED_END = (
 """End the live request of a pull request that a cancel stopped while it waits for the hub's facts
 (`_STOPPED_WAITING`): the unique key `merge_request_live`, at most one row. A running one (the executor settles it
 right now) and every other live request stay."""
-BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"})
+BASE_WAITS = frozenset({"base_taking", PLACE, "base_session", "base_unread", "base_unconfirmed"})
 """The reasons a request of the hub waits with before its merge write because of its base (`merging.basetake`)."""
 BASE_ENDS = frozenset(
     {

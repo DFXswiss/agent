@@ -76,6 +76,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   organization of its links (`autofix.read`, `autofix.put`).
 - `pr show` also reads whether the pull request merges after Review 1 and by whose release, whatever became of it
   (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
+- `pr show` reads for a link whose `auto_merge` is `merging` the hub's live merge request (`merge_request`:
+  `agent_platform.mergewait`), and `auto_merge_line` names its reason and since when it waits.
 """
 
 from __future__ import annotations
@@ -90,7 +92,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, mergeafter, refusals, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, mergewait, refusals, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -991,7 +993,8 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     (module docstring)."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
-    links = _with_urls(account, found["links"])
+    # a link whose merge is on its way names what the hub's merge request waits for (`mergewait`)
+    links = [mergewait.with_request(account, link) for link in _with_urls(account, found["links"])]
     involved = {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")}
     result: dict[str, Any] = {
         "repo": repo,

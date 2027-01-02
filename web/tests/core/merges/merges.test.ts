@@ -129,6 +129,17 @@ describe('forms', () => {
     expect(isMergeRequest(request({ actor_kind: 'hub', actor_id: null, origin: 'merge_order' }))).toBe(true);
     expect(isMergeRequest(request({ state: 'merged', merge_sha: 'c'.repeat(40) }))).toBe(true);
     expect(isMergeRequest(request({ later_field: 1 }))).toBe(true);
+    const behind = { number: 7, since: TIME, waits_since: TIME, turn_by: TIME };
+    expect(isMergeRequest(request({ reason: 'base_place', waits_behind: behind }))).toBe(true);
+    for (const wrong of [
+      null,
+      { ...behind, number: 0 },
+      { ...behind, since: 'x' },
+      { ...behind, waits_since: undefined },
+      { ...behind, turn_by: null },
+    ]) {
+      expect(isMergeRequest(request({ reason: 'base_place', waits_behind: wrong }))).toBe(false);
+    }
     // a missing optional field reads as null, as in the agent tool
     const { merge_sha: _sha, reason: _reason, ...without } = request();
     expect(isMergeRequest(without)).toBe(true);

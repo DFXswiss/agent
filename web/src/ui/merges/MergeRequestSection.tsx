@@ -188,9 +188,11 @@ function Current({
   readonly onCancel: () => void;
   readonly busy: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const headingId = useId();
   const live = isLive(request);
+  const behind = request.waits_behind;
+  const at = (time: string) => exactTime(Date.parse(time), { locale, timeZone: localTimeZone() });
   return (
     // the merge as one row of the card (its name, what started it, its stop), set apart by a line
     <section
@@ -250,6 +252,16 @@ function Current({
       </div>
       {request.reason !== null && !(said && ENDED.includes(request.state)) && (
         <Reason code={request.reason} testId="merge.request.reason" />
+      )}
+      {behind !== undefined && (
+        <p className="m-0 text-sm text-gray-600" data-testid="merge.request.waits_behind" data-number={behind.number}>
+          {t('merge.request.waits_behind', {
+            number: String(behind.number),
+            since: at(behind.since),
+            waits: at(behind.waits_since),
+            turn: at(behind.turn_by),
+          })}
+        </p>
       )}
       {request.merge_sha !== null && (
         <p className="m-0 font-mono text-xs text-gray-600" data-testid="merge.request.merge_sha">

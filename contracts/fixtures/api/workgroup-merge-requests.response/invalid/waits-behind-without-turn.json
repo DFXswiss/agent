@@ -1,0 +1,32 @@
+{
+  "requests": [
+    {
+      "id": "0193002d-0000-7000-8000-000000000082",
+      "repo": "dfxswiss/agent",
+      "number": 1660,
+      "base": "develop",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actor_kind": "hub",
+      "actor_id": null,
+      "origin": "auto_merge",
+      "grant_id": null,
+      "order_id": null,
+      "policy_version": "policy-v1",
+      "idempotency_key": "first-key-1660",
+      "state": "queued",
+      "reason": "base_place",
+      "cancel_requested": false,
+      "attempts": 0,
+      "merge_sha": null,
+      "created_at": "2026-12-18T17:00:00.000Z",
+      "updated_at": "2026-12-18T17:00:10.000Z",
+      "ended_at": null,
+      "waits_behind": {
+        "number": 1659,
+        "since": "2026-12-18T16:59:00.000Z",
+        "waits_since": "2026-12-18T17:00:10.000Z"
+      }
+    }
+  ],
+  "cut": false
+}

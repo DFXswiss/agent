@@ -5,7 +5,8 @@ each call within the maximum in the hub's process, on a real PostgreSQL, over th
 `hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended ones - refused, each with the 20 blockers a
 request keeps at most, ADR-1822 - and 500 live ones of the measured workgroup) and
 10,297 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 197 open ones of the measured workgroup;
-the grants of the two measured persons bring them to one below `grants.MAX_OPEN`); 500 live requests are the list's cap.
+the grants of the two measured persons bring them to one below `grants.MAX_OPEN`); 500 live requests are the list's cap,
+and all but one of them wait behind another one (`requests._BEHIND`).
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
@@ -82,6 +83,10 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
   policy_version, idempotency_key, state, created_at, updated_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7},
   'v1', 'live-key-' || n, 'queued', %(now)s, %(now)s FROM generate_series(1, 500) n;
+UPDATE hub.merge_request q SET reason = 'base_place', place_since = %(now)s,
+  place_until = %(now)s::timestamptz + interval '30 minutes', waits_for = a.id FROM hub.merge_request a
+  WHERE q.org_id = %(org)s AND q.repo = 'dfxswiss/front-api' AND q.number <> 7 AND a.org_id = q.org_id
+  AND a.repo = q.repo AND a.number = q.number %% 500 + 1;
 ANALYZE hub.merge_request;
 ANALYZE hub.merge_grant;
 ANALYZE hub.core_pull;
@@ -420,6 +425,14 @@ SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), '
   (SELECT t.id FROM hub.base_take t WHERE t.org_id = %(org)s AND t.number = n)
   FROM generate_series(1, 400) n;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, created_at, updated_at, looked_at, place_since, place_until)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
+  'line-' || n, 'queued', 'base_place', %(now)s, %(now)s, %(now)s, %(now)s::timestamptz - n * interval '1 second',
+  %(now)s::timestamptz + interval '30 minutes' FROM generate_series(504, 1000) n;
+UPDATE hub.merge_request q SET waits_for = a.id FROM hub.merge_request a WHERE q.org_id = %(org)s
+  AND q.repo = 'dfxswiss/agent' AND q.state = 'queued' AND q.reason = 'base_place' AND a.org_id = q.org_id
+  AND a.repo = q.repo AND a.state = 'queued' AND a.number = q.number + 1;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
   idempotency_key, state, reason, attempts, created_at, updated_at, looked_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
   'unclear-' || n, 'queued', 'unclear', 1, %(now)s, %(now)s::timestamptz - interval '2 hours', %(now)s
@@ -458,8 +471,8 @@ the core repositories the hub reads (`hub.pull_record_pull`), half of them merge
 reads (`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`). For the waits for the base 400 requests of
 `dfxswiss/agent` whose wait ran out, 80 of each kind `basetake.OVERDUE` ends - a session that works on the head, a state
 that does not read, one older than the base, a call not sent and one whose answer was lost -, 50 that may hide a merge
-and 2,000 merged ones of the same base, and 2,000 operations of the task that works on the pull requests, one of them
-still writing."""
+and 2,000 merged ones of the same base, 497 that stand in line there, each behind the next one, and 2,000 operations of
+the task that works on the pull requests, one of them still writing."""
 WAITS_SEEDED = {basetake.OCCUPIED: 80, basetake.UNKNOWN: 160, basetake.NOT_SENT: 80, basetake.LOST: 80}
 """The waits for the base of `JOB_VOLUME` by the reason they end with."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
@@ -573,6 +586,9 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
     org = UUID(str(scene_.org))
     stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
+    line = {"org": org, "repo": "dfxswiss/agent", "base": "develop", "limit": basetake.PLACES_READ}
+    live = "SELECT id FROM hub.merge_request WHERE repo = 'dfxswiss/front-api' AND reason = 'base_place'"
+    waiting = [row[0] for row in owner.execute(live).fetchall()]
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
         # the bases of every organization (a writer without an organization limit) and of the writer's ready one
@@ -624,6 +640,11 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
                 "app": list(basestate.APP),
             },
         ),
+        # what goes before a claimed request (`basetake._before`): who holds the place of its base, then who stands
+        # ahead of it in line, here of one that does not stand there yet; and what the waiting ones of a list wait for
+        "basetake._PLACES": (basetake._PLACES, {**line, "now": now}),
+        "basetake._AHEAD": (basetake._AHEAD, {**line, "now": now, "request": MEASURED_REQUEST, "since": None}),
+        "requests._BEHIND": (requests._BEHIND, (waiting,)),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before
         # the person's next own merge (`requests._end_refused`, `requests.gives_way`) and the mark of the new request
@@ -773,6 +794,10 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         assert changed.get(WAITING_REQUEST) == (executor.MERGE_UNCONFIRMED, 0), changed
         assert RUNNING_REQUEST not in changed  # its lease is the hub's now: not run out
         _base_waits_found(connection, ran_out, statements["basetake._STATE"][1])
+        ahead = connection.execute(basetake._AHEAD, statements["basetake._AHEAD"][1]).fetchall()
+        assert len(ahead) == basetake.PLACES_READ
+        # every one but the one behind number 7, which stands in no line
+        assert len(connection.execute(requests._BEHIND, (waiting,)).fetchall()) == len(waiting) - 1 == 498
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
