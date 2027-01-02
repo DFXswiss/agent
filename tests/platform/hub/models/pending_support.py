@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
@@ -39,8 +40,10 @@ def left(keys: Keys, write: Write, *, lists: bool = False) -> list[str]:
         before = open_count(keys)
         write(connection, effects)
         written = connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone()
-    expected = [(pending.SIGNAL, {})] if written != (before,) else []
-    assert effects.signals == expected + ([(listnames.SIGNAL, {})] if lists else [])
+    expected: list[tuple[str, dict[str, UUID | int | str]]] = [(pending.SIGNAL, {})] if written != (before,) else []
+    if lists:
+        expected.append((listnames.SIGNAL, {}))
+    assert effects.signals == expected
     return drained(keys)
 
 
