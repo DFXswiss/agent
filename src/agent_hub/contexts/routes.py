@@ -357,11 +357,11 @@ async def _device_work[T](
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return work(connection, device_view(connection, device, root), device)
 
-    if not audits:
+    if not audits and then is None:
         return await asyncio.to_thread(run)
 
     async def whole() -> T:
-        answer = await turns.WRITERS.run(run)
+        answer = await (turns.WRITERS.run(run) if audits else asyncio.to_thread(run))
         if then is not None:
             then(answer)
         return answer
