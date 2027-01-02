@@ -144,7 +144,9 @@ Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanati
     sends for a device (`agent_hub.profiles.device_state.device_json`: the device state's `agent_profiles` and
     `child_profile`; `contracts/common.json#/$defs/device_agent_profile`) carries for `task_orchestrator`
     `withheld_tools: ["Edit", "NotebookEdit", "Write"]`, `brief: "orchestrator_session"` and `children_at_hub: true`.
-    The computed profile is the main session's alone, so no child gets them.
+    The computed profile is the main session's alone, so no child gets them from it.
+    Since the amendment of ADR-094 §1 of 2027-01-02 every profile that may open or change a pull request carries
+    `children_at_hub` alone, also that of a child, so that the hub checks the reviewer it starts.
     Only a runner that announced `profile.tools` gets the fields; an older runner's parser refuses unknown fields of a
     profile.
   - *Runner*: refuses the types and the work VM and browser tools by the profile the hub sends (unchanged); for a
