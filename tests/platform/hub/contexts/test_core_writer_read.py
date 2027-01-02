@@ -766,6 +766,16 @@ def test_an_answer_that_may_lack_repositories_refuses_no_writer(ops: Ops) -> Non
     assert [error(client.get(ask)) for ask in (missing, listed)] == [none("no_writer")] * 2
     ops.desk.execute("UPDATE hub.installation_reach SET partial_at = read_at")
     assert [error(client.get(ask)) for ask in (missing, listed)] == [none("unread")] * 2
+    # only the account of the installation GitHub did not confirm is in doubt, there also what it calls read only
+    read_only = path(session, "example-org/one")
+    ops.desk.execute("UPDATE hub.installation_reach SET read_only = repos, writable = '{}'")
+    for owners, expected in (
+        (["example-org"], ("no_writer", "unread", "unread")),
+        (["someone-else"], ("unread", "no_writer", "no_writer")),
+        (None, ("unread", "unread", "no_writer")),
+    ):
+        ops.desk.execute("UPDATE hub.installation_reach SET partial_owners = %s", owners)
+        assert [error(client.get(ask)) for ask in (missing, listed, read_only)] == [none(item) for item in expected]
     moved = "read_at = read_at + interval '1 second', writes_at = writes_at + interval '1 second'"
     ops.desk.execute(f"UPDATE hub.installation_reach SET {moved}")
     assert [error(client.get(ask)) for ask in (missing, listed)] == [none("no_writer")] * 2
@@ -821,6 +831,49 @@ def test_an_answer_older_than_a_repository_refuses_no_writer(ops: Ops, monkeypat
     monkeypatch.setattr(device_writer, "TOLD_MAX", 1)
     delivered(ops, "push", None, "example-org/new", 1)
     assert error(client.get(other)) == none("unread")
+
+
+@pytest.mark.parametrize(
+    ("event", "action", "read_only", "unnamed"),
+    [
+        ("installation", "new_permissions_accepted", "unread", "unread"),
+        ("installation", "unsuspend", "unread", "unread"),
+        ("installation", "created", "unread", "unread"),
+        ("installation_repositories", "added", "no_writer", "unread"),
+        ("installation_target", "renamed", "no_writer", "unread"),
+        ("installation_repositories", "removed", "no_writer", "no_writer"),
+        ("installation", "suspend", "no_writer", "no_writer"),
+        ("installation", "deleted", "no_writer", "no_writer"),
+    ],
+)
+def test_an_answer_older_than_an_installations_gain_refuses_no_writer(
+    ops: Ops, event: str, action: str, read_only: str, unnamed: str
+) -> None:
+    """Review 1 of #5708: an installation gained rights or repositories after the kept answer, and GitHub has not
+    answered since. The hub does not know then whether the App writes a repository of that account, and it knows it of
+    every other account's. Red before: `no_writer`, and the branch went to a fork."""
+    record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    reach(ops, "example-org/one", "another-org/one")
+    ops.desk.execute("UPDATE hub.installation_reach SET read_only = repos, writable = '{}'")
+    asked = [
+        path(session, name) for name in ("example-org/one", "example-org/new", "another-org/one", "another-org/new")
+    ]
+
+    def found() -> list[Any]:
+        return [error(client.get(ask)) for ask in asked]
+
+    delivered(ops, event, action, "example-org/any", -61)
+    assert found() == [none("no_writer")] * 4
+    delivered(ops, event, action, "example-org/any", 5)
+    assert found() == [none(read_only), none(unnamed), none("no_writer"), none("no_writer")]
+    # GitHub said since that the installation ended, and then told of its return, which no answer confirmed yet
+    ops.desk.execute("UPDATE hub.installation_reach SET ended_at = read_at + interval '90 seconds'")
+    assert found() == [none("no_writer")] * 4
+    ops.desk.execute("UPDATE hub.installation_reach SET failed_at = read_at + interval '1 hour'")
+    delivered(ops, "installation", "unsuspend", "example-org/any", 95)
+    assert found() == [none("unread"), none("unread"), none("no_writer"), none("no_writer")]
 
 
 @pytest.mark.parametrize("cause", ["a deletion", "a lost push"])

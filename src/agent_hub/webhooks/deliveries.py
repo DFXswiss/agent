@@ -231,6 +231,19 @@ _LISTED_ACTIONS: Mapping[str | None, tuple[str, str]] = {
     "removed": ("repositories_removed", LOST),
 }
 """The list an action of `installation_repositories` names, and which way its repositories changed."""
+RIGHTS_GAINED = tuple(
+    sorted(f"{event}.{action}" for (event, action), ways in _INSTALLATION_ACTIONS.items() if (RIGHT, GAINED) in ways)
+)
+"""The deliveries, as `<event>.<action>`, after which an installation may have a right in its account's repositories it
+did not have before."""
+NAMES_GAINED = tuple(
+    sorted(
+        {"installation_repositories.added"}
+        | {f"{event}.{action}" for (event, action), ways in _INSTALLATION_ACTIONS.items() if (NAME, GAINED) in ways}
+        - set(RIGHTS_GAINED)
+    )
+)
+"""Those after which it may only reach a repository of its account it did not reach before."""
 REPOSITORY_ACTIONS = frozenset({"created", "deleted", "renamed", "transferred"})
 """The actions of a `repository` delivery that change which names an installation reaches. GitHub sends no installation
 event for a renamed repository, nor for every new one of an installation of all repositories."""

@@ -54,6 +54,7 @@ GAPS = 20_000
 OUTSIDE = "someone-else/tool"
 LACKING = "another-owner/tool"
 """A repository the kept answer does not name: the deliveries since that answer are looked through."""
+READ_ONLY = "someone-else/repo-1"
 DELIVERIES = 6_000
 """The deliveries stored since that answer, more than the statement looks through (`device_writer.TOLD_MAX`)."""
 EARLY = UUID("00000000-0001-7000-8000-000000000000")
@@ -182,13 +183,20 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
         path(session, OUTSIDE, act="change", number=7),
         path(session, LACKING, branch="feature", login="another"),
     ]
+    # one the installation may only read: the deliveries since the answer are looked through for it as well
+    ops.desk.execute(
+        "UPDATE hub.installation_reach SET read_only = %s, writable = array_remove(writable, %s)",
+        [READ_ONLY],
+        READ_ONLY,
+    )
+    asked.append(path(session, READ_ONLY, branch="feature", login="another"))
     account = {"identity": writer, "login": LOGIN, "installed": True}
 
     def call(target: str) -> float:
         before = len(timer.seen)
         response = client.get(target)
         assert response.status_code == 200, response.text
-        assert response.json()["writer"] == (None if target == asked[-1] else account)
+        assert response.json()["writer"] == (None if target in asked[-2:] else account)
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
 

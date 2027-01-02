@@ -1292,6 +1292,40 @@ def test_a_kept_list_github_did_not_confirm_is_no_complete_answer(
     assert (GIFT in found[0], "gift-org/new" in found[0], found[1]) == (True, True, False)
 
 
+def test_a_renewal_without_an_answer_leaves_every_installation_in_doubt(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 1 of #5708: GitHub told of a change of an installation and then fails for the App itself, while the
+    verifications in force are young and the lists are read. The answer names the accounts it may be wrong about, and
+    the next renewal settles them. Red before: it counted as complete."""
+    made = _verified(world, key)
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (False, frozenset())
+    world.failing.append("gifts")
+    world.own.installation_status = 500
+    assert not made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (True, frozenset({"dfxswiss", "gift-org"}))
+    world.own.installation_status = 200
+    assert made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (True, frozenset({"gift-org"}))  # the other accounts are decided
+    world.failing.clear()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (False, frozenset())
+
+
+def test_an_open_installation_never_verified_has_no_account_to_name(world: World, key: rsa.RSAPrivateKey) -> None:
+    world.failing.append("gifts")
+    made = _provider(world, key)
+    made.verify()
+    found = made.reach_answer()
+    assert found is not None
+    assert (found.partial, found.lacking) == (True, None)
+
+
 def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(
     world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> None:

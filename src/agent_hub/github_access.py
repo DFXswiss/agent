@@ -249,6 +249,9 @@ class Answer:
     """The answer may lack the repositories of a further installation, as its source said with it (`Scope`, `reach`,
     ADR-2842): it is asked again as soon as a failed read, and `Seen.decides` answers for no account without a
     repository in it."""
+    lacking: frozenset[str] | None = None
+    """With `partial`, the accounts (in lower case) of whose repositories and rights it may hold an older word, as its
+    source said with it; None: the source does not know which."""
     installed_at: float | None = None
     """When GitHub last answered which repositories the installation reaches (None: never)."""
     failed_at: float | None = None
@@ -348,7 +351,8 @@ class Scope:
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
         same answer, whether it may lack those of a further installation; a third value, where the source gives one, is
-        what the same answer said of each repository beside its name (`_ask`)."""
+        what the same answer said of each repository beside its name, a fourth of which accounts it may lack some
+        (`_ask`)."""
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
@@ -365,8 +369,9 @@ class Scope:
 
     @property
     def answered_on(self) -> float | None:
-        """The wall time (seconds since the epoch) of GitHub's last answer on the installation's repositories, the time
-        the synchronizer keeps with it (`agent_hub.pulls.linked.keep_installed`); None before the first."""
+        """The wall time (seconds since the epoch) at which the ask of GitHub's last answer on the installation's
+        repositories began, the time the synchronizer keeps with it (`agent_hub.pulls.linked.keep_installed`): what
+        GitHub said of an installation after it is never older than the answer. None before the first."""
         return self._answer.answered_on
 
     @property
@@ -409,21 +414,23 @@ class Scope:
         kept = INSTALLED_RETRY_SECONDS if last.partial else INSTALLED_SECONDS
         return last.installed_at is None or now - last.installed_at >= kept
 
-    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None] | None:
-        """The source's answer: the repositories, whether it may lack some, and what the same answer said of each
-        beside its name (None: a source that says none, `_publish`); None for no answer."""
+    def _ask(self) -> tuple[frozenset[str], bool, frozenset[str] | None, Mapping[str, Any] | None] | None:
+        """The source's answer: the repositories, whether it may lack some, of which accounts (`Answer.lacking`), and
+        what the same answer said of each beside its name (None: a source that says none, `_publish`); None for no
+        answer."""
         if self._reach is not None:
             reached = self._reach()
             if reached is None:
                 return None
             # the one answer of the shared App carries the facts of its names (`DfxAppProvider.reach_answer`)
-            return reached[0], reached[1], reached[2] if len(reached) > 2 else None
+            _repos, _partial, facts, lacking = (*reached, None, None)[:4]
+            return reached[0], reached[1], lacking, facts
         whole = getattr(self._source, "answer", None)
         if whole is not None:  # the names with their facts, of one ask (`InstalledRepositories.answer`)
             answered = whole()
-            return None if answered is None else (answered[0], False, answered[1])
+            return None if answered is None else (answered[0], False, None, answered[1])
         found = None if self._source is None else self._source()
-        return None if found is None else (found, False, None)
+        return None if found is None else (found, False, None, None)
 
     def refresh_installed(self, *, anew: bool = False) -> bool:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
@@ -441,13 +448,13 @@ class Scope:
         verified = not anew or self._renew is None or self._renew()
         now = self._clock()
         if sourced and (anew or self._due(now)):
-            asked = self._number()
+            asked, began = self._number(), self._wall()
             found = self._ask()
             if found is None:
                 ended = None if self._ended is None else self._ended()
-                self._publish(asked, now, None, ended=ended)
+                self._publish(asked, now, None, began=began, ended=ended)
                 return verified and (not anew or ended is not None)
-            self._publish(asked, now, (found[0], found[1]), facts=found[2])
+            self._publish(asked, now, found[:3], began=began, facts=found[3])
         return verified
 
     def _number(self) -> int:
@@ -460,8 +467,9 @@ class Scope:
         self,
         asked: int,
         now: float,
-        found: tuple[frozenset[str], bool] | None,
+        found: tuple[frozenset[str], bool, frozenset[str] | None] | None,
         *,
+        began: float,
         facts: Mapping[str, Any] | None = None,
         ended: str | None = None,
     ) -> None:
@@ -469,7 +477,8 @@ class Scope:
         keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
         same answer said of each repository beside its name: they take their place in the same assignment as the names,
         under the same check of the ask's number, so a dropped or failed result changes neither. None is an answer that
-        says none, which keeps the facts there are."""
+        says none, which keeps the facts there are. `began` is the wall time the ask began, that of an answer
+        (`answered_on`); a failed ask takes the time it ended (`failed_on`)."""
         wall = self._wall()
         with self._lock:
             last = self._answer
@@ -482,18 +491,20 @@ class Scope:
             self._answer = Answer(
                 installed=found[0],
                 partial=found[1],
+                lacking=found[2],
                 installed_at=now,
-                answered_on=wall,
+                answered_on=began,
                 answers=last.answers + 1,
                 failures=last.failures,
                 asked=asked,
                 facts=last.facts if facts is None else facts,
-                facts_on=last.facts_on if facts is None else wall,
+                facts_on=last.facts_on if facts is None else began,
             )
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
-        self._publish(self._number(), self._clock(), (frozenset(repo.lower() for repo in repos), False))
+        names = frozenset(repo.lower() for repo in repos)
+        self._publish(self._number(), self._clock(), (names, False, None), began=self._wall())
 
     @property
     def known(self) -> bool:

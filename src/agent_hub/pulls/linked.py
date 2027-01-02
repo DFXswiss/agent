@@ -1341,19 +1341,18 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
 
 _ANSWERED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, writable, read_at, writes_at, partial_at,"
-    " failed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    " partial_owners, failed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_only = EXCLUDED.read_only,"
     " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at,"
-    " partial_at = EXCLUDED.partial_at,"
+    " partial_at = EXCLUDED.partial_at, partial_owners = EXCLUDED.partial_owners,"
     " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
     " WHERE (r.read_at IS NULL OR r.read_at < EXCLUDED.read_at)"
-    " AND NOT (r.writable = '{}' AND coalesce(r.failed_at > EXCLUDED.read_at, false))"
+    " AND (r.ended_at IS NULL OR r.ended_at < EXCLUDED.read_at)"
 )
 """Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep an
 older answer later): the list, those of it the installation may only read and those it may write, and its time; a failed
-ask keeps its newest time. Nor over the word that the installation ended (`_ENDED`), which leaves nothing writable and
-the time of its ask in `failed_at`: an answer from before it would bring the rights back. A plain failure on a row that
-names nothing writable looks the same, so an older answer another process keeps after it waits for the next one."""
+ask keeps its newest time. Nor over a later word that the installation ended (`_ENDED`, `ended_at`): an answer whose ask
+began before it would bring the rights back."""
 _FAILED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
@@ -1361,13 +1360,14 @@ _FAILED: LiteralString = (
 """Keep the time of a failed ask, never an older one over a newer one; the list stays."""
 _ENDED: LiteralString = (
     "UPDATE hub.installation_reach SET writable = '{}', read_only = ARRAY(SELECT DISTINCT n COLLATE \"C\""
-    " FROM unnest(read_only || repos) AS n WHERE n = ANY(read_only) OR split_part(n, '/', 1) = %s ORDER BY 1)"
-    " WHERE org_id = %s AND writable <> '{}' AND (read_at IS NULL OR read_at <= %s)"
+    " FROM unnest(read_only || repos) AS n WHERE n = ANY(read_only) OR split_part(n, '/', 1) = %(account)s ORDER BY 1),"
+    " ended_at = GREATEST(ended_at, %(at)s)"
+    " WHERE org_id = %(org)s AND (read_at IS NULL OR read_at <= %(at)s)"
 )
 """GitHub said that the installation is removed or suspended (`github_access.Answer.ended`): the last answer's rights
 hold no more. The repositories of its account are ones it may not write; of every other one nobody knows the right,
-since the hub asks for no further installation without its own. Never over a later answer, and the next one brings the
-rights back."""
+since the hub asks for no further installation without its own. `ended_at` keeps when GitHub last said so, each time it
+does. Never over a later answer, and the next one brings the rights back."""
 
 
 def _on(seconds: float | None) -> datetime | None:
@@ -1516,19 +1516,21 @@ def keep_installed(connection: Connection, org_id: str, answer: github_access.An
     App only to write one of the first (`agent_hub.pulls.device_writer`). Both only where this very answer said it, so a
     repository of neither is one whose rights nobody knows, and `writes_at` repeats the time of the answer: a hub of
     before moves `read_at` alone. `partial_at` repeats it too where the answer may lack repositories (`Answer.partial`,
-    hub migration `20270102060000_installation_reach_partial`): a name it does not have is then no refusal. Once GitHub
-    said that the installation ended, the rights of the last answer are taken back (`_ENDED`). `answer` is one value, so
-    names, rights and times are of one answer."""
+    hub migration `20270102060000_installation_reach_partial`): a name it does not have is then no refusal where it is
+    of an account of `partial_owners`, or of any where that is NULL (`Answer.lacking`). Once GitHub said that the
+    installation ended, the rights of the last answer are taken back (`_ENDED`). `answer` is one value, so names, rights
+    and times are of one answer."""
     if answer.answers > STATE.kept[0]:
         said = _said(answer)
         rights = ([name for name in said if said[name] is False], [name for name in said if said[name] is True])
         at = _on(answer.answered_on)
         partial = at if answer.partial else None
-        connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, partial, _on(answer.failed_on)))
+        owners = None if partial is None or answer.lacking is None else sorted(answer.lacking)
+        connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, partial, owners, _on(answer.failed_on)))
     if answer.failed_on is not None:  # also where the row did not take the answer: the time of an end is never lost
         connection.execute(_FAILED, (org_id, _on(answer.failed_on)))
     if answer.ended is not None:
-        connection.execute(_ENDED, (answer.ended, org_id, _on(answer.failed_on)))
+        connection.execute(_ENDED, {"account": answer.ended, "org": org_id, "at": _on(answer.failed_on)})
 
 
 def delivery_orgs(connection: Connection, repo: str) -> list[UUID]:

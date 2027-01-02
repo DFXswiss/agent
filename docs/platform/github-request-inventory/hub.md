@@ -101,7 +101,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Deliveries that come while a pass waits or runs share the next one.
   Of the `repository` deliveries of an `app` hook the first begins a pass at once, and those that follow it share one 60 s after it (`linked.Spacing`).
   A pass of the timer between the two asks for what was told until then, so however many they are they cost at most two such asks per 60 s and process of the hub; one that only finds them relayed by another keeps the same space (`relay._seen`).
-  While a further installation gives no answer, the list is asked for again every 30 s (`INSTALLED_RETRY_SECONDS`), also where its last verification is kept.
+  While a further installation, or the App's own one after such a delivery, gives no answer, the list is asked for again every 30 s (`INSTALLED_RETRY_SECONDS`), also where its last verification is kept.
   While GitHub gives no definite answer to `renew`, each following pass asks the same again, at most once per 60 s without a new delivery.
   Each process of the hub asks once more at its start where there ever was such a delivery, and once for one another process relayed.
   Such a pass also reads what is due like any other, at most 5 queries; the time a pull request is due stays the same, so it moves these reads and adds none to what the rows need.

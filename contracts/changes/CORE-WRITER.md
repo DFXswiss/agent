@@ -35,7 +35,8 @@ Hub migration `20270102015000_core_head_write_newest` adds the indexes of the ne
 - An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`, hub migration `20270102001700_installation_reach_read_only`).
 - It is named only where GitHub's last answer itself said that it may (`writable`); an answer that did not say it, as one a hub of before kept, is `unread` until the next one (#5535).
 - An answer that may lack repositories of a further installation is no word about one it does not name: `unread`, never `no_writer` (hub migration `20270102060000_installation_reach_partial`).
-- So is an answer older than GitHub's delivery that the repository was made, renamed or moved (#5708).
+- It is so only for the accounts whose installation GitHub did not confirm, where the hub knows them (`partial_owners`), and there also for a repository the kept answer calls read only (#5708).
+- So is an answer older than GitHub's delivery that the repository was made, renamed or moved, or that an installation of its account gained repositories or rights (#5708).
 - Once GitHub says that the installation is removed or suspended, its App is named no more, until a later answer.
 - A delivery that says that an installation changed makes the hub ask GitHub again at once, so accepted permissions count without the wait for the ask every 300 seconds (#5535).
 - The place of a branch counts the characters of its name, as the operations do (hub migration `20270102001800_core_branch_place_characters`).

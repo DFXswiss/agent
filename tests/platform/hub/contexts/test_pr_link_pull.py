@@ -2744,17 +2744,42 @@ def test_the_rights_an_installation_has_in_its_repositories_are_kept_with_its_an
 def test_an_answer_that_may_lack_repositories_is_kept_as_one(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of #5535: the row says so with the answer's own time, and the next full answer takes it back."""
     core_org(ops.scene.org)
-    partial, clock = [True], [0.0]
+    clock = [0.0]
+    answer: list[tuple[Any, ...]] = [(True, {})]
     scope = github_access.Scope(
-        ops.scene.org, reach=lambda: (frozenset({NAME}), partial[0], {}), clock=lambda: clock[0], wall=wall_of(ops)
+        ops.scene.org, reach=lambda: (frozenset({NAME}), *answer[0]), clock=lambda: clock[0], wall=wall_of(ops)
     )
-    kept = "SELECT partial_at = read_at FROM hub.installation_reach"
-    job(ops, GitHub(), scope)
-    assert ops.desk.rows(kept) == [(True,)]
-    partial[0], clock[0] = False, 1000.0
-    ops.hub.clock.advance(1000)
-    job(ops, GitHub(), scope)
-    assert ops.desk.rows(kept) == [(None,)]
+    kept = "SELECT partial_at = read_at, partial_owners FROM hub.installation_reach"
+    for said, expected in (
+        ((True, {}), (True, None)),  # a source that does not say of which accounts
+        ((True, {}, frozenset({"gift-org", "another-org"})), (True, ["another-org", "gift-org"])),
+        ((True, {}, None), (True, None)),
+        ((False, {}, frozenset()), (None, None)),
+    ):
+        answer[0] = said
+        job(ops, GitHub(), scope)
+        assert ops.desk.rows(kept) == [expected]
+        clock[0] += 1000.0
+        ops.hub.clock.advance(1000)
+
+
+def test_an_answer_whose_ask_began_before_the_end_is_not_taken(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of #5708: an ask lists the installation, then waits long for a further one; meanwhile another process
+    keeps GitHub's word that it ended. Red before: the answer carried the time its ask ended and brought the rights
+    back."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=True)
+
+    def reach() -> tuple[Any, ...]:
+        ops.hub.clock.advance(10)
+        end = github_access.Answer(failures=1, failed_on=at(ops).timestamp(), ended=NAME.partition("/")[0])
+        with transaction(ops.hub.pool) as connection:
+            linked.keep_installed(connection, ops.scene.org, end)
+        ops.hub.clock.advance(10)
+        return frozenset({NAME}), False, {NAME: fact}
+
+    job(ops, GitHub(), github_access.Scope(ops.scene.org, reach=reach, clock=lambda: 0.0, wall=wall_of(ops)))
+    assert ops.desk.rows("SELECT writable, ended_at IS NULL FROM hub.installation_reach") == [([], False)]
 
 
 @pytest.mark.parametrize("account", [NAME.partition("/")[0], ""], ids=["its account is known", "after a start"])

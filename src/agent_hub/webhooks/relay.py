@@ -357,12 +357,16 @@ def _seen(context: Any, before: int, position: int) -> None:
     before it asked, and its memory is not this one's. What the delivery told is not known here (`linked.UNSAID`). The
     first pass of a process asks for the same reason where there ever was such a delivery. The asks are spaced as the
     relaying process's own where every such delivery since the position this process knew is one whose number is not the
-    hub's to bound (`store.only_spaced`, Review 2 of #5708). `position` is the one it knows from now on."""
+    hub's to bound (`store.only_spaced`, Review 2 of #5708); where that cannot be read, the ask is made at once, and
+    the step goes on. `position` is the one it knows from now on."""
     if before > SEEN.seq:
         spaced = False
         if SEEN.read is not None and not APP_HOOK_HANDOFF:
-            with transaction(context.pool) as connection:
-                spaced = store.only_spaced(connection, SEEN.read, before)
+            try:
+                with transaction(context.pool) as connection:
+                    spaced = store.only_spaced(connection, SEEN.read, before)
+            except Exception as error:
+                LOG.warning("webhooks.relay space of an installation delivery failed (%s)", type(error).__name__)
         SEEN.seq = before
         linked.installation_told((linked.UNSAID,), spaced=spaced)
     SEEN.read = position

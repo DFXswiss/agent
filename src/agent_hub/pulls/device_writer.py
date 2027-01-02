@@ -46,10 +46,10 @@ the first that applies:
   then has the fork for its `home`, the only place the acting account can write; a new pull request has the repository,
   where the hub knows its head there;
 - `unread`: the hub does not know whether one of them could: GitHub never answered what the platform's App reaches, its
-  last answer does not name the repository and may lack some (`partial_at`: a further installation could not be
-  verified, and a new repository of an owner the answer names may be one of those) or is older than a delivery that
-  made, renamed or moved it (`_TOLD_SINCE`), or the workgroup may use another App, of whose installation the hub keeps
-  nothing;
+  last answer says that none can, but may be older than what holds now: for the repository's account (`_DOUBT`: an
+  installation there could not be verified again), or than a delivery that made, renamed or moved it or widened what an
+  installation of its account reaches or may do (`_TOLD_SINCE`), or the workgroup may use another App, of whose
+  installation the hub keeps nothing;
 - `unknown`: nothing the hub keeps says whether the head of a new pull request is in the repository, or, outside the
   core repositories, where the head of the acting account's open pull request is. Only a pull request needs a branch
   that exists; a commit or a push makes it;
@@ -98,7 +98,7 @@ branch has, the branch's row of `hub.core_branch_place` by its key and, for a co
 lost push by four entries of `gh_delivery_gap_lost`, the pull request by its number there and in `hub.covered_pull`
 (`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's row by its number,
 `github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Only for a
-repository that row does not name it also reads the deliveries stored since that answer, by
+repository that row does not call writable it also reads the deliveries stored since that answer, by
 `github_delivery_raw_received` and at most `TOLD_MAX`. Nothing is written. The App's identity is read
 once, when the hub starts (`APP_ID`).
 """
@@ -177,18 +177,31 @@ earlier one does."""
 TOLD_MAX = 5000
 """The newest stored deliveries `_TOLD_SINCE` looks through at most, above an hour of them at the highest day's rate
 (`agent_hub.webhooks.relay.PASS_LIMIT`), while the hub asks GitHub every 300 seconds."""
-NAMING = tuple(sorted(deliveries.REPOSITORY_ACTIONS - {"deleted"}))
-"""The actions of a `repository` delivery that give a repository the name it carries."""
+RIGHTS = list(deliveries.RIGHTS_GAINED)
+NAMES = [*deliveries.NAMES_GAINED, *sorted(f"repository.{way}" for way in deliveries.REPOSITORY_ACTIONS - {"deleted"})]
+"""What `_TOLD_SINCE` looks for, as `<event>.<action>`: what widens an installation's rights, and what widens the names
+it reaches or gives a repository the name it carries."""
+_OWNER: LiteralString = "split_part(%(name)s, '/', 1)"
+_DOUBT: LiteralString = (
+    f"(i.partial_at = i.read_at AND coalesce({_OWNER} = ANY (i.partial_owners), %(name)s <> ALL (i.repos)))"
+)
+"""Whether the kept answer `i` may hold an older word of GitHub about the repository: it may lack some of its account,
+or know older rights there. Where the answer does not know of which accounts, that is every one it does not name."""
 _TOLD_SINCE: LiteralString = (
-    "(SELECT count(*) >= %(most)s OR coalesce(bool_or(d.event = 'repository' AND d.repository = %(name)s"
-    " AND d.action = ANY (%(naming)s)), false) FROM (SELECT x.event, x.action, x.repository"
-    " FROM hub.github_delivery_raw x WHERE x.received_at > i.read_at - interval '1 minute'"
+    "(SELECT count(*) >= %(most)s OR coalesce(bool_or(d.told = ANY (%(rights)s)), false)"
+    " OR (%(name)s <> ALL (i.repos) AND coalesce(bool_or(d.told = ANY (%(names)s)), false))"
+    " FROM (SELECT CASE WHEN CASE WHEN x.event = 'repository' THEN x.repository = %(name)s"
+    f" ELSE x.owner = {_OWNER} END THEN x.event || '.' || x.action END AS told FROM hub.github_delivery_raw x"
+    " WHERE x.received_at > GREATEST(i.read_at, i.ended_at) - interval '1 minute'"
     " ORDER BY x.received_at DESC LIMIT %(most)s) d)"
 )
-"""Whether GitHub told of a repository of this name after the kept answer `i`, or in the minute before it, in which that
-answer may have been on its way: the answer then does not say that no App reaches it (Review 2 of #5708). Of the stored
-deliveries, so it holds from the moment one is accepted, for every process of the hub and however long the next ask
-waits (`agent_hub.pulls.linked.Spacing`). More deliveries than it looks through say nothing either."""
+"""Whether GitHub told of something after the kept answer `i`, or in the minute before it, in which that answer may have
+been on its way, by which an App may write the repository now: an installation of its account gained rights, or, for one
+the answer does not name, gained repositories, or the repository got this name. The answer then does not say that none
+writes it (Reviews 1 and 2 of #5708). What GitHub said last of the installation's end (`ended_at`) is such an answer
+too. Of the stored deliveries, so it holds from the moment one is accepted, for every process of the hub and however
+long the next ask waits (`agent_hub.pulls.linked.Spacing`) or fails. More deliveries than it looks through say nothing
+either."""
 READ = (
     "SELECT s.wg_id,"
     " EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -199,8 +212,9 @@ READ = (
     "   AND (z.owned IS NULL OR n.began >= z.owned) END, false)),"
     " w.id, w.slug, coalesce(i.writes_at = i.read_at AND %(name)s = ANY (i.writable), false),"
     " (w.id IS NOT NULL AND (i.read_at IS NULL OR i.writes_at IS DISTINCT FROM i.read_at"
-    "  OR CASE WHEN %(name)s = ANY (i.repos) THEN %(name)s <> ALL (i.writable || i.read_only)"
-    f"  WHEN i.partial_at = i.read_at THEN true ELSE {_TOLD_SINCE} END))"
+    "  OR CASE WHEN %(name)s = ANY (i.writable) THEN false"
+    "  WHEN %(name)s = ANY (i.repos) AND %(name)s <> ALL (i.read_only) THEN true"
+    f"  WHEN {_DOUBT} THEN true ELSE {_TOLD_SINCE} END))"
     f" OR EXISTS (SELECT 1{_ENABLED} AND a.app_id <> %(app)s),"
     f" o.id, o.slug, CASE WHEN {_KEPT} THEN b.present END, z.owned,"
     "  EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s"
@@ -370,7 +384,8 @@ def device_writer(connection: Connection, view: DeviceView, device: UUID, repo: 
         "unread": UNREAD,
         "app": APP_ID,
         "most": TOLD_MAX,
-        "naming": list(NAMING),
+        "rights": RIGHTS,
+        "names": NAMES,
     }
     found = connection.execute(READ, values).fetchone()
     row = None if found is None else _Row(*found)
