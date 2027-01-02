@@ -986,6 +986,25 @@ On the device, `runner.context_session.rest_reported` (runner migration `2026123
 `git` is an answer only when the file modes were compared as well.
 For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
+Runner migration `20270101234653_rest_modes_proof` cleared every stored `git` once, because it may have come from contents alone.
+It marked each resting session it took the answer from (`recheck` boolean NOT NULL default false): the workspace is checked again once the corrected report `unknown` is queued, and the mark ends with that request or with the next turn.
+Runner migration `20270102052000_former_orchestrators` marked in `runner.orchestrator_session` the sessions that may have been the orchestrator before `20270102034527_orchestrator_session` kept that mark, so no checkpoint of them is asked for.
+No stored time tells whether a session ended before or after the mark came, since the clock of a device can be set back or forward.
+The migration compares the transactions that wrote the row of the session and the row of `20270102034527` in `runner.schema_version` (`xmin`).
+It can meet these kinds of sessions; "before" and "after" mean that order, whatever `ended_at` says:
+
+- A subagent (`depth` above 0): no mark, its due checkpoint stays; only a main session can be the orchestrator.
+- A main session that has not ended: no mark, its due checkpoint stays; if it is the orchestrator, its row of `runner.orchestrator` gave it the mark.
+- A session with a mark, from its row of `runner.orchestrator` when the mark came or from its pairing since: it keeps the mark, and what is due ends.
+- Ended before, in a private organization on a platform device: it gets the mark, and what is due ends, because nothing tells it from a former orchestrator.
+- Ended before, in an organization whose verified log this device does not hold (`runner.log_entry`): the same.
+- Ended before, in an organization whose verified log says that it is not private: no mark, its due checkpoint stays.
+- Ended before, on a device of an organization itself, which the keys of the source `package` in `runner.scope_key` tell: no mark, its due checkpoint stays.
+- Ended before, and its row was written again after the mark came: no mark, its due checkpoint stays as on the runner before, because the order proves nothing any more.
+- Ended after, without a mark: no mark, its due checkpoint stays; it is an ordinary session.
+  One exception: an orchestrator whose takeover the guest answered but whose answer was lost before the mark came has none either, as on the runner before.
+
+A request of an ended session that was dropped is never made again, by the runner before or by this one, so the migration changes none of an unmarked session.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
@@ -1122,7 +1141,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     the marks group the links of one pull request, whatever their state, and the open list and its figures count each open pull request once by the rule of 03-api.md (`POST /v1/workgroups/{wg}/pr-links/same`);
     partial index `pr_link_same` (`wg_id`, `same_epoch`, `same_tag`) WHERE `same_tag` IS NOT NULL (hub migration `20261222135500_pr_link_same`);
     index `pr_link_root` (`wg_id`, `same_epoch` or else `epoch`, `same_tag` or else `tag`), built concurrently (hub migration `20261224232700_pr_link_root`: the links of one pull request by one key, for the open list and its figures)
-  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1) and the creator's registration takes over an adoption's (ADR-608).
+  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1) and the creator's registration takes over the link of an adoption or of a `github.merge_base` (ADR-608).
     `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`).
     With `pr_link_watch` and `pr_link_notice` (ADR-608, only its tag, an HMAC conflict key and a sealed notice), `pr_involvement` (ADR-650), `pr_link_auto_merge` (ADR-695), `milestone_pr` (ADR-1049), the `pr_fix*` tables (ADR-1088) and `pr_link_pull` (ADR-1316 D-2, repository and number in the clear) the tables the "no pull-request table" guard of ADR-014 allows (`test_no_pull_request_table`)
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
@@ -1388,6 +1407,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: index (`posted_at`) WHERE `state` = 'in_progress' (`core_run_check_open`); index (`repo_id`, `head_sha`, `name`, `check_run_id`) (`core_run_check_head`)
   - Notes: the check run with which the job `prflow.run_checks` (`agent_hub.prflow.runchecks`) shows a run started by `workflow_dispatch` on the page of its pull request (hub migration `20261228095911_core_run_check`); a display, never a verdict.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
+- Table: `core_pull_awaited` **(new, ADR-4716 section 3)**
+  - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha`, `runs` jsonb (an array), `unordered` boolean, `at` (when the read began that wrote it)
+  - Notes: the results of check runs the pull readers still wait for on the head of a pull request, because an answer of GitHub took them back (hub migration `20270102084109_core_pull_awaited`, `agent_hub.pulls.awaiting`).
+    `runs` holds per run its workflow, name, GitHub ID, result, end, and whether GitHub listed it without a workflow; `unordered` says that a run was seen with two results whose ends have no order.
+    The transaction that stores such an answer writes the row, and a reader that starts or takes the job over goes on from it.
+    An empty array says that nothing is awaited; a row counts only for the head it names.
+    Never deleted (E-66); an overwrite keeps no version.
 - Table: `core_base_move` **(new, ADR-3826, fourth amendment)**
   - Columns: (`repo_id` → `core_repo`, `name` (a branch, at most 255 bytes)) PK, `org_id`, `moved` bigint (above 0), `moved_at` (the hub's time of that move)
   - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
@@ -2457,6 +2483,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
     It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret), and for an act on GitHub that act; decided and used, never deleted (rule E-66), every update kept in `row_history`
+- Table: `agent_proof`
+  - Columns: `id` PK, `agent_id`, `user_id`, `act` text (`[a-z][a-z0-9_]{0,63}`), `target` text (1 to 256 bytes), `content_sha256` bytea (32 bytes), `challenge` bytea (32 bytes, drawn by the hub), `created_at`, `expires_at`, `signed_at` NULL with `signature` text NULL (the agent's), `acted_at` NULL (only when signed), `voided_at` NULL (never with `acted_at`);
+    partial index of the open rows (`agent_id`, `act`, `target`) WHERE `acted_at` IS NULL AND `voided_at` IS NULL
+  - Notes: the own proof of an agent with full access for an act that a person proves with a passkey (ADR-4880, hub migration `20261231210000_agent_proof`, `agent_hub.agents.proof`).
+    A challenge is signed once within five minutes and acted on once within 24 hours; the revocation of the agent voids its open rows in its own transaction, and a new challenge for the same act and target voids the unsigned one before it.
+    No gesture of the person and no content, only its SHA-256; never deleted (rule E-66), every update kept in `row_history`
 - Table: `orchestrator_claim`
   - Columns: `user_id` PK, `holder_agent` uuid NULL (NULL exactly for the hosted orchestrator), `holder_name` text (`[a-z][a-z0-9-]{0,31}`), `since`, `expires_at`, `way` (`taken`, `handed_over`), `ended_at` NULL
   - Notes: which orchestrator of a user runs the passes (ADR-2807, hub migration `20261226100731_orchestrator_claim_and_leads`, `agent_hub.orchestration`); live while `ended_at` is NULL and `expires_at` is ahead.
@@ -3201,7 +3233,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_at` alone.
   - Since migration `20261224111500_pull_record_pull_light`, behind the same switch, all NULL without a default: `light_head` text (CHECK a full SHA) and `light_at` timestamptz, both or none (CHECK `pull_record_pull_light`), the start of the light checks a clean Review 1 record of the head asked for.
     `light_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): what the job `records.outside_light` made of it.
-    With the outcome `done`, `light_at` becomes the time the start was sent or, when later, that of a read which began before it, whichever of the two commits first: no read up to then tells the checks of the start.
+    With the outcome `done`, `light_at` becomes the time the start was sent or, when later, that of the read the row keeps by then, also of one that began after the start; a read written after the outcome moves it on only when it began before it.
+    No read up to `light_at` tells the checks of the start.
     `read_due_at` timestamptz: the time the hub's last read named for the next one, a minute while the row is busy, else half an hour (`agent_hub.records.outside_read`, "The read budget").
     Partial index `pull_record_pull_light_due` (`light_at`, `id`) of the starts without an outcome.
     `pull_record_pull_due` is made anew as (`org_id`, `read_due_at` NULLS FIRST, `id`) of the rows open or unread, with `pull_record_pull_changed` (`org_id`, `read_at`, `id`) of the rows whose `updated_at` or `head_at` is after `read_at`, and `pull_record_pull_compare` (`ready_at`, `id`) of the Readies GitHub answered without their head once a later read named facts (`ready_outcome` `compare`).
