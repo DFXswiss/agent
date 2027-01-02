@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The central executor takes the release review of an agent with full access on the agent's own signature and the verified log; an older runner answers such a request review_invalid."}

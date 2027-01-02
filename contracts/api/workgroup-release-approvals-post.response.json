@@ -2,6 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals-post.response.json",
   "title": "POST /v1/workgroups/{wg}/release-approvals response",
-  "description": "Body of a successful response to POST /v1/workgroups/{wg}/release-approvals (ADR-1821): the release request with its approvals, state ordered and its merge request once the approval completed the count.",
-  "$ref": "objects.json#/$defs/release_approval_request"
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/release-approvals (ADR-1821): the release request with its approvals, state ordered and its merge request once the approval completed the count; or, for the first request of an agent with full access, proof alone: the challenge of the act release_approve over exactly the release text, which the agent signs with its own key (ADR-5312 section 7) - nothing is stored for the release by that request.",
+  "anyOf": [
+    {
+      "$ref": "objects.json#/$defs/release_approval_request"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "proof": {
+          "$ref": "objects.json#/$defs/agent_proof_challenge"
+        }
+      },
+      "required": [
+        "proof"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

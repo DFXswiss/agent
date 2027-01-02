@@ -753,7 +753,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "wg": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
-            "action": [{"type": "string", "enum": ["created", "people_changed", "retired"]}],
+            "action": [{"type": "string", "enum": ["created", "people_changed", "retired", "taken_over"]}],
             "by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
@@ -3803,6 +3803,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
             "fingerprint": [{"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"}],
             "written_by": [{"type": "string", "enum": ["app", "person"]}],
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },

@@ -35,7 +35,8 @@ and writes for no other text: what the hub judged and what is written are the sa
 - `ended`: the text expired (`expired`), the pull request is not open from `staging` into `main` (`not_open`), its
   head (`stale_head`) or `main` (`stale_base`) is not the approved one or was another since the approval, or another
   approval of the release took the request's place (`replaced`, without a `release`), or the request had its
-  `MAX_WRITES` writes and facts read after the last one are kept (`exhausted`): no review is written any more;
+  `MAX_WRITES` writes and facts read after the last one are kept (`exhausted`), or the approval of the agent that
+  signed the request does not count (`unapproved`, **The agent that approved**): no review is written any more;
 - `wait`: the facts are missing or older than `facts.MAX_AGE` (`facts_missing`), or an earlier write for this commit
   is not confirmed (`unconfirmed`): the facts kept so far were not read later than `SETTLE` after it;
 - `write`: one write, recorded as `written_at` in the same transaction, before the executor sends anything.
@@ -44,6 +45,15 @@ So a write whose answer was lost, also by a restart of the executor or before a 
 another one only once facts read after it show that no review came of it. The executor compares the lists with the App's
 bot account, which its record names. The merge tree is not judged
 here: it follows from the head and the base, and the merge checks it again (`gate.check_merge`).
+
+**The agent that approved** (ADR-5312 section 9). A request that the person's agent with full access signed stands for
+that agent's own approval of the release. The hub serves such a request only while the agent is active
+(`requests.store.serves`), so the question of a revoked agent's request is refused and the executor writes nothing.
+Beyond that `ask` answers `ended` with `unapproved` unless the agent's approval of this release still counts: the agent
+is active with the generation the approval is stored with, its key is still its approval key, and the device still
+allowlists that key (`standing`). Every answer names in `agent` the agent and the generation the approval is stored
+with, null for a request the person signed; the executor compares both with the agent its verified log proves. An
+executor that gets no answer writes nothing.
 
 **Again after a failure.** A merge request that was refused for want of the review, or because the head did not pass the
 merge assessment (`RENEWABLE`), does not use the release request up: while the text is valid and nothing moved, the
@@ -62,6 +72,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth.approval_keys import COUNTS
 from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -149,6 +160,16 @@ ONE_BY_ONE = (
 """Two requests for the same commit (an earlier release text whose request still runs) are answered one after the
 other, so the second sees the first one's write. Only `ask` takes this lock, after its request row, so it closes no
 circle with another one."""
+OF_AGENT = (
+    f"SELECT a.agent_gen, a.fingerprint, {COUNTS} FROM hub.release_review v"
+    " JOIN hub.release_approval a ON a.release_id = v.release_id AND a.person_id = v.person_id"
+    " WHERE v.request_id = %s AND a.agent_id = %s ORDER BY a.at DESC LIMIT 1"
+)
+"""The newest approval the agent that signed the request gave for its release: the generation it is stored with, its
+key's fingerprint and whether it still counts (`auth.approval_keys.COUNTS`). The unique key of the review and the few
+approvals of its release."""
+UNAPPROVED = "unapproved"
+"""The request was signed by an agent whose approval of the release does not count (any more): no review is written."""
 WRITES = "UPDATE hub.release_review SET written_at = %s, writes = writes + 1 WHERE request_id = %s"
 MOVED = (
     "UPDATE hub.core_pull p SET changed_at = %(at)s FROM hub.core_repo r WHERE r.org_id = %(org)s"
@@ -179,14 +200,22 @@ class Review:
 
 
 def release(
-    connection: Connection, user: UUID, envelope: dict[str, Any], now: datetime, *, slot: UUID, root_key: bytes
+    connection: Connection,
+    user: UUID,
+    envelope: dict[str, Any],
+    now: datetime,
+    *,
+    slot: UUID,
+    root_key: bytes,
+    sender: UUID | None = None,
 ) -> store.RequestRow:
     """Store the sealed request of the approving person and release it to the central executor it is sealed to (module
     docstring; any other device is refused, `requests.store.require_central`, judged by the platform root key
     `root_key`); `slot` is the release request, so the reviews of two releases never replace each other. A request
-    stored before is refused (`id_conflict`): it belongs to another approval."""
+    stored before is refused (`id_conflict`): it belongs to another approval. `sender`: the person's agent with full
+    access that approved and signed the request, None for the person."""
     created = store.create_request(
-        connection, user, envelope, now, slot=slot, root_key=root_key, kinds=store.APPROVAL_ONLY
+        connection, user, envelope, now, slot=slot, root_key=root_key, kinds=store.APPROVAL_ONLY, sender=sender
     )
     if created.replayed:
         raise HubError("id_conflict")
@@ -227,14 +256,28 @@ def _judged(connection: Connection, row: tuple[Any, ...], now: datetime) -> tupl
     return "write", None
 
 
-def ask(connection: Connection, request: UUID, now: datetime) -> dict[str, Any]:
+def standing(connection: Connection, request: UUID, agent: UUID | None) -> tuple[bool, dict[str, Any] | None]:
+    """Whether the approval behind the request still lets a review be written, and the agent it is stored for
+    (**The agent that approved**): always for a request the person signed; for one an agent signed only while that
+    agent's own approval of the release counts and the device still allowlists its key."""
+    if agent is None:
+        return True, None
+    found = connection.execute(OF_AGENT, (request, agent)).fetchone()
+    if found is None or not found[2] or not gate.listed(found[1], agent):
+        return False, None
+    return True, {"id": str(agent), "gen": found[0]}
+
+
+def ask(connection: Connection, request: UUID, now: datetime, *, agent: UUID | None = None) -> dict[str, Any]:
     """`POST /v1/device/requests/{id}/release-review`: what the central executor may do now for the locked, active
-    request (module docstring); `write` is recorded before it is answered."""
+    request (module docstring); `write` is recorded before it is answered. `agent`: the agent that signed the request,
+    None for one the person signed."""
     connection.execute(ONE_BY_ONE, (request,))
     row = connection.execute(ASKED, (request,)).fetchone()
     if row is None:
-        return {"state": "ended", "reason": "replaced", "release": None, "approved": [], "no_access": []}
-    state, reason = _judged(connection, row, now)
+        return {"state": "ended", "reason": "replaced", "release": None, "approved": [], "no_access": [], "agent": None}
+    holds, named = standing(connection, request, agent)
+    state, reason = _judged(connection, row, now) if holds else ("ended", UNAPPROVED)
     if state == "write":
         connection.execute(WRITES, (now, request))
     ours = row[3] == parse(row[1]).head  # approvals of another head say nothing about this one
@@ -244,6 +287,7 @@ def ask(connection: Connection, request: UUID, now: datetime) -> dict[str, Any]:
         "release": row[9],
         "approved": list(row[4] or []) if ours else [],
         "no_access": list(row[5] or []) if ours else [],
+        "agent": named,
     }
 
 

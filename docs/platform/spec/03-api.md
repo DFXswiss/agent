@@ -591,6 +591,17 @@ A credential is in one of the two tables only, and "active approval key" means e
   - Right: user
   - Request → Response: → `{}`; sets `retired_at` and deletes nothing; an unknown, foreign or retired one is `404 not_found`
 
+The person's agent with full access takes these steps with its own key (ADR-5312 section 4); it makes no gesture and holds no passkey.
+Its approval key is its own Ed25519 signing key: an `ssh-ed25519` line, whose credential ID is the SHA-256 of its OpenSSH key blob.
+
+- `register/begin {own_key: true}` → `{proof}`, the challenge of the act `approval_key_add` (`objects.json`, `agent_proof_challenge`); `register/finish {proof_id, signature}` → `{credential_id}`.
+  A browser session that sends one of these forms is `400 request_invalid`.
+- `GET /v1/me/approval-passkeys?agent_keys=true` also answers `agent_keys:[{agent_id,credential_id,key,fingerprint,created_at}]` on the first page, the keys of the caller's active agents; without the query the answer has exactly the fields above.
+  An agent that asks with the query is the caller's active agent with full access (`agents.fullaccess.require_active_full`); every other agent is `403 forbidden`, a revoked one `401 key_revoked`.
+- `DELETE` with the credential ID of an agent's key retires that key.
+- Such a key is an approval key only while its agent is active; it ends with the agent's revocation, in the transaction of the revocation.
+- Audit `agent.proof {proof: agent_key, agent, act, step}`, and the person is told (`agent_act`).
+
 Audit: `auth.recovery {step: passkey_add}` for the proof, `auth.passkey_add` and `auth.passkey_remove` with `purpose: approval`, `read.me.approval_passkeys`.
 The platform never writes an allowed-signers list: the line of a retired approval passkey or of a removed sign-in passkey is removed from every device by hand.
 
@@ -991,6 +1002,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A key used before may give it and counts no second time (its gesture is kept in `hub.release_approval_again`).
     `credential_id` is an active approval key of the caller, a sign-in passkey or a dedicated one (section 4.1b; `400 credential_invalid`), and `signature` its WebAuthn SSHSIG over exactly the text with the platform's RP ID and origin, UP and UV, no AT/ED and no crossOrigin (`401 signature_invalid`); one approval per key fingerprint (`key_used`).
     The same signature again answers unchanged and writes nothing but the pipeline's audit row `request.write`.
+    The person's agent with full access approves with its own key in two requests (ADR-5312 section 7).
+    A body without `credential_id`, `signature` and `agent_proof` answers `{proof}`, the challenge of the act `release_approve` over exactly the text, and stores nothing for the release; the second body carries `signature`, the Ed25519 SSHSIG of its approval key over the text (namespace `dfx-deploy-prd`), and `agent_proof {proof_id, signature}`.
+    Every condition of this endpoint holds for it unchanged; its key is its active approval key (`400 credential_invalid`), the device allowlists that key as an `ssh-ed25519` line, and the agent itself delivered the sealed signature entry.
+    Its approval is bound to it, its audit rows say `proof: agent_key` with the agent, and it counts only while the agent is active; beside an approval its person gave with a key of their own it adds none.
     The device's mailbox of `target` must hold the sealed signature entry of this key over the request, stored by the approving person (`409 conflict` reason `signature_undelivered`, nothing stored; another member's entry never counts); the executor counts only approvals whose entries their own persons delivered.
     `count` is the stored approvals that still count (the key still allowlisted and its passkey neither removed nor retired), never more than `approvals`; an ordered request whose approval stops counting stays `ordered`, the executor refuses its merge request (`release_unapproved`) and the way on is a new proposal of the device.
     A `void` request's `count` is 0, also once a withdrawn key is allowlisted again: its approvals never count again (ADR-1821 section 6), and its `pr.release_approval` row of the event `void` keeps the count at the void.
@@ -4766,6 +4781,8 @@ It goes to a valid central executor only (`403 device_not_assigned` for any othe
 A device that is no valid central executor any more neither fetches nor answers it (`404 not_found`), and a runner that is none answers it `failed` `forbidden`.
 Before every write the central executor asks the hub (`POST /v1/device/requests/{id}/release-review`), and it reads nothing at GitHub.
 It writes only when the `release` of that answer is the SHA-256 of the text in the body.
+The person's agent with full access hands in `{text, signature, key, agent_proof}` with its approval, signed by itself: its own Ed25519 key, its SSHSIG over the text and the statement `{challenge, expires, signature}` it signed for the act `release_approve` (ADR-5312 section 9).
+The central executor verifies all of it against the verified log of its organization and writes only when the hub's answer names that agent.
 The central executor answers once, `done` with the `outcome` and `final`, and posts the same outcome beside the sealed response
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
@@ -6641,6 +6658,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `PUT /v1/deploy-targets/{id}/ask`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{ask, expected_version}` → `{version}`; a new version of the row, the old value kept (E-66); another `expected_version` is `409 version_conflict` with `detail.expected`, a repeat of the last change answers its version
+  - With `take_over: true` the request changes no people to ask: the caller takes over a target that an agent with full access registered, so it no longer ends with that agent's revocation (ADR-5312 section 5); an agent that takes it over binds it to itself, and a target bound to nobody else answers its version unchanged
 - Endpoint: `POST /v1/deploy-targets/{id}/retire`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{}` → `{}`; sets `retired_at`, changes nothing else and deletes nothing; a retired target accepts no entry and no change (`404 not_found`), its entries stay readable for members
@@ -6654,6 +6672,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `POST /v1/deploy-targets/{id}/signatures`
   - Auth, right: browser, `wg:read` (an agent paired to a session is refused, ADR-1750 G1)
   - Request → Response: one entry of the kind `signature` (boxes `device` and `reader`) → `201 {seq}` or `200 {seq}` as above
+  - The person's agent with full access stores an entry only with the fingerprint of its own approval key (`403 forbidden`, `key_not_own`), and one per request of the target: a further entry of that key for the request is `409 conflict` with `key_signed` (ADR-5312 section 6)
 
 The hub's checks of an entry are those of ADR-849 section 3.4 (`agent_hub.deploy.mailbox.check_entry`): exact key sets, formats, the endpoint's kind and the path's target.
 It also checks exactly the boxes of the kind, each of at least 48 bytes, and for a proposal a `meta.not_after` after the hub's time and at most 24 hours and 5 minutes ahead (`400 header_invalid`).
@@ -6671,7 +6690,7 @@ The device's requests are unsigned for the hub's gate, so the anonymous limit of
 
 Rate limits per target, counted only after the authentication: entry reads 60 per minute, proposals 30 per hour, status 120 per hour, signatures 30 per hour and person (`429 rate_limited` with `Retry-After`).
 
-Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
+Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired|taken_over, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
 In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
 In `deploy.target`, `by` is the person also when the person's own-identity agent wrote, whose ID is the row's `agent_id`.
 A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.
@@ -7244,7 +7263,9 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the hub never stores it: it relays the newest one per request in the unlogged `hub.request_picture` (an older or equal frame is answered and dropped) until the next response after that frame's `verify`, the request's end or, at the latest, the next `requests.expire` pass after its expiry; no audit row, no stream frame (the `verify` response that follows tells the browsers)
 - Endpoint: `POST /v1/device/requests/{id}/release-review` **(ADR-1821 section 7)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.release_review` (`403 forbidden` otherwise)
-  - Request → Response: `{}` → `{state, reason, release, approved, no_access}`: whether it may write the GitHub approval now, judged from the hub's database alone
+  - Request → Response: `{}` → `{state, reason, release, approved, no_access, agent}`: whether it may write the GitHub approval now, judged from the hub's database alone
+    - `agent` (ADR-5312 section 9): `{id, gen}` of the agent with full access that signed the request and the generation its approval of the release is stored with, null for a request the person signed.
+      A request whose agent is revoked is not served (`404 not_found`), and `state` `ended` with `reason` `unapproved` says that the agent's approval counts no longer (its key is no approval key any more, or the receiving device lists it no longer)
     - `state` `write`: one write, recorded in `hub.release_review.written_at` before the answer
     - `state` `wait`: `reason` `facts_missing` (no facts of the pull request, or older than 180 seconds) or `unconfirmed` (an earlier write for the same commit, and no facts whose read began more than 60 seconds after it)
     - `state` `ended`: `reason` `expired`, `not_open`, `stale_head`, `stale_base`, `replaced` or `exhausted` (the request had its 3 writes, `hub.release_review.writes`, and facts read after the last one are kept); nothing is written any more

@@ -10,6 +10,12 @@ JSON. An entry whose `id` the target already holds with the same canonical bytes
 idempotent repeat); with other bytes `409 event_conflict`. `page` answers the entries with `seq > after` in ascending
 order or those with `seq < before` in descending order, at most `limit`.
 
+A signature entry that the person's agent with full access stores names that agent (`by_agent`, `by_gen`) and carries
+the signature of the agent's own approval key (ADR-5312 section 6). It counts and is handed out only while the agent is
+active: after the agent's revocation `page` leaves it out, for the device as for every reader. The own key of an agent
+signs one request of a target once: the target holds one signature entry of it per request, and a further one is
+`409 conflict` with `key_signed`, whoever counts the first one. The same entry sent again stays the idempotent repeat.
+
 **Device authentication** (`authenticate`, section 3.6), in this order: the three headers (`401 signature_missing`)
 and the forms of the headers and of the request line (`400 header_invalid`, as `mailbox.device_request_text` refuses
 them); the target exists and is not retired (`404 not_found`); `|time - hub time| <= 300 s` (`401 time_skew`); the
@@ -44,6 +50,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import production
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import canonical, format_time, parse_json
@@ -73,6 +80,8 @@ HEADER_NONCE = "x-deploy-nonce"
 HEADER_SIGNATURE = "x-deploy-signature"
 DEVICE_HEADERS = (HEADER_TIME, HEADER_NONCE, HEADER_SIGNATURE)
 DEVICE = "device"
+KEY_SIGNED = {"reason": "key_signed"}
+"""The detail of the refusal of a further signature entry of an agent's own key for a request it signed already."""
 
 
 @dataclass(frozen=True)
@@ -196,6 +205,18 @@ def _write_limit(connection: Connection, target: Target, kind: str, by_user: UUI
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
 
 
+def _once(connection: Connection, target: Target, bound: production.Bound, meta: Mapping[str, Any]) -> None:
+    """The own key of an agent signs one request of a target once (module docstring): `409 conflict` with `key_signed`
+    for a further entry of it. One probe of the index `deploy_entry_signature`."""
+    held = connection.execute(
+        "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND request = %s AND fingerprint = %s"
+        " AND kind = 'signature' AND by_agent = %s LIMIT 1",
+        (target.id, meta.get("request"), meta.get("fingerprint"), bound.agent_id),
+    ).fetchone()
+    if held is not None:
+        raise HubError("conflict", detail=dict(KEY_SIGNED))
+
+
 def parse_entry(body: bytes) -> object:
     """The request body as JSON (`400 header_invalid` for anything else)."""
     try:
@@ -270,9 +291,14 @@ def append(
     entry: object,
     by_user: UUID | None,
     user_check: Callable[[Connection, Target], None] | None = None,
+    signer: Callable[[Connection, Target, datetime], tuple[production.Bound | None, list[Any]]] | None = None,
 ) -> Appended:
     """Store one entry of `kind` for the target (module docstring). `by_user` is the person of a signature (None for
-    the device); `user_check(connection, target)` checks the person's right before anything is stored."""
+    the device); `user_check(connection, target)` checks the person's right before anything is stored.
+    `signer(connection, target, now)` answers the agent with full access that stores a signature, under the target's
+    lock, and the notification of its person (`agents.production.taken`, ADR-5312): the entry is bound to that agent
+    and names the fingerprint of the agent's own approval key (`403 forbidden`, `key_not_own`), once per request
+    (`409 conflict`, `key_signed`)."""
     now = context.clock()
     with transaction(context.pool) as connection:
         target = targets.active(connection, target_id, lock=True)
@@ -289,10 +315,17 @@ def append(
             return Appended(int(stored[0]), False)
         _write_limit(connection, target, kind, by_user, now)
         meta: dict[str, Any] = header["meta"]
+        bound: production.Bound | None = None
+        told: list[Any] = []
+        if signer is not None:
+            bound, told = signer(connection, target, now)
+        if bound is not None:
+            production.require_own(connection, bound, meta.get("fingerprint"))
+            _once(connection, target, bound, meta)
         row = connection.execute(
             "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint, not_after,"
-            " deployed, by_user, entry, received_at)"
-            " SELECT %s, COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
+            " deployed, by_user, entry, received_at, by_agent, by_gen)"
+            " SELECT %s, COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
             " FROM hub.deploy_entry WHERE target_id = %s RETURNING seq",
             (
                 target.id,
@@ -307,6 +340,8 @@ def append(
                 by_user,
                 text,
                 now,
+                None if bound is None else bound.agent_id,
+                None if bound is None else bound.gen,
                 target.id,
             ),
         ).fetchone()
@@ -314,16 +349,22 @@ def append(
         _audit_entry(connection, target, seq=seq, kind=kind, meta=meta, by=by_user, now=now)
         # a proposal opens a request (and supersedes the older one), a status may name it deployed (ADR-849 section 7)
         notified = attention.derive(connection, target, now) if kind in DEVICE_KINDS else []
-    return Appended(seq, True, tuple(notified))
+    return Appended(seq, True, (*notified, *told))
 
 
+LIVE = production.alive("by_agent", "by_gen")
+"""An entry an agent with full access stored is handed out only while that agent is active (ADR-5312 section 3)."""
 PAGE_AFTER = (
-    "SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq > %s ORDER BY seq LIMIT %s"
+    f"SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq > %s AND {LIVE}"
+    " ORDER BY seq LIMIT %s"
 )
 PAGE_BEFORE = (
-    "SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq < %s ORDER BY seq DESC LIMIT %s"
+    f"SELECT seq, entry, received_at FROM hub.deploy_entry WHERE target_id = %s AND seq < %s AND {LIVE}"
+    " ORDER BY seq DESC LIMIT %s"
 )
-"""One page of a target's entries on the primary key `(target_id, seq)`, read forward or backward."""
+"""One page of a target's entries on the primary key `(target_id, seq)`, read forward or backward. The signature entry
+of an agent revoked since is left out, so the numbers of a page may have a gap there; the rows it passes over are the
+few signatures of revoked agents (`PER_HOUR`)."""
 
 
 def page(context: HubContext, target: Target, *, start: int, limit: int, newest: bool = False) -> bytes:

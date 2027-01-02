@@ -60,6 +60,7 @@ from agent_hub.automerge import mergerules, selfmerge
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.errors import HubError
 from agent_hub.merging import requests as merging
 from agent_hub.orgs import rights as org_rights
@@ -181,7 +182,7 @@ _NEWEST = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _ONE = f"SELECT {_COLUMNS}, state FROM hub.person_act WHERE id = %s AND org_id = %s AND person_id = %s"
-_TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
+_TARGET = f"SELECT t.wg_id FROM hub.deploy_target t WHERE t.id = %s AND t.org_id = %s AND {deploy_targets.live('t')}"
 _FORK = (
     "SELECT 1 FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s"
     " WHERE r.org_id = %s AND r.full_name = %s AND f.facts ->> 'fork' = 'true'"

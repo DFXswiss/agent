@@ -338,9 +338,12 @@ def task_create(
     handling: str | None = None,
     optional_mode: str | None = None,
     todos: list[str] | None = None,
+    release_request: str | None = None,
     release_review: dict[str, object] | None = None,
 ) -> dict[str, Any]:
-    """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
+    """A new task with its first prompt in workgroup `wg` (with `release_request` the canary task of that release
+    request, ADR-1821 section 13: it waits without a device, so none is assigned for it;
+    with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
     the task is sent, so the first prompt never names an object the hub does not hold) (on the chosen device and VM and
     with the chosen GitHub
@@ -381,7 +384,7 @@ def task_create(
     model = model_choice(model_id)
     task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     sealed = _sealed_files(account, (org, wg), None, blobs)
-    assigned = ensure_device(account, org, wg) if device is None else None
+    assigned = ensure_device(account, org, wg) if device is None and release_request is None else None
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:
         refs = [ref for ref, _object, _chunks in sealed]
@@ -393,11 +396,13 @@ def task_create(
         body["start"] = True
     if model is not None:
         body["model_id"] = model
-    if placement is not None:
-        body["placement"] = placement
-    if analysis is not None:
-        body["analysis"] = analysis
-    body.update({} if release_review is None else {"release_review": release_review})
+    named = {
+        "placement": placement,
+        "analysis": analysis,
+        "release_request": release_request,
+        "release_review": release_review,
+    }
+    body.update({name: value for name, value in named.items() if value is not None})
     try:
         answer = _posted(account, body, chosen, optional_mode)
     except PlatformError as error:

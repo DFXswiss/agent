@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from agent_hub.agents import production
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.credentials.routes import user_author
 from agent_hub.db import snapshot
@@ -77,6 +79,9 @@ class AskBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ask: list[Uuid] = Field(max_length=targets.MAX_ASK)
     expected_version: int = Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)
+    take_over: bool = Field(default=False, strict=True)
+    """True: the request takes over a target an agent registered (`targets.take_over`, ADR-5312) and changes nothing
+    else; `ask` is not read."""
 
 
 class EmptyBody(BaseModel):
@@ -136,6 +141,21 @@ def _seq(appended: entries.Appended) -> JSONResponse:
     return JSONResponse({"seq": appended.seq}, status_code=201 if appended.created else 200)
 
 
+def _taking(
+    connection: Any, principal: CurrentPrincipal, act: str, now: datetime, told: list[Any]
+) -> Callable[[UUID], production.Bound | None]:
+    """What a step of a deploy target asks once it holds its own lock: the agent with full access that takes the step
+    `act` on the target, None for a browser session (`agents.production.taken`, ADR-5312). The notification of the
+    person goes to `told`, which the route publishes after its commit."""
+
+    def made_by(target: UUID) -> production.Bound | None:
+        bound, notices = production.taken(connection, principal, act, target, now)
+        told.extend(notices)
+        return bound
+
+    return made_by
+
+
 # --- deploy targets (ADR-849 section 4) ---
 
 
@@ -150,11 +170,15 @@ async def create_target(wg: str, body: CreateBody, context: Context, principal: 
         ask=[UUID(item) for item in body.ask],
     )
 
-    def work(connection: Any) -> UUID:
-        author = user_author(connection, principal)
-        return targets.create(connection, wg=wg_id, new=new, author=author, user=user, now=context.clock())
+    def work(connection: Any) -> tuple[UUID, list[Any]]:
+        author, now = user_author(connection, principal), context.clock()
+        told: list[Any] = []
+        made_by = _taking(connection, principal, production.TARGET_ADD, now, told)
+        created = targets.create(connection, wg=wg_id, new=new, author=author, user=user, now=now, made_by=made_by)
+        return created, told
 
-    created = await _in_transaction(context, work)
+    created, notified = await _in_transaction(context, work)
+    await rules.publish_rows_async(context, notified)
     return {"id": str(created)}
 
 
@@ -203,6 +227,18 @@ async def put_ask(id: str, body: AskBody, context: Context, principal: CurrentPr
 
     def work(connection: Any) -> tuple[int, list[Any]]:
         now = context.clock()
+        if body.take_over:  # the explicit step that binds a target an agent registered to the one who takes it
+            told: list[Any] = []
+            version = targets.take_over(
+                connection,
+                target_id=target_id,
+                expected_version=body.expected_version,
+                author=user_author(connection, principal),
+                user=user,
+                now=now,
+                made_by=_taking(connection, principal, production.TARGET_TAKE, now, told),
+            )
+            return version, told
         version = targets.set_ask(
             connection,
             target_id=target_id,
@@ -328,7 +364,19 @@ async def post_signature(id: str, request: Request, context: Context, principal:
     def reader(connection: Any, target: Target) -> None:
         rights.require(connection, user, rights.WG_READ, wg_id=target.wg_id)
 
+    def signer(connection: Any, target: Target, now: datetime) -> tuple[production.Bound | None, list[Any]]:
+        # the agent with full access that stores the entry, asked under the target's lock (ADR-5312 section 6)
+        return production.taken(connection, principal, production.SIGN, target.id, now)
+
     appended = await asyncio.to_thread(
-        entries.append, context, target_id=target_id, kind="signature", entry=entry, by_user=user, user_check=reader
+        entries.append,
+        context,
+        target_id=target_id,
+        kind="signature",
+        entry=entry,
+        by_user=user,
+        user_check=reader,
+        signer=signer,
     )
+    await rules.publish_rows_async(context, appended.notified)
     return _seq(appended)

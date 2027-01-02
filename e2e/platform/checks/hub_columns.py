@@ -198,7 +198,8 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   expires_at:time confirmed_at:time claimed_at:time last_used_at:time revoked_at:time replaces:uuid
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
-  vm_claim:code vm_claim_at:time vm_claim_outcome:code vm_claim_missing_since:time
+  vm_claim:code vm_claim_at:time vm_claim_outcome:code vm_claim_missing_since:time approval_key_at:time
+  approval_key_proof:uuid approval_key_retired_at:time
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
   removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time
@@ -211,7 +212,7 @@ central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids person_id:uuid@ids
   state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
   seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
-  updated_at:time
+  updated_at:time agent_id:uuid
 release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
   base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
   findings:number record_id:uuid closing:flag created_at:time updated_at:time posted_at:time
@@ -842,10 +843,12 @@ credit_origin: billing | org_id:uuid purchased_micro_usd:number other_micro_usd:
   referral_day:time updated_at:time
 deploy_attention: deploys | target_id:uuid user_id:uuid org_id:uuid wg_id:uuid request:code not_after:time since:time
 deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid kind:code request:code
-  fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
+  fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time by_agent:uuid
+  by_gen:number
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
   updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time ask_total:number
+  made_by_agent:uuid made_by_gen:number taken_over_by:uuid taken_over_at:time
 device_decision: metrics | id:uuid device_id:uuid device_kind:code field:code value:clear updated_at:time
   updated_by:uuid
 device_decision_carry: metrics | device_id:uuid value:flag requested_at:time decided_at:time
@@ -1151,9 +1154,9 @@ relay_grant: operations | grant_id:uuid session_id:uuid executor_id:uuid boot_ke
   created_at:time
 relay_key: operations | id:number session_id:uuid device_id:uuid boot_key:bytes reported_at:time
 release_approval: deploys | id:uuid release_id:uuid org_id:uuid wg_id:uuid person_id:uuid credential_id:bytes
-  fingerprint:code signature:clear at:time
+  fingerprint:code signature:clear at:time agent_id:uuid agent_gen:number proof_id:uuid
 release_approval_again: deploys | id:uuid release_id:uuid org_id:uuid wg_id:uuid person_id:uuid credential_id:bytes
-  fingerprint:code signature:clear at:time
+  fingerprint:code signature:clear at:time agent_id:uuid agent_gen:number proof_id:uuid
 release_exception: deploys | id:uuid approval_id:uuid release_id:uuid org_id:uuid wg_id:uuid person_id:uuid
   number:number head:code checks:clear role:code rules_read_at:time at:time
 release_fact: deploys | org_id:uuid number:number head_sha:code main_sha:code merge_sha:code parent_base:code

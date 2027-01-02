@@ -26,6 +26,11 @@ empty allowlist, an unparsable line, more than `MAX_BYTES` - leaves the gate wit
 skipped. A line counts only when its key type is `sk-ecdsa-sha2-nistp256@openssh.com` with the platform's RP ID as
 application and its options name `namespaces` containing `dfx-deploy-prd`; a `cert-authority` line or another key
 type never counts, principals are ignored. A line that does not parse makes the whole file untrusted.
+
+**The keys of agents.** The approval key of a person's agent with full access is the agent's own Ed25519 key
+(ADR-5312). A line of the type `ssh-ed25519` whose options name `namespaces` containing `dfx-deploy-prd` lists such a
+key (`agent_allowlisted`, `Trust.agent_fingerprints`). It counts only for an approval the hub holds of exactly that
+active agent; a listed key of this type that is no approval key of an active agent counts nowhere.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ OWNER_UID = 0
 MAX_BYTES = 65536
 NAMESPACE = sshsig.NS_PRD
 SK_TYPE = sshsig.SK_ECDSA.decode("ascii")
+AGENT_TYPE = "ssh-ed25519"
 _TARGET_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TOKEN_RE = re.compile(r'(?:[^\s"]|"[^"]*")+')
 _OPTION_RE = re.compile(r'([A-Za-z0-9-]+)(?:="([^"]*)")?')
@@ -65,6 +71,9 @@ class Trust:
     device_key: bytes
     fingerprints: frozenset[str]
     loaded_at: datetime | None = None
+    agent_fingerprints: frozenset[str] = frozenset()
+    """The fingerprints of the allowlisted approval keys of agents (`agent_allowlisted`), kept apart from the
+    passkeys: a key of one kind never counts as the other."""
 
 
 class Untrusted(Exception):
@@ -202,6 +211,28 @@ def allowlisted(text: str, rp_id: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def agent_allowlisted(text: str) -> frozenset[str]:
+    """The fingerprints of the lines of an `allowed_signers` text that name the approval key of an agent (module
+    docstring): the type `ssh-ed25519`, no `cert-authority`, and `namespaces` containing `dfx-deploy-prd`. Only after
+    `allowlisted`, which refuses a text with a line that does not parse."""
+    found: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        tokens = _TOKEN_RE.findall(stripped)
+        if len(tokens) < 4 or tokens[1].startswith(("sk-", "ssh-", "ecdsa-")) or tokens[2] != AGENT_TYPE:
+            continue
+        options, blob = _options(tokens[1]), _blob(tokens[3])
+        namespaces = [item.strip() for item in (options.get("namespaces") or "").split(",")]
+        if "cert-authority" in options or NAMESPACE not in namespaces:
+            continue
+        if len(blob) < 32 or blob != sshsig.ed25519_key_blob(blob[-32:]):
+            raise Untrusted("invalid")
+        found.add(sshsig.fingerprint(blob))
+    return frozenset(found)
+
+
 def load(directory: Path | None, rp_id: str, *, owner: int = OWNER_UID, now: datetime | None = None) -> Trust:
     """Read the trusted configuration (module docstring); `Untrusted` with its code when it does not hold."""
     if directory is None:
@@ -222,9 +253,10 @@ def load(directory: Path | None, rp_id: str, *, owner: int = OWNER_UID, now: dat
     if device_key is None:
         raise Untrusted("invalid")
     fingerprints = allowlisted(texts[ALLOWED_SIGNERS], rp_id)
-    if not fingerprints:
+    agents = agent_allowlisted(texts[ALLOWED_SIGNERS])
+    if not fingerprints and not agents:
         raise Untrusted("empty")
-    return Trust(UUID(target_text), device_key, fingerprints, now)
+    return Trust(UUID(target_text), device_key, fingerprints, now, agents)
 
 
 def reload(directory: Path | None, rp_id: str, *, owner: int = OWNER_UID, now: datetime | None = None) -> str | None:

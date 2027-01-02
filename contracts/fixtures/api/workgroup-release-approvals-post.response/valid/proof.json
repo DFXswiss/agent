@@ -1,0 +1,12 @@
+{
+  "proof": {
+    "proof_id": "0193d5c4-8f00-7000-8000-0000000000d1",
+    "act": "release_approve",
+    "agent": "0193d5c4-8f00-7000-8000-0000000000c1",
+    "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "content": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "expires": "2027-01-01T12:05:00.000Z",
+    "person": "0193d5c4-8f00-7000-8000-0000000000b1",
+    "target": "0193d5c4-8f00-7000-8000-0000000000e1/3f2a0c9d1b7e4a5f8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b"
+  }
+}

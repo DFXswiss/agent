@@ -185,23 +185,6 @@ KEPT: tuple[Kept, ...] = (
         CONFIRM,
         UNCONFIRMED,
     ),
-    # B: the approval of production
-    Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
-    Kept(
-        "B2",
-        "approval_passkey",
-        (
-            "POST /v1/me/approval-passkeys/register/begin",
-            "POST /v1/me/approval-passkeys/register/finish",
-            "DELETE /v1/me/approval-passkeys/{credential_id}",
-        ),
-        CONFIRM,
-        UNCONFIRMED,
-        at=("POST /v1/me/approval-passkeys/register/begin",),  # without the options there is no key to add or remove
-    ),
-    Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
-    Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
@@ -274,6 +257,7 @@ RECOVERY = Kept(
 as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
+    "B1": "the central executor alone; the hub's route is open (ADR-5312): the case `release_approve`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "C2": "commands the tool does not offer; the hub's route is C1",
     "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",

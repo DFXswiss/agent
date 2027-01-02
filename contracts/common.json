@@ -2303,6 +2303,8 @@
                 "target_untrusted",
                 "key_not_allowlisted",
                 "signature_undelivered",
+                "key_not_own",
+                "key_signed",
                 "confirmation_declined",
                 "checks_unread",
                 "checks_running",

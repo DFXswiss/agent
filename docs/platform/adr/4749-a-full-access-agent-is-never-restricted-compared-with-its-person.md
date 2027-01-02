@@ -167,26 +167,18 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group B: production
 
+B2 to B5 are open from end to end since [ADR-5312](5312-the-approval-of-production-is-open-to-the-full-access-agent.md).
+The person's agent with full access registers its own approval key (`release key-register`) and a deploy device (`deploy target-add`), stores the signature of its own key (`deploy sign-own`), approves a release with a proof of its own key (`release approve`) and creates its canary (`release canary`).
+What is left:
+
 - **B1, approving a release.**
-  Place: `release/routes.py:162`, `agents/scope.py:69`; the command `deploy sign` sends a release request to the page of the pull request.
-  Blocks: `POST /v1/workgroups/{wg}/release-approvals` for every agent.
-  Set by: [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 4 and 5, [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 5, ADR-1528 section 3.
-- **B2, approval keys.**
-  Place: `agents/scope.py:87` to `:91`, `auth/approval_passkeys.py:267`.
-  Blocks: registering and removing an approval key under `/v1/me/approval-passkeys` until the confirmation; the registration takes only a WebAuthn credential.
-  Set by: ADR-849 section 5, ADR-1821 section 2, ADR-1528 section 3.
-- **B3, registering a deploy target.**
-  Place: `deploy/routes.py:142`, `agents/scope.py:93`.
-  Blocks: `POST /v1/workgroups/{wg}/deploy-targets` until the confirmation.
-  Set by: ADR-849 section 4, ADR-1528 section 3.
-- **B4, signing a deploy.**
-  Place: `deploy/routes.py:323`, `agents/scope.py:95`; the command `deploy sign` reads the person's word only from a terminal.
-  Blocks: `POST /v1/deploy-targets/{id}/signatures` until the confirmation, and every signature without a terminal.
-  Set by: ADR-849 sections 1, 3 and 6, ADR-1528 section 3.
-- **B5, the canary of a release.**
-  Place: `tasks/service.py:595`; the tool has no command for it.
-  Blocks: the canary task needs the approval of B1, which no agent can give; the hub then takes it from the person's agent.
-  Set by: ADR-1821 section 13.
+  Place: `agent_runner/github/release_review.py`, `approved_by_agent`; the hub's approval and the merge it orders are open.
+  Blocks: nothing at the hub; the central executor writes the platform's approving review on GitHub for a release an agent approved once the log of its organization states the agent's kind of access.
+  The person states it once at most, with the statements of the pull requests #4990 and #5003 (ADR-5312 section 11); with them merged this entry leaves the list.
+  Set by: [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) sections 1 and 7.
+- **The web view of what an agent made.**
+  The view of the devices, keys and approvals of the person's agents in the web client, with the take-over of a device, is open work that follows ADR-5312 in a pull request of its own, together with the fields of the hub it reads (ADR-5312, "What stays open").
+  Until then the agent tool lists and takes over (`release keys`, `deploy target-add`, `PUT /v1/deploy-targets/{id}/ask` with `take_over`).
 - **B7, limits by text alone.**
   Place: `CONTRIBUTING.md`; the hub refuses none of it to an agent with full access.
   Blocks: a merge grant into a release base and the merge freeze.

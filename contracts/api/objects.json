@@ -14012,6 +14012,49 @@
       "additionalProperties": false,
       "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     },
+    "agent_proof_challenge": {
+      "description": "The challenge of an act that an agent with full access proves with its own key where its person proves it with a passkey (ADR-4880, agent_hub.agents.proof): the fields of the statement the agent signs with its Ed25519 signing key - the act, the agent, its person, the target of the act, content (the SHA-256 of what the act is about), the random challenge and the time it ends. One challenge is open per agent, act and target; it is acted on once.",
+      "type": "object",
+      "properties": {
+        "proof_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "act": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "agent": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "challenge": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "content": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "expires": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "person": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        }
+      },
+      "required": [
+        "proof_id",
+        "act",
+        "agent",
+        "challenge",
+        "content",
+        "expires",
+        "person",
+        "target"
+      ],
+      "additionalProperties": false
+    },
     "release_approval_request": {
       "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the approval that completes the count (one, ADR-1821 section 4) ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
       "type": "object",

@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.errors import HubError
 from agent_hub.merging import executor, requests
 from agent_hub.personacts import offers, settle, store
@@ -25,6 +26,8 @@ from agent_hub.personacts import release as personal
 from agent_hub.personacts.store import KIND
 from agent_hub.release import gate, overview
 from agent_hub.release.text import parse
+from tests.platform.hub.agents import production_support as own
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
@@ -276,6 +279,34 @@ def test_every_release_gets_its_offer_however_many_are_live(
     assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 3,)]
     worked_out(release.hub)
     assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 2,), (NUMBER + 3,)]
+
+
+def test_the_offers_ask_the_rule_of_every_reader_of_a_deploy_target() -> None:
+    """A target that ended with the agent that registered it is no target of a release (ADR-5312 section 3), for the
+    job of the offers as for the act itself."""
+    rule = deploy_targets.live("t")
+    assert offers.TARGET_LIVE == rule
+    assert rule in offers.LIVE
+    assert rule in offers.UNANSWERED
+
+
+def test_a_workgroup_whose_target_ended_with_its_agent_gets_no_offer(checkpoints: Checkpoints) -> None:
+    """Red before: the job read every target that was not retired, so the workgroup kept an offer for a release it has
+    no live target for."""
+    release = Release(checkpoints)
+    agent = stored_agent(release.hub, UUID(release.writer.id))
+    release.desk.execute(
+        "UPDATE hub.deploy_target SET made_by_agent = %s, made_by_gen = (SELECT gen FROM hub.agent WHERE id = %s)",
+        agent.agent_id,
+        agent.agent_id,
+    )
+    stored = "SELECT number FROM hub.release_own ORDER BY number"
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == [(NUMBER,)]
+    release.desk.execute("DELETE FROM hub.release_own")
+    own.revoke(release.hub, release.writer.id, agent.agent_id)
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == []
 
 
 def test_the_release_is_merged_by_the_person_and_the_merge_executor_never_writes(checkpoints: Checkpoints) -> None:

@@ -2,7 +2,7 @@
 
 A canary task proves on one named runner device, closed for a production release, that an ordinary task still works
 there. For its whole life the scheduler sees for it only that device, and only while everything the canary stands for
-holds now: the rollout was not stopped, the release request is ordered, the device is closed by exactly this request,
+holds now: the rollout was not stopped, the agent that created it is not revoked, the request is ordered, the device is closed by exactly this request,
 connected, and its runner names exactly the commit of the release, whatever the device reported about its update. Every
 other device counts as offline for the task, so it waits `device_offline` and is placed nowhere else. The device is
 closed for every other work all the while
@@ -28,8 +28,12 @@ import psycopg
 from agent_hub.scheduler.core import Candidate
 
 Connection = psycopg.Connection[Any]
+NOT_OF_REVOKED = "NOT EXISTS (SELECT 1 FROM hub.agent ea WHERE ea.id = c.agent_id AND ea.state = 'revoked' OFFSET 0)"
+"""The canary `c` counts: a person created it themselves, or the agent with full access that created it is not revoked
+(ADR-5312 section 7). The text of `agent_hub.release.canary.NOT_OF_REVOKED`, which a test compares; written out here
+because this module imports nothing of the release or of the agents."""
 HOLD = (
-    "SELECT c.device_id::text, c.stopped_at IS NULL AND r.state = 'ordered'"
+    f"SELECT c.device_id::text, c.stopped_at IS NULL AND r.state = 'ordered' AND {NOT_OF_REVOKED}"
     " AND coalesce(d.placement_paused_release = r.request_id AND d.runner_commit = c.commit_sha"
     " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s, false)"
     " FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"

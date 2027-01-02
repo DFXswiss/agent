@@ -12,7 +12,8 @@ The body (`contracts/requests/github.release_review.request.json`) is `{text, si
 armored WebAuthn SSHSIG of the approval and the approval key's P-256 point. The executor trusts neither the hub nor the
 body alone and writes only when every check holds, in this order:
 
-1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
+1. the request was signed by the person's own identity (`Flow.person`), or by the person's agent with full access
+   (**An agent with full access**), never by a session or an agent paired to one;
 2. the text parses strictly (`release_text`), the signature verifies over exactly this text with that key, for the
    RP ID and the origin of the hub this executor is enrolled at (`relying`, never a value of the request), with user
    presence and user verification (`crypto.deploysig.sshsig.verify_webauthn`), and the text has not expired;
@@ -32,6 +33,45 @@ Then it submits one review `APPROVE` with `commit_id` the text's head, no text. 
 word only holds a write back or lets it happen: what is written, for which commit and in whose name follows from
 checks 1 to 3, all from the one text that check 5 ties to the approval. So the App never approves by itself: without a
 person's passkey over exactly this release there is no review.
+
+**An agent with full access** (ADR-5312 section 9, ADR-4880 section 7). The person's agent with full access approves a
+release with its own key and orders the review with the same act. Its body is `{text, signature, key, agent_proof}`:
+the Ed25519 SSHSIG of its own key over the text in `dfx-deploy-prd`, that key, and the statement it signed for the act
+`release_approve` on this release in its organization (`{challenge, expires, signature}`). The executor takes it only
+when all of this holds, and asks for nothing of the person:
+
+- the executor names the organization itself, never the request or the hub: the one whose App record it writes with
+  (`credentials.acting.org_for_release`). Only the verified log of that organization proves the agent: an active agent
+  of this active person with the access `full`, revoked in no verified log of the person
+  (`crypto.log.wraps.require_full_agent`);
+- the statement verifies with the agent's key of that log over what the executor builds itself: its organization, the
+  act, the request ID and the SHA-256 of the text of the body, on the executor's own clock and once
+  (`require_full_act`);
+- `key` is the agent's key of the log, and the SSHSIG verifies with it over exactly the text;
+- **the hub is asked before every write** (check 4): it serves the request of a revoked agent no more, so its answer
+  is a refusal, which ends the request, and nothing is written; without an answer nothing is written either, and the
+  executor asks again (**A refusal and no answer are two reasons**). Its answer names in `agent` the
+  agent and the generation the approval is stored with, and the executor writes only when both are those of the agent
+  its log proves (`_stands`). When the approval counts no longer the hub answers `ended` `unapproved`.
+
+An agent whose log proves no kind of access, a session's agent and a body of the person's form from an agent end
+`review_invalid`.
+
+**A refusal and no answer are two reasons** (ADR-5312 section 9). In both nothing is written.
+
+- The hub refuses the question before the write: it says that it serves the request no more (`403`, `404`, also for
+  the request of a revoked agent, and `key_revoked`; `requests.service.serves_no_more`, the rule of `Flow.confirm`).
+  The request ends at once with the hub's own code (`RequestClosed`; the log line `closed … code=<code>`) and without
+  an outcome: the hub ended the request itself and takes no answer to it, so there is nothing to report and nothing
+  to ask again.
+- The hub gives no answer that says anything about the request: no answer at all, one that does not verify, `429`,
+  every `5xx` and every other refusal. Nobody refused, so the executor asks again every `PAUSE_S` seconds like after
+  a `wait`, and only when its time is over the outcome is `review_unreachable`. That outcome is one after which the
+  same release text is approved again (`agent_hub.release.review.RENEWABLE`).
+
+**No answer is never a refusal of the agent.** `review_unreachable` names what could not be reached - the hub, or the
+verified log of the executor's organization, which the device does not hold - and never `review_invalid` or a lack of
+rights, because what could not be read proves nothing against anybody.
 
 **That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
 and none between two tries; beside it GitHub is only told to make the App's token for this write, for the installation
@@ -55,7 +95,8 @@ The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a p
 (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the App's
 record, or the App is not installed on the repository, or its record names no installation there); `review_no_access`
 (GitHub refuses the App the write); `review_refused` (GitHub refused the review, for example for a pull request of the
-App itself); `review_stale`; `review_invalid`; `review_unreachable` (nobody confirmed the review);
+App itself); `review_stale`; `review_invalid`; `review_unreachable` (nobody confirmed the review, or the hub gave no
+answer until the time was over);
 `review_facts_missing` (the hub had no fresh facts, and nothing was written). The executor cannot tell whether the
 target allowlists the key: the hub checked that before it released the request, and the merge and the target check it
 again.
@@ -64,6 +105,8 @@ again.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -75,13 +118,24 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log import wraps
+from agent_runner.crypto.log.state import OrgState
 from agent_runner.github import app, ops, release_text
 from agent_runner.github.client import GitHubError
 from agent_runner.github.release_text import Release
-from agent_runner.requests.service import Flow
+from agent_runner.orgs.book import book_for
+from agent_runner.requests.service import Flow, RequestClosed, serves_no_more
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "github.release_review"
+ACT = "release_approve"
+"""The act an agent proves when it approves a release (`agent_hub.agents.production.APPROVE`)."""
+AGENT_BODY = frozenset({"text", "signature", "key", "agent_proof"})
+AGENT_PROOF = frozenset({"challenge", "expires", "signature"})
+UNAPPROVED = "unapproved"
+"""The hub's reason for a request of an agent whose own approval of the release does not count."""
+USED = "release_review_used"
+"""The attribute of the request service that keeps the challenges this executor took (`_used`)."""
 APP_SLUG = "dfx-agent"
 """The platform's GitHub App, which writes the review; the hub counts its approval of a release under the same name
 (`agent_hub.automerge.rules.visual_copy.APP_LOGINS`)."""
@@ -148,6 +202,96 @@ def approved(body: dict[str, Any], hub_url: str, now: datetime) -> Release:
 
 
 @dataclass(frozen=True)
+class Proven:
+    """The agent a request stands for, as the verified log of the executor's organization proves it: its ID and the
+    generation of its certificate."""
+
+    id: str
+    gen: int | None
+
+
+def approved_by_agent(
+    body: dict[str, Any],
+    state: OrgState,
+    org: str,
+    *,
+    person: str,
+    agent: str,
+    now: datetime,
+    first_use: Callable[[bytes, datetime], bool],
+    others: Iterable[OrgState] = (),
+) -> tuple[Release, Proven]:
+    """Check 2 of the module docstring for a request the person's agent signed (**An agent with full access**): the
+    release its own approval signs and the agent the log proves; `review_invalid` for anything else. `state` is the
+    verified log of `org`, the organization of the App's record this executor writes with; `others` the other verified
+    logs of the person, which only ever take the agent away."""
+    text, signature, key, proof = (body.get(name) for name in ("text", "signature", "key", "agent_proof"))
+    if set(body) != AGENT_BODY or not all(isinstance(v, str) for v in (text, signature, key)):
+        raise Ended(INVALID)
+    if not isinstance(proof, dict) or set(proof) != AGENT_PROOF or not all(isinstance(v, str) for v in proof.values()):
+        raise Ended(INVALID)
+    release = release_text.parse(str(text))
+    if release is None or now >= release.not_after:
+        raise Ended(INVALID)
+    message = str(text).encode("ascii")
+    try:
+        signed = wraps.SignedAct(
+            act=ACT,
+            name=release.request_id,
+            content=hashlib.sha256(message).digest(),
+            person=person,
+            agent_id=agent,
+            challenge=b64u_decode(proof["challenge"]),
+            expires=proof["expires"],
+            signature=proof["signature"],
+        )
+        found = wraps.require_full_act(state, org, signed, now=now, first_use=first_use, others=others)
+        raw = b64u_decode(str(key))
+        if raw != b64u_decode(found.sig):
+            raise Ended(INVALID)  # the approval key of an agent is its own key, the one its certificate names
+        sshsig.verify_ed25519(sshsig.blob_of_armored(str(signature)), message, raw, sshsig.NS_PRD)
+    except CryptoError:
+        raise Ended(INVALID) from None
+    return release, Proven(found.id, found.gen)
+
+
+async def _agent_approved(flow: Flow, now: datetime) -> tuple[Release, Proven]:
+    """`approved_by_agent` with what this executor holds itself: the organization of the App's record, its verified
+    log and the other verified logs of the person."""
+    if set(flow.body) != AGENT_BODY:
+        raise Ended(INVALID)  # before a record is opened: the form of a person's request proves nothing for an agent
+    org = await acting.org_for_release(flow.context, flow.user, APP_SLUG)
+    book = book_for(flow.context)
+    log = book.log(org)
+    if log is None:
+        # the device holds no verified log of the organization: nothing is written, and the reason is the missing
+        # log, never a fault of the request or of the agent (what could not be read proves nothing against anybody)
+        flow.service.line(f"release_review request_id={flow.id} log=missing")
+        raise Ended(UNREACHABLE)
+    others = [found.state for name in book.acting_orgs() if name != org and (found := book.log(name)) is not None]
+    return approved_by_agent(
+        flow.body,
+        log.state,
+        org,
+        person=flow.user,
+        agent=flow.requester,
+        now=now,
+        first_use=_used(flow.service).first_use,
+        others=others,
+    )
+
+
+def _used(service: Any) -> wraps.UsedChallenges:
+    """The challenges this executor took since it started, kept with its request service. The hub drew each of them
+    and took it once for the approval itself; a second request with the same statement is refused here."""
+    found = getattr(service, USED, None)
+    if not isinstance(found, wraps.UsedChallenges):
+        found = wraps.UsedChallenges()
+        setattr(service, USED, found)
+    return found
+
+
+@dataclass(frozen=True)
 class Verdict:
     """The hub's answer (`device-request-release-review.response.json`)."""
 
@@ -156,19 +300,44 @@ class Verdict:
     release: object
     approved: frozenset[object]
     no_access: frozenset[object]
+    agent: object = None
 
 
 async def _ask(flow: Flow) -> Verdict | None:
-    """Whether the hub lets the executor write now (check 4 of the module docstring); None when it does not answer."""
+    """Whether the hub lets the executor write now (check 4 of the module docstring). None when it gave no answer that
+    says anything about the request, so the question is asked again; `RequestClosed` with the hub's own code when it
+    refuses the question, because it serves the request no more (**A refusal and no answer are two reasons**)."""
     path = f"/v1/device/requests/{flow.id}/release-review"
     try:
         answer = await flow.service.sync.client.request("POST", path, {})
+    except HubRefusal as refusal:
+        flow.service.line(f"release_review request_id={flow.id} hub={refusal.code} status={refusal.status}")
+        if serves_no_more(refusal):
+            raise RequestClosed(refusal.code) from None
+        return None
     except HubTransportError as error:
         flow.service.line(f"release_review request_id={flow.id} hub={error.reason}")
         return None
-    lists = [found if isinstance(found := answer.get(name), list) else [] for name in ("approved", "no_access")]
-    named = (str(answer.get("state")), answer.get("reason"), answer.get("release"))
-    return Verdict(*named, *(frozenset(found) for found in lists))
+    approved, no_access = (
+        frozenset(found if isinstance(found := answer.get(name), list) else []) for name in ("approved", "no_access")
+    )
+    return Verdict(
+        state=str(answer.get("state")),
+        reason=answer.get("reason"),
+        release=answer.get("release"),
+        approved=approved,
+        no_access=no_access,
+        agent=answer.get("agent"),
+    )
+
+
+def _stands(found: Verdict, proven: Proven | None) -> bool:
+    """Whether the hub's answer names the approval of exactly the one who signed the request (**An agent with full
+    access**): no agent for a request of the person, else the agent the log proves with the generation the hub stored
+    its approval with."""
+    if proven is None:
+        return found.agent is None
+    return found.agent == {"id": proven.id, "gen": proven.gen}
 
 
 async def _account(flow: Flow) -> int:
@@ -209,16 +378,17 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
     return (made.get("state"), made.get("commit_id")) == ("APPROVED", release.head)
 
 
-def _settled(found: Verdict, release: Release, account: int, *, wrote: bool) -> bool:
+def _settled(found: Verdict, release: Release, account: int, proven: Proven | None = None, *, wrote: bool) -> bool:
     """Whether the hub keeps the approval of `account` already; `Ended` when its answer lets no review happen any more.
-    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring).
+    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring) and for
+    the approval of the one who signed the request (`_stands`).
     After a write (`wrote`) whose answer was lost, a kept approval counts also when the release ended meanwhile: the
     review was made. Without a write an ended release gets none."""
     if wrote and found.release == release.request_id and account in found.approved:
         return True
     if found.state == "ended" and found.reason != "exhausted":
-        raise Ended(INVALID if found.reason == "expired" else STALE)
-    if found.release != release.request_id:
+        raise Ended(INVALID if found.reason in ("expired", UNAPPROVED) else STALE)
+    if found.release != release.request_id or not _stands(found, proven):
         raise Ended(INVALID)
     if account in found.approved:
         return True
@@ -229,8 +399,9 @@ def _settled(found: Verdict, release: Release, account: int, *, wrote: bool) -> 
     return False
 
 
-async def _give(flow: Flow, release: Release, account: int) -> None:
-    """Asks the hub until the review of `account` is confirmed, and writes when the hub lets it (module docstring)."""
+async def _give(flow: Flow, release: Release, account: int, proven: Proven | None = None) -> None:
+    """Asks the hub until the review of `account` is confirmed, and writes when the hub lets it (module docstring).
+    `proven`: the agent whose approval the request stands for, None for the person's own."""
     clock = flow.service.clock
     end = clock() + min(LIMIT_S, flow.remaining() - PAUSE_S)
     wrote, reason = False, None
@@ -240,7 +411,7 @@ async def _give(flow: Flow, release: Release, account: int) -> None:
         asked = clock()
         found = await _ask(flow)
         reason = None if found is None else found.reason
-        if found is not None and _settled(found, release, account, wrote=wrote):
+        if found is not None and _settled(found, release, account, proven, wrote=wrote):
             return
         if found is not None and found.state == "write" and clock() - asked <= GRANT_S:
             wrote = True
@@ -260,8 +431,8 @@ async def _confirmed(flow: Flow, account: int, end: float) -> None:
         await flow.sleep(PAUSE_S)
         try:
             found = await _ask(flow)
-        except HubRefusal:
-            return
+        except RequestClosed:
+            return  # the hub serves the request no more: the review GitHub named as made stays given
         if found is None:
             continue
         if account in found.no_access:
@@ -272,18 +443,20 @@ async def _confirmed(flow: Flow, account: int, end: float) -> None:
 
 async def _reviewed(flow: Flow) -> None:
     """Every check and the review; `Ended` when none was given."""
-    if not flow.person:
-        raise Ended(INVALID)
     now = datetime.fromtimestamp(flow.service.sync.wall(), UTC)
-    release = approved(flow.body, str(flow.context.config.hub_url), now)
     try:
+        if flow.person:
+            release, proven = approved(flow.body, str(flow.context.config.hub_url), now), None
+        else:
+            release, proven = await _agent_approved(flow, now)
         # the record is closed while the hub is asked, and opened for each write
-        await _give(flow, release, await _account(flow))
+        await _give(flow, release, await _account(flow), proven)
     except (CredentialUnavailable, ops.NotConnected, app.NotInstalled) as error:
         reason = error.reason if isinstance(error, CredentialUnavailable) else type(error).__name__
         flow.service.line(f"release_review request_id={flow.id} app={reason}")
         raise Ended(NOT_CONNECTED) from None
     except (HubRefusal, HubTransportError):
+        # the hub did not hand out the App's record or its organization: not the question before the write (`_ask`)
         raise Ended(UNREACHABLE) from None
 
 
