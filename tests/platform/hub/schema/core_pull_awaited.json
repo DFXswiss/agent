@@ -9,6 +9,7 @@
     ["at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "number"],
+  "plaintext_allowed": ["repo_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
@@ -17,6 +18,9 @@
     ],
     "primary_key": [
       "one per pull request; what is awaited next overwrites it (ADR-4716)"
+    ],
+    "plaintext_allowed": [
+      "`repo_id` is the ID of the row of `hub.core_repo` (a uuid), never a name, as `hub.core_branch_place.repo_id`"
     ],
     "writer": [
       "overwritten, never deleted (E-66)"
