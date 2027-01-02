@@ -6,6 +6,7 @@ Status: Accepted (2026-11-24)
 - Deviates from DESIGN.md: no
 - Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
   Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
+  Since the amendment of 2027-01-01 (section 4) an operation leaves one audit row, the row of its end.
   Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events, and the pulls of a device in one window are one row whatever they filter by.
 
 ## Context
@@ -128,7 +129,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
 - The first authenticated read of a **read key** – action, result, actor kind and ID, agent, device, the four scope IDs,
   the target and a fingerprint of the query (so paging and filters are distinct keys: reading many pages is many rows;
   the position of a polled feed is not, see the addendum of 2026-12-14 below) – within a window of
-  `READ_WINDOW_SECONDS` (300 s) is appended **before** the response leaves the hub; if that write fails the client gets
+  one hour (`READ_COUNT_SECONDS`, amendment of 2027-01-01 below) is appended **before** the response leaves the hub; if that write fails the client gets
   `503 unavailable` instead of the data (no read without a record).
 - Every further read with the same key in that window only increments a counter in memory.
   When the window ends (a
@@ -295,6 +296,19 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   meanwhile, so their `seq` order can differ from their `at` order.
   The amendment of ADR-1516 section 2 for V51 states the same; the owner confirms or rejects it before the change is
   merged.
+- Amendment of 2027-01-01 (#5331): the repeats of a read are counted per hour.
+  The reads and their counts were the largest part of the new rows of `hub.audit`: a page that polls one route left two rows every 300 s.
+  The window of an answered read (`read.*` with the result `ok`, over HTTP and from a runner's outbox) lasts `READ_COUNT_SECONDS` (3600 s); `window_s` of `audit.repeat` names the length.
+  The windows of a refused read, `request.write`, `request.refused` and the accepted pieces keep `READ_WINDOW_SECONDS` (300 s).
+  So do the windows of the reads whose first row commits without waiting for the disk, because `orders.PENDING_SECONDS` confirms such a row at most that long.
+  What holds as before: the first read of a key and every read of another target or filter is a row of its own, committed before the answer leaves.
+  A refused read has a key of its own, because the result is part of the key: the first refusal of a key is a row of its own, and identical refusals within 300 s are counted in one `audit.repeat` row.
+  What changes: between the first row and the count the log does not say how often the same read was repeated.
+  The hour is the length of the window, not a deadline of the count: the count is written by the first sweep after the window ended, and later when that write fails.
+  A process that is killed loses the counts of its open windows, up to one hour of repeats.
+  A stop writes the counts of all windows whose first row is stored.
+  It loses the repeats of a window whose first row was still being written, and all counts when its last write fails; both are named in the log.
+  More windows are open at the same time, still at most `MAX_KEYS`; beyond that the oldest ends early, found without a walk over the windows.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,
@@ -332,6 +346,22 @@ events (ADR-057) stays.
   Only an operation without a session is counted in a row with the session empty, and the task empty when it names
   none.
   Every other kind keeps its own row.
+- Amendment of 2027-01-01 (#5339): an operation leaves one audit row instead of three.
+  Before, a finished operation left `operation.accepted`, `operation.executing` and `operation.succeeded` (or `failed`, `expired`).
+  The three rows repeated the same operation, type, identity and person; only the action and the time differed.
+  - The one row is the row of its end.
+    Its detail names `accepted_at` and `started_at`, so the row alone shows when the operation was accepted, started and ended.
+    `accepted_at` and `started_at` are null where that step never happened.
+  - The hub writes no `operation.executing` any more.
+  - It writes `operation.accepted` only when the decision keeps more than the operation itself: what the check of a record decided, the digest and the outcome of a to-do's work, or the end of a review comment.
+    A repetition of the registration is answered from that row (`agent_hub.operations.register.REPLAY_AUDIT`).
+    An accepted operation without such a row passed the local check and decided nothing else.
+  - The registration of an accepted operation without a row of its own declares its audit deferred (section 1), so the pipeline adds no `request.write` in its place.
+  - A refusal (`rejected`, `denied`) and a `duplicate` leave their row at the decision, as before: it is their end.
+  - An operation that is still open has no audit row yet.
+    Its steps stand in `hub.operation_transition` from the first one on, each with its time and the reporting device, and `hub.operation` holds `decided_at`, `started_at` and `finished_at`.
+  - Rows written before stay.
+    The hash chain links each row to the one before it, whatever its action, so fewer rows leave it whole.
 
 ### 5. Blocked attempts of sessions
 Hook denials are audited (`hook.denied`, unchanged).
