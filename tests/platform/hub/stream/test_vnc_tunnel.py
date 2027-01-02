@@ -431,8 +431,9 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     hub: HubHarness, live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
     """The agent is revoked right after the signature gate admitted its end, and the word of it is lost in a gap of the
-    live bus: the hub looks the key up again before the pairing and closes both ends, whichever comes last; a key that
-    is still valid is paired."""
+    live bus. A client end that comes last is looked up again before the pairing, and the hub closes both ends. A device
+    end that comes last is refused at its upgrade, because no device is served for a request a revoked agent signed
+    (`store.serves`, ADR-4880), so the agent's end is told of no pairing. A key that is still valid is paired."""
     writer, device = desk.scene.writer, desk.scene.device
     agent, load = _agent(hub, writer), routes.client_row
     monkeypatch.setattr(relay.TUNNELS, "gap_at", None)  # the gap of this test ends with it
@@ -455,7 +456,15 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     _sent_by(hub, refused, agent)
     with monkeypatch.context() as patch:
         patch.setattr(routes, "client_row", revoked_meanwhile)
-        ends = joined(agent.signing_key(), refused)
+        if last == "client":
+            ends = joined(agent.signing_key(), refused)
+        else:
+            ends = []
+            alone = _connect(live, agent.signing_key(), f"/v1/vnc/{refused}")
+            _refused(live, _device_key(desk, device), f"/v1/device/vnc/{refused}")
+            with pytest.raises(TimeoutError):
+                alone.recv(timeout=2)
+            alone.close()
     for end in ends:
         with pytest.raises(ConnectionClosed) as closed:
             end.recv(timeout=10)
