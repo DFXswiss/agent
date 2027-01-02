@@ -36,7 +36,7 @@ PLACE = "CASE WHEN n > %(tasks)s THEN 1 ELSE 1 + n %% %(orgs)s END"
 SEEDED = ("hub.org", "hub.org_member", "hub.wg", "hub.wg_access", "hub.task", "hub.task_attention")
 VOLUME = f"""
 INSERT INTO hub.org SELECT (jsonb_populate_record(NULL::hub.org, to_jsonb(s) || jsonb_build_object(
-  'id', {ORG.format("o")}, 'default_wg', {WG.format("o * 100")},
+  'id', {ORG.format("o")}, 'default_wg', {WG.format("(o * 100)")},
   'created_at', s.created_at + make_interval(mins => o)))).*
   FROM hub.org s CROSS JOIN generate_series(1, %(orgs)s) o WHERE s.id = %(org)s;
 INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
@@ -48,7 +48,8 @@ SELECT {WG.format("(o * 100 + w)")}, {ORG.format("o")}, w = 0, 1
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
 SELECT w.id, m.principal_id, 'write', 1 FROM hub.wg w JOIN hub.org_member m ON m.org_id = w.org_id
   WHERE w.org_id < {ORG.format("1000000")};
-CREATE TEMP TABLE seed AS SELECT n, {V7} AS id, {PLACE} AS o, n %% %(wgs)s AS w, n %% 2 = 0 AS closed,
+CREATE TEMP TABLE seed AS SELECT n, {V7} AS id, {PLACE} AS o, n / %(orgs)s %% %(wgs)s AS w,
+  n / %(orgs)s %% 2 = 0 AS closed,
   CASE WHEN n > %(tasks)s THEN %(now)s - make_interval(secs => n %% 7200)
   ELSE %(now)s - make_interval(mins => n) END AS at
   FROM generate_series(1, %(tasks)s + %(large)s) n;

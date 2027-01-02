@@ -43,8 +43,7 @@ export function elsewhereItem({ org, tasks }: OrgTasks, of: ElsewhereOf): Elsewh
   return {
     org,
     count: tasks,
-    to:
-      'by' in of ? `/o/${encodeURIComponent(org)}/people` : `/o/${encodeURIComponent(org)}/situation?show=${of.show}`,
+    to: 'by' in of ? `/o/${encodeURIComponent(org)}/people` : `/o/${encodeURIComponent(org)}/situation?show=${of.show}`,
   };
 }
 
