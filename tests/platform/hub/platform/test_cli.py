@@ -797,6 +797,55 @@ def test_a_refused_later_page_is_reported(
     )
 
 
+def test_certify_pending_ends_with_the_last_named_device(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer that lists a named device again behind the first batch adds no device the operator did not name."""
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    first, second, other = (plat.enroll().device_id for _ in range(3))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        target = request.url.raw_path.decode("ascii")
+        response = hub.base.request(request.method, target, content=request.content, headers=request.headers)
+        if request.url.path == cli.ENROLLMENTS:
+            data = response.json()
+            again = [item for item in data["enrollments"] if item["device_id"] == first]
+            return resign(hub, request, 200, {**data, "enrollments": data["enrollments"] + again})
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    client = httpx.Client(base_url="http://localhost:8788", transport=httpx.MockTransport(handler))
+    code, out, err = run("certify-pending", "--device", first, "--device", second, http=client)
+    assert (code, err) == (0, "")
+    lines = [line.split() for line in out.splitlines() if line.startswith("certified ")]
+    assert sorted(line[1] for line in lines) == sorted([first, second])
+    active = plat.query("SELECT id::text FROM hub.device WHERE state = 'active'")
+    assert {row[0] for row in active} == {first, second}
+    assert plat.query("SELECT state FROM hub.device WHERE id = %s", (other,)) == [("pending_certification",)]
+
+
+def test_a_refused_later_batch_leaves_the_certified_devices_with_the_key(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    for _ in range(3):
+        plat.enroll()
+    appends: list[str] = []
+
+    def second_append(request: httpx.Request) -> bool:
+        if (request.method, request.url.path) == ("POST", "/v1/platform/log"):
+            appends.append(request.url.path)
+            return len(appends) == 2
+        return False
+
+    code, out, err = run("certify-pending", http=forwarding(hub, second_append))
+    assert (code, err) == (1, "agent-hub platform: refused: request_invalid\n")
+    lines = out.splitlines()
+    assert [line.split()[0] for line in lines[:-1]] == ["certified", "certified"]
+    assert lines[-1] == "platform key epoch 1 created; wraps stored 2 ignored 0"
+
+
 def test_the_support_role_with_a_name(run: Callable[..., tuple[int, str, str]], hub: HubHarness) -> None:
     """ADR-096: `grant-role support --name` appends the role and names the person; `support-name` renames it;
     `--name` only with `grant-role support`; `revoke-role support` ends the role (the name stays)."""

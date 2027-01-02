@@ -452,13 +452,22 @@ def _certify_batch(operator: Operator, devices: Sequence[str], out: TextIO) -> t
 
 def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> None:
     """Certify pending enrollments; the enrollment signatures are verified locally before signing. More than the hub
-    takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made."""
+    takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made. With named
+    devices the command ends with the last of them. When a later append fails, the devices certified before it still
+    get the platform key (`sync_key`)."""
+    left = set(devices)
     certified, more = _certify_batch(operator, devices, out)
     if not certified:
         print("no pending enrollments", file=out)
     while more:
-        devices = [device for device in devices if device not in certified]
-        certified, more = _certify_batch(operator, devices, out)
+        left -= certified
+        if devices and not left:  # no name means all pending enrollments, which a command with names never asks for
+            return
+        try:
+            certified, more = _certify_batch(operator, sorted(left), out)
+        except (Refused, httpx.HTTPError):
+            sync_key(operator, out)
+            raise
 
 
 def _code_of(user: str, pub: object) -> str:

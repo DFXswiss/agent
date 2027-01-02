@@ -14,7 +14,7 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
    Appends take the advisory lock `742180102` (next to migration `742180100` and audit
    `742180101`); `hub.platform_entry` is append-only, so a table lock would need privileges the writer lacks.
 3. **`expected_seq`.**
-   Checked against the stored head before the entries: `409 seq_conflict` with
+   Checked against the stored head before the entries are verified (only their number is checked earlier): `409 seq_conflict` with
    `detail.expected_seq`.
    A wrong `seq` of the first entry is `seq_conflict` too, a wrong `seq` later in the batch
    `log_chain` (as `append_platform` of CRY-02).
