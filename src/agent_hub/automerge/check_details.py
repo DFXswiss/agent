@@ -16,10 +16,13 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   order tells which run is the newest, each that may be it has to (`checks.latest`), here and below. That start leaves
   them out (`agent_hub.prflow.live._kept_going`).
 - `running`: the workflows that still run on the head, by their path, under the same condition: that newest run, or
-  one that may be it, has not completed, and none of its check runs is such an ended one. That start leaves them out
-  as well; a run that lost a job cannot pass any more, so its workflow is started again at once.
-- `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way has no other run of
-  the head that was not skipped: none of them was started once more yet (`agent_hub.prflow.plan._restarted`).
+  one that may be it, has not completed, and none of its own check runs is such an ended one, whatever became of
+  another run that may be the newest. That start leaves them out as well; a run that lost a job cannot pass any more, so
+  a workflow without any other that runs is started again at once. Only a known check suite ties an ended check run to
+  a workflow run, here, above and below: one that names none stops no workflow.
+- `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way, but those of
+  `running`, has no other run of the head that was not skipped: none of them was started once more yet
+  (`agent_hub.prflow.plan._restarted`).
 - `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
   runs the pull request ignores and may not (`agent_hub.automerge.ignores`, ADR-3374; only there when it ignores one
   longer than `develop` does), and, by a reason of `HUB_REASONS` (ADR-3826), the control check the hub judged and that
@@ -107,7 +110,8 @@ def with_workflows(
     ended = {*details.get("time_limit", ()), *details.get("runner", ())}
     if not ended or workflow_runs is None:
         return details
-    stopped = {run["suite"] for run in runs if run["id"] in ended}
+    # without a suite nothing ties a check run to a workflow: two missing IDs are no match
+    stopped = {run["suite"] for run in runs if run["id"] in ended and run["suite"] is not None}
     worked = [run for run in workflow_runs if not checks.skipped(run)]
     passed: list[str] = []
     running: list[str] = []
@@ -115,10 +119,10 @@ def with_workflows(
     for path in sorted({str(run["path"]) for run in worked}):
         own = [run for run in worked if run["path"] == path]
         last = checks.latest(own)  # each one that may be the newest, as `checks.workflows_state` judges them
-        if any(run["suite"] in stopped for run in last):
+        if any(run["status"] != "completed" and run["suite"] not in stopped for run in last):
+            running.append(path)  # also beside a stopped one: a start would run it twice
+        elif any(run["suite"] in stopped for run in last):
             lost.append(len(own))
-        elif any(run["status"] != "completed" for run in last):
-            running.append(path)
         elif all(run["conclusion"] == "success" for run in last):
             passed.append(path)
     found: dict[str, Any] = {PASSED: passed, RUNNING: running, FIRST_LOSS: bool(lost) and set(lost) == {1}}

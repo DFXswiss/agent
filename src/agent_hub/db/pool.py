@@ -21,6 +21,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from agent_core.record.connection import ConnectionString
 from agent_hub.db import holders
 from agent_hub.db.opener import Lane, Opener, ServedConnection
+from agent_hub.db.statements import keep_statements
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
 LOG = logging.getLogger("agent_hub.db")
@@ -180,8 +181,10 @@ def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
 
 def configure(connection: psycopg.Connection[Any]) -> None:
     """Session settings of every new pooled connection; leaves the connection idle. Its cursors time every statement
-    (`agent_hub.http.timing.TimedCursor`), these settings and the `reset` after every borrower included."""
+    (`agent_hub.http.timing.TimedCursor`), these settings and the `reset` after every borrower included. It keeps its
+    prepared statements over a rollback (`agent_hub.db.statements`)."""
     connection.cursor_factory = TimedCursor
+    keep_statements(connection)
     _session(connection, SESSION)
 
 
@@ -272,8 +275,8 @@ def prepared_at_first_use(connection: psycopg.Connection[Any]) -> Iterator[None]
     """A block in which psycopg prepares every statement of `connection` at its first use instead of its sixth
     (`prepare_threshold`); afterwards the connection prepares as before, also when the block raises. It is for reads of
     many statements that repeat on every connection: a connection without them - the pool opened it in place of another,
-    or a transaction or savepoint on it rolled back, after which psycopg drops all of them - then has them after one
-    read. A statement that is prepared already costs nothing more."""
+    or dropped them because they no longer fit (`agent_hub.db.statements`) - then has them after one read. A statement
+    that is prepared already costs nothing more."""
     threshold = connection.prepare_threshold
     connection.prepare_threshold = 0
     try:
@@ -406,8 +409,10 @@ WORKERS = 3
 """The worker threads of a pool, psycopg_pool's own number."""
 
 
-DEVICE_POOL_MAX = 10
-"""The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
+DEVICE_POOL_MAX = 18
+"""The connections of the served hub's device pool (`open_served_pool`). Ten were too few: the writers behind the audit
+lock hold theirs while they wait, and every read of a device waited for the rest (ADR-048, "Amendment: more connections
+for the device calls"). With the general pool it stays far below the 97 connections the database admits."""
 
 
 def open_served_pool(

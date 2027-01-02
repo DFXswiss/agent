@@ -385,9 +385,9 @@ class Reader:
             await self.read_pull(context, repo, number)
             return
         except Refused as refusal:
-            refused = self.claims.pop((repo.id, number), None)
-            if refused is not None:
-                refusal.claimed, refusal.github_id = True, refused.github_id
+            # `read_pull` asks GitHub only after it kept its claim, so the read GitHub refused always has one
+            refused = self.claims.pop((repo.id, number))
+            refusal.claimed, refusal.github_id = True, refused.github_id
             raise
         except Exception as error:
             claim = self.claims.pop((repo.id, number), None)

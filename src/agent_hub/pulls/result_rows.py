@@ -14,12 +14,14 @@ for any pull request. As soon as it touches anything else, both reviews of its h
 - `KEY`: the kept fact of the facts build (`agent_hub.automerge.hubfacts`), written only while it holds, so the facts
   and the facts key of every other head stay as they were.
 - `KEPT`: the same fact in a statement that reads the pull request `p` with its kept facts `f`
-  (`hub.core_pull_facts`, one row per pull request): only of a build of exactly the head that did not fail.
+  (`hub.core_pull_facts`, one row per pull request): only of a build of exactly the head against exactly the base
+  that did not fail.
 
 The decisions read it in one place each: the facts of a head (`agent_hub.automerge.conditions.without_review`, which
-every assessment of the kept facts passes), the light checks the platform runs (`agent_hub.cicontrol.store.PULLS`) and a
-member's start of them (`agent_hub.cistart.store.PULL`). A review that was recorded for such a head all the same and
-names a defect still holds it.
+every assessment of the kept facts passes), the light checks the platform runs (`agent_hub.cicontrol.store.PULLS`), a
+member's start of them (`agent_hub.cistart.store.PULL`) and the obligation after a merge
+(`agent_hub.tasks.obligations.ROWS_ONLY`). A review that was recorded for such a head all the same and names a defect
+still holds it.
 """
 
 from __future__ import annotations
@@ -35,8 +37,12 @@ RULED: Mapping[str, str] = MappingProxyType({"dfxswiss/agent": "docs/platform/te
 the folder of its entries is the same path without `.csv` (`agent_hub.pulls.lists`, `agent_hub.automerge.ignores`)."""
 KEY = "rows_only"
 """The kept fact: exactly `True` for a head whose whole change is result rows (`alone`), absent otherwise."""
-KEPT = f"coalesce(f.head_sha = p.head_sha AND f.failure IS NULL AND f.facts -> '{KEY}' = 'true'::jsonb, false)"
-"""Whether the kept facts `f` of the pull request `p` say so for exactly its head (module docstring)."""
+KEPT = (
+    "coalesce(f.head_sha = p.head_sha AND f.base_ref = p.base AND f.failure IS NULL"
+    f" AND f.facts -> '{KEY}' = 'true'::jsonb, false)"
+)
+"""Whether the kept facts `f` of the pull request `p` say so for exactly its head against exactly its base (module
+docstring): the same head against another base is another change, which may hold any file."""
 
 
 def _is_row(path: str, name: object) -> bool:

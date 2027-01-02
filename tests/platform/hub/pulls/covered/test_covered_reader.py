@@ -851,6 +851,113 @@ def test_the_job_and_a_batch_of_created_pull_requests_take_the_rows_of_the_repos
     assert rows == [(NAME, "archived", 71), (QUIET, "covered", quiet_id + 1)]
 
 
+EARLY = "second-org/aaa"
+"""A name before the two of the scene, which the hub has no row of."""
+
+
+def pass_beside_a_batch(scene: Scene, monkeypatch: pytest.MonkeyPatch, stop: tuple[Any, str], names: list[str]) -> None:
+    """One pass of the job `pulls.covered_repos` beside a batch of the job `pulls.covered_created` with the
+    repositories `names`, on two real connections: the pass is stopped right after its step `stop` (a module and the
+    name of a function of it), the batch is seen waiting in the database's list of the locks, and the pass goes on.
+    Both end without an error; a deadlock the database ended is one."""
+    world, (module, attribute) = scene.world, stop
+    step = getattr(module, attribute)
+    stopped, resume = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    def stopping(*given: Any) -> Any:
+        found = step(*given)
+        stopped.set()
+        assert resume.wait(30)
+        return found
+
+    def batch() -> None:
+        now = world.clock()
+        rows = [
+            {"id": str(uuid4()), "org_id": ORG, "repo": name, "name": name, "number": 1, "at": now.isoformat()}
+            for name in names
+        ]
+        with world.pool.connection() as connection, connection.transaction():
+            connection.execute(created.KEEP_REPO, {"rows": Jsonb(rows), "now": now, "home": ORG})
+
+    def own(work: Any) -> threading.Thread:
+        def run() -> None:
+            try:
+                work()
+            except BaseException as error:
+                errors.append(error)
+                resume.set()
+
+        return threading.Thread(target=run)
+
+    monkeypatch.setattr(module, attribute, stopping)
+    one, two = own(world.pass_), own(batch)
+    one.start()
+    assert stopped.wait(30), errors
+    two.start()
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+    ends = time.monotonic() + 30
+    while world.one(waits) == (0,):  # the batch has not reached a row the job holds yet
+        assert time.monotonic() < ends, "the batch never waited for the job"
+        assert two.is_alive(), errors
+    resume.set()
+    one.join(30)
+    two.join(30)
+    monkeypatch.setattr(module, attribute, step)
+    assert not one.is_alive()
+    assert not two.is_alive()
+    assert errors == []
+
+
+def test_the_job_takes_the_row_whose_flag_follows_the_webhooks_with_the_rows_of_the_set(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5261 (to-do 01a2d341-eb88-7f64-ae76-a826ad4ea1c4): the job `pulls.covered_repos` wrote the rows of
+    the set in the order of their names and then let `only_created` follow the webhooks in every row of the
+    organization, in no order (`created.FLAG`), also in rows it had not taken. Here it writes the later name for the
+    set and the flag of the earlier one, beside a batch of the job `pulls.covered_created` with both. The job takes the
+    row of the flag with the rows of the set now, in the order of the names, and writes no other. Red before: the job
+    held the later name and waited for the earlier one, which the batch held while it waited for the later one, and
+    the database ended one of them as a deadlock."""
+    scene.run()
+    world = scene.world
+    assert NAME < QUIET
+    (quiet_id,) = world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", QUIET)
+    # a webhook of the owner is active, so the earlier name keeps every pull request from now on; the later one is
+    # archived by the list of the installations
+    world.writer.execute("UPDATE hub.covered_repo SET only_created = true WHERE full_name = %s", (NAME,))
+    world.facts = {QUIET: fact(github_id=quiet_id, archived=True, asked_at=world.clock.advance(1))}
+    world.reach(NAME, QUIET)
+    # stopped after the rows of the set are written and before the flag is
+    pass_beside_a_batch(scene, monkeypatch, (repos, "_corrected"), [QUIET, NAME])
+    kept = "SELECT full_name, state, only_created FROM hub.covered_repo WHERE full_name = ANY(%s) ORDER BY full_name"
+    rows = world.writer.execute(kept, ([NAME, QUIET],)).fetchall()
+    assert rows == [(NAME, "covered", False), (QUIET, "archived", False)]
+
+
+def test_the_job_adds_the_row_of_a_new_name_in_the_order_of_the_names(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same to-do: a new name had no row the job could take before it wrote, so the job held the rows that exist
+    and added the new one afterwards, whatever its place among the names. Here an installation reaches a new
+    repository whose name comes first, and another repository took a later name; the batch of the job
+    `pulls.covered_created` names both. The job adds the row of a new name in a transaction of its own before it takes
+    a row (`repos.add`, to-do 01a2d40d-5ea0-71b7-a2e6-7aef4a94a589), so it holds no row while that name is added. Red
+    before: the job held the later name and waited for the batch's new row of the earlier one, while the batch waited
+    for the later name, and the database ended one of them as a deadlock."""
+    scene.run()
+    world = scene.world
+    assert EARLY < NAME < QUIET
+    (quiet_id,) = world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", QUIET)
+    world.facts = {QUIET: fact(github_id=quiet_id + 1, asked_at=world.clock.advance(1))}
+    world.reach(EARLY, NAME, QUIET)
+    pass_beside_a_batch(scene, monkeypatch, (repos, "_others"), [QUIET, EARLY])
+    kept = "SELECT full_name, state, github_id FROM hub.covered_repo WHERE full_name = ANY(%s) ORDER BY full_name"
+    rows = world.writer.execute(kept, ([EARLY, QUIET],)).fetchall()
+    assert rows == [(EARLY, "covered", None), (QUIET, "covered", quiet_id + 1)]
+    assert world.pass_(60) == 0  # the row the job added is the one it decided: nothing is left to write
+
+
 def test_a_reconciliation_of_the_repository_that_had_the_name_is_dropped(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:

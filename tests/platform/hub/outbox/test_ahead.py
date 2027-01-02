@@ -8,9 +8,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.failover import watchdog
+from agent_hub.outbox import ahead
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox, item, sample
@@ -106,6 +108,45 @@ def test_a_position_that_exists_is_named_and_only_the_missing_step_may_come(outb
     assert start.stored() == [("requested", False), ("vm_assigning", False), ("vm_ready", True)]
 
 
+def test_the_second_copy_of_a_step_brings_no_former_vm_back(outbox: Outbox, start: Start) -> None:
+    """Review 2 of #5026: the copy in the queue wrote the VM of the step again while the session was still at it. A new
+    report of the same state still counts."""
+
+    def vm() -> str:
+        return str(outbox.desk.session(start.session)["vm_id"])
+
+    start.ahead()
+    assert vm() == "vm-0000e001"
+    outbox.desk.execute("UPDATE hub.session SET vm_id = 'vm-0000e002' WHERE id = %s", start.session)
+    assert start.ahead()["results"][1]["status"] == "ok"
+    assert start.queue(*start.items(first=1)) == [(1, "replayed", None), (2, "ok", None)]
+    assert vm() == "vm-0000e002"
+    outbox.hub.clock.advance(1)
+    again = outbox.transition(3, start.session, "vm_ready", vm_id="vm-0000e003")
+    assert start.queue(again) == [(3, "ok", None)]
+    assert vm() == "vm-0000e003"
+    assert [state for state, _ahead in start.stored()] == ["requested", "vm_assigning", "vm_ready"]
+
+
+def test_the_victim_of_a_deadlock_runs_once_more_and_stores_each_step_once(
+    outbox: Outbox, start: Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[int] = []
+    process = ahead.process
+
+    def victim(*args: Any, **options: Any) -> Any:
+        found = process(*args, **options)
+        runs.append(len(found.results))
+        if len(runs) == 1:
+            raise psycopg.errors.DeadlockDetected  # after its writes, which are rolled back
+        return found
+
+    monkeypatch.setattr(ahead, "process", victim)
+    assert start.ahead()["results"] == both("ok")
+    assert runs == [2, 2]
+    assert start.stored() == [("requested", False), ("vm_assigning", True), ("vm_ready", True)]
+
+
 def test_a_repeat_after_a_lost_answer_changes_nothing(outbox: Outbox, start: Start) -> None:
     start.ahead()
     again = start.ahead()
@@ -155,7 +196,7 @@ def test_only_the_steps_of_one_start_may_come_ahead(outbox: Outbox, start: Start
         "sessions": [first, {**second, "body": {**second["body"], "session_id": outbox.session()[1]}}],
         "order": [{**second, "origin_seq": BEHIND + 1}, {**first, "origin_seq": BEHIND + 2}],
         "twice": [first, {**first, "origin_seq": BEHIND + 2}],
-        "state": [outbox.transition(BEHIND + 1, start.session, "sandbox_ready")],
+        "state": [outbox.transition(BEHIND + 1, start.session, "idle")],
         "resync": [outbox.transition(BEHIND + 1, start.session, "vm_ready", resync=True)],
         "numbers": [{**first, "origin_seq": BEHIND + 2}, {**second, "origin_seq": BEHIND + 1}],
     }[case]

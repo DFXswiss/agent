@@ -20,6 +20,7 @@ Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): `pla
   Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has a time limit of 10 minutes as a safety net against a hung job.
   The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform tests` of `platform-pr-check` runs the static checks of `platform-static` with its one setup and its job `check` posts their status, `static` ends within seconds, the light jobs cache their Python environment and mypy's results, and `check` warns when the whole event nears the budget.
+  Changed by the amendment of 2027-01-02 (below): the platform consistency tests run in two jobs of their own beside `platform tests`.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -342,6 +343,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 ### Decision
 
 1. The parts of `platform-pr-check` are jobs of the same workflow, each on its own runner: `platform` (`platform tests`: the JSON and Markdown checks and the platform consistency tests) and `web` (`web checks and release build`: the web and E2E static checks and the web consistency and UI tests, then the release build checks of the web client).
+   Changed by the amendment of 2027-01-02 (below): the platform consistency tests run in the parts `tests1` and `tests2`.
    The part `web` sets up once: one checkout, one Python, one Node and one `npm ci`; the release build checks run `npm run build:check` in `web/` on the `node_modules` the web checks installed, and `make platform-web-check` only where no `npm ci` ran before them.
    Each of its two checks keeps its own decision over its own paths: the comparison with the merge base of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md), which fails closed, with one merge base the step asks for before the first check.
    The paths of the release build checks all lie among those of the web checks, so wherever the release build checks run, the web checks ran `npm ci`.
@@ -379,6 +381,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    Measured since (decision 5): `static` at 111 s leaves a dispatch and the merge queue 360 s (600 - 13 - 111 - 60 = 416 s, rounded down to a whole minute), the same as a push.
    Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
 7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most three runners at once, in the first seconds while `begin` runs, and then two, of the organization's 20 concurrent jobs.
+   Changed by the amendment of 2027-01-02 (below): at most five, and then four.
 8. A total above the budget is no reason to raise a figure or to lower an estimate: work beyond it moves to the manual suites, as CONTRIBUTING.md says.
 
 ### Consequences
@@ -411,3 +414,47 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
   Those samples were measured on 2026-12-17, and the module records them no longer: their `created_at` was not recorded, and each of their files runs other jobs or steps since.
 - The longest measured run of each of these jobs stands in `docs/ci-runner-budget.md`, which is the budget evidence.
 - The runtimes of the workflow table (`docs/ci-workflows.md`) are means and no budget evidence, and they read `—` until a measurement is recorded.
+
+## Amendment of 2027-01-02: the platform consistency tests run in two jobs of their own
+
+### Context
+
+- The job `platform tests` had become the one job that could reach its safety net of 10 minutes with nothing red in it.
+- Ten completed runs of 2027-01-02 took 315 to 564 s, and run 53222242515 was cancelled at 603 s in its last step, the two lists of the release gate.
+- In that run the consistency tests took 380 s, the static checks 134 s and the lists 56 s until the net cancelled them.
+- The runners of GitHub differ by a factor of about two for the same work, so a healthy pull request failed on a slow one.
+- Before every test of the list, `tests/platform/heap.py` collects the whole garbage, so that no pause falls into a statement of a hub; no test of the list times one.
+  Over the 24,377 tests of the list this took 48 s of worker time on four cores in test run `tr-f378c4e860fb`.
+
+### Decision
+
+1. The fast consistency tests of the platform run in two jobs beside the part `platform`: `tests1` (`platform consistency tests 1 of 2`) and `tests2` (`platform consistency tests 2 of 2`).
+   `scripts/light_consistency.py platform 1/2` and `2/2` deal the list out by file and by the measured seconds of `tests/platform/shard_seconds`, as the shards of a heavy suite are dealt out.
+   The pieces follow from the committed list and table alone, so every run has the same ones.
+2. The part `platform` keeps its name, the JSON and Markdown checks, the static checks, the guards of what the change touches and the two lists of the release gate.
+   The hub reads the annotation `heavy test rows` of the job of this name, and the lists read the history of `develop` that the guards fetch.
+   `platform guards` also runs the one listed test file that reads this history (`HISTORY_TESTS`), since the two other jobs check out one commit.
+   In the light check that test fails where the history is missing, so it can never pass there unseen by a skip.
+3. `platform guards`, `1/2` and `2/2` together run what `platform` runs, each listed test exactly once; `tests/platform/test_light_consistency.py` holds it, and that every piece has its job.
+   No check is dropped, weakened or run less often, and no heavy suite joins the CI.
+4. The job `check` needs every one of the four parts green, and a part that is missing, skipped, failed or cancelled makes it red, as before.
+5. The two jobs restore the Python environment the part `platform` saves ([ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)) and save nothing; they hold a token that only reads.
+6. The run of the list leaves the collection before every test out (`-p no:heap`).
+7. The safety net stays 10 minutes for every job, and the budget of the event stays.
+
+### Consequences
+
+- On the slowest runner measured, half of the consistency tests and the rest of the former job each stay under 5 minutes, half of the safety net.
+- A run holds at most five runners at once, in the first seconds while `begin` runs, and then four.
+- Each run costs two setups more, and each cache that misses costs them in full; `docs/ci-runner-budget.md` counts them in every sum.
+- The sum of a pull request update passes the warning of `check`, and with the steps added since the measured runs, or on a slow runner, the budget itself.
+  That was so on a slow runner before the split too; the split shortens the wait and does not lower the sum.
+  `docs/ci-runner-budget.md` says so beside the sums, and no estimate is lowered and no limit raised for it.
+- A failure of the static checks no longer hides the result of the consistency tests, which run beside them.
+
+### Alternatives
+
+- Raise the limit of the one job: a longer wait for every pull request, and the next slow runner reaches the new limit too.
+- A matrix job: refused for the same reason as in the amendment of 2026-12-24, its names `check (...)` and a skipped entry would not show which part it is.
+- One job for all consistency tests: on the slowest runner it takes about seven minutes with its setup, which leaves too little room to its net.
+- One job that prepares the environment for the others: they would wait for it, and the cache already hands the environment on.

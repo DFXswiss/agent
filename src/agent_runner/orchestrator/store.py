@@ -216,12 +216,19 @@ async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | 
 
 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
-    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken). The
-    session stays marked as a former orchestrator (`runner.session.was_orchestrator`): a request that is being carried
-    out can end `dropped` after this, and it is not made again either (`contexts.store.mark_unanswered`)."""
+    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken) and with
+    a terminal noted as open from before the pairing: its end would ask for a checkpoint (`contexts.rest`). What was
+    known of the workspace before that terminal holds no more. A checkpoint still under way answers nothing either (the
+    next `due_seq`): it may have read the files before the person or the orchestrator changed them. The session
+    stays marked as a former orchestrator (`runner.session.was_orchestrator`): a request that is being carried out can
+    end `dropped` after this, and it is not made again either (`contexts.store.mark_unanswered`)."""
     await conn.execute("UPDATE runner.session SET was_orchestrator = true WHERE id = %s", (session_id,))
     await conn.execute(
-        "UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
+        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1, terminal_open = false,"
+        " workspace_state = CASE WHEN NOT terminal_open THEN workspace_state END,"
+        " rest_reported = CASE WHEN NOT terminal_open THEN rest_reported END"
+        " WHERE session_id = %s AND (due_at IS NOT NULL OR terminal_open)",
+        (session_id,),
     )
     await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (session_id,))
     # a request dropped before the pairing is not made again either (`contexts.store.mark_unanswered`)
