@@ -8,6 +8,7 @@ them together (`agent_hub.outbox.process`, rule 2a): the audit lock before the f
 from __future__ import annotations
 
 import threading
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -246,18 +247,62 @@ def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
     assert derived == [sorted([task, other]), [task]]
 
 
-def test_a_step_behind_the_beginning_of_a_turn_derives_its_task_with_the_others(
+def test_a_step_behind_a_held_session_that_works_skips_no_state(
+    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+) -> None:
+    """Review 2 of #5604: a session whose model requests are held waits also while it is `working`. Its resume ends in
+    that state, and the same push reports that an operation of its resting subagent executes: the task waits in
+    between, and who follows it learns it."""
+    task, session = ops.session()
+    child = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', created_at"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    operation = ops.decide(child, "workvm.release")[0]
+    rests = [
+        ops.outbox.transition(1, child, "idle"),
+        ops.outbox.transition(2, session, "idle"),
+        ops.outbox.transition(3, session, "suspended", "device_restart"),
+        ops.outbox.transition(4, session, "resuming"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*rests)} == {"ok"}
+    before = states(ops, task)
+    assert before[-1] == "starting"
+    at = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", at + timedelta(hours=1), at, session
+    )
+    derived.clear()
+    signalled.clear()
+    steps = [ops.outbox.transition(5, session, "working"), step(ops, 6, operation, "executing")]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert states(ops, task) == [*before, "pending", "working"]
+    assert signalled == [(task, "pending"), (task, "working")]
+    assert derived == [[task], [task]]
+
+
+def test_the_steps_behind_the_beginning_of_a_turn_derive_its_task_once_more(
     ops: Ops, derived: list[list[str]]
 ) -> None:
-    """The working session keeps its task at work whatever the step changes, so the part derives it once."""
+    """The part derives the task of a session that works again before the first step of an operation of it, and once
+    more for all of its steps; the task's states stay those of before."""
     task, session = ops.session()
-    operation = ops.decide(session, "workvm.release")[0]
+    operation, other = (ops.decide(session, "workvm.release")[0] for _ in range(2))
     assert ops.outbox.statuses(ops.outbox.transition(1, session, "idle")) == [(1, "ok", None)]
     before = states(ops, task)
     derived.clear()
-    steps = [ops.outbox.transition(2, session, "working"), step(ops, 3, operation, "executing")]
+    steps = [
+        ops.outbox.transition(2, session, "working"),
+        step(ops, 3, operation, "executing"),
+        step(ops, 4, other, "executing"),
+    ]
     assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
-    assert derived == [[task]]
+    assert derived == [[task], [task]]
     assert states(ops, task) == [*before, "working"]
 
 
