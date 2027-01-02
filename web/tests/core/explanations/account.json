@@ -320,6 +320,7 @@
     "notifications.conflict-fix.merge_unsupported": "content",
     "notifications.expiring.lists_not_read": "content",
     "notifications.expiring.to_merge": "content",
+    "notifications.text.agent.agent_act": "content",
     "notifications.text.agent.agent_paired_remote": "content",
     "notifications.text.agent.bundle_replaced": "content",
     "notifications.text.branch.expiring": "content",

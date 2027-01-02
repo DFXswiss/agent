@@ -123,6 +123,7 @@ export const AGENT_ACTIONS = [
   'device_request',
   'agent_paired_remote',
   'passkey_added',
+  'agent_act',
 ];
 
 /** Action, acting agent and target of an `agent.account_change` row (its detail; '' for what the hub did not send). */
