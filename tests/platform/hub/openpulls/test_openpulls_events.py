@@ -27,7 +27,7 @@ from agent_hub.coordinator import nextstore
 from agent_hub.coordinator import noted as coordinator_noted
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
-from agent_hub.jobs.turns import HOLDING_MS, Turns
+from agent_hub.jobs.turns import HOLDING_MS, Turns, bound
 from agent_hub.merging import basetake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, noted, store, wakes
@@ -529,11 +529,10 @@ def test_the_repetition_for_a_task_at_work_waits_briefly_however_often_it_is_ref
     at = scene.ended + LATER
     assert _sweep(ops, at) == {"busy": 1}
     waits: list[int] = []
-    plain = jobs.bound
 
     def bounded(connection: Any, wait_ms: int) -> None:
         waits.append(wait_ms)
-        plain(connection, wait_ms)
+        bound(connection, wait_ms)
 
     monkeypatch.setattr(jobs, "bound", bounded)
     with held(ops.hub.pool) if contention == "one holder" else queued(ops.hub.config.database):
