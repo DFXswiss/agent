@@ -51,3 +51,15 @@ UPDATE runner.context_session c
   FROM runner.session s
   WHERE s.id = c.session_id AND s.state IN ('stopped', 'failed')
     AND EXISTS (SELECT 1 FROM runner.orchestrator_session o WHERE o.session_id = s.id);
+-- An ended session without a mark may still have been the orchestrator where its row was written again since. The runner
+-- before asked no ended session again for a request it had dropped; the one of this update does, every hour while the VM
+-- runs (`contexts.store.mark_unanswered`). So a request dropped before this update is not asked again wherever an
+-- orchestrator is possible. An empty state holds the VM as `dropped` does (`contexts.store._hold`).
+UPDATE runner.context_session c SET checkpoint_state = NULL
+  FROM runner.session s
+  WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND c.checkpoint_state = 'dropped'
+    AND NOT EXISTS (SELECT 1 FROM runner.scope_key k WHERE k.source = 'package')
+    AND NOT EXISTS (
+      SELECT 1 FROM runner.log_entry g
+      WHERE g.org_id = s.org_id AND g.seq = 0 AND g.entry_text::jsonb #>> '{body,private}' = 'false'
+    );

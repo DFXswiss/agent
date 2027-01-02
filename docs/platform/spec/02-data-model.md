@@ -989,6 +989,9 @@ It can meet these kinds of sessions; "before" and "after" mean that order, whate
 - Ended after, without a mark: no mark, its due checkpoint stays; it is an ordinary session.
   One exception: an orchestrator whose takeover the guest answered but whose answer was lost before the mark came has none either, as on the runner before.
 
+A request dropped before the update is asked again only where the session cannot have been the orchestrator: in an organization that is not private or on a device of an organization itself.
+For every other main session that had ended, the migration clears `checkpoint_state` `dropped`; no runner before asked an ended session again, and the VM stays held as with `dropped`.
+
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
 reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays).

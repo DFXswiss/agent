@@ -1168,7 +1168,8 @@ def _early(folder: Path, version: str) -> Path:
 
 
 def _former(conn: psycopg.Connection[Any], orgs: dict[str, str], ids: dict[str, str], *, after: bool) -> None:
-    """The sessions of `FORMER` whose state is written now, each with a first checkpoint that is due."""
+    """The sessions of `FORMER` whose state is written now, each with a first checkpoint that is due and a request
+    before it that was dropped."""
     for name, (depth, state, later, org, day, _marked) in FORMER.items():
         if later != after:
             continue
@@ -1181,7 +1182,7 @@ def _former(conn: psycopg.Connection[Any], orgs: dict[str, str], ids: dict[str, 
         )
         conn.execute(
             "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, due_seq, last_at,"
-            " due_at) VALUES (%s, %s, %s, %s, true, 7, now(), now())",
+            " due_at, checkpoint_state) VALUES (%s, %s, %s, %s, true, 7, now(), now(), 'dropped')",
             keys,
         )
 
@@ -1194,7 +1195,9 @@ def test_the_former_orchestrators_migration_treats_each_kind_of_session_as_its_t
     """`20270102052000_former_orchestrators` on a runner that kept the lasting mark already, and on one that gets it
     with the same update (`at_once`: nothing ends in between). Red before: an ordinary session that ended under the
     lasting mark lost its first due checkpoint, first always and then when the clock had been set back, and a former
-    orchestrator whose end was dated after the mark was missed."""
+    orchestrator whose end was dated after the mark was missed. A request dropped before the update stays one to ask
+    again only where the session cannot have been the orchestrator. Red before: an ended one whose row was written
+    since the mark came was asked every hour."""
     migrate(runner_dsn, _early(tmp_path / "unmarked", "20270102034527_"))
     orgs = {"private": uid(), "open": uid(), "unknown": uid()}
     ids: dict[str, str] = {}
@@ -1224,12 +1227,18 @@ def test_the_former_orchestrators_migration_treats_each_kind_of_session_as_its_t
     migrate(runner_dsn)
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
-            "SELECT c.session_id::text, c.due_at IS NULL, c.due_seq = 8, o.session_id IS NOT NULL"
+            "SELECT c.session_id::text, c.due_at IS NULL, c.due_seq = 8, o.session_id IS NOT NULL,"
+            " c.checkpoint_state IS NULL"
             " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
         ).fetchall()
     found = {str(row[0]): row[1:] for row in rows}
-    ends = {name: FORMER[name][-1] and (not own or name in CERTAIN) for name in ids}
-    assert {name: found[session] for name, session in ids.items()} == {name: (end,) * 3 for name, end in ends.items()}
+    expected = {}
+    for name in ids:
+        depth, state, _after, org, _day, marked = FORMER[name]
+        ends = marked and (not own or name in CERTAIN)
+        possible = depth == 0 and state != "idle" and org != "open" and not own
+        expected[name] = (ends, ends, ends, ends or possible)
+    assert {name: found[session] for name, session in ids.items()} == expected
 
 
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:

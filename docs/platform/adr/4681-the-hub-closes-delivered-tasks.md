@@ -237,6 +237,7 @@ The first of these that holds keeps the task open and is the reason of its recor
   A checkpoint still due for such a session stays due where the verified log of its organization says that it is not private, since only a private organization has an orchestrator: otherwise the next session of the task would lose the conversation.
   It also stays due on a device of an organization itself, where no session can be the orchestrator, and for a session without a mark that ended after the runner began to keep the lasting mark.
   The order of the transactions in the runner's store decides that, not a stored time, because the clock of a device can be set back; the data model lists every kind of session (`runner.orchestrator_session`).
+  A session whose row was written again since the mark came proves no order and keeps its due checkpoint too, but a request dropped before the update is not asked again where the session may have been the orchestrator.
   Everywhere else it ends; the next session continues from the newest one taken before and from the messages of the task.
   A checkpoint taken before the update still goes up, and when the hub dropped its interrupted upload the cached archive is sent again as a new object, without an export.
   The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session that ends is checked while its VM runs.

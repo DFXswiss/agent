@@ -9,6 +9,7 @@ Repair of #5176, pull request #5387, [ADR-4681](../../docs/platform/adr/4681-the
 - Runner migration `20270101234653_rest_modes_proof` ends every stored answer `git` of a session at rest; the session is reported `unknown`, and one that did not end is checked again once that report is queued (`recheck`).
 - Runner migration `20270102052000_former_orchestrators` marks the sessions that may have been the main orchestrator before `runner.orchestrator_session` kept it, so no checkpoint of them is asked for again.
   Each main session that ended before that table came, by the order of the transactions and not by its times, counts as one, except in an organization whose verified log says that it is not private and on a device of an organization itself: there a request still due stays, elsewhere it ends.
+  A session whose row was written again after that table came keeps its due request, since the order proves nothing any more; the data model lists every kind.
   When the hub drops the interrupted upload of such a session, the cached archive is sent again as a new object.
 
 ## Old and new side by side
