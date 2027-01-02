@@ -33,8 +33,9 @@ until, agent?}], agent_confirm?, local_only?}`. A permission counts only while `
 `MAX_PERMISSION_MINUTES` after `granted` and `granted` is not in the future, whatever the file says. The owner's hosted
 orchestrator sets this gate with orders the laptop verifies (`hostorder`, ADR-5576): its `confirm off` is the entry
 `agent_confirm` with the same bound, every entry names its agent, an entry of an agent counts only while the agent
-does (`asks`, `permitted`, `reset_agents`), and `local_only` is the owner's choice to take no such order. `host.file` never reads or writes the agent tool's state directory, so a
-session cannot change the gate through the bridge's file operation. The residual: a command the owner allows (or a
+does (`asks`, `permitted`, `reset_agents`), and `local_only` is the owner's choice to take no such order. `host.file`
+never reads or writes the agent tool's state directory, so a session cannot change the gate through the bridge's file
+operation. The residual: a command the owner allows (or a
 standing `shell` permission) runs in the owner's account and can write `host.json` like any other file of the account -
 the gate protects against the hub and the platform, not against a command the owner let run.
 """
