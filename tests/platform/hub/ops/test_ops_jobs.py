@@ -63,7 +63,16 @@ from tests.platform.hub.monitoring.test_device_pause import close
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.ops.support import colours, item, person, read, told, write, writers_held
 from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
-from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
+from tests.platform.hub.opssources.test_ops_sources import (
+    Network,
+    add,
+    backup_body,
+    healthy,
+    host,
+    live,
+    log_access,
+    send,
+)
 from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
 from tests.platform.hub.orgs.support import Actor
 
@@ -545,9 +554,12 @@ def environment(watch: Watch, network: Network) -> Line:
     source = add(admin(watch))
 
     def answered(status: int, word: str) -> None:
+        said = backup_body(word)
+        body = {"error": "backup_unhealthy", "detail": said} if status == 503 else said
+
         def answer(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("/backup"):
-                return httpx.Response(status, json={"status": word, "last_success_at": "2026-11-21T03:00:00.000Z"})
+                return httpx.Response(status, json=body)
             return healthy(request)
 
         network(answer)
@@ -557,7 +569,7 @@ def environment(watch: Watch, network: Network) -> Line:
 
     states = [{f"hub_env:{source['id']}": word} for word in ("ok", "failed", "outdated")]
     return Line(
-        lambda good: answered(200, "ok" if good else "failed"),
+        lambda good: answered(200, "ok") if good else answered(503, "failed"),
         SOURCES_JOB,
         jobs.store_sources,
         180,

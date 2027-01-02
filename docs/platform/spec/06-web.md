@@ -5406,6 +5406,8 @@ The page lists every result of every registered source in one list: the source, 
 It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_ops_sources`, after a reconnect of the live channel and when it is shown again; a hidden page reads nothing, and no timer reads.
 The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
 From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
+That moment is counted by the hub's clock (`as_of`) from when the answer was asked for, so a wrong clock of the browser keeps no result in its colour, also while every further read fails.
+A failed read says so above the rows it keeps; a `401` or `403` takes the rows away, since the reader may no longer see them.
 The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
 The single tests a run of the live tests named are rows of the same list, directly below their result: the failed ones always, the passed ones once the button of the result asks for them.
 Such a row has the group and the name of the test, its state and how long it took; once the result is out of date the row is grey like it.

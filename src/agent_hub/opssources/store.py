@@ -198,12 +198,14 @@ def environments(connection: Any) -> list[Source]:
 PUT = (
     "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
     " passed_tests = %(passed)s, measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
-    " changed_at = CASE WHEN r.state <> %(state)s OR r.colour <> %(colour)s THEN %(now)s ELSE r.changed_at END"
+    " changed_at = CASE WHEN r.state <> %(state)s OR r.colour <> %(colour)s"
+    " OR (r.stale_at <= %(now)s AND r.state <> 'outdated') THEN %(now)s ELSE r.changed_at END"
     " FROM hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
     " AND s.id = r.source_id AND s.retired_at IS NULL"
     " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
 )
-"""One row by its key, only of a live source and never by an older measurement."""
+"""One row by its key, only of a live source and never by an older measurement. A result that had ended was already shown
+grey, also while its row waited for `expire`, so the next one is a change whatever it says."""
 
 
 def put(connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None) -> bool:
@@ -228,14 +230,15 @@ def put(connection: Any, source: UUID, result: Result, now: datetime, *, interva
     return int(found.rowcount) == 1
 
 
+EXPIRE = (
+    "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = %(now)s"
+    " WHERE stale_at <= %(now)s AND state <> %(outdated)s"
+)
+
+
 def expire(connection: Any, now: datetime) -> int:
     """Turn every result whose `stale_at` has passed grey, also the last ones of a retired source; how many."""
-    found = connection.execute(
-        "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = %(now)s"
-        " WHERE stale_at <= %(now)s AND state <> %(outdated)s",
-        {"outdated": OUTDATED, "now": now},
-    )
-    return int(found.rowcount)
+    return int(connection.execute(EXPIRE, {"outdated": OUTDATED, "now": now}).rowcount)
 
 
 LISTED = (
@@ -265,9 +268,10 @@ def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, chan
 
 
 def listed(connection: Any, now: datetime) -> dict[str, Any]:
-    """`{sources, truncated}`: the sources, live ones first, each with its stored results in the order of `EXPECTED`;
-    never a token or its digest. A result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also
-    while its row waits for `expire`; its `changed_at` stays the stored one."""
+    """`{as_of, sources, truncated}`: `now`, so that a reader counts to a `stale_at` whatever its own clock says; the
+    sources, live ones first, each with its stored results in the order of `EXPECTED`; never a token or its digest. A
+    result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also while its row waits for `expire`;
+    its `changed_at` stays the stored one."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, log_store, interval, created, retired, results, *times_of in rows[:MAX_LISTED]:
@@ -285,7 +289,7 @@ def listed(connection: Any, now: datetime) -> dict[str, Any]:
                 "items": sorted(items, key=lambda item: EXPECTED[kind].index(item["kind"])),
             }
         )
-    return {"sources": sources, "truncated": len(rows) > MAX_LISTED}
+    return {"as_of": format_time(now), "sources": sources, "truncated": len(rows) > MAX_LISTED}
 
 
 def readers(connection: Any) -> list[UUID]:
