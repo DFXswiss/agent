@@ -565,10 +565,12 @@ def test_a_held_round_that_never_fits_goes_out_in_parts(
     sent = [one["entity_id"] for item in items for one in item]
     kept = {one["entity_id"] for batch in (held, *rounds) for one in batch}
     assert len(sent) == len(set(sent)) == sum(moved)  # none twice
-    assert set(sent) <= kept and len(sent) + sum(pending) == len(kept)  # and none lost
+    assert set(sent) <= kept
+    assert len(sent) + sum(pending) == len(kept)  # and none lost
     assert all(count > live for count in moved[:3])  # held samples go out with every round that finds some
     if live < outbox.MOVE_SAMPLES:
-        assert set(sent) == kept and pending == []
+        assert set(sent) == kept
+        assert pending == []
 
 
 def test_sink_without_enrollment_stores_nothing_and_keeps_rows_when_the_outbox_fails(store_dsn: str) -> None:
