@@ -731,7 +731,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `?after=` → platform log entries
 - Endpoint: `POST /v1/platform/log`
   - Right: entry signed by the platform root (operator CLI `agent-hub platform …`; no session needed)
-  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a device a platform operator retired stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006)
+  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a device a platform operator retired stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006);
+    at most 1 000 entries and among them at most 250 `device_certify`, else `400 request_invalid` (the operator CLI sends more certifications in several requests)
 - Endpoint: `GET /v1/platform/enrollments`
   - Right: root-signed request (§1)
   - Request → Response: `?after=&limit=` (optional) → pending platform device enrollments with verified `inv_sig` (for `certify-pending`) and the platform log: without paging the whole log from its start when it has at most 10 000 entries, else `400 request_invalid` `{paging_required:true}` (an old CLI must not extend a cut log);
