@@ -531,8 +531,9 @@ def run_release_gate(
     what the double of the heavy results check answers (default: passed) and `response` that of the response-time check,
     `scripts` runs the real ones of that directory on `server`. `hang` lets the first calls of a path wait so many
     seconds before they answer (path, calls, seconds); a fourth value lets that many calls before them answer at
-    once, as a fourth value of `flaky` does. `until` lets a call of a path wait for the file of a check's `child` (path, file). `poll` is the time between
-    two looks for other runs of the gate; with `NO_LOOK_BETWEEN` none happens while the checks of the lists run.
+    once, as a fourth value of `flaky` does. `until` lets a call of a path wait for the file of a check's `child`
+    (path, file). `poll` is the time between two looks for other runs of the gate; with `NO_LOOK_BETWEEN` none happens
+    while the checks of the lists run.
     `summary_path` is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside
     GitHub). `number` and `head` are the pull request and the commit of the run's event (default: those of the first
     of `pulls`)."""
@@ -3101,9 +3102,10 @@ def skipped_newer_supersedes_nothing(tmp_path: Path, script: str) -> bool:
 def older_judging_run_is_waited_for(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
     older = [gate_run(4000, done_after=4)]
-    return "waiting for the older runs [4000]" in _gate(
-        tmp_path, script, gate_runs=older, jobs=jobs, order_wait="30"
-    ).output
+    return (
+        "waiting for the older runs [4000]"
+        in _gate(tmp_path, script, gate_runs=older, jobs=jobs, order_wait="30").output
+    )
 
 
 @scenario
