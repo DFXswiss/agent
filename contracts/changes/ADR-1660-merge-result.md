@@ -16,7 +16,7 @@ It is a policy setting, no feature switch.
 ## Migrations
 
 - `20270102130500_merge_rule_merge_result`: the column, and its value for `develop` of `dfxswiss/agent`, which a constant of the hub named before.
-- `20270101060002_core_branch_merge_rule_lock_order`: takes the tables the pending migrations of the release lock together before them, with the three that came since (`core_branch`, `core_merge_rule`, `notification`), and changes no schema.
+- `20270101060002_core_branch_merge_rule_lock_order`: takes the tables the pending migrations of the release lock together before them, with the four that came since (`audit_read_wait`, `core_branch`, `core_merge_rule`, `notification`), and changes no schema.
 
 ## Fixtures
 

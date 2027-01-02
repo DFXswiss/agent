@@ -37,6 +37,8 @@ PENDING = frozenset(
         "core_pull_order_retired_session",
         "org_model_list",
         "model_list_indexes",
+        "org_model_list_alive",
+        "org_model_list_valid",
         "rules_release_lock_order",
         "rules_release_org_admin",
         "core_pull_wait_offered",
@@ -62,6 +64,8 @@ PENDING = frozenset(
         "core_check_counted_at",
         "core_branch_merge_rule_lock_order",
         "merge_rule_merge_result",
+        "sign_in_places",
+        "audit_wait_sign_in_places",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
@@ -75,7 +79,7 @@ WRITTEN = (
     ("org_member", "task_attention"),
 )
 """Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
-ALONE = frozenset({"core_head_write_newest"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",
@@ -137,6 +141,8 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         ("core_branch", "core_pull"),
         ("core_pull", "core_merge_rule"),
         ("core_merge_rule", "core_pull"),
+        ("core_pull", "audit_read_wait"),
+        ("audit_read_wait", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -203,7 +209,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 27
+    assert len(tables) == 28
     assert tables == sorted(tables)
 
 

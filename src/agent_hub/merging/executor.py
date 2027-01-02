@@ -195,7 +195,7 @@ REQUEUED = "frozen"
 C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
 ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
-ENQUEUED_AT = 24
+ENQUEUED_AT, LOOKED_AT = 24, 25
 REASON, CREATED, UPDATED = 15, 20, 21
 FACTS_RECHECK_SECONDS = 5
 """The least time before a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is looked at
@@ -1034,11 +1034,13 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
 
 def _check_waits(connection: Connection, row: tuple[Any, ...], found: tuple[Any, ...], now: datetime) -> bool:
     """A request whose kept facts `found` (`_kept`) are fresh waits for a check that did not come back after the hub's
-    base merge (`basetake.check_waits`), where that rule decides (`mergecheck.covers`). Not once facts built since the
-    request went back say that a check failed: it is claimed for them once, and the assessment refuses it."""
+    base merge (`basetake.check_waits`), where that rule decides (`mergecheck.covers`). Not once facts built or kept
+    since the request went back say that a check failed: it is claimed for them once, and the assessment refuses it. A
+    build that began before and was kept after it carries the earlier time, but it cleared `looked_at`
+    (`requests.facts_kept`)."""
     if not basetake.applies(row):
         return False
-    if found[3].get("checks") == "failure" and found[5] > row[UPDATED]:
+    if found[3].get("checks") == "failure" and (row[LOOKED_AT] is None or found[5] > row[UPDATED]):
         return False
     return mergecheck.covers(connection, row) is None and basetake.check_waits(connection, row, now)
 
@@ -1913,8 +1915,9 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
     """Back to `queued` without an attempt for the base: with the row the request waits for (`waits_for`), and the 30
     minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
     begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, with the
-    check it waits for (`basetake.named`), and with the head and the base tip for every ordered base merge
-    (`basetake.said`). One that waits for a check is due again as `_look_again` says."""
+    head and the base tip for every ordered base merge (`basetake.said`), and with the check it waits for
+    (`basetake.named`), also where it waited for facts before. One that waits for a check is due again as `_look_again`
+    says, so that is one row per claim."""
     looked = _looked(found.reason, now) if found.check is None else now
     done = _update(
         connection,
@@ -1924,7 +1927,7 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
         (found.reason, now, looked, found.waits_for, now, found.since),
     )
     told = basetake.named(found) if found.call is None else basetake.said(found.call)
-    if done is not None and (found.call is not None or row[REASON] != found.reason):
+    if done is not None and (told is not None or row[REASON] != found.reason):
         requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
 
 

@@ -1492,15 +1492,31 @@ def test_a_wait_for_a_check_is_one_claim_and_one_way_back(world_: World) -> None
     assert _ended(world_, ident) == ("merged", None)
 
 
-def test_a_red_check_ends_the_wait_for_a_missing_one(world_: World) -> None:
+def test_a_wait_for_facts_before_hides_no_missing_check(world_: World) -> None:
+    """Red before: the request waited with the same reason already, so no row named the check until the end."""
+    ident = _base_taken(world_, "workflow", "pull_request")
+    world_.step(with_state=False)
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    assert not [row for row in _audits(world_) if "missing_check" in row]
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    for _ in range(3):
+        world_.step()
+    [told] = [row for row in _audits(world_) if "missing_check" in row]
+    assert (told["event"], told["missing_check"]) == ("requeued", ".github/workflows/test.yaml")
+
+
+@pytest.mark.parametrize("later", [1, 0], ids=["built after it went back", "the build began before"])
+def test_a_red_check_ends_the_wait_for_a_missing_one(world_: World, later: int) -> None:
+    """Red before for a build that began before the request went back and was kept after it."""
     ident = _base_taken(world_, "workflow", "pull_request")
     world_.step()
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     world_.pulls[1].red = True
     world_.engine.refuse = ("checks",)
-    world_.hub.clock.advance(1)
+    world_.hub.clock.advance(later)
     _news(world_)
-    world_.step(1)
+    world_.step(1, build=False)
     assert _ended(world_, ident) == ("refused", "assessment_failed")
 
 
