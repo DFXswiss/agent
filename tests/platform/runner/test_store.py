@@ -173,6 +173,8 @@ TABLES = {
         "served_record",
         # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
         "held_records",
+        # 20270102123400_subagent_kept_result (ADR-088 amendment PR-5819): a child that ended while its VM did not run
+        "guest_stop_owed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -730,6 +732,8 @@ TABLES = {
         "result_message",
         # 0079_remote_children (ADR-631 section 7): the model a child placed here for a parent elsewhere requested
         "requested_model",
+        # 20270102123400_subagent_kept_result (ADR-088 amendment PR-5819): the sealed result text of the instruction
+        "final_text",
     ],
     # 0079_remote_children (ADR-631 section 7): children on another device than their parent
     "remote_child": [

@@ -13,6 +13,7 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.operations.resting import CUT_SECONDS
+from agent_hub.sessions import job_end
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.operations.support import Ops
@@ -67,6 +68,39 @@ def test_a_suspended_child_of_a_resting_parent_elsewhere_is_named(ops: Ops) -> N
     _set(ops, parent, "suspended")
     _set(ops, child, "idle")  # its own idle time suspends it first
     assert _named(ops) == set()
+
+
+def _keeps(ops: Ops, device: Actor | None = None) -> set[str]:
+    """The children whose end keeps the jobs, as the runner reads the device state."""
+    return runner_remote.ends_keeping_jobs(_state(ops, device or ops.scene.other_device))
+
+
+def test_only_the_end_of_a_child_whose_job_is_done_keeps_its_jobs(ops: Ops) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): `end_keeps_jobs` names a `stopping` child the hub ended because its
+    job is done, and no other stop - not one without that reason, not a child that only rests, not a main session, and
+    none once its parent ends or ended or its task closed: those are carried out at once."""
+    task, parent, child = _resting(ops)
+    assert _keeps(ops) == set()
+    _set(ops, child, "stopping")  # a stop of the parent or of a person
+    assert _keeps(ops) == set()
+    _set(ops, child, "suspended", job_end.REASON)
+    assert _keeps(ops) == set()
+    _set(ops, child, "stopping", job_end.REASON)
+    assert _keeps(ops) == {child}
+    [entry] = [item for item in _state(ops, ops.scene.other_device)["sessions"] if item["session_id"] == child]
+    assert (entry["state"], entry["end_keeps_jobs"]) == ("stopping", True)
+    assert _keeps(ops, ops.device) == set()
+    for state in ("stopping", "stopped", "failed"):  # the parent's end ends the child at once
+        _set(ops, parent, state)
+        assert _keeps(ops) == set(), state
+    _set(ops, parent, "stopping", job_end.REASON)  # a main session is no child
+    assert _keeps(ops, ops.device) == set()
+    _set(ops, parent, "suspended")
+    assert _keeps(ops) == {child}
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now(), status = 'completed' WHERE id = %s", task
+    )
+    assert _keeps(ops) == set()
 
 
 def test_a_child_beside_its_resting_parent_is_named_as_well(ops: Ops) -> None:

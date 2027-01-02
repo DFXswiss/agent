@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner stops a stopping child the hub lists with end_keeps_jobs only once no job runs that its end would end, stops a child from the stop hint through a reconcile run, keeps the result text of an instruction, and stops in its guest a child that ended while its VM did not run; an older runner reads past the field and stops such a child at once."}

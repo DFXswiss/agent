@@ -3,11 +3,15 @@ stops, unassigned workgroups, interrupted starts and children the hub created th
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.stop import stop_session
+from agent_runner.subagents import remote
 from agent_runner.subagents.controller import FRESH_S, SETTLE_S
 
 from ..reconcile.rig import Rig
@@ -40,6 +44,139 @@ def test_children_the_hub_stops_or_no_longer_lists_are_stopped(rig: Rig) -> None
         assert (await found.stored(first)).state == "stopped"
         assert (await found.stored(second)).state == "stopped"
         assert sorted(controls(found)) == sorted([(first, "stop"), (second, "stop")])
+
+    run(rig, body)
+
+
+def test_an_end_the_hub_orders_with_its_jobs_kept_goes_through_the_look_and_every_other_stop_at_once(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: a `stopping` child the hub lists with `end_keeps_jobs` is handed to
+    `Turns.end_ordered`; one listed without the field, one whose own stop began, and one whose start or end runs are
+    handled as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, first = await working_child(found)
+        _p, second = await working_child(found, parent)
+        _p, third = await working_child(found, parent)
+        told = found.ops.kit.session_env
+        listed = [
+            {"session_id": first, "state": "stopping", "end_keeps_jobs": True},
+            {"session_id": second, "state": "stopping"},
+            {"session_id": third, "state": "stopping", "end_keeps_jobs": True},
+        ]
+        told.desired = {**(told.desired or {}), "sessions": listed}
+        assert remote.ends_keeping_jobs(told.desired) == {first, third}
+        # only the hub's `true` on a `stopping` entry is the order; an older hub and a state without sessions name none
+        others = [{"session_id": parent, "state": "stopping", "end_keeps_jobs": False}, "junk"]
+        others.append({"state": "stopping", "end_keeps_jobs": True})  # an entry without a session
+        assert remote.ends_keeping_jobs({"sessions": [*others, {**listed[0], "state": "suspended"}]}) == set()
+        assert remote.ends_keeping_jobs(None) == remote.ends_keeping_jobs({"sessions": "junk"}) == set()
+        ordered: list[str] = []
+
+        async def end_ordered(child_id: str) -> None:
+            ordered.append(child_id)
+
+        found.controller.turns.end_ordered = end_ordered  # type: ignore[method-assign]
+        async with env.pool.connection() as conn:  # the stop of the third began already: it goes on as every stop
+            await conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (third,))
+        wanted = [
+            *await parents(found, parent),
+            *(child_desired(found, parent, child, "stopping") for child in (first, second, third)),
+        ]
+        await found.controller.reconcile(wanted, Book())
+        await found.settle_ends()
+        await found.service.idle()
+        assert ordered == [first]
+        assert (await found.stored(first)).state == "working"
+        assert (await found.stored(second)).state == "stopped"
+        assert (await found.stored(third)).state == "stopped"
+        # nothing while an end of the child runs already
+        blocker = asyncio.Event()
+
+        async def hold() -> None:
+            await blocker.wait()
+
+        found.controller._spawn_end(first, hold())
+        await found.controller.reconcile(wanted, Book())
+        assert ordered == [first]
+        blocker.set()
+        await found.settle_ends()
+
+    run(rig, body)
+
+
+def test_a_child_that_ended_while_its_vm_did_not_run_is_stopped_in_its_guest_once_the_vm_runs(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: the stop of a child on a stopped VM records `stopped` without its guest, which keeps
+    the session with its user, its directories and its transcript. The stop is owed from then on and carried out by the
+    reconcile once the VM runs again; a guest that does not answer is asked again, and a main session, a child whose
+    guest confirmed the stop and a child whose VM is deleted owe nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child = await working_child(found)
+        _p, confirmed = await working_child(found, parent)
+        vm_id = (await found.stored(child)).vm_id
+
+        async def owed() -> list[tuple[Any, ...]]:
+            return await env.rows("SELECT id::text FROM runner.session WHERE guest_stop_owed ORDER BY id")
+
+        async def vm_state(state: str) -> None:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (state, vm_id))
+
+        stopping = found.controller.env
+        assert await stop_session(stopping, confirmed)  # its guest confirms the stop: nothing is owed
+        assert await owed() == []
+        await vm_state("stopped")
+        calls = len(controls(found))
+        assert await stop_session(stopping, child)
+        assert await stop_session(stopping, parent)  # a main session is not marked
+        assert (await found.stored(child)).state == "stopped"
+        assert controls(found)[calls:] == []
+        assert await owed() == [(child,)]
+        wanted: list[Desired] = []
+        await found.controller.reconcile(wanted, Book())  # the VM does not run: nothing to ask
+        await found.settle_ends()
+        assert controls(found)[calls:] == []
+        await vm_state("running")
+        found.guest.fail["control"] = GuestUnreachable("control")
+        await found.controller.reconcile(wanted, Book())
+        await found.settle_ends()
+        assert controls(found)[calls:] == [(child, "stop")]
+        assert await owed() == [(child,)]  # not told: asked again by the next reconcile
+        del found.guest.fail["control"]
+        blocker = asyncio.Event()
+
+        async def hold() -> None:
+            await blocker.wait()
+
+        found.controller._spawn_end(child, hold())  # one stop per child at a time
+        await found.controller.stop_left()
+        assert controls(found)[calls:] == [(child, "stop")]
+        blocker.set()
+        await found.settle_ends()
+        await found.controller.reconcile(wanted, Book())
+        await found.settle_ends()
+        assert controls(found)[calls:] == [(child, "stop")] * 2
+        assert await owed() == []
+        assert any(f"guest_left_stopped child_session_id={child} vm_id={vm_id}" in line for line in found.lines)
+        await found.controller.reconcile(wanted, Book())
+        await found.settle_ends()
+        assert controls(found)[calls:] == [(child, "stop")] * 2  # told once
+
+    run(rig, body)
+
+
+def test_a_child_whose_vm_is_deleted_owes_its_guest_nothing(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child = await working_child(found)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.vm SET state = 'deleted' WHERE id = %s", ((await found.stored(child)).vm_id,)
+            )
+        assert await stop_session(found.controller.env, child)
+        assert await env.rows("SELECT 1 FROM runner.session WHERE guest_stop_owed") == []
 
     run(rig, body)
 
@@ -161,8 +298,6 @@ def test_a_requested_child_waits_while_its_request_is_worked_on_or_its_start_run
 
 def test_children_with_a_running_start_or_end_are_left_alone(rig: Rig) -> None:
     async def body(env: Any) -> None:
-        import asyncio  # noqa: PLC0415
-
         found = await setup(env)
         parent, child = await working_child(found)
         blocker = asyncio.Event()

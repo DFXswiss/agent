@@ -2,7 +2,8 @@
 
 Children are ordinary session rows (`depth` > 0, `parent_id` set) and their requests are `subagent.request` rows of the
 operation pipeline (`child_session_id` from the hub's decision); the only table of the area is the one of the
-children's instructions (`instructions.py`, ADR-088 section 1).
+children's instructions (`instructions.py`, ADR-088 section 1). `runner.session.guest_stop_owed` marks a child that
+ended while its VM did not run (`sessions.stop.OWED`): `guest_stops_owed` and `guest_stopped`.
 """
 
 from __future__ import annotations
@@ -122,3 +123,19 @@ async def parents_ended(conn: AsyncConnection[Any], children: list[str]) -> set[
         (children, sorted(FINAL)),
     )
     return {str(row[0]) for row in await cur.fetchall()}
+
+
+async def guest_stops_owed(conn: AsyncConnection[Any]) -> list[tuple[str, str]]:
+    """`(session ID, VM ID)` of the ended children whose guest was never told of their end and whose VM runs again
+    (`sessions.stop.OWED`), by session ID."""
+    cur = await conn.execute(
+        "SELECT s.id::text, s.vm_id FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " WHERE s.guest_stop_owed AND s.depth > 0 AND s.state = ANY(%s) AND v.state = 'running' ORDER BY s.id",
+        (sorted(FINAL),),
+    )
+    return [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
+
+
+async def guest_stopped(conn: AsyncConnection[Any], session_id: str) -> None:
+    """The guest of the child's VM ended it, or does not know it: nothing is owed any more."""
+    await conn.execute("UPDATE runner.session SET guest_stop_owed = false WHERE id = %s", (session_id,))

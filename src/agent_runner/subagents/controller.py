@@ -80,7 +80,11 @@
   record's time (`requested_at`) the answer is measured for the alarm of slow reads (`sessions.readwatch`).
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
-  `stopping`, or whose workgroup is no longer assigned (`unassigned`); fail a child left in a start state without a
+  `stopping`, or whose workgroup is no longer assigned (`unassigned`); a child it marks `stopping` with
+  `end_keeps_jobs` - it ends it because its job is done, ADR-088 amendment PR-5819 - is stopped only once no job runs
+  that its end would end (`turns.Turns.end_ordered`; one whose stop began already goes on as every stop); stop in its
+  guest a child that ended while its VM did not run, once that VM runs again (`stop_left`); fail a child left in a
+  start state without a
   start task (`device_shutdown`) and stop its guest session, unless its request still executes and takes the start up
   again (`_take_up`, PR 3021); fail a child the hub lists as `requested` that this
   device never started and no pending request of its task can still start (`agent_start_failed`); end a child the hub
@@ -1107,6 +1111,8 @@ class Subagents:
         local_ids = {session.id for session in local}
         self._forget_ended(recorded, {session.id: session.state for session in local})
         placed = remote.placed(self.env.desired)
+        keeping = remote.ends_keeping_jobs(self.env.desired)
+        begun = {session.id for session in local if session.state == "stopping"}
         for item in wanted.values():
             if (item.org_id, item.wg_id) not in assigned or self._placed(item, placed, known):
                 continue
@@ -1114,7 +1120,10 @@ class Subagents:
                 if item.task_id not in busy and item.session_id not in self.specs:
                     await self.orphan(item)
             elif item.state == "stopping" and item.session_id in local_ids:
-                self.service.schedule_stop(item.session_id)
+                if item.session_id in keeping and item.session_id not in begun:
+                    self._end_ordered(item.session_id)
+                else:
+                    self.service.schedule_stop(item.session_id)
             elif (
                 item.state not in NO_LOCAL
                 and item.session_id not in known
@@ -1134,7 +1143,34 @@ class Subagents:
                 self.service.schedule_stop(session.id, "unassigned")
             elif session.state in INTERRUPTED and session.id not in starting:
                 await self._interrupted(session)
+        await self.stop_left()
         await self.remote.reconcile(self.env.desired)
+
+    def _end_ordered(self, child_id: str) -> None:
+        """The end of a child the hub ended with the order that it ends no running job (`turns.Turns.end_ordered`), in
+        the background like every end of this controller; nothing while a start, a stop or an end of the child runs."""
+        if child_id not in self.service.tasks and child_id not in self.ending:
+            self._spawn_end(child_id, self.turns.end_ordered(child_id))
+
+    async def stop_left(self) -> None:
+        """Stop in their guest the children that ended while their VM did not run, now that it runs again
+        (`store.guest_stops_owed`, `sessions.stop.OWED`): the runner recorded their end without asking a guest, so the
+        guest still holds each one as it was and its cleanup, which removes ended sessions only, never takes its user,
+        its directories and its transcript. In the background, one stop per child at a time."""
+        async with store_session(self.env.db) as conn:
+            owed = await store.guest_stops_owed(conn)
+        for child_id, vm_id in owed:
+            if child_id not in self.ending:
+                self._spawn_end(child_id, self._stop_left(child_id, vm_id))
+
+    async def _stop_left(self, child_id: str, vm_id: str) -> None:
+        """One stop of `stop_left`. A guest that ended the session, or does not know it, owes nothing any more; a VM
+        that stopped again and a guest that does not answer or refuses are asked again by the next reconcile."""
+        if await stop_guest(self.env, child_id, vm_id) != "stopped":
+            return
+        async with self.env.transaction() as conn:
+            await store.guest_stopped(conn, child_id)
+        self.line(f"guest_left_stopped child_session_id={child_id} vm_id={vm_id}")
 
     def _placed(self, item: Desired, placed: Mapping[str, list[remote.ChildPrompt]], known: set[str]) -> bool:
         """A child the hub placed here itself, for a parent on another device (ADR-631 section 7) or beside its parent

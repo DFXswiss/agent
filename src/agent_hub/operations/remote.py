@@ -69,7 +69,7 @@ from agent_hub.models.pending import UNDECIDED
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
-from agent_hub.sessions import child_wait
+from agent_hub.sessions import child_wait, job_end
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -402,13 +402,17 @@ def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, n
 
 def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetime, effects: Any) -> None:
     """The stop of a session with a device (as `agent_hub.tasks.service.control`): `stopping` and the hint
-    `session.control` for its device; a session already ending is left as it is."""
+    `session.control` for its device; a session already ending is left as it is, except that an end that kept the
+    jobs keeps them no more."""
     if child.device_id is None:
         # the hub's next attempt of a refused child that waits for a device (`agent_hub.sessions.child_retry`): no
         # device ends it, so the hub does
         hub_transition(connection, task, child, STOPPED, now, actor=HUB, effects=effects)
         return
-    if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):
+    if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects) or job_end.at_once(
+        connection, child.id
+    ):
+        # also a child that was ending with its jobs kept (`job_end`): the parent's stop ends it at once
         effects.hint(child.device_id, CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
 
 

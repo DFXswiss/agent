@@ -41,7 +41,7 @@ from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, job_end
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage import binding
@@ -1323,6 +1323,29 @@ def test_an_answer_beside_an_event_waits_for_the_audit_lock_without_the_instruct
             beside.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %s FOR UPDATE NOWAIT", (ops.desk.wg,))
     pushing.join(30)
     assert answers == [200]
+
+
+def test_a_stop_of_the_parent_ends_at_once_a_child_whose_end_kept_its_jobs(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """ADR-088 amendment PR-5819: the hub ended the child because its job is done, and its device keeps a running job
+    (`end_keeps_jobs`). The parent's own stop keeps its meaning: the reason goes, the device state names the end no
+    more, and the hint makes the child's device carry it out at once."""
+    _task, parent, _request, child = _remote_child(ops)
+    ops.desk.execute(
+        "UPDATE hub.session SET state = 'stopping', state_reason = %s WHERE id = %s", job_end.REASON, child
+    )
+    listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
+    assert listed[child]["end_keeps_jobs"] is True
+    stop = ops.decide(parent, "subagent.stop")[0]
+    published.clear()
+    assert _route(ops, stop, child)[0][1] == "ok"
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [("stopping", None)]
+    assert hints(published, ops.scene.other_device, "session.control") == [
+        {"type": "session.control", "session_id": child, "action": "stop"}
+    ]
+    listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
+    assert (listed[child]["state"], "end_keeps_jobs" in listed[child]) == ("stopping", False)
 
 
 def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, published: MemoryPublisher) -> None:

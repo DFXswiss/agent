@@ -107,7 +107,11 @@
   a prompt and imported into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into
   the pane.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
+  the session area's stop. The stop of a child session (`depth` > 0) is not carried out from the hint, which says only
+  that it stops: a reconcile run begins at once (`stop_child`), and its step of the subagents stops the child as the
+  device state lists it - at once, or, for an end the hub orders with `end_keeps_jobs`, once no job runs that the end
+  would end (`subagents.turns.Turns.end_ordered`, ADR-088 amendment PR-5819). Nothing else of the runner reaches a
+  pane (ADR-016); a person's terminal does (E-56). The
   hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
   the session area's reconcile stops, and an interrupt that has not taken effect is named in the device state
   (`interrupt_at`, `interrupts`) and carried out once.
@@ -117,6 +121,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
@@ -255,12 +260,16 @@ class Deliverer:
         *,
         idle_seconds: float | Callable[[], float],
         stop: Callable[[str], object] | None = None,
+        stop_child: Callable[[], object] | None = None,
         attachments: AttachmentFetcher | None = None,
     ) -> None:
         self.env = env
         self._idle_seconds = idle_seconds
         self.stop = stop
         """Schedules the stop of a session (the session area's `schedule_stop`) for the control hint `stop`."""
+        self.stop_child = stop_child
+        """Begins the reconcile run that stops a child session as the device state lists it (module docstring,
+        Controls); None (a test without an engine): a child is stopped like a main session."""
         self.attachments = attachments
         """Fetches the files a prompt names (ADR-109); None (a test without a hub): such a prompt waits (backoff)."""
         self.resumer = Resumer(env)
@@ -1117,6 +1126,10 @@ class Deliverer:
             session = await records.get(conn, session_id)
         row = None if session is None or session.state in records.FINAL else await vm_running(env, session)
         if action == "stop" and session is not None and session.state not in records.FINAL and self.stop is not None:
+            if session.depth > 0 and self.stop_child is not None:
+                self.stop_child()
+                self.line(f"control session_id={session_id} action=stop by=reconcile")
+                return True
             self.stop(session_id)
             self.line(f"control session_id={session_id} action=stop")
             return True
@@ -1235,6 +1248,16 @@ def deliverer_for(context: Any) -> Deliverer | None:
         service.env,
         idle_seconds=lambda: float(context.config.session_idle_seconds),
         stop=service.schedule_stop,
+        stop_child=functools.partial(_reconcile_now, context),
         attachments=AttachmentFetcher(attachments.hub_of(context)),
     )
     return install(context, built)
+
+
+def _reconcile_now(context: Any) -> None:
+    """Begin a reconcile run at once, also while the rest of the run before it goes on (`Engine.request_start`)."""
+    from agent_runner.reconcile.engine import engine_for  # noqa: PLC0415 - the engine imports the steps of every area
+
+    engine = engine_for(context)
+    if engine is not None:
+        engine.request_start()

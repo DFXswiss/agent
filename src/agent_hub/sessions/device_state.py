@@ -188,6 +188,12 @@
 - `jobs_below: true` on a `suspended` child while a job is reported running for a session at any depth below it, on
   whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
   that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
+- `end_keeps_jobs: true` on a `stopping` child the hub ended because its job is done (`state_reason`
+  `job_end.REASON`, ADR-5806 section 3, ADR-088 amendment PR-5819): the hub's order that this end ends no running
+  job. Its device stops the child only once no job runs that the end would end (05-runner.md section 13) and leaves
+  it as it is until then. Every other stop carries no field and is carried out at once: the field is left out once the
+  task closed or the parent ends or ended, and a stop of a person or of the parent that meets such an end takes its
+  reason away (`job_end.at_once`). An older runner reads past the field and stops the child at once, as before.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -218,6 +224,7 @@ from agent_hub.placement import density
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
     controls,
+    job_end,
     prompts,
     pull_repos,
     question_rule,
@@ -234,6 +241,14 @@ LOGS_READ_OUTCOME = "ok"
 or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
 TRANSITION_RESETS = "transition_resets"
 """The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
+END_KEEPS_JOBS = (
+    f"(s.depth > 0 AND s.state = '{STOPPING}' AND s.state_reason = '{job_end.REASON}' AND t.state <> 'closed'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session up WHERE up.id = s.parent_session_id"
+    f" AND up.state IN ('{STOPPING}', 'stopped', 'failed')))"
+)
+"""SQL over a session `s` of the task `t`: the end of this child ends no running job (`end_keeps_jobs`, module
+docstring) - the hub ended it because its job is done, its task is open and its parent neither ends nor ended (the
+parent by the primary key)."""
 STARTS_AHEAD = "starts_ahead"
 """The field that says this hub takes the steps of a start ahead of the outbox (module docstring)."""
 START_STEPS_AHEAD = "start_steps_ahead"
@@ -569,6 +584,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     item.update(_vm(row, pinned=row[1] in mains.pinned))
     if row[13]:
         item["task_closed"] = True
+    if row[30]:
+        item["end_keeps_jobs"] = True  # ended because its job is done: its device ends no running job with it
     if row[22]:
         item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
@@ -618,7 +635,9 @@ SESSIONS_SQL = (
     " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
     " AND v.state = 'running' AND s.vm_id IS NULL),"
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
-    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id))"
+    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    # the end of a child whose job is done ends no running job (`end_keeps_jobs`, module docstring)
+    f" {END_KEEPS_JOBS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

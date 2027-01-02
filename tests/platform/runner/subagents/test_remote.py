@@ -2951,6 +2951,61 @@ def test_kept_params_the_hub_lists_are_never_dropped_and_missing_ones_are_refuse
     run(rig, body)
 
 
+def test_the_result_of_a_closed_remote_turn_outlasts_its_kept_events_and_the_child(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): the parent's device keeps the result text with the instruction when
+    it closes the turn, sealed with the task's key. The answer is the same after the child ended, its device removed it
+    and its kept events were dropped an hour later; once the task's key is destroyed nothing opens the text."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        desired = found.ops.kit.session_env
+        await remote_.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "A secret answer.", "msg_a")
+        await events.end(child, request)
+        kept = "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s"
+        assert await env.rows(kept, request) == [(None,)]
+        await settle_remote(found)
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        [(sealed,)] = await env.rows(kept, request)
+        assert sealed is not None and "secret" not in sealed
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        assert (await view())["final_text"] == "A secret answer."
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(desired.desired)
+        await settle_remote(found)
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '65 minutes'")
+        await remote_.reconcile(desired.desired)
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == []
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == (
+            "stopped",
+            "A secret answer.",
+            request,
+        )
+        row = await _row(found, child)
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:
+            newest = (await instructions.newest(conn, [child]))[child]
+            assert await remote.final_text(conn, key, row, newest) == "A secret answer."
+        assert taskkeys.current().destroy(TASK)
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, key, row, newest) == ""
+
+    run(rig, body)
+
+
 def test_a_remote_child_that_ended_an_hour_ago_keeps_its_row_and_drops_its_events(rig: Rig) -> None:
     """Review 2 of #675: `runner.remote_child_event` never grows without bound on the parent's device; the kept events
     of a child that ended longer ago than `MAX_ENDED_AGE` are dropped, a younger end's and a running child's stay. The

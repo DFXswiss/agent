@@ -18,6 +18,7 @@ import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import instructions, turns, vm_retire
 from agent_runner.subagents.controller import SETTLE_S, install
 from agent_runner.terminal import attached
@@ -598,6 +599,81 @@ def test_a_child_with_a_job_running_in_its_work_vm_is_kept_until_the_job_ended(
         assert await turns_of.rests(vm_id, [child]) == {child: True}
         assert await turns_of.release(vm_id, [child]) == {child: True}
         assert (await found.stored(child)).state == "stopped"
+
+    run(rig, body)
+
+
+def test_an_end_the_hub_orders_with_its_jobs_kept_waits_for_a_running_job(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): the end of a child whose job is done ends no running job. While a
+    job runs in a work VM the end would delete, the child stays as it is - said once, nothing reported, no further
+    instruction handed over -, and it is stopped by the first look that finds no job."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        turns_of = found.controller.turns
+        work = _Vms(env, monkeypatch)
+        work.session[child] = work.vm("wvm-own", RUNNING)
+        calls, pinged = len(controls(found)), len(found.pinged)
+
+        await turns_of.end_ordered(child)
+        await turns_of.end_ordered(child)  # the next reconcile asks again
+        assert (await found.stored(child)).state == "suspended"
+        assert controls(found)[calls:] == []
+        assert len(found.pinged) == pinged
+        assert sum(f"end_kept child_session_id={child} reason=job" in line for line in found.lines) == 1
+        assert turns_of.end_waits == {child}
+        with pytest.raises(OperationFailed) as refused:  # it ends: it takes no more work
+            await turns_of._hand_over(SimpleNamespace(id=uuid7()), parent, child, "One more thing.")
+        assert (refused.value.code, refused.value.message) == ("not_found", turns.ENDED)
+        assert work.vms.ending == {}  # the end did not begin: its sessions may start jobs
+
+        work.answers["wvm-own"] = ENDED
+        await turns_of.end_ordered(child)
+        assert (await found.stored(child)).state == "stopped"
+        assert controls(found)[calls:] == [(child, "stop")]
+        assert turns_of.end_waits == set()
+        assert any(f"end_ordered child_session_id={child} stopped=1" in line for line in found.lines)
+        # a child that ended, and one the store does not know, are left alone
+        turns_of.end_waits = {child, "gone"}
+        await turns_of.end_ordered(child)
+        await turns_of.end_ordered("gone")
+        assert turns_of.end_waits == set()
+        assert controls(found)[calls:] == [(child, "stop")]
+        turns_of.end_waits = {child, "gone"}
+        turns_of.prune({child})
+        assert turns_of.end_waits == {child}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("work_vms", [True, False])
+def test_an_end_the_hub_orders_with_its_jobs_kept_waits_for_a_test_run_of_a_session_that_goes(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, work_vms: bool
+) -> None:
+    """The end of a session cancels its test runs (`workvm.session_state`), which run in a VM of their own that
+    `_ends_with` does not ask: a run of the child or of a session below it that has not ended keeps the child, the run
+    of another session does not. A device without work VMs has no test runs."""
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        grand = await grandchild(found, child)
+        turns_of = found.controller.turns
+        if work_vms:
+            _Vms(env, monkeypatch)
+            runs = SimpleNamespace(active={"run-1": SimpleNamespace(session_id=grand)})
+            setattr(env.context, workvm_service.RUNS_ATTRIBUTE, runs)
+            await turns_of.end_ordered(child)
+            assert (await found.stored(child)).state == "suspended"
+            assert turns_of.end_waits == {child}
+            runs.active = {"run-2": SimpleNamespace(session_id=str(uuid7()))}  # the run of another session
+        await turns_of.end_ordered(child)
+        assert (await found.stored(child)).state == "stopped"
+        assert turns_of.end_waits == set()
 
     run(rig, body)
 

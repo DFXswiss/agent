@@ -16,6 +16,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_hub.models import device_state as hub_state
+from agent_runner import taskkeys
 from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
@@ -24,7 +25,7 @@ from agent_runner.model import retry
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
 from agent_runner.prompts.resume import REST_S, RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.sessions.records import time_text
-from agent_runner.subagents import instructions, results, session_state, store, target_checks, texts, turns
+from agent_runner.subagents import instructions, results, rules, session_state, store, target_checks, texts, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
@@ -1196,7 +1197,7 @@ def test_a_turn_typed_into_the_pane_is_never_the_result_of_the_instruction(rig: 
         await turn_ends(found, child)
         answer = await result(found, parent, child)
         assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)
-        async with env.pool.connection() as conn:  # only the message's ID is kept, never its text
+        async with env.pool.connection() as conn:  # the message's ID is kept in the clear, its text only sealed
             cur = await conn.execute(
                 "SELECT result_message FROM runner.subagent_instruction WHERE operation_id = %s", (first,)
             )
@@ -1212,6 +1213,95 @@ def test_a_turn_typed_into_the_pane_is_never_the_result_of_the_instruction(rig: 
         found.controller.turns.texts.clear()
         ended = await result(found, parent, child)
         assert (ended["state"], ended["final_text"]) == ("stopped", "Answer.")
+
+    run(rig, body)
+
+
+async def kept_text(found: SKit, operation_id: str) -> str | None:
+    """The sealed result text the store keeps with an instruction."""
+    [(sealed,)] = await found.env.rows(
+        "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s", operation_id
+    )
+    return None if sealed is None else str(sealed)
+
+
+async def drafts_pruned(found: SKit) -> None:
+    """No draft of the child is read any more, as after the retention pruned them an hour after their acknowledgement
+    (`sync.outbox.prune`): the drafts are moved before the child's creation, below which none is read
+    (`results.drafts`), so the numbering of the outbox stays."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.outbox_held SET created_at = created_at - interval '10 years'")
+        await conn.execute("UPDATE runner.outbox SET created_at = created_at - interval '10 years'")
+
+
+def test_the_result_of_a_handled_turn_outlasts_the_outbox_the_daemon_and_the_child(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): the answer was read from the outbox drafts, which the retention
+    prunes an hour after their acknowledgement, so a result read later was empty. The text is kept with the instruction
+    when the end of its turn is handled, sealed with the task's key: it is answered after the drafts are gone, by a
+    daemon that handles the end again after a restart, and after the child ended; once the task's key is destroyed (the
+    wipe of a closed task, ADR-776) nothing opens it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "A secret answer.", "msg_a")
+        await turn_ends(found, child)
+        assert await kept_text(found, first) is None  # the end is not handled yet
+        await settle_turn(found)
+        sealed = await kept_text(found, first)
+        assert sealed is not None and "secret" not in sealed
+        await drafts_pruned(found)
+        turns_of = found.controller.turns
+        turns_of.texts.clear()  # a restarted daemon has nothing cached
+        answer = await result(found, parent, child)
+        assert (answer["state"], answer["final_text"], answer["instruction_id"]) == ("idle", "A secret answer.", first)
+        # the restarted daemon handles the end again: the kept text, not the empty one of the pruned drafts
+        (newest,) = await rows(found, child)
+        key = turns_of.key(child, newest)
+        turns_of.turned.discard(key)
+        turns_of.texts.clear()
+        await turns_of._turn_ended(await found.stored(child), newest, key)
+        assert turns_of.texts[key] == "A secret answer."
+        assert await kept_text(found, first) == sealed  # the first kept text stays
+        # the child ends: its result is still there
+        assert (await stop(found, parent, child)).state == "succeeded"
+        await found.tick()
+        found.env.clock.now += SETTLE_S
+        await found.tick()
+        turns_of.texts.clear()
+        ended = await result(found, parent, child)
+        assert (ended["state"], ended["final_text"], ended["instruction_id"]) == ("stopped", "A secret answer.", first)
+        # the task's key is gone: the kept text opens no more, and no draft is left
+        stored = await found.stored(child)
+        assert taskkeys.current().destroy(stored.task_id)
+        async with env.pool.connection() as conn:
+            assert await results.kept(conn, stored.task_id, first) is None
+        turns_of.texts.clear()
+        assert await turns_of._text(key, stored, newest) == ""
+
+    run(rig, body)
+
+
+def test_a_turn_that_ended_without_a_message_keeps_no_text_and_a_long_one_is_cut(rig: Rig) -> None:
+    """A turn without a message has no result to keep, so its answer is read as before (and a message the guest
+    writes late is still found); a kept text is cut to the 64 KiB of the answer before it is sealed."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        assert await kept_text(found, first) is None
+        assert (await result(found, parent, child))["final_text"] == ""
+        stored = await found.stored(child)
+        async with env.pool.connection() as conn:
+            assert await results.kept(conn, stored.task_id, first) is None
+            await results.keep(conn, stored.task_id, first, "ä" * rules.FINAL_TEXT_MAX_BYTES)
+            kept = await results.kept(conn, stored.task_id, first)
+            assert kept is not None and len(kept.encode()) == rules.FINAL_TEXT_MAX_BYTES
+            await results.keep(conn, stored.task_id, first, "Another text.")  # the first kept text stays
+            assert await results.kept(conn, stored.task_id, first) == kept
+            assert await instructions.kept_text(conn, str(uuid7())) is None  # no such instruction
 
     run(rig, body)
 

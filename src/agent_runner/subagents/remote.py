@@ -29,7 +29,9 @@ never stop, suspend, read or report it.
   `store.RECENT_S` and pings again the turns of live children that ended within it (`_restore`), as a local child that
   ended before a restart is pinged again with the same ID. An hour
   after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
-  `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
+  `runner.session`), so `get_subagent_result` keeps answering its final state, with the result text kept with the
+  instruction when its turn closed (`results.keep`, ADR-088 amendment PR-5819), and with an empty `final_text` only
+  for a turn that ended without a message or was never closed here. Its
   `session.output` events and its marks (`session.status`, `MARK`) reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
@@ -314,6 +316,21 @@ def jobs_below(desired: Mapping[str, Any] | None) -> set[str]:
     }
 
 
+def ends_keeping_jobs(desired: Mapping[str, Any] | None) -> set[str]:
+    """The `stopping` children the hub lists with `end_keeps_jobs` (ADR-088 amendment PR-5819): it ends them because
+    their job is done, and that end ends no running job (`turns.Turns.end_ordered`). An older hub names none, and so
+    does every other stop: those are carried out at once."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping)
+        and "session_id" in item
+        and item.get("state") == "stopping"
+        and item.get("end_keeps_jobs") is True
+    }
+
+
 def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
     """The children placed here that are the hub's next attempt of a refused child, with the first child of their chain
     (`retry_of` of the child in `sessions`, SUBAGENT-RETRY)."""
@@ -563,13 +580,17 @@ async def _outputs(
 async def final_text(
     conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, newest: instructions.Instruction | None = None
 ) -> str:
-    """The result of the child's instruction `newest` (`results.text_of` of its kept outputs): the message `tick` kept
-    when it closed the instruction's turn (`result_message`), else the last message of that turn as far as it arrived
-    (`turn_message`; `""` for a turn without one), so a turn a person typed into the child's pane afterwards is never
-    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child). Without an instruction, or
-    without a mark naming it, the child's newest message."""
+    """The result of the child's instruction `newest`: the text `tick` kept with the instruction when it closed its
+    turn (`results.kept`, which outlasts the kept outputs and the child, ADR-088 amendment PR-5819), else
+    `results.text_of` of its kept outputs: the message `tick` kept then (`result_message`), else the last message of
+    that turn as far as it arrived (`turn_message`; `""` for a turn without one), so a turn a person typed into the
+    child's pane afterwards is never the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child).
+    Without an instruction, or without a mark naming it, the child's newest message."""
     message = None
     if newest is not None:
+        kept = await results.kept(conn, child.task_id, newest.operation_id)
+        if kept is not None:
+            return kept
         message = newest.result_message
         if message is None:
             marked, message = await turn_message(conn, storage_key, child, newest.operation_id)
@@ -1076,6 +1097,10 @@ class Remote:
                 # the turn's own last message is the instruction's result, kept now (a later typed turn is none)
                 _marked, message = await turn_message(conn, self.env.storage_key, child, found.operation_id)
                 await instructions.result_message(conn, found.operation_id, message)
+                if message is not None:
+                    # and its text, which the kept outputs hold only until an hour after the child's end
+                    text = await results.text_of(_outputs(conn, self.env.storage_key, child), message)
+                    await results.keep(conn, child.task_id, found.operation_id, text)
             self.ends.pop(key, None)
             self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
             await self._ping(child, key, found.operation_id)
