@@ -48,10 +48,11 @@ SENTENCES: Mapping[str, str] = {
 SUMMARY_AT = "The summary of this review stands once on this page, at the to-do of position {position}."
 """The `text` of a further to-do of a review record whose summary the page already shows."""
 PAGE_BYTES = 32 * 1024
-"""The most bytes of JSON one answer of the list holds. An agent program takes a tool answer of about 25,000 tokens into
-the conversation and puts a longer one into a file its session may not read; a list is mostly IDs and times, of about
-two characters per token, so pages of 49 and 58 KB were out of a session's reach (task 01a2c234, 2027-01-02). One to-do
-always fits: its text has at most 4,000 characters, of at most 6 bytes each in JSON."""
+"""The most bytes one answer of the list has as a program may see it (`seen_bytes`). One agent program takes a tool answer
+of about 25,000 tokens into the conversation and puts a longer one into a file its session may not read; a list is
+mostly IDs and times, of about two characters per token, so pages of 49 and 58 KB were out of a session's reach (task
+01a2c234, 2027-01-02). The second program cuts an answer at 10,000 tokens, which it counts as four bytes each. One to-do
+always fits: its text has at most 4,000 characters, of at most 7 bytes each as seen."""
 
 
 @dataclass(frozen=True)
@@ -128,13 +129,19 @@ def _finding(todo: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, st
     return shown(SUMMARY, summary) if isinstance(summary, str) and summary else None
 
 
-def json_bytes(value: object) -> int:
-    """The bytes of `value` as the guest hands it to the session's program: compact JSON, UTF-8 without escapes."""
-    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass"))
+def seen_bytes(value: object) -> int:
+    """The bytes of `value` as a program may see it: JSON text with its spaces, as the agent tool prints it, inside a
+    JSON text, which escapes it once more. The compact answer of `task.todo_list` is shorter."""
+    text = json.dumps(value, ensure_ascii=False)
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
 
 
-FRAME = json_bytes({"todos": [], "next_after": 2**31 - 1, "open_todos": 200})
-"""The bytes of an answer around its to-dos, at most."""
+_ID = "0" * 36
+FRAME = seen_bytes(
+    {"operation_id": _ID, "status": "succeeded", "ok": True, "task_id": _ID}
+    | {"result": {"todos": [], "next_after": 2**31 - 1, "open_todos": 200}}
+)
+"""The bytes around the to-dos of a page, at most, whether the operation or the agent tool answers it."""
 
 
 def page(todos: Sequence[dict[str, Any]], following: int | None) -> tuple[list[dict[str, Any]], int | None]:
@@ -149,7 +156,7 @@ def page(todos: Sequence[dict[str, Any]], following: int | None) -> tuple[list[d
             one = {**todo, "text": SUMMARY_AT.format(position=summaries[record])}
         elif todo.get("text_state") == SUMMARY:
             summaries[record] = todo.get("position")
-        used += json_bytes(one) + 1  # the comma
+        used += seen_bytes(one)  # its two outer quotes stand for the comma and the space behind it
         if listed and used > PAGE_BYTES:
             return listed, int(listed[-1]["position"])
         listed.append(one)

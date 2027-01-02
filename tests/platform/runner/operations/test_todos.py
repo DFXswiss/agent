@@ -277,8 +277,9 @@ BOUND = 32 * 1024
 
 
 def _bytes(result: Any) -> int:
-    """The bytes of a result as the guest hands it to the session's program."""
-    return len(json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode())
+    """The bytes of an answer with this result as a program may see it: JSON inside a JSON text."""
+    answer = json.dumps({"operation_id": TODO, "result": result, "status": "succeeded"}, ensure_ascii=False)
+    return len(json.dumps(answer, ensure_ascii=False).encode())
 
 
 def test_a_list_of_the_reported_size_is_read_page_by_page_within_the_bound(rig: Rig) -> None:
@@ -337,8 +338,20 @@ def test_a_long_page_ends_at_its_last_whole_todo_and_the_next_one_goes_on_there(
     assert todo_words.page(long[:3], 3) == (long[:3], 3)
 
 
+@pytest.mark.parametrize("text", ["x" * 300, '"\n' * 150, "\\" * 300, "ü" * 300])
+def test_a_page_dense_in_escapes_stays_within_the_bound_as_a_program_sees_it(text: str) -> None:
+    """The bound counts the answer as JSON inside a JSON text, where a quote or a backslash has four bytes: the second
+    agent program cuts at 40,000 bytes of it, without a word. The page is filled: one to-do more would pass the bound."""
+    listed = [_todo(position, "person") | {"text": text, "text_state": "available"} for position in range(1, 51)]
+    shown, following = todo_words.page(listed, None)
+    assert following == len(shown) < 50
+    assert _bytes({"todos": shown, "next_after": following, "open_todos": 200}) <= BOUND
+    more = {"todos": listed[: len(shown) + 1], "next_after": following, "open_todos": 200}
+    assert _bytes(more) > BOUND - 200
+
+
 def test_the_longest_todo_the_contract_allows_fits_a_page() -> None:
-    """A text of 4,000 characters that JSON escapes with six bytes each, every field filled: each has a page of its own
+    """A text of 4,000 characters that JSON in JSON escapes with seven bytes each, every field filled: each has a page of its own
     within the bound, so the bound holds for every list and no text is ever cut."""
     repo = "o" * 39 + "/" + "r" * 100
     done = {"repo": repo, "number": 2**31 - 1, "head_sha": "a" * 64, "session_id": TODO, "by": TODO}

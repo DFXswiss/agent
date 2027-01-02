@@ -7,6 +7,8 @@ the arguments checked before a request."""
 
 from __future__ import annotations
 
+import io
+import json
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -14,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import todos
+from agent_platform.cli import emit
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
@@ -444,7 +447,9 @@ def test_list_shows_a_summary_once_and_ends_its_page_within_the_bound(monkeypatc
     assert 2 < len(shown) < 50
     assert found["next_after"] == shown[-1]["position"] == len(shown)
     assert [todo["text"] for todo in shown[:2]] == ["x" * 4000, todo_words.SUMMARY_AT.format(position=1)]
-    assert todo_words.json_bytes(shown) <= 32 * 1024
+    printed = io.StringIO()
+    emit(printed, {"ok": True, **found})
+    assert len(json.dumps(printed.getvalue(), ensure_ascii=False).encode()) <= 32 * 1024
 
 
 def test_list_pages_by_position_and_an_empty_page_reads_no_event(monkeypatch: pytest.MonkeyPatch) -> None:
