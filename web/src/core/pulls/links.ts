@@ -505,10 +505,9 @@ export function beginRead(store: Store, key: string): Reading {
   list.running.add(number);
   const newest = () => lists.get(key) === list && list.newest === number;
   const done = () => void list.running.delete(number);
+  // only ever asked of the newest read of the list: `ended` looks at that first
   const stop = () => {
-    const was = newest();
     done();
-    if (!was) return null;
     if (list.running.size === 0) return { settled: list.settled };
     list.newest = Math.max(...list.running);
     return null;
@@ -540,7 +539,8 @@ function ended(
  * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
  * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
  * place (`core/pulls/queries.ts` `watchQuery`). With `signal` the read is ended once it is aborted: its request is
- * cancelled, and it writes neither an answer nor a failure (`ended`).
+ * cancelled, and it writes neither an answer nor a failure and reads no auto-fix (`ended`), also when the hub had
+ * answered already and only the rows of the answer were still being opened.
  */
 export async function loadLinks(
   context: TasksContext,
@@ -581,7 +581,9 @@ export async function loadLinks(
     // before its answer is written: a read that only reads the auto-fix of its rows is no read of the list any more
     reading.done();
   }
-  if (!current()) return;
+  // the hub answered, and the read was ended while the rows of its answer were opened: no request is left to cancel,
+  // so it is looked at once more before the page is written and the auto-fix of its rows is read
+  if (ended(store, key, reading, current, signal) || !current()) return;
   listPage(store, key, page.items, page.nextCursor, !more, page.figures, reading.number);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
@@ -669,6 +671,8 @@ export async function loadQuery(
     // also of a read a newer one overtook, which ends here without writing
     reading.done();
   }
+  // ended while the rows of the hub's answer were opened: neither the page is written nor an auto-fix read
+  if (ended(store, key, reading, current, signal)) return;
   listPage(store, key, rows ? items : [], rows ? next : null, !more, figures, reading.number);
   if (rows) await readAutoFix(context, org, pullsOf(items));
 }

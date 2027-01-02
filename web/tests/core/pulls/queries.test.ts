@@ -1,6 +1,7 @@
 // The query of a list of linked pull requests (`core/pulls/queries.ts`): what each list asks the hub for, its key in the
 // store, and which lists are read again after a change of a link.
 import { describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../../src/core/config/check';
 import { applyFrame } from '../../../src/core/net/frames';
 import { HubError, type RequestOptions } from '../../../src/core/net/signedFetch';
 import { loadLinks, loadQuery, type QueryRead, unlinkPull } from '../../../src/core/pulls/links';
@@ -15,6 +16,7 @@ import {
   watchQuery,
 } from '../../../src/core/pulls/queries';
 import { linkId, listKey, type PullLink } from '../../../src/core/pulls/state';
+import { setConfig } from '../../../src/core/store/slices/config';
 import { createStore } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
 import { sealedRow } from './rows';
@@ -583,6 +585,71 @@ describe('the lists on the screen', () => {
     await frame;
     expect(signals[1]!.aborted).toBe(true);
     await vi.waitFor(() => expect(list()).toBeUndefined());
+  });
+
+  /** A hub that answers every list at once, with one row, and the auto-fix of its pull request; while `leaves` is set,
+   *  the read is ended right after each answer of a list, when only the rows of the answer are still to be opened. */
+  async function opening() {
+    const t = await taskWorld();
+    setConfig(t.store, { features: { auto_fix_conflicts: true } } as unknown as PlatformConfig);
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const fixes: string[] = [];
+    const hub = { leaves: true, stop: new AbortController() };
+    const request = (_method: string, target: string): Promise<unknown> => {
+      if (!target.includes('/pr-links?')) {
+        fixes.push(target);
+        return Promise.resolve({ items: [] });
+      }
+      // no request is left to cancel: the hub has answered
+      if (hub.leaves) queueMicrotask(() => hub.stop.abort());
+      return Promise.resolve({ items: [row], next_cursor: null, total: 1 });
+    };
+    return { t, context: { ...t.context, client: { request } }, fixes, hub };
+  }
+
+  it('writes no page of a list and reads no auto-fix when its read is ended while its rows are opened', async () => {
+    // review 2 of DFXswiss/agent#5825: the signal ended only the request, so a read ended after the hub's answer
+    // still wrote its page and began the read of the auto-fix
+    const { t, context, fixes, hub } = await opening();
+    const list = () => t.store.getState().pulls.lists[listKey(t.wg, TASK)];
+    const read = () => loadLinks(context, t.org, t.wg, TASK, false, { autoFix: true, signal: hub.stop.signal });
+    await read();
+    expect(hub.stop.signal.aborted).toBe(true);
+    expect(list()).toBeUndefined();
+    expect(fixes).toHaveLength(0);
+    // the same read, not ended, writes the page and reads the auto-fix of its row
+    hub.leaves = false;
+    hub.stop = new AbortController();
+    await read();
+    expect(list()).toMatchObject({ status: 'ready' });
+    expect(list()!.ids).toHaveLength(1);
+    expect(fixes).toHaveLength(1);
+    // and ended again it leaves the list as that read left it
+    hub.leaves = true;
+    await read();
+    expect(list()).toMatchObject({ status: 'ready' });
+    expect(fixes).toHaveLength(1);
+  });
+
+  it('writes no page of a query and reads no auto-fix when its read is ended while its rows are opened', async () => {
+    const { t, context, fixes, hub } = await opening();
+    const search = linkSearch({ limit: 10 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
+    const read = () => loadQuery(context, t.org, t.wg, search, 'first', true, false, hub.stop.signal);
+    await read();
+    expect(hub.stop.signal.aborted).toBe(true);
+    expect(list()).toBeUndefined();
+    expect(fixes).toHaveLength(0);
+    hub.leaves = false;
+    hub.stop = new AbortController();
+    await read();
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+    expect(list()!.ids).toHaveLength(1);
+    expect(fixes).toHaveLength(1);
+    hub.leaves = true;
+    await read();
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+    expect(fixes).toHaveLength(1);
   });
 
   /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
