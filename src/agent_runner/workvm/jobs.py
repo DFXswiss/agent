@@ -31,7 +31,7 @@ NO_GUEST_LINK = 127
 program is checked before it is run, and neither the job helper nor the program answers it."""
 LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
 """The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
-HELPER_VERSION = 11
+HELPER_VERSION = 12
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
@@ -47,6 +47,9 @@ that names files starts only in a VM whose helper answers `version` with at leas
 RELAY_HELPER = 10
 """The first helper that makes a key of its VM and opens the grant of a run's model access with it (`relaykey`,
 ADR-2970): a run that asked for model access starts only in a VM whose helper answers `version` with at least this."""
+LIST_HELPER = 12
+"""The first helper whose `list` names a running job however many jobs started after it (ADR-093 addendum PR-5764); an
+older one names the newest `LISTED` jobs alone."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes, and of `collect` beyond its limits
 (`TOO_LARGE_EXIT` of the helper, ADR-524); a helper of an older image answers it with 2, like any other refusal."""
@@ -63,6 +66,8 @@ STATES = frozenset({"running", "exited", "killed", "timed_out"})
 SIGNALS = frozenset({"TERM", "INT", "HUP", "KILL"})
 MAX_SAFE = 2**53 - 1
 LIST_LIMIT = 256 * 1024
+LISTED = 50
+"""The jobs a `list` answer names at most."""
 
 
 class WorkVmError(RunnerError):
@@ -337,7 +342,7 @@ def parse_list(result: ShellResult) -> list[dict[str, Any]]:
         items = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise WorkVmError("workvm_answer_invalid") from None
-    if not isinstance(items, list) or len(items) > 50:
+    if not isinstance(items, list) or len(items) > LISTED:
         raise WorkVmError("workvm_answer_invalid")
     jobs: list[dict[str, Any]] = []
     for item in items:

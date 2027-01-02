@@ -170,6 +170,7 @@ FEATURES = (
     "log.support",
     "log.trust",
     "log.agents_alongside",
+    "log.agent_access",
     "vm.choice",
     "github.ways",
     "github.identities",
@@ -227,7 +228,8 @@ FEATURES = (
     "ci.hub_check",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
-`user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
+`user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `log.agent_access` - the kind of
+access of an agent in its certificate and in the entry `agent_access` (ADR-4880); `github.ways` - it announces the
 ways of "Connect GitHub" it can run (`features`, KOR-65), so a device without them offers only an existing token;
 `prompt.withdraw` - the withdrawal of waiting prompts through `prompt_queue.withdrawn` of the device state (ADR-083
 section 3); `subscriptions` - `claude.login` for further subscriptions (`subscription_id`, `name`, `note`, `email`;

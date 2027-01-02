@@ -179,8 +179,17 @@ def tell(connection: psycopg.Connection[Any], item: Published) -> None:
     The notification is part of the transaction, as in `wake_job`; a process that does not listen at that moment resyncs
     its receivers once it listens again (`on_gap`). The commit holds the server's one lock of notifying commits, also
     while it goes to the disk, so nothing a request writes often may use this (ADR-1191)."""
-    check(item)
-    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(NO_INSTANCE, item)))
+    tell_all(connection, [item])
+
+
+def tell_all(connection: psycopg.Connection[Any], items: Sequence[Published]) -> None:
+    """`tell` of many frames, in their order and in one statement however many they are (ADR-1191)."""
+    for item in items:
+        check(item)
+    connection.execute(
+        "SELECT pg_notify(%s, q.text) FROM unnest(%b::text[]) WITH ORDINALITY AS q(text, n) ORDER BY q.n",
+        (STREAM_CHANNEL, [encode(NO_INSTANCE, item) for item in items]),
+    )
 
 
 Connect = Callable[..., psycopg.Connection[Any]]
