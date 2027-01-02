@@ -29,6 +29,7 @@ from agent_hub.config import ConfigError, load_config
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 from agent_hub.pulls import github_app
+from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import (
     AppCredentials,
     GitHubApp,
@@ -42,6 +43,7 @@ from agent_hub.pulls.github_app import (
     github_message,
     iso,
     reader_status,
+    writer_class,
 )
 from tests.platform.hub.conftest import hub_environ
 
@@ -1241,6 +1243,57 @@ def test_below_two_hundred_points_no_query_is_sent_until_the_reset(
     query(app)
     assert github.paths() == [TOKEN_PATH, "/graphql"]
     assert reader_status(app) == {"reader": "ok", "reconcile_seconds": 60}
+
+
+def sent_from_the_reserve() -> int:
+    return int(pull_metrics.RESERVE.lines()[-1].rsplit(" ", 1)[1])
+
+
+def test_the_writer_class_goes_on_in_the_reserve_and_stops_when_nothing_is_left() -> None:
+    """ADR-1051, addendum of 2027-01-02. Red on the old state: a merge's read waited for the reset at 199 points."""
+    guard = RateGuard()
+    for left, writer, others in ((200, None, None), (199, None, NOW + 600), (1, None, NOW + 600)):
+        guard.observe(left, NOW + 600, now=NOW)
+        assert guard.paused_until(NOW) == others, left
+        with writer_class():
+            assert guard.paused_until(NOW) == writer, left
+        assert guard.paused_until(NOW) == others, left  # the class ends with its block
+    guard.observe(0, NOW + 600, now=NOW)
+    with writer_class():
+        assert guard.paused_until(NOW) == NOW + 600
+        assert guard.admits(NOW + 600)
+
+
+def test_the_writer_class_waits_for_a_rate_limit_github_answered() -> None:
+    guard = RateGuard()
+    guard.observe(5000, NOW + 600, now=NOW)
+    guard.hold(NOW + 100)
+    with writer_class():
+        assert guard.paused_until(NOW) == NOW + 100
+        assert not guard.admits(NOW)
+
+
+def test_a_request_from_the_reserve_is_sent_and_counted_while_every_other_waits(
+    app: GitHubApp, github: GitHub
+) -> None:
+    before = sent_from_the_reserve()
+    app.guard.observe(199, NOW + 600, now=NOW)
+    github.token()
+    github.queue("/graphql", ok(rate(198, iso(NOW + 600))))
+    assert failure(app).code == "throttled"
+    assert github.requests == []
+    with writer_class():
+        query(app)
+    assert github.paths() == [TOKEN_PATH, "/graphql"]
+    assert sent_from_the_reserve() > before
+    counted = sent_from_the_reserve()
+    plain = RateGuard()
+    plain.observe(5000, NOW + 600, now=NOW)
+    with writer_class():
+        plain.sent(NOW)  # above the reserve nothing is counted
+    plain.observe(199, NOW + 600, now=NOW)
+    plain.sent(NOW)  # nor a request of no writer
+    assert sent_from_the_reserve() == counted
 
 
 def test_a_hold_holds_every_query_until_the_latest_time() -> None:

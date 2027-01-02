@@ -263,17 +263,19 @@ def _number(value: object) -> int | None:
 
 
 def _floors(value: object) -> dict[str, int] | None:
-    """The floors of the lanes (`read`, `background`, both required) and the floor of the fair share (`fair`, kept
-    only when the hub named it as a number: an older hub names none, and the scheduler then holds as before)."""
+    """The floors of the lanes (`read`, `background`, both required), the floor of the fair share (`fair`) and the one
+    of the writes (`write`), each of these two kept only when the hub named it as a number: an older hub names none, and
+    the scheduler then holds as before."""
     if not isinstance(value, Mapping):
         return None
     found = {lane: _number(value.get(lane)) for lane in ("read", "background")}
     if any(number is None for number in found.values()):
         return None
     kept = {k: v for k, v in found.items() if v is not None}
-    fair = _number(value.get("fair"))
-    if fair is not None:
-        kept["fair"] = fair
+    for name in ("fair", "write"):
+        number = _number(value.get(name))
+        if number is not None:
+            kept[name] = number
     return kept
 
 

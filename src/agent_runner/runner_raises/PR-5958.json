@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores the hub's floor of the writes and lets a session's writes spend the share of an installation's budget that is kept for what a merge or a Ready waits for"}

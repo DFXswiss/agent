@@ -984,6 +984,8 @@ class GitHubClient:
         while True:
             lane = self._admit(resource, "GET" if ask.reads else method)
             await self._gate_wait(resource, lane)
+            if method.upper() in WRITE_METHODS and not ask.reads and (ask.repo is not None or resource == "graphql"):
+                quota.sent()
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers = self._headers(read=method == "GET" or ask.reads)
             if content is not None:
@@ -1256,6 +1258,7 @@ class GitHubClient:
         named = f"/repos/{repo}"
         self.cache.written(quota.repo_of(named), f"{named}/git/refs")
         quota.wrote()
+        quota.sent()
         try:
             return await self._git("POST git-receive-pack", f"{repo}.git/git-receive-pack", headers, body, write)
         finally:

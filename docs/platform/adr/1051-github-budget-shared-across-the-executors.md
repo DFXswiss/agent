@@ -469,6 +469,43 @@ It also covers a later word of a higher limit than the view's on both sides of t
 `tests/platform/hub/monitoring/test_github_budgets_one_window.py` takes two devices through the route and the store with the platform's view unchanged, and one device with two reporters whose row holds the later window; `tests/platform/runner/github/test_budget_floor_log.py` takes the daemon's line; each is red on the state before.
 Corrected again on 2026-12-27 (#3241): they are two separate `core` budgets split by endpoint family, not two windows of one; [ADR-1914](1914-every-github-quota-wait-is-a-defect.md) names the measurement, and the rule of this section stays.
 
+### Addendum of 2027-01-02: a reserved share for what a merge or a Ready waits for
+
+Measured on 2027-01-02 for the DFX App installation: `core` was below 1,000 points in 133 minutes of the day, in every minute from 19:19 to 19:34 UTC, and below 200 points in 2 minutes.
+DFXswiss/backend#7637 waited 7 minutes 23 seconds for one read of its merge state after the hub had taken it out of draft.
+From 19:20 to 19:26 UTC the job `pulls.ready` sent no request in six of seven minutes.
+
+Before this addendum the last 200 points of a window belonged to nobody.
+The hub's guard (`agent_hub.pulls.github_app.RateGuard`) stopped every request of the hub there, the reads of a merge included, while a session's write on an executor went on down to GitHub's 0.
+
+Decision:
+
+1. **The writer class** (`github_app.writer_class`) is what the hub must still ask GitHub right before it writes a Ready or a merge:
+   - the pass of the merge executor (`merging.execute`), its token and its read right before the write included;
+   - the pass that writes Ready (`prflow.ready`);
+   - the one build of the facts a merge or a Ready waits for (`hubfacts._WRITER`).
+     It is the build for a live merge request, or for a head with its clean reviews, ended checks, no failed check and no conflict.
+     The kept facts must miss a change, be asked for once more, or be what the request waits for.
+     Facts that merely aged, a draft without its clean reviews and the plain retry of a failed build are no writer's.
+2. **The reserve** is the last 200 points of each window (`github_app.PAUSE_BELOW`), a fixed number.
+   It is the measured need of one hour: the hub merged 738 pull requests in three and a half days, about 210 a day, so an hour at three times the average has about 27 merges.
+   A merge needs one build, about 11.5 counted requests split over the two `core` budgets (ADR-2939), and one or two requests of the executor: about 7 points of each budget, 190 in such an hour.
+3. Every other request of the hub stops at the reserve as before: builds of drafts and of aged facts, the reconciliation, and the merge bases of the light checks.
+   The writer class goes on below it until no point is left.
+   Neither the one build at a time below 1,000 points nor the pause below 200 holds it.
+   A rate limit GitHub answered (`403`, `429`, `Retry-After`) holds it like every other request.
+4. **A session's write has a floor**, `write`, in `floors` and `following` (`view.WRITE_FLOOR`, 300 points): the reserve and 100 points for what the executors send before they know the budget passed it.
+   The hub names it for `core` and `graphql` of an App installation alone, and no other floor is below it.
+   A step that sent a write already finishes, as it may not stop halfway.
+   This amends the rule that a write never waits: below the floor it waits until the hub's view runs out, at most 60 seconds, and is asked again.
+   The CI controller's writes are in the same lane and wait there as well.
+   An executor before this addendum ignores the floor.
+5. The counter `agent_hub_github_writer_reserve_requests_total` shows how many requests the reserve carried.
+
+What this does not cover: pushes and fetches of Git spend no point, and the hub's own writes with an App token are not held by the guard, as before.
+
+Tests: `tests/platform/hub/pulls/test_github_app.py` (the class, its end at 0, a rate limit, the counter), `tests/platform/hub/automerge/test_hubfacts_told.py` (what is built in the reserve and what waits), `tests/platform/hub/merging/test_writer_class.py` (the two passes), `tests/platform/hub/test_github_budgets_view.py` (the floor), `tests/platform/runner/github/test_adr1051_budget.py` and `test_adr1051_report.py` (the executor holds a session's write).
+
 ## Rejected alternatives
 
 - **Leases of requests per executor** (the hub hands each executor a number of requests per lane): a burst on one
@@ -476,6 +513,7 @@ Corrected again on 2026-12-27 (#3241): they are two separate `core` budgets spli
   need no split.
 - **A device-side estimate of the rates**: a decision on the device (E-76); the hub measures across the executors.
 - **Holding writes below a floor**: a write a person waits for would wait; GitHub's own 0 is the only limit of a write.
+  Amended on 2027-01-02: only the last 300 points of an App installation's window hold a write (the addendum of that day), because a merge waits for them.
 - **Falling back to another identity at 0**: acts as another account (ADR-628, ADR-798).
 - **Overwriting the per-minute counts**: the hub does not delete (E-66); they only add up.
 
@@ -483,6 +521,7 @@ Corrected again on 2026-12-27 (#3241): they are two separate `core` budgets spli
 
 - Writes never wait for the scheduler or a daemon's closed gate; they meet GitHub's 0 only when the writes alone exceed
   the budget, which the alarm shows long before.
+  Since the addendum of 2027-01-02 they wait below 300 points of an App installation's window.
 - Reads wait only while the writes' need until the reset and the margin are all that is left; with #1052's cuts that
   does not happen at today's load (since the addendum of 2026-12-15 the CI controller's polls are among the reads: at
   twice today's load the reads wait up to about 17 minutes of the hour).

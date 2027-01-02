@@ -873,6 +873,7 @@ class DfxAppProvider:
             headers["If-None-Match"] = etag
         if verified:
             self._admit_verified()
+        self.guard_of(installation).sent(self._clock())
         status, answer_headers, body = self._exchange(
             method, path, headers, json, params, identity=self._meter_of(app, installation)
         )

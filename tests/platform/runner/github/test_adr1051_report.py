@@ -201,6 +201,25 @@ def test_the_hub_s_floor_of_the_fair_share_is_kept_and_an_older_hub_s_answer_sti
         assert again.floors == {"read": 1500.0, "background": 4000.0}
 
 
+def test_the_hub_s_floor_of_the_writes_is_kept_and_holds_a_session_s_write() -> None:
+    """ADR-1051 addendum of 2027-01-02: the hub names `write`; without it, from an older hub or as no number, a write
+    never waits."""
+    hub = Hub()
+    hub.answer = answer(remaining=299, floors={"write": 300, "read": 1500, "background": 4000})
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    assert budget.shared is not None
+    assert budget.shared.floors == {"read": 1500, "background": 4000, "write": 300}
+    assert budget.hold("write", SESSION, NOW) == 60.0  # until the view runs out
+    for broken in (-1, "300", None, True):
+        hub.answer = answer(remaining=299, floors={"write": broken, "read": 1500, "background": 4000})
+        asyncio.run(budgets.report(ctx))
+        assert budget.shared is not None
+        assert budget.shared.floors == {"read": 1500, "background": 4000}, broken
+        assert budget.hold("write", SESSION, NOW) is None
+
+
 @pytest.mark.parametrize(
     "entry",
     [

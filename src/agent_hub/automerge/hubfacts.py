@@ -303,7 +303,14 @@ from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers, result_rows
 from agent_hub.pulls import metrics as pull_metrics
-from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
+from agent_hub.pulls.github_app import (
+    RECONCILE_SECONDS,
+    GitHubApp,
+    GitHubAppError,
+    KeptAnswers,
+    RestAnswer,
+    writer_class,
+)
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
 from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
@@ -4009,6 +4016,19 @@ _DUE = (
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
+_HELD_REQUEST = _REQUESTED.replace(" AND m.state", " AND m.reason = %(facts_pending)s AND m.state", 1)
+"""A live merge request the executor put back because it has no facts to decide on (`policy.FACTS_PENDING`)."""
+_WRITER = (
+    f"(({_REQUESTED} OR ({_CLEAN} AND p.ci NOT IN ('failure', 'pending')"
+    " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
+    f" AND (coalesce({_LAGGING}, false) OR {_ASKED} OR ({_HELD_REQUEST} AND NOT coalesce({_FAILED}, false))))"
+)
+"""The build is of the writer class of GitHub's budget (`agent_hub.pulls.github_app.writer_class`): a merge or a Ready
+waits for nothing but these facts. A live merge request, or clean reviews with ended checks, no failed one and no
+conflict - and the kept facts miss a change (`_LAGGING`), are asked for once more (`_ASKED`: GitHub still computed the
+merge state), or the request waits for them (`_HELD_REQUEST`). Never a draft without its clean reviews, never facts
+that merely aged while the decision still takes them, never the plain retry of a failed build, and never a head whose
+checks still run: the end of each of them is a change of its own."""
 _DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
 """`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
 `coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
@@ -4083,6 +4103,8 @@ class Due:
     unbuilt: bool = False
     first: bool = False
     trigger: str = buildhours.CHANGED
+    writer: bool = False
+    """Whether the build is of the writer class (`_WRITER`), asked only by the job `pulls.ready` (`due` with `told`)."""
 
 
 def _why(trigger: str, *, renew: bool, asked: bool) -> str:
@@ -4121,6 +4143,7 @@ def due(
     asked: Collection[tuple[UUID, int]] = (),
     awaited: bool = False,
     overdue: bool = False,
+    writer: bool = False,
 ) -> list[Due]:
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
@@ -4130,8 +4153,8 @@ def due(
     one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`); `told` (also an empty
     one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`, with `renew`
     `_TOLD_RENEWAL_RANK`), and with it `asked` makes these due whatever their last build says (`_DUE_ASKED`), and
-    `awaited` leaves only the ones of `_AWAITED`; `overdue` (without `told`) leaves only those whose facts are older
-    than `OVERDUE_S`."""
+    `awaited` leaves only the ones of `_AWAITED`, `writer` only those of the writer class (`_WRITER`, which each names
+    with `told`); `overdue` (without `told`) leaves only those whose facts are older than `OVERDUE_S`."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
@@ -4140,14 +4163,19 @@ def due(
     if renew and told is None:
         statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
     if told is not None:
+        from agent_hub.merging import policy  # noqa: PLC0415 - the merging area imports auto-merge
+
+        params["facts_pending"] = policy.FACTS_PENDING
         body = _DUE_BODY if review_columns.records() else _DUE_BODY.replace(_UNRECORDED, "", 1)
         wide = _DUE_ASKED if review_columns.records() else _DUE_ASKED.replace(_UNRECORDED, "", 1)
         statement = statement.replace(body, wide, 1)
         params["asked_repos"] = [key[0] for key in asked]
         params["asked_numbers"] = [key[1] for key in asked]
         waited = _TOLD_RENEWAL_RANK if renew else _TOLD_RANK
-        only = f" AND {_AWAITED}" if awaited else ""
+        only = f" AND {_WRITER}" if writer else f" AND {_AWAITED}" if awaited else ""
         statement = statement.replace(f" ORDER BY {_RANK}", f"{only} AND {waited} <= {READY_RANK} ORDER BY {waited}", 1)
+        # the last column, whether or not the statement asks for the conflict
+        statement = statement.replace(" FROM hub.core_pull p", f", coalesce({_WRITER}, false) FROM hub.core_pull p", 1)
         params["told_repos"] = [key[0] for key in told]
         params["told_numbers"] = [key[1] for key in told]
     elif urgent:
@@ -4175,6 +4203,7 @@ def due(
             row[7] is True,
             row[8] is True,
             _why(str(row[9]), renew=renew, asked=(row[0], row[1]) in asked),
+            told is not None and row[-1] is True,
         )
         for row in rows
     ]
@@ -5397,10 +5426,11 @@ class _Lane(_Pass):
         return self.now_at | {key for key, number in self.knew.items() if known.get(key, 0) <= number}
 
 
-def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
+def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane, writer: bool = False) -> _Job | None:
     """The next pull request a merge waits for (`due` with `told`); None when there is none now, and then the
     announcements the statement saw are served: what they named is not due here. Before None, unless the budget is
-    scarce, the oldest overdue facts of any open pull request (`OVERDUE_PER_CALL`)."""
+    scarce, the oldest overdue facts of any open pull request (`OVERDUE_PER_CALL`). `writer`: only a build of the
+    writer class (`_WRITER`), and None then serves no announcement: what it named may still be due."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     known, asked = TOLD.known(), TOLD.asked()
@@ -5419,7 +5449,10 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
             told=known.keys(),
             asked=asked.keys(),
             awaited=state.scarce,
+            writer=writer,
         )
+        if not found and writer:
+            return None
         if not found:
             for key, number in known.items():
                 if key not in state.now_at:
@@ -5447,13 +5480,20 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
         return _job_of(connection, context, org_of, found[0], now)
 
 
-async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane, going: Callable[[], bool]) -> _Job | None:
+async def _next_told(
+    context: Any,
+    org_of: Mapping[UUID, UUID],
+    state: _Lane,
+    going: Callable[[], bool],
+    writer: Callable[[], bool] = lambda: False,
+) -> _Job | None:
     """`_take_told`, and while others still build again whenever an event named another pull request or a build asked
-    for once more became due: neither waits for the end of a build of something else. `going` is asked before each
-    take, also after a wait: the budget may have shrunk meanwhile."""
+    for once more became due: neither waits for the end of a build of something else. `going` and `writer` (only a
+    build of the writer class may be taken) are asked before each take, also after a wait: the budget may have shrunk
+    meanwhile."""
     while going():
         seen, due_then = TOLD.last, TOLD.asked().keys()
-        job = _take_told(context, org_of, state)
+        job = _take_told(context, org_of, state, writer())
         if job is not None:
             return job
         while TOLD.last == seen and TOLD.asked().keys() <= due_then:
@@ -5473,17 +5513,25 @@ async def _warm(read: AppRead, job: _Job) -> None:
         HELD.reset(holding)
 
 
+def _reserved(app: Any, now: datetime) -> bool:
+    """Whether the reader's guard holds every request but those of the writer class (`RateGuard.paused_until`)."""
+    guard = getattr(app, "guard", None)  # as in `slow`
+    return guard is not None and guard.paused_until(now.timestamp()) is not None
+
+
 async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *, scarce: bool = False) -> int:
     """Build at once the facts a merge waits for (the job `pulls.ready`, ADR-2939): the due pull requests of the ranks
-    up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
-    while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
-    its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
-    requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
-    (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
-    changes first, and renewed nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
-    `MAX_AGE_S` and every decision on them was `unknown`. While nothing of these is due and the budget is not scarce, up
-    to `OVERDUE_PER_CALL` builds go to the oldest overdue facts of any open pull request (`BOUND_S`). Failures as in
+    up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - while
+    the guard is `slow` one, and beside it only builds of the writer class (`_WRITER`), for which neither `slow` nor
+    the pause holds: they alone go on in the reserve (`agent_hub.pulls.github_app.writer_class`) -, each after its
+    reads were asked beside each other (`warm`), kept in a transaction of its own and decided at once
+    (`hubdecide.decide_finished`). A pull request that changes again while it is built is built once more.
+    `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge requests and
+    reviewed pull requests without a failed check or a conflict, also while their checks still run (`_AWAITED`),
+    their renewals included. No other job renews these in time then: the reader builds one at a time, the changes
+    first, and renewed nothing while slow, so on 2026-12-27 the facts of finished pull requests passed `MAX_AGE_S`
+    and every decision on them was `unknown`. While nothing of these is due and the budget is not scarce, up to
+    `OVERDUE_PER_CALL` builds go to the oldest overdue facts of any open pull request (`BOUND_S`). Failures as in
     `build_due`. The number of builds kept."""
     if not org_of:
         return 0
@@ -5525,20 +5573,25 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
 
     async def builder(first: bool) -> None:
         def going() -> bool:
-            # the budget may shrink during the call: then only the first builder goes on
-            return state.going(PER_PASS) and (first or not slow(app, context.clock()))
+            return state.going(PER_PASS)
+
+        def writer() -> bool:
+            # the budget may shrink during the call: then only the first builder takes anything else
+            now = context.clock()
+            return _reserved(app, now) or (not first and slow(app, now))
 
         while going():
             try:
-                job = await _next_told(context, org_of, state, going)
+                job = await _next_told(context, org_of, state, going, writer)
                 if job is None:
                     return
                 state.most = max(state.most, len(state.now_at) + 1)
-                await one(job)
+                with writer_class() if job.pull.writer else contextlib.nullcontext():
+                    await one(job)
             except Exception as error:  # kept to end the other builds, raised once every builder ended
                 state.stop = state.stop or error
 
-    await asyncio.gather(*(builder(index == 0) for index in range(1 if held_back else CONCURRENT)))
+    await asyncio.gather(*(builder(index == 0) for index in range(CONCURRENT)))
     if state.kept:
         LOG.info(
             "pulls.ready built=%d renewed=%d at_once=%d requests=%d seconds=%.1f",

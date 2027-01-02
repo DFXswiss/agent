@@ -355,6 +355,7 @@ Notes:
    One that cannot be merged as it is and did not change is due only after `REBUILD_UNMERGEABLE_S` 480.
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST (resource `core`) except the merge settings of H-115 (resource `graphql`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
+   Amended on 2027-01-02: `PAUSE_BELOW` does not hold the build a merge or a Ready waits for (`github_app.writer_class`, ADR-1051 addendum of that day).
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
@@ -509,7 +510,7 @@ Notes:
 |---|---|---|---|
 | `PASS_SECONDS` | `pulls/reader.py` | 1.0 s | Job `pulls.read`: reconcile, queue reads, facts builds, carry, scope |
 | `RECONCILE_SECONDS`, `SLOW_RECONCILE_SECONDS` | `pulls/github_app.py` | 60 s, 300 s | Reconciliation period per repository, spread evenly |
-| `SLOW_BELOW`, `PAUSE_BELOW` | `pulls/github_app.py` | 1000, 200 points | Guard: stretch the reconciliation, or stop every query until the reset |
+| `SLOW_BELOW`, `PAUSE_BELOW` | `pulls/github_app.py` | 1000, 200 points | Guard: stretch the reconciliation, or stop every query but the writer class's until the reset |
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |

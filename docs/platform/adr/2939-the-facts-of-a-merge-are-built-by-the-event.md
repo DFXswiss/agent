@@ -55,6 +55,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 - A build sends at most a few reads more: a remembered read it no longer needs, and up to three more looks at a pull request whose merge state GitHub still computes.
   Since ADR-3487 the reader's builds take these looks as well.
 - More builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
+  Amended on 2027-01-02: neither holds the build a merge or a Ready waits for; the last 200 points are its reserve ([ADR-1051](1051-github-budget-shared-across-the-executors.md), addendum of that day).
   The job looks at the points before it takes each pull request.
 - Amended on 2026-12-27: the job builds less while less than half of one of the installation's two quotas, REST (`core`) or GraphQL (`graphql`), is left (`agent_hub.pulls.ready.RESERVE`).
   The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
@@ -63,7 +64,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   Amended on 2026-12-27 (#3336): below the reserve, and below 1,000 points, it builds only a pull request with a live merge request, or one with the clean reviews its base needs, no failed check and no conflict (`hubfacts._AWAITED`).
   Amended on 2026-12-28: and the open release pull request `staging` -> `main` of DFXswiss/agent ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
   A pull request whose checks still run is among them: the hub's row does not say whether a check that runs is one the merge needs, and leaving it out would hold back a merge that needs only the others.
-  Only the pause below 200 points stops it.
+  Only the pause below 200 points stops it; since 2027-01-02 not for a head whose checks ended and whose facts miss a change.
   The reader builds one at a time, the changes first, and renews nothing below 1,000 points.
   So from 13:38 to 14:07 UTC on 2026-12-27 the finished DFXswiss/packages#423, #419 and DFXswiss/app#2476 had no fresh facts, every decision on them was `unknown`, and a person merged them.
 - Amended on 2026-12-27 (#3107): a build no longer asks what another build already knows ("Requests of a build" below).

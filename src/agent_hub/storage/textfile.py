@@ -37,6 +37,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
 | `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
+| `agent_hub_github_writer_reserve_requests_total` | counter | none (sent from the writer's reserve, ADR-1051) |
 | `agent_hub_pull_facts_waiting` | gauge | - (open heads whose facts of auto-merge are older than their change) |
 | `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
 | `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to its kept facts) |
@@ -592,6 +593,7 @@ def write(
                 *pull_metrics.READ_SECONDS.lines(),
                 *pull_metrics.READ_FAILURES.lines(),
                 *pull_metrics.FACTS.lines(),
+                *pull_metrics.RESERVE.lines(),
             ],
             timings=taken,
             holds=urgency_holds(connection),

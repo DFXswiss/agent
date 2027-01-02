@@ -143,6 +143,37 @@ class Failures:
 READ_FAILURES = Failures()
 """The counter of the hub process (`Failures`)."""
 
+RESERVE_NAME = "agent_hub_github_writer_reserve_requests_total"
+
+
+class Reserve:
+    """The counter `agent_hub_github_writer_reserve_requests_total`: the requests of the writer class
+    (`agent_hub.pulls.github_app.writer_class`) the hub sent while a window of the installation was below its reserve,
+    where every other request stops. Cumulative since the start of the hub process, written by the job
+    `storage.textfile`. Thread-safe."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sent = 0
+
+    def count(self) -> None:
+        with self._lock:
+            self._sent += 1
+
+    def lines(self) -> list[str]:
+        """The counter in the Prometheus text format, 0 before the first one."""
+        with self._lock:
+            sent = self._sent
+        return [
+            f"# HELP {RESERVE_NAME} Requests a merge or a Ready waited for, sent from the reserve of GitHub's budget.",
+            f"# TYPE {RESERVE_NAME} counter",
+            f"{RESERVE_NAME} {sent}",
+        ]
+
+
+RESERVE = Reserve()
+"""The counter of the hub process (`Reserve`)."""
+
 FACTS_WAITING = "agent_hub_pull_facts_waiting"
 FACTS_WAIT = "agent_hub_pull_facts_wait_seconds"
 FACTS_LAG = "agent_hub_pull_facts_lag_seconds"

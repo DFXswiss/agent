@@ -44,6 +44,7 @@ from agent_hub.jobs import Job
 from agent_hub.merging import base_writer, basetake, executor, policy
 from agent_hub.merging.github_writer import AppWriter
 from agent_hub.merging.requests import EXECUTE_JOB
+from agent_hub.pulls.github_app import writer_class
 from agent_hub.release import gate as release_gate
 
 LOG = logging.getLogger("agent_hub.merging")
@@ -159,6 +160,14 @@ def wire(context: Any) -> bool:
 
 
 def execute(context: Any) -> int:
+    """`_execute` as the writer class of GitHub's budget (`writer_class`): what a merge still asks GitHub right before
+    it is written - the token, the installation's word, the read and the write - goes on in the reserve no other
+    request spends."""
+    with writer_class():
+        return _execute(context)
+
+
+def _execute(context: Any) -> int:
     """One pass; the number of requests moved (logged when there were some), 0 while the feature is off. With a wired
     writer the pass first asks GitHub's word on the acting installation when due (outside the transaction) and reads
     the organization's list again (one keyed statement, ADR-1778); it asks nothing about the writer's tokens, whose

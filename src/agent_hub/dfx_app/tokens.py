@@ -129,6 +129,14 @@ class HubTokens:
             raise TokenUnavailable(error.code) from None
         return token, hub_meter.identity_of(key.installation_id)
 
+    def sent(self, identity: str | None) -> None:
+        """The writer sends a request with a token of `identity` (`metered_token`) now: counted where it comes from the
+        writer's reserve of that installation (`RateGuard.sent`), from memory only."""
+        provider = self._source()
+        for installation, guard in {} if provider is None else provider.guards().items():
+            if hub_meter.identity_of(installation) == identity:
+                guard.sent(provider._clock())
+
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         name = self._operation(permissions)
         provider = self._source()

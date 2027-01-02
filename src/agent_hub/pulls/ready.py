@@ -16,14 +16,16 @@ Before the builds each pass reads the merge bases the light checks of the hub's 
 per head, also below the reserve (`agent_hub.pulls.mergebase`): `cicontrol.plan` wakes the job when it queues them.
 
 - It reads GitHub with a client of its own on an event loop of its own, but with the reader's rate guard: both spend
-  one budget, and while the guard holds the reader this job builds nothing, too.
+  one budget. While a rate limit GitHub answered holds the reader this job builds nothing, too. While only the writer's
+  reserve is left (`github_app.PAUSE_BELOW`) it builds the facts a merge or a Ready waits for and nothing else
+  (`hubfacts._WRITER`, ADR-1051, addendum of 2027-01-02), and reads no merge base.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
 - While less than `RESERVE` is left in any live window of the installation - of either REST budget (`core`, two by
   endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests with a live merge
   request, the open release pull request (`hubfacts._RELEASE`, ADR-1821 section 15), or with the clean reviews their
-  base needs, no failed check and no conflict (`hubfacts._AWAITED`), and nothing once the guard pauses: these budgets
-  are the ones the sessions' operations spend as well. One whose checks still run is among them: the hub's row does
+  base needs, no failed check and no conflict (`hubfacts._AWAITED`): these budgets are the ones the sessions'
+  operations spend as well. One whose checks still run is among them: the hub's row does
   not say whether a check that runs is one the merge needs.
   On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the
   hour, and the quota had been spent before the end of every hour since the job's release at 19:28 UTC. Until
@@ -42,7 +44,7 @@ from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import etag_figures, mergebase, reader, store, told
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named, writer_class
 
 LOG = logging.getLogger("agent_hub.pulls")
 INTERVAL_SECONDS = 5.0
@@ -79,8 +81,10 @@ def run(context: Any) -> int:
     if found is None or found.app is None:
         return 0
     now = context.clock().timestamp()
-    if found.app.guard.paused_until(now) is not None:
-        return 0
+    with writer_class():
+        if found.app.guard.paused_until(now) is not None:
+            return 0  # a rate limit GitHub answered, or nothing left at all
+    paused = found.app.guard.paused_until(now) is not None  # only the writer's reserve is left
     scarce = found.app.guard.left_below(RESERVE, now)
     app = _client(context, found)
     if app is None:
@@ -91,7 +95,8 @@ def run(context: Any) -> int:
     if _Lane.loop is None:
         _Lane.loop = asyncio.new_event_loop()
     try:
-        _Lane.loop.run_until_complete(mergebase.read_due(context, app, list(repos)))
+        if not paused:
+            _Lane.loop.run_until_complete(mergebase.read_due(context, app, list(repos)))
         return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos, scarce=scarce))
     except GitHubAppError as error:
         if error.code not in reader.HOLDING:
