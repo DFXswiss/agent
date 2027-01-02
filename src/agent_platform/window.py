@@ -973,6 +973,10 @@ RECORDS = {
         " and has given up. A prompt continues it."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("pending", "repair_place"): (
+        "The task repairs an ignored row and waits for a free place, because only a few such repairs of an organization"
+        " run at the same time; the platform starts it by itself, and a prompt starts it at once."
+    ),
     ("blocked", "ended_early"): (
         "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
         " finished that work since: the task is not finished; a prompt starts the next turn."
@@ -1015,7 +1019,7 @@ is `unknown` (KONZEPT E-106, ADR-4783)."""
 
 def _record(row: dict[str, Any], record: object) -> str | None:
     """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
-    of a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
+    for one without words of its own in a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
