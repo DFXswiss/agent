@@ -58,9 +58,7 @@ _OPEN: LiteralString = (
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'prompt_delivering')"
     " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt AND c.ended_at IS NULL"
-    f" AND {WATCHED})) AND "
-    + _NEWEST
-    + " ORDER BY o.ordered_at, o.id LIMIT %s"
+    f" AND {WATCHED})) AND " + _NEWEST + " ORDER BY o.ordered_at, o.id LIMIT %s"
 )
 """From the device's waiting sessions, then one probe of `core_branch_repair_order_open` each."""
 _HANDED: LiteralString = (
