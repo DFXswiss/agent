@@ -136,9 +136,10 @@ def test_a_place_is_open_or_names_the_pull_request_that_opens_it(place: steps.Pl
     if place.state == steps.OPENS:
         assert PULL.fullmatch(place.by)
         assert place.by in steps.OPENERS
-    elif place.state == steps.KEPT:
-        # no confirmation and no passkey is asked for there, and the decision names the defect
+    elif place.state == steps.OPEN_WORK:
+        # no confirmation and no passkey is asked for there, and the row has its written reason and what follows
         assert place.asks not in steps.FOR_THE_PERSON, steps.HOW_TO_LIST
+        assert place.step in steps.WORK, "open work names its reason and what follows in WORK"
         assert re.search(rf"^- \*\*{place.step}, ", DECISION.read_text(encoding="utf-8"), re.MULTILINE)
     else:
         assert place.state in TAKEN
@@ -146,16 +147,53 @@ def test_a_place_is_open_or_names_the_pull_request_that_opens_it(place: steps.Pl
         assert not PULL.fullmatch(place.by)
 
 
-def test_what_only_the_person_can_give_is_never_kept() -> None:
-    kept = [place.where for place in steps.PLACES if place.state == steps.KEPT]
+def test_what_only_the_person_can_give_always_names_its_pull_request() -> None:
+    waiting = [place.where for place in steps.PLACES if place.state == steps.OPEN_WORK]
     asked = [place.where for place in steps.PLACES if place.asks in steps.FOR_THE_PERSON]
-    assert sorted(set(kept) & set(asked)) == [], steps.HOW_TO_LIST
+    assert sorted(set(waiting) & set(asked)) == [], steps.HOW_TO_LIST
     assert len(asked) > 20
+
+
+def test_every_open_row_names_its_pull_request_or_its_reason() -> None:
+    """No row stays closed: a row beyond the hub's source names the pull request that opens it, or it is open work with
+    a written reason and what follows; a reason nothing refers to fails too."""
+    decision = DECISION.read_text(encoding="utf-8")
+    for row in steps.BEYOND:
+        assert STEP.fullmatch(row.step), row
+        assert re.search(rf"^- \*\*{row.step}, ", decision, re.MULTILINE), row
+        assert row.what, row
+        if row.by != steps.OPEN_WORK:
+            assert PULL.fullmatch(row.by), row
+            assert row.by in steps.OPENERS, row
+        else:
+            assert row.step in steps.WORK, f"{row.step}: open work names its reason and what follows in WORK"
+    waiting = {row.step for row in steps.BEYOND if row.by == steps.OPEN_WORK}
+    waiting |= {place.step for place in steps.PLACES if place.state == steps.OPEN_WORK}
+    assert sorted(set(steps.WORK) - waiting) == []
+    for step, work in steps.WORK.items():
+        assert len(work.reason.split()) > 3, step
+        assert len(work.follows.split()) > 3, step
+
+
+def test_open_work_without_a_reason_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(steps, "WORK", {step: work for step, work in steps.WORK.items() if step != "D9"})
+    with pytest.raises(AssertionError, match="D9: open work names its reason"):
+        test_every_open_row_names_its_pull_request_or_its_reason()
+
+
+def test_every_pull_request_of_the_list_opens_a_row() -> None:
+    named = {gated.by for gated in steps.GATE.values()}
+    named |= {place.by for place in steps.PLACES if place.state == steps.OPENS}
+    named |= {row.by for row in steps.BEYOND}
+    named |= {pull for work in steps.WORK.values() for pull in PULL.findall(work.reason + work.follows)}
+    assert sorted(set(steps.OPENERS) - named) == []
 
 
 def test_the_document_holds_the_inventory() -> None:
     text = steps.DOCUMENT.read_text(encoding="utf-8")
     assert steps.table(text, steps.PLACES_HEAD) == list(steps.place_rows())
     assert steps.table(text, steps.GATE_HEAD) == list(steps.gate_rows())
+    assert steps.table(text, steps.BEYOND_HEAD) == list(steps.beyond_rows())
+    assert steps.table(text, steps.WORK_HEAD) == list(steps.work_rows())
     for pull, group in steps.OPENERS.items():
         assert f"- {pull}: {group}" in text

@@ -25,17 +25,25 @@ Every name of an error code or reason that speaks of a person, a passkey, a gest
 - **opens**: the step is kept for the person today, and the pull request named beside it opens it.
 - **not full access**: the place limits only a caller that was not given full access, or a revoked agent.
 - **sign-in**: the place is the sign-in of a person with a passkey; an agent signs in with its own key.
-- **kept**: the place asks for no confirmation and no passkey, and section 4 of ADR-4749 names it as a defect that is still open.
+- **open work**: the row has no pull request yet, and the table of the open work below names the written reason and what follows.
 
-A place that asks for a confirmation, a passkey or an approval is never **kept**: it is open, or it names the pull request that opens it.
+No step stays closed: every row that is still open names the pull request that opens it, or it is open work with its reason.
+A place that asks for a confirmation, a passkey or an approval is never open work: it is open, or it names the pull request that opens it.
 
 ## The pull requests that open steps
 
 - #5003: group A: agents, sign-in and keys
 - #5312: group B: approval keys, deploy devices, deploy signatures and the release approval
+- #5506: group B: starting the reviews of a release
 - #4990: group C: acts on GitHub with the person's own account
-- #5429: group D: screens and the laptop bridge
+- #5429: group D: screens, and the switch and the release of the laptop bridge
+- #5546: group D: opening a screen from the hosted orchestrator
+- #5552: group D: serving the laptop bridge from the hosted orchestrator
 - #5437: group D: the mail provider login and the personal vault
+- #5505: group D: the mail provider login inside a session
+- #5431: group D: the terminal of a session and a task another orchestrator of the person leads
+- #5556: group D: the messages of the linked Telegram account
+- #5430: group D: the sign-in pages the tool opens and waits for
 
 A pull request that opens a step changes the row of its place in the same change: the state becomes **open**, and the route leaves the table of the gate.
 
@@ -80,8 +88,8 @@ A pull request that opens a step changes the row of its place in the same change
 | `deploy/approval.py::verify_approval` | passkey | passkey | B4 | opens | #5312 |
 | `deploy/approval.py::read` | passkey | approval | B4 | opens | #5312 |
 | `personacts/routes.py::_sealed` | reason | confirmation | C1 | opens | #4990 |
-| `vnc/routes.py::require_computer` | reason | computer | D3 | kept | ADR-4749 section 4, D3 |
-| `hostbridge/service.py::require_personal` | reason | computer | D4 | opens | #5429 |
+| `vnc/routes.py::require_computer` | reason | computer | D3 | opens | #5546 |
+| `hostbridge/service.py::require_personal` | reason | computer | D4 | opens | #5552 |
 | `credentials/routes.py::reveal_org_kas.work` | reason | caller | D5 | opens | #5437 |
 | `credentials/orgkas.py::admit` | reason | caller | D6 | opens | #5437 |
 | `subscriptions/orgowned.py::_open_rotation` | reason | caller | D6 | opens | #5437 |
@@ -102,14 +110,29 @@ The table follows `ORCHESTRATOR_EXCEPTIONS`, `EXCEPTIONS` and `AGENT_PROVEN_STEP
 | `POST /v1/orgs/{org}/person-acts` | C1 | acts on GitHub with their own account | #4990 |
 | `POST /v1/vnc/{request}/passes` | D1 | takes the pass to a screen | #5429 |
 
-## What asks for no confirmation and has no pull request
+## The rows beyond the hub's source
 
-These differences ask for neither a confirmation nor a passkey of the person, so this part holds no row of the gate for them.
-Section 4 of ADR-4749 names each as a defect that is still open:
+These rows of section 4 of ADR-4749 have no place the check finds in the hub's source, because they lie in the tool, in the runner or in a row of the parity matrix.
+Each names the pull request that opens it, or it is open work.
 
-- **D3**: opening a screen from the hosted orchestrator, whose viewer needs a computer of the person.
-- **D8**: the terminal of a session.
-- **D9**: acting as support.
-- **D12**: the messages of the linked Telegram account.
-- **D13**: a task or pull request another orchestrator of the person leads.
-- **D15**: the sign-in pages the tool opens and waits for, as far as a command still waits for one.
+| Row | What | By |
+|---|---|---|
+| B6 | starting the reviews of a release | #5506 |
+| D4 | the gate of the laptop bridge on the laptop itself | open work |
+| D6 | the mail provider login inside a session | #5505 |
+| D8 | the terminal of a session | #5431 |
+| D9 | acting as support | open work |
+| D12 | the messages of the linked Telegram account | #5556 |
+| D13 | a task or pull request another orchestrator of the person leads | #5431 |
+| D15 | the sign-in of a mailbox and of the Telegram account of the vault | open work |
+
+## The open work
+
+A row that is open work has no pull request yet.
+It carries a written reason and what follows, and the check fails when one of them is missing.
+
+| Row | Why it has no pull request yet | What follows |
+|---|---|---|
+| D4 | the gate on the laptop builds on the serving of the bridge, which #5552 brings | a pull request of its own after #5552 |
+| D9 | how the agent of a support person reaches a workgroup released to support is being decided | a pull request of its own once the design is decided |
+| D15 | #5430 brings the sign-in pages of the other commands first | a pull request of its own after #5430 |

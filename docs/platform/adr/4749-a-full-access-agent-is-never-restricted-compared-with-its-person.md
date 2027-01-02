@@ -83,6 +83,7 @@ These guards belong to the same pull request:
 - **The list of section 4:** `tests/platform/test_agent_route_parity_table.py` holds the table of the hub's guard to the entries of section 4 without a database, among the light checks.
 - **The steps that ask for the person:** `tests/platform/test_person_steps.py` reads the source of the hub, among the light checks, and finds every place that asks for a confirmation, a passkey or an approval of the person.
   Such a place is open to the agent with full access, or its row in `tests/platform/hub/agents/person_steps.py` names the pull request that opens it; a place added in the code alone fails.
+  No row stays closed: a row of section 4 that has no pull request yet is open work with a written reason and what follows, and the check fails when the reason is missing.
   The [list of these places](../agent-parity-inventory/person-steps.md) is held to the register by the same check.
 - **The web client:** `web/tests/core/swallowed.test.ts` with `web/tests/core/swallowed/scan.ts` fails when a write the hub refused is turned into nothing.
 - **The tool:** `tests/platform/tool/test_refusal_guard.py` fails when a command answers success although a part of its effect was refused; `src/agent_platform/refusals.py` is what every command reports with.
@@ -110,6 +111,7 @@ It names what the code did on 2026-12-31, and it only gets shorter.
 A place that is missing here is a defect all the same.
 Each group is opened by a later pull request of its own, unless an entry says otherwise.
 Such a pull request shows that nobody but the person's own agent with full access gains anything: no other user, no ordinary session, no revoked agent, no replayed or altered request.
+The [list of the places that ask for the person](../agent-parity-inventory/person-steps.md) names for every row that is still open the pull request that opens it, or the open work with its reason and what follows.
 
 "Confirmation" means the person's single-use confirmation with a fresh passkey gesture ([ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
 Paths without a directory of their own lie in `src/agent_hub/`, and line numbers are those of commit `1d6cc9537c88efc8e22259d0ece5739630b45909`, as in the inventory.

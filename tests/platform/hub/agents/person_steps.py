@@ -199,7 +199,7 @@ def gate_routes() -> frozenset[str]:
 
 # --- the inventory ----------------------------------------------------------------------------------------------------
 
-State = Literal["open", "own form", "opens", "not full access", "sign-in", "kept"]
+State = Literal["open", "own form", "opens", "not full access", "sign-in", "open work"]
 OPEN: State = "open"
 """The person's agent with full access takes the step on the same route, like the person."""
 OWN_FORM: State = "own form"
@@ -210,24 +210,79 @@ NOT_FULL: State = "not full access"
 """The place refuses only who has no full access: an agent that acts as a session (rule E-72), or nobody at all."""
 SIGN_IN: State = "sign-in"
 """The person's own sign-in, registration or recovery, before anybody is signed in: an agent signs with its own key."""
-KEPT: State = "kept"
-"""A defect no pull request opens yet: the place asks for no confirmation and no passkey, and `step` names its row of
-ADR-4749 section 4."""
+OPEN_WORK: State = "open work"
+"""A defect that has no pull request yet: `step` names its row of ADR-4749 section 4, and `WORK` holds for that row the
+written reason and what follows. No step stays closed: a row without its reason fails."""
 
 Asks = Literal["confirmation", "passkey", "approval", "caller", "computer"]
 """What the place asks for: the person's single-use confirmation, a gesture on a passkey, an approval a passkey gave, a
 kind of caller, or a computer of the person."""
 FOR_THE_PERSON: frozenset[Asks] = frozenset({"confirmation", "passkey", "approval"})
-"""What only the person can give: such a place is never `KEPT`."""
+"""What only the person can give: such a place always names the pull request that opens it, never `OPEN_WORK`."""
 
 OPENERS: Mapping[str, str] = {
     "#5003": "group A: agents, sign-in and keys",
     "#5312": "group B: approval keys, deploy devices, deploy signatures and the release approval",
+    "#5506": "group B: starting the reviews of a release",
     "#4990": "group C: acts on GitHub with the person's own account",
-    "#5429": "group D: screens and the laptop bridge",
+    "#5429": "group D: screens, and the switch and the release of the laptop bridge",
+    "#5546": "group D: opening a screen from the hosted orchestrator",
+    "#5552": "group D: serving the laptop bridge from the hosted orchestrator",
     "#5437": "group D: the mail provider login and the personal vault",
+    "#5505": "group D: the mail provider login inside a session",
+    "#5431": "group D: the terminal of a session and a task another orchestrator of the person leads",
+    "#5556": "group D: the messages of the linked Telegram account",
+    "#5430": "group D: the sign-in pages the tool opens and waits for",
 }
 """The pull requests that open steps, each with its group of ADR-4749 section 4."""
+
+
+@dataclass(frozen=True)
+class Beyond:
+    """A row of ADR-4749 section 4 that is still open and has no place `scan` finds: `what` it is and `by`, the pull
+    request that opens it, or `OPEN_WORK` with its entry in `WORK`."""
+
+    step: str
+    what: str
+    by: str
+
+
+BEYOND: tuple[Beyond, ...] = (
+    Beyond("B6", "starting the reviews of a release", "#5506"),
+    Beyond("D4", "the gate of the laptop bridge on the laptop itself", OPEN_WORK),
+    Beyond("D6", "the mail provider login inside a session", "#5505"),
+    Beyond("D8", "the terminal of a session", "#5431"),
+    Beyond("D9", "acting as support", OPEN_WORK),
+    Beyond("D12", "the messages of the linked Telegram account", "#5556"),
+    Beyond("D13", "a task or pull request another orchestrator of the person leads", "#5431"),
+    Beyond("D15", "the sign-in of a mailbox and of the Telegram account of the vault", OPEN_WORK),
+)
+"""The rows beyond the places of the hub's source, so that every open row names who opens it."""
+
+
+@dataclass(frozen=True)
+class Work:
+    """Open work without a pull request yet: the written `reason` and what `follows`."""
+
+    reason: str
+    follows: str
+
+
+WORK: Mapping[str, Work] = {
+    "D4": Work(
+        "the gate on the laptop builds on the serving of the bridge, which #5552 brings",
+        "a pull request of its own after #5552",
+    ),
+    "D9": Work(
+        "how the agent of a support person reaches a workgroup released to support is being decided",
+        "a pull request of its own once the design is decided",
+    ),
+    "D15": Work(
+        "#5430 brings the sign-in pages of the other commands first",
+        "a pull request of its own after #5430",
+    ),
+}
+"""The rows in the state `OPEN_WORK`, each with its reason: a row without one fails the guard."""
 
 
 @dataclass(frozen=True)
@@ -693,9 +748,9 @@ PLACES: tuple[Place, ...] = (
         "D3",
         (DEVICE_REQUEST,),
         "opens a screen on a computer of their own",
-        KEPT,
-        "ADR-4749 section 4, D3",
-        "the agent on a computer of the person opens it alike; the hosted orchestrator has no viewer yet",
+        OPENS,
+        "#5546",
+        "the agent on a computer of the person opens it alike; the hosted orchestrator opens it with #5546",
     ),
     Place(
         "hostbridge/service.py::require_personal",
@@ -705,8 +760,8 @@ PLACES: tuple[Place, ...] = (
         HOST,
         "serves the bridge with the agent on their computer",
         OPENS,
-        "#5429",
-        "the hosted orchestrator switches and releases the bridge; it is served on a computer of the person",
+        "#5552",
+        "the hosted orchestrator switches and releases the bridge with #5429 and serves it with #5552",
     ),
     Place(
         "credentials/routes.py::reveal_org_kas.work",
@@ -794,6 +849,8 @@ HOW_TO_LIST = (
 DOCUMENT = ROOT / "docs" / "platform" / "agent-parity-inventory" / "person-steps.md"
 PLACES_HEAD = "| Place | Found by | Asks for | Row | State | By |"
 GATE_HEAD = "| Route of the gate | Row | The person | Opened by |"
+BEYOND_HEAD = "| Row | What | By |"
+WORK_HEAD = "| Row | Why it has no pull request yet | What follows |"
 
 
 def place_rows() -> Iterator[str]:
@@ -807,6 +864,18 @@ def gate_rows() -> Iterator[str]:
     """The rows of the table of gated routes in the document, in the order of `GATE`."""
     for route, gated in GATE.items():
         yield f"| `{route}` | {gated.step} | {gated.person} | {gated.by} |"
+
+
+def beyond_rows() -> Iterator[str]:
+    """The rows of the table of the rows beyond the hub's source in the document, in the order of `BEYOND`."""
+    for row in BEYOND:
+        yield f"| {row.step} | {row.what} | {row.by} |"
+
+
+def work_rows() -> Iterator[str]:
+    """The rows of the table of the open work in the document, in the order of `WORK`."""
+    for step, work in WORK.items():
+        yield f"| {step} | {work.reason} | {work.follows} |"
 
 
 def table(text: str, head: str) -> list[str]:
