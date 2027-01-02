@@ -229,6 +229,9 @@ UNWATCHED_ON_PURPOSE = {
     # when the hub looks at a ping again (migration 20261231071000_step_wake): it moves with every try and is cleared
     # when the next main session took the step over; what became of the ping stays in its row (`EXEMPT`, `kept`)
     ("session_ping", "next_at"),
+    # when the used-up reminders of a conflict were recorded (migration 20270102114600_pr_link_watch_reminded): every
+    # statement that clears it also changes `told_at` or `told_key`, which the trigger watches, so the kept row holds it
+    ("pr_link_watch", "remind_limit_at"),
 }
 """The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
 the data model with its reason; every other column stays in the guard."""
