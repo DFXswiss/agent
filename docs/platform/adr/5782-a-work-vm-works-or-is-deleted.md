@@ -12,9 +12,7 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 ## Context
 
 - An idle work VM was stopped and kept its disk for `decisions.idle.workvm_keep_stopped_s`, 24 hours by default, so that work its session had not brought back was not lost.
-- On 2027-01-02 three runner devices with a disk of 245 GB and 25 slots each were 83 to 85 % full.
-  They held 59 stopped work VMs, every one of them used within the 16 hours before, and deleting these gave back 34, 39 and 13 GiB.
-- Nothing else on those devices was unused: the golden images that were not current each had a VM.
+- Stopped work VMs filled the disks of runner devices although each had been used shortly before, so a shorter keep time would not have been enough.
 - The rule of the owner: a work VM either works or is deleted, and it is never stopped to be kept.
 
 ## Decision
