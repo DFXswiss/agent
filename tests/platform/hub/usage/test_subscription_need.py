@@ -160,6 +160,38 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
     assert len(_notices(writer)) == 2
 
 
+def test_a_new_cause_with_the_same_blocker_is_told_once_after_the_notice_before_it_was_read(meter: Meter) -> None:
+    """An early word that a login ends does not silence its end: each cause is told once while the need lasts, also when
+    two of them take turns, and none while a notification about the subscription is unread."""
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    record = _further(meter, writer)
+
+    def report(ago: int, cause: str) -> None:
+        wanted = {"cause": cause, "blocker": "manual"}
+        assert _unavailable(meter, writer, meter.time(-ago), wanted, subscription_id=record) == ("ok", None)
+
+    def read_all() -> None:
+        ids = [notice["notification_id"] for notice in _notices(writer) if notice["read_at"] is None]
+        assert writer.browser.post("/v1/notifications/read", json={"ids": ids}).status_code == 200
+
+    def told() -> list[str]:
+        return sorted(notice["ref"].rpartition(":")[2] for notice in _notices(writer))
+
+    report(60, "token_expiring")
+    report(50, "token_expired")
+    assert told() == ["token_expiring"]  # still unread
+    read_all()
+    report(40, "token_expired")
+    assert told() == ["token_expiring"]  # the same need as before, no news
+    report(30, "token_refused")
+    assert told() == ["token_expiring", "token_refused"]
+    for ago, cause in ((20, "token_expiring"), (10, "token_refused")):
+        read_all()
+        report(ago, cause)
+        assert told() == ["token_expiring", "token_refused"]
+
+
 def elect_for_the_organization(meter: Meter) -> str:
     """The device `low` holds the organization's credential key, so the hub elects it for the organization (ADR-1892);
     the organization's ID."""

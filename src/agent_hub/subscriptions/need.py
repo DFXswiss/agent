@@ -24,6 +24,10 @@ device that renews them, in an item of its own beside their readings:
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
+- a new cause with the same blocker is told as well, whichever it is, so an early word that a login ends does not
+  silence its end: once per cause while the need lasts, and only to who has no unread notification about the
+  subscription (`TOLD_OF`). The hub's own `unreadable` says less than a need with the blocker `manual` before it, so it
+  is not told after one (`refused`).
 - the admins of an organization are not told one by one of subscriptions that need a person at the same time: with the
   second one, an admin's unread notifications of the organization's subscriptions are marked read and one takes their
   place (`several:<organization ID>:logins`), and while it is unread no further one is written (`_tell_admin`). It opens
@@ -201,15 +205,16 @@ def store(
     if readable and cause != INCOMPLETE:
         connection.execute(CLEAR_INCOMPLETE, (record, owner))
     before = connection.execute(
-        "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
+        "SELECT blocker, cause, since FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
     values = {"id": record, "owner": owner, "cause": cause, "blocker": blocker, "fetched": fetched_at}
     if connection.execute(UPSERT, {**values, "device": device, "version": version}).fetchone() is None:
         return []  # an older report, one about another version, or a record that is not the owner's subscription
     # an unfinished login is removed (`agent_hub.subscriptions.unfinished`), so nobody has to act on it
-    if blocker is None or cause == INCOMPLETE or (before is not None and before[0] == blocker):
+    if blocker is None or cause == INCOMPLETE or (before is not None and before[:2] == (blocker, cause)):
         return []
-    return _tell(connection, owner, record, f"{blocker}:{record}:{cause}", now)
+    since = before[2] if before is not None and before[0] == blocker else None
+    return _tell(connection, owner, record, f"{blocker}:{record}:{cause}", now, since=since)
 
 
 def refused(
@@ -267,12 +272,27 @@ def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datet
     connection.execute(CLEAR_READ, (record, owner, fetched_at))
 
 
-def _tell(connection: Connection, owner: UUID, record: UUID, ref: str, now: datetime) -> list[Notification]:
-    """The notifications of a new blocker to everybody who can act on it."""
+TOLD_OF = (
+    "SELECT 1 FROM hub.notification WHERE recipient_id = %(person)s AND kind = %(kind)s"
+    " AND ((read_at IS NULL AND split_part(ref, ':', 2) = %(record)s) OR (ref = %(ref)s AND created_at >= %(since)s))"
+    " LIMIT 1"
+)
+"""A person has an unread notification about the subscription, or was told of this cause since the need began."""
+
+
+def _tell(
+    connection: Connection, owner: UUID, record: UUID, ref: str, now: datetime, *, since: datetime | None = None
+) -> list[Notification]:
+    """The notifications of a new blocker to everybody who can act on it; `since`: only the cause is new, of a need
+    that began then (module docstring)."""
     admins = _admins(connection, owner)
+    people = admins or [owner]
+    if since is not None:
+        names = {"kind": KIND, "record": str(record), "ref": ref, "since": since}
+        people = [who for who in people if connection.execute(TOLD_OF, {**names, "person": who}).fetchone() is None]
     if not admins:
-        return notify(connection, owner, ref, now)
-    return [row for person in admins for row in _tell_admin(connection, person, ref, now, org=owner, record=record)]
+        return [row for person in people for row in notify(connection, person, ref, now)]
+    return [row for person in people for row in _tell_admin(connection, person, ref, now, org=owner, record=record)]
 
 
 APART = (ADDRESS_UNKNOWN, "provider_refused")
