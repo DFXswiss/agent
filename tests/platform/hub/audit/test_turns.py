@@ -270,6 +270,10 @@ def test_the_turns_leave_half_of_the_device_pool() -> None:
     assert turns.PUSHES.most + turns.REGISTRATIONS.most <= DEVICE_POOL_MAX // 2
 
 
+def test_all_turns_leave_connections_to_the_reads_of_the_devices() -> None:
+    assert turns.PUSHES.most + turns.REGISTRATIONS.most + turns.WRITERS.most <= DEVICE_POOL_MAX - 3
+
+
 def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_calls(
     outbox: Outbox, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
