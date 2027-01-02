@@ -629,10 +629,8 @@ async def _follow_aside(conn: AsyncConnection[Any], storage_key: bytes, hub_last
 async def follows(conn: AsyncConnection[Any], storage_key: bytes, item: StoredItem) -> bool:
     """Whether an item of the open range must not go before one that moved behind it. The hub, restored to right before
     the item, would store it at once, so it is only compared: one the hub does not have moves as well (`step_range`)."""
-    hub = await unproven(conn)
-    if item.origin_seq > hub:
-        return False
-    return _behind(await _since(conn, storage_key, hub), item.origin_seq, item.item_kind, item.body)
+    since = await _since(conn, storage_key, await unproven(conn))
+    return _behind(since, item.origin_seq, item.item_kind, item.body)
 
 
 async def _since(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> dict[str, int]:
@@ -664,8 +662,10 @@ def _behind(since: Mapping[str, int], seq: int, item_kind: str, body: Mapping[st
 
 def _sort(item_kind: str, body: Mapping[str, Any]) -> str | None:
     """Items of one sort keep their order, None for one whose order does not count. The hub adds up those of `COUNTED`,
-    each for itself; only the first `runtime` of a Mac starts its booking or its minimum time. Any other item may need
-    one before it, as an operation's end its result event, or replace what it says, as a later state of a session."""
+    each for itself; only the first `runtime` of a Mac starts its booking or its minimum time. `usage` stays although a
+    later one also replaces the context fill the hub shows: moving an item risks that it is charged twice. Any other
+    item may need one before it, as an operation's end its result event, or replace what it says, as a later state of a
+    session."""
     if item_kind == "runtime" and body.get("vm_kind") == "mac":
         return "mac"
     return None if item_kind in COUNTED else "report"

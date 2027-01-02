@@ -1145,6 +1145,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Since decision B of 2026-12-14 (`20261214164822_narrow_archives`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes are deleted without a copy.
     Since the owner's decision of 2026-12-15 the operator may also remove by hand (`agent-hub storage-cleanup`) the complete checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, and then their archived chunks (ADR-111, second addendum 2026-12-15).
     The quota of an organization is checked against `context_use`
+    A partial index WHERE `kind` = 'context', `context_object_counted` (`org_id`, with `size`), built concurrently, hub migration `20270102075500_context_object_counted`, served the sum at each stored chunk before `context_use`; only a hub of the release before still reads it.
 - Table: `context_use` (ADR-5806 step 4, hub migration `20270102140412_context_use`)
   - Columns: `id` bigint identity PK, `org_id`, `archive` boolean (index on both), `bytes` bigint; the sum of `bytes` is the sum of `size` of the live `context_object` rows of kind `context` of the organization, `archive` is their `child`.
   - Written only by the statement triggers `context_object_use_insert`, `context_object_use_update` and `context_object_use_delete` of `context_object` (`hub.context_use_count()`, owner's rights, enabled always), in the transaction that changes the objects; every writer and a restore pass through them.
