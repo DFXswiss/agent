@@ -854,7 +854,7 @@ def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
 
 @pytest.mark.usefixtures("leads")
 def test_the_end_of_a_session_with_a_rerun_is_read_from_its_stored_rows(ops: Ops) -> None:
-    """`machine.Facts.gone_at` from `hub.session_transition`, from which the hour for the proof counts (`_lost_from`):
+    """`machine.Facts.gone_at` from `hub.session_transition`, from which the wait for the proof counts (`_lost_from`):
     none while the session that got the job runs, and the time of its end once it is gone."""
     now = _now(ops)
     task, session = _on(ops)
@@ -881,12 +881,18 @@ def test_the_end_of_a_session_with_a_rerun_is_read_from_its_stored_rows(ops: Ops
     _ended(ops, session, "failed", now + 41 * MINUTE)
     over = read(now + 80 * MINUTE)
     assert (over.gone, over.gone_at) == (True, now + 41 * MINUTE)
+    # the next one has not begun: the job is left to it, counted from its own newest change
+    after = _successor(ops, session, now + 81 * MINUTE, "requested")
+    _ended(ops, after, "requested", now + 81 * MINUTE)
+    starts = read(now + 90 * MINUTE)
+    assert (starts.starting, starts.gone, starts.gone_at) == (True, False, now + 81 * MINUTE)
 
 
 @pytest.mark.parametrize("end", ["lost", "gone"])
-def test_a_lost_rerun_ends_with_the_first_wait_of_its_head_for_the_checks(end: str) -> None:
-    """Red on the old state: checks pending from the start and a job delivered at hour five were waited for until hour
-    eleven."""
+def test_a_lost_rerun_keeps_its_six_hours_whenever_its_head_began_to_wait_for_the_checks(end: str) -> None:
+    """Checks pending from the start and a job delivered at hour five: the proof is waited for until hour eleven, and no
+    second six hours follow. Red with a cap at the end of the head's first wait, hour six, by which a single pass with
+    stale facts could end the head's one retry."""
     five = timedelta(hours=5)
     pending = replace(led(review1=clean(1), review2=clean(2), helpers_read=True), **PENDING)
     waiting = step(pending, State())
@@ -900,12 +906,14 @@ def test_a_lost_rerun_ends_with_the_first_wait_of_its_head_for_the_checks(end: s
     for found in (replace(pending, **ended), unread, replace(red, before_loss=True, **ended)):
         held = step(found, given, five + 20 * MINUTE)
         assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
-        assert held.wait_until == NOW + machine.CHECKS_WAIT
-        over = order_of(step(found, held, machine.CHECKS_WAIT + MINUTE))
+        assert held.wait_until == NOW + five + machine.CHECKS_WAIT
+        late = step(found, held, machine.CHECKS_WAIT + MINUTE)
+        assert order_of(late).id == order_of(given).id
+        over = order_of(step(found, late, five + machine.CHECKS_WAIT + MINUTE))
         assert over.kind == ("ask" if found.ci == "pending" else "fix_checks")
     # a retry that is proven still to come is offered also after that end
     held = step(unread, given, five + 20 * MINUTE)
-    again = order_of(step(replace(red, **ended), held, machine.CHECKS_WAIT + MINUTE))
+    again = order_of(step(replace(red, **ended), held, five + machine.CHECKS_WAIT + MINUTE))
     assert (again.kind, again.reoffered) == ("rerun", 1)
 
 
@@ -1015,40 +1023,81 @@ def test_stale_facts_end_no_undelivered_rerun_of_a_head_that_waited_long_for_its
     found, seven = replace(red, **unknown), timedelta(hours=7)
     waits = step(found, first, seven)
     assert (order_of(waits).id, waits.hidden_since) == (order_of(first).id, NOW + seven)
-    assert (waits.wait_reason, waits.wait_until) == (machine.RERUN_PENDING, NOW + seven + machine.PROOF_WAIT)
-    still = step(found, waits, seven + 50 * MINUTE)  # further passes without the proof do not move that end
+    assert (waits.wait_reason, waits.wait_until) == (machine.RERUN_PENDING, NOW + seven + machine.CHECKS_WAIT)
+    still = step(found, waits, seven + 350 * MINUTE)  # further passes without the proof do not move that end
     assert (order_of(still).id, still.wait_until) == (order_of(first).id, waits.wait_until)
-    again = step(red, still, seven + 55 * MINUTE)
+    again = step(red, still, seven + 355 * MINUTE)
     assert (order_of(again).id, order_of(again).delivered_at, again.hidden_since) == (order_of(first).id, None, None)
-    over = order_of(step(found, still, seven + machine.PROOF_WAIT + MINUTE))
+    over = order_of(step(found, still, seven + machine.CHECKS_WAIT + MINUTE))
     assert over.kind == ("ask" if unknown is PENDING else "fix_checks")
+
+
+SEVEN = timedelta(hours=7)
+
+
+def _given_late() -> tuple[machine.Facts, State]:
+    """The head of `_red_late` whose job a session got at hour seven, when the head's wait for its checks was over."""
+    red, first = _red_late()
+    return red, replace(first, order=replace(order_of(first), delivered_at=NOW + SEVEN))
+
+
+@pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
+def test_a_rerun_is_left_to_a_session_that_still_starts_whenever_its_head_began_to_wait(
+    unknown: dict[str, Any],
+) -> None:
+    """Red with a cap by the head's wait for its checks: the job is not lost yet, and one pass with stale facts more
+    than an hour after its delivery gave another job."""
+    red, given = _given_late()
+    starting = replace(red, **unknown, starting=True)
+    kept = given
+    for minutes in (20, 65, 355):
+        kept = step(starting, kept, SEVEN + minutes * MINUTE)
+        assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+        assert kept.wait_until == NOW + SEVEN + machine.CHECKS_WAIT
+    again = order_of(step(replace(red, lost=True), kept, SEVEN + 356 * MINUTE))
+    assert (again.kind, again.reoffered, again.delivered_at) == ("rerun", 1, None)
+
+
+@pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
+def test_a_lost_rerun_outlives_stale_facts_after_it_waited_proven_red_for_a_check_run(unknown: dict[str, Any]) -> None:
+    """Red with a cap by the head's wait for its checks: the first pass with stale facts after hours beside a check run
+    gave another job."""
+    red, given = _given_late()
+    lost = replace(red, lost=True, lost_at=NOW + SEVEN + 15 * MINUTE)
+    kept = given
+    for minutes in (20, 180):
+        kept = step(replace(lost, checking=True), kept, SEVEN + minutes * MINUTE)
+        assert order_of(kept).id == order_of(given).id
+    stale = step(replace(lost, **unknown), kept, SEVEN + 181 * MINUTE)
+    assert (order_of(stale).id, stale.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+    again = order_of(step(lost, stale, SEVEN + 190 * MINUTE))
+    assert (again.kind, again.reoffered, again.delivered_at) == ("rerun", 1, None)
 
 
 @pytest.mark.parametrize("end", ["lost", "gone"])
 @pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
-def test_a_lost_rerun_has_its_hour_for_the_proof_within_six_hours_of_its_delivery(
-    end: str, unknown: dict[str, Any]
-) -> None:
-    """Red on the old state: nothing waited for the proof where the head's wait for its checks was older than six
-    hours, and another job took the place of the retry."""
-    red, first = _red_late()
-    seven = timedelta(hours=7)
-    given = replace(first, order=replace(order_of(first), delivered_at=NOW + seven))
-
-    def lost(after: timedelta) -> machine.Facts:
-        """The facts without a proof, of a job lost `after` its delivery."""
-        ended: dict[str, Any] = {end: True, f"{end}_at": NOW + seven + after}
-        return replace(red, **unknown, **ended)
-
-    held = step(lost(15 * MINUTE), given, seven + 20 * MINUTE)
-    assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
-    assert held.wait_until == NOW + seven + 15 * MINUTE + machine.PROOF_WAIT
-    over = order_of(step(lost(15 * MINUTE), held, seven + 16 * MINUTE + machine.PROOF_WAIT))
+def test_a_rerun_lost_long_after_its_delivery_still_gets_its_proof(end: str, unknown: dict[str, Any]) -> None:
+    """Its session ended eight hours after it got the job, and the first facts are from before that. Red with an end
+    that counts from the delivery: `fix_checks` came at once, although the retry was still to come."""
+    red, given = _given_late()
+    at = SEVEN + timedelta(hours=8)
+    ended: dict[str, Any] = {end: True, f"{end}_at": NOW + at}
+    lost = replace(red, **ended)
+    held = step(replace(lost, before_loss=True), given, at + 10 * MINUTE)
+    stale = step(replace(lost, **unknown), held, at + 15 * MINUTE)
+    for kept in (held, stale):
+        assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+        assert kept.wait_until == NOW + at + machine.CHECKS_WAIT
+    # a next session has its time too, whether it still starts or its first turn began
+    began = NOW + at + 16 * MINUTE
+    left = step(replace(red, starting=True, gone_at=began), stale, at + 17 * MINUTE)
+    assert (order_of(left).id, left.wait_until) == (order_of(given).id, began + machine.CHECKS_WAIT)
+    left = step(replace(red, lost_at=began + 15 * MINUTE), stale, at + 18 * MINUTE)
+    assert (order_of(left).id, left.wait_until) == (order_of(given).id, began + 15 * MINUTE)
+    again = order_of(step(lost, stale, at + 20 * MINUTE))
+    assert (again.kind, again.reoffered, again.delivered_at) == ("rerun", 1, None)
+    over = order_of(step(replace(lost, **unknown), stale, at + machine.CHECKS_WAIT + MINUTE))  # not without an end
     assert over.kind == ("ask" if unknown is PENDING else "fix_checks")
-    # a loss that moves on and on never moves the end past six hours after the delivery
-    late = timedelta(hours=5, minutes=50)
-    held = step(lost(late), given, seven + late + 5 * MINUTE)
-    assert held.wait_until == NOW + seven + machine.CHECKS_WAIT
 
 
 def test_the_findings_of_review_1_wait_for_no_delivered_rerun() -> None:

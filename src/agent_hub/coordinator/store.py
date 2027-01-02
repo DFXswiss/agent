@@ -1861,7 +1861,7 @@ def _facts_of(
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,
         before_loss=kept is not None and _before_loss(pull[32], newest if ended else None, work),
-        gone_at=newest[3] if ended and newest is not None else None,
+        gone_at=newest[3] if newest is not None and (ended or (work is not None and work.starting)) else None,
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
