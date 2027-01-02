@@ -8,21 +8,27 @@
   again with the same body (the hub, not the device, decides how long the request lives: `service.TAKE`,
   `service.ANSWER` and the session's `wait_seconds`).
 - `GET /v1/me/host` (`user`): the caller's bridge (switch, last poll, connected, releases).
-- `PUT /v1/me/host` (`user`, the user's personal agent): `agent-platform host on|off`.
+- `PUT /v1/me/host` (`user`, the user's personal agent or hosted orchestrator): `agent-platform host on|off`.
 - `POST /v1/me/host/poll` (`user`, the user's personal agent): the bridge's long poll; it holds up to `HOLD` seconds
   until a request of the user waits and hands it over with its sealed parameters (`service.poll`; `relay: true` names
   a bridge that takes them).
 - `POST /v1/me/host/answer` (`user`, the user's personal agent): the bridge's answer to a request it took, held only
   in memory until the device takes it (`relay`).
-- `PUT /v1/workgroups/{wg}/host` (`wg:write`, the person or the user's personal agent): the owner releases the bridge
-  to a workgroup or takes it back.
+- `PUT /v1/workgroups/{wg}/host` (`wg:write`, the person, the user's personal agent or hosted orchestrator): the owner
+  releases the bridge to a workgroup or takes it back.
 
 The pipeline admits every active agent of the user on a browser route (`agent_hub.agents.scope`), also the agent a
-platform session holds (`hub.agent.session_id`: a hosted orchestrator or a hosted session). Such an agent would act
-for the session, not for the person at the laptop: it could switch the bridge on again after the owner switched it off,
-release it to a workgroup, or take and answer the owner's requests in place of the laptop. These four writes therefore
-admit only the user's personal agent - one paired to no session - (`service.require_personal`, `403 forbidden` with
-`personal_agent_only`; ADR-904 section 4, Review 2 of #1038).
+platform session holds (`hub.agent.session_id`: a hosted orchestrator or a hosted session). The agent of an ordinary
+session would act for the session, not for the person at the laptop: it could switch the bridge on again after the
+owner switched it off, release it to a workgroup, or take and answer the owner's requests in place of the laptop. These
+four writes therefore refuse it (`403 forbidden` with `personal_agent_only`; ADR-904 section 4, Review 2 of #1038).
+
+The hosted orchestrator is the person's agent with full access, so it sets what its person sets: the switch and the
+release (ADR-5429). The handler decides once more after the rows of the act are locked
+(`agent_hub.agents.ownact.acted`): an orchestrator revoked meanwhile changes nothing, the act is audited `agent.proof`
+with the agent and the person, and the person is told after the commit. Taking a request and answering it (`poll`,
+`answer`) admit the user's personal agent - one paired to no session - (`service.require_personal`); serving from the
+hosted orchestrator is open work, not yet opened (ADR-4749 section 4, D4).
 
 The waits run on the event loop with short transactions in worker threads; no transaction is held while waiting.
 """
@@ -36,8 +42,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import ownact
 from agent_hub.audit import recorder
 from agent_hub.auth.fields import Uuid7
+from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.hostbridge import service
@@ -171,16 +179,24 @@ async def get_host(context: Context, principal: CurrentPrincipal) -> dict[str, A
     return await asyncio.to_thread(_view, context, cast(UUID, principal.principal_id))
 
 
-def _switch(context: HubContext, user: UUID, agent: UUID, enabled: bool) -> dict[str, Any]:
+def _switch(context: HubContext, principal: Principal, enabled: bool) -> dict[str, Any]:
+    user, agent = _agent(principal)
+    now = context.clock()
+    told: list[rules.Notification] = []
     with context.pool.connection() as connection, connection.transaction():
-        service.require_personal(connection, user, agent)
-        return service.switch(connection, user, agent, enabled, context.clock())
+        own = service.require_owners(connection, user, agent)
+        found = service.switch(connection, user, agent, enabled, now)
+        if not own:
+            # the hosted orchestrator: decided after the rows of the switch are locked, a refusal rolls it back
+            told = ownact.acted(connection, principal, ownact.HOST_SWITCH, user, now)
+    rules.publish_rows(told, context.pool)
+    return found
 
 
 @router.put("/v1/me/host", auth="browser", right="user")
 async def put_host(context: Context, principal: CurrentPrincipal, body: SwitchRequest) -> dict[str, Any]:
-    user, agent = _agent(principal)
-    return await asyncio.to_thread(_switch, context, user, agent, body.enabled)
+    _agent(principal)
+    return await asyncio.to_thread(_switch, context, principal, body.enabled)
 
 
 def _poll(context: HubContext, user: UUID, agent: UUID, relayed: bool) -> dict[str, Any]:
@@ -227,18 +243,22 @@ async def post_answer(context: Context, principal: CurrentPrincipal, body: Answe
     return await asyncio.to_thread(_answer, context, user, agent, body)
 
 
-def _release(context: HubContext, user: UUID, agent: UUID | None, wg: UUID, enabled: bool) -> dict[str, Any]:
+def _release(context: HubContext, principal: Principal, wg: UUID, enabled: bool) -> dict[str, Any]:
+    user, now = cast(UUID, principal.principal_id), context.clock()
+    told: list[rules.Notification] = []
+    # the person (a browser session with the user's passkey), the user's personal agent tool or the user's hosted
+    # orchestrator, never the agent of another session (`service.require_owners`)
+    agent = _agent(principal)[1] if principal.kind == "agent" else None
     with context.pool.connection() as connection, connection.transaction():
-        if agent is not None:
-            service.require_personal(connection, user, agent)
+        own = agent is None or service.require_owners(connection, user, agent)
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
-        return service.set_release(connection, user, wg, enabled, context.clock())
+        found = service.set_release(connection, user, wg, enabled, now)
+        if not own:
+            told = ownact.acted(connection, principal, ownact.HOST_RELEASE, wg, now)
+    rules.publish_rows(told, context.pool)
+    return found
 
 
 @router.put("/v1/workgroups/{wg}/host", auth="browser", right="wg:write")
 async def put_release(context: Context, principal: CurrentPrincipal, wg: str, body: ReleaseRequest) -> dict[str, Any]:
-    user = cast(UUID, principal.principal_id)
-    # the person (a browser session with the user's passkey) or the user's personal agent tool, never the agent of a
-    # session (`service.require_personal`)
-    agent = _agent(principal)[1] if principal.kind == "agent" else None
-    return await asyncio.to_thread(_release, context, user, agent, path_id(wg), body.enabled)
+    return await asyncio.to_thread(_release, context, principal, path_id(wg), body.enabled)

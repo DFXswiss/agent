@@ -205,25 +205,15 @@ KEPT: tuple[Kept, ...] = (
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
-    Kept("D1", "screen_pass", ("POST /v1/vnc/{request}/passes",), GATE, FORBIDDEN),
     Kept("D3", "screen_open", ("POST /v1/device-requests",), "`vnc.open` is refused", FORBIDDEN, ("hosted",), ()),
     Kept(
         "D4",
         "laptop_bridge",
-        tuple(sorted(LAPTOP)),
-        "`personal_agent_only`",
+        ("POST /v1/me/host/answer", "POST /v1/me/host/poll"),
+        "`personal_agent_only`: serving from the orchestrator is open work; the switch and the release are open",
         FORBIDDEN,
         ("hosted",),
-        at=("PUT /v1/me/host",),  # a bridge that is not switched on has nothing to poll or to answer
-    ),
-    Kept(
-        "D4",
-        "laptop_release",
-        ("PUT /v1/workgroups/{wg}/host",),
-        "`personal_agent_only`",
-        FORBIDDEN,
-        ("hosted",),
-        at=("PUT /v1/workgroups/{wg}/host",) * 2,  # released, and taken back
+        at=("POST /v1/me/host/poll",),  # a request that was not taken has nothing to answer
     ),
     Kept(
         "D5",
@@ -278,7 +268,6 @@ ELSEWHERE: Mapping[str, str] = {
     "C2": "commands the tool does not offer; the hub's route is C1",
     "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
-    "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
     "D7": "the tool alone",
     "D8": "the tool alone",
     "D9": "the reach of a support person's agent, no single writing route",

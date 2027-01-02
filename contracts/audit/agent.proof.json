@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/agent.proof.json",
   "title": "audit detail agent.proof",
-  "description": "detail of audit rows with action agent.proof: an agent with full access proves an act with its own key, where a person proves it with a passkey (ADR-4880, agent_hub.agents.proof). The hub issued a challenge for the act (step issued), the agent signed it (step signed), the act happened on it (step acted). proof agent_key: the agent's key, never a gesture of the person; the row's actor is the person the agent acts for, its agent_id the agent. Metadata only (02-data-model.md section 2.9).",
+  "description": "detail of audit rows with action agent.proof: an agent with full access proves an act with its own key, where a person proves it with a passkey (ADR-4880, agent_hub.agents.proof). The hub issued a challenge for the act (step issued), the agent signed it (step signed), the act happened on it (step acted). An act that asks no gesture of the person has the one row with step acted: its proof is the request the agent signed, decided in the act's own transaction (ADR-5429, agent_hub.agents.ownact; the row's target is what the act was taken on). proof agent_key: the agent's key, never a gesture of the person; the row's actor is the person the agent acts for, its agent_id the agent. Metadata only (02-data-model.md section 2.9).",
   "type": "object",
   "properties": {
     "proof": {

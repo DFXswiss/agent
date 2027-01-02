@@ -222,23 +222,20 @@ The working rules on who merges into `main` without an order stay as they are (s
 
 #### Group D: screens, bridges, secrets and the remaining differences
 
-- **D1, the pass to a screen.**
-  Place: `agents/scope.py:74`.
-  Blocks: `POST /v1/vnc/{request}/passes` for every agent.
-  Set by: [ADR-106](106-vnc-when-a-human-is-needed.md) section 3a.
-- **D2, joining a screen somebody else opened.**
-  Place: `vnc/routes.py:75` and `:88`.
-  Blocks: `GET /v1/vnc/{request}` of an agent for a screen its person opened.
-  Set by: ADR-106 section 3b.
 - **D3, opening a screen from the hosted orchestrator.**
-  Place: `vnc/routes.py:81`, `requests/routes.py:210`.
-  Blocks: the device request `vnc.open` of the hosted orchestrator, and in its session the command `vnc` and the option `--vnc` (`src/agent_platform/relay.py`).
-  Set by: ADR-106 section 3b; ADR-1750 names it as open.
-- **D4, the laptop bridge from the hosted orchestrator.**
-  Place: `hostbridge/service.py:350`.
-  Blocks: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
-  In its session the tool refuses `host on`, `off`, `release`, `confirm`, `allow` and `revoke` as well (`src/agent_platform/relay.py:84` to `:89`).
+  Place: `vnc/routes.py` (`holder`, `require_computer`), `requests/routes.py` (`post_request`).
+  Blocks: the device request `vnc.open` of the hosted orchestrator, so it asks for no screen and for no key of one, and in its session the command `vnc` and the option `--vnc` (`src/agent_platform/relay.py`): the relay of a session carries single requests and no WebSocket.
+  Set by: [ADR-106](106-vnc-when-a-human-is-needed.md) section 3b; ADR-1750 names it as open.
+  The pass to a screen and joining a screen the person opened (formerly D1 and D2) are open since [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md).
+  The agent on a computer of the person opens a screen there as the person does (`agent-platform vnc`, ADR-106 section 3b).
+  Open work, not yet opened: the way of the hosted orchestrator, a tunnel through the relay of its session and a viewer without a display, which a pull request after ADR-5429 builds.
+- **D4, serving the laptop bridge and setting its gate from the hosted orchestrator.**
+  Place: `hostbridge/service.py` (`require_personal`): `POST /v1/me/host/poll` and `POST /v1/me/host/answer`; in its session the commands `host confirm`, `host allow` and `host revoke` (`src/agent_platform/relay.py`).
+  Blocks: the hosted orchestrator takes and answers no request of a bridge and sets no gate.
   Set by: ADR-904 section 4, ADR-1528 section 3.
+  Open work, not yet opened: a pull request after ADR-5429 builds both.
+  The agent on a computer of the person does all of it there as the person does, with the same commands and without a question.
+  The switch, the release and the view are open to the hosted orchestrator since ADR-5429 (`host on`, `off`, `release` and `status` in its session; `PUT /v1/me/host`, `PUT /v1/workgroups/{wg}/host`).
 - **D5, showing the password of the organization's mail provider login.**
   Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
   Blocks: `POST /v1/orgs/{org}/kas/reveal` for every agent with an identity of its own.

@@ -8,20 +8,21 @@ body or query; the user's own rights apply in every handler, so an agent is neve
 apart from the exceptions below. Equality is the default: a browser route added later is open to agents without any
 change here.
 
-The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator, and the
-pass to a sandbox's screen (ADR-106 section 3a), which belongs to the button of the person's web page; each entry of
-`EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
+The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator; each
+entry of `EXCEPTIONS` names its reason. The pass to a sandbox's screen (ADR-106 section 3a) is no entry any more
+(ADR-5429): its handler gives it to the person and to the person's agent with full access
+(`agent_hub.vnc.routes`). The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
 too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
 idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
 alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next to the user's other agents, none is
 replaced). The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) takes the one who signed the
-request, the user or the user's agent, and closes it for every other key unless it presents the person's one-time pass
-to that one screen (ADR-106 sections 3a and 3b). Where the web client
-needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent
-(paired, not yet claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067);
-agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks
-every registered route against this rule.
+request, the user or the user's agent, or the user's agent with full access for a screen the user opened, and closes
+it for every other key unless it presents a one-time pass to that one screen (ADR-106 sections 3a and 3b). Where the
+web client needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A
+`confirmed` agent (paired, not yet claimed) may only claim and fetch the handover of a remote pairing
+(`CONFIRMED_ROUTES`, ADR-067); agents also have their own routes (authentication class `agent`).
+`tests/platform/hub/agents/test_scope.py` checks every registered route against this rule.
 
 The agent of a session whose task has the built-in profile `orchestrator`, which only the hosted orchestrator's task
 gets, at its creation, is the user's hosted orchestrator. Since the decision of 2026-12-17 (ADR-1528) it may do what its
@@ -70,9 +71,6 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
         "/v1/workgroups/{wg}/release-approvals",
     ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
     "get() of the person's own passkey in the browser; no agent, local or hosted, signs or approves",
-    ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox to the helper of the web's "
-    "button (ADR-106 section 3a): only the signed-in browser asks for it; an agent asks for the screen itself "
-    "(section 3b)",
 }
 
 
@@ -119,8 +117,10 @@ needs the person's passkey or authenticator, guards the account's security, or i
 for the hosted orchestrator and for a main orchestrator made from a session alike (`session_paired`), so the agent
 tool's generic `api` in a session reaches none of them. Everything else its user may call, such an agent calls for the
 user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
-their handler already refuses every agent paired to a session (`agent_hub.hostbridge.service.require_personal`, `403
-forbidden` `personal_agent_only`, ADR-904 section 4)."""
+their handler decides. The switch and the release admit the hosted orchestrator (`agent_hub.hostbridge.routes`,
+ADR-5429); taking and answering the laptop's requests admits the agent on the person's computer today
+(`agent_hub.hostbridge.service.require_personal`, `403 forbidden` `personal_agent_only`, ADR-904 section 4), and is
+open work for the hosted orchestrator (ADR-4749 section 4, D4)."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:

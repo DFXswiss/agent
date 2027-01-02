@@ -1,6 +1,7 @@
 """U-HUB-vnc (routes): `GET /v1/vnc/{request}` and `GET /v1/device/vnc/{request}` on a real uvicorn server with
 `websockets` clients (ADR-106 section 3): the one who signed the request - the user, or the user's agent with its own
-identity (section 3b) - and the addressed device are paired and their records relayed unchanged; another user, an agent
+identity (section 3b) - and the addressed device are paired and their records relayed unchanged, and so is the user's
+agent with full access on a screen the user opened (ADR-5429); another user, an agent without full access
 that did not send the request, an agent paired to a session, another device, another kind, a follow-up, a closed or
 unknown request are refused before anything is relayed; the audit rows carry no content."""
 
@@ -115,6 +116,43 @@ def test_the_owner_and_the_device_are_paired_and_records_pass_unchanged(
     assert "sealed-record" not in text
 
 
+def _proofs(hub: HubHarness, request_id: str) -> list[tuple[str, str, str, dict[str, Any]]]:
+    """The audit rows of an agent's own acts on the screen of the request: actor, agent and detail, in order."""
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT actor_kind, actor_id::text, agent_id::text, detail FROM hub.audit WHERE action = 'agent.proof'"
+            " AND target_kind = 'agent_proof' AND target_id = %s ORDER BY seq",
+            (request_id,),
+        ).fetchall()
+    for row in rows:
+        contracts_registry().validate("audit/agent.proof.json", row[3])
+    return [(str(row[0]), str(row[1]), str(row[2]), dict(row[3])) for row in rows]
+
+
+def _proof(agent: TestAgent, act: str) -> dict[str, Any]:
+    return {"proof": "agent_key", "agent": str(agent.agent_id), "act": act, "step": "acted"}
+
+
+def _told(hub: HubHarness, user: Actor) -> list[str]:
+    """What the person was told of acts of its agent, sorted (the clock of the tests stands still)."""
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT ref FROM hub.notification WHERE recipient_id = %s AND kind = 'agent.account_change'"
+            " AND ref LIKE 'agent_act:%%'",
+            (user.id,),
+        ).fetchall()
+    return sorted(str(ref) for (ref,) in rows)
+
+
+def _in_session(hub: HubHarness, agent: TestAgent, device: Actor) -> None:
+    """The agent as the one a device paired for an ordinary session (`agent_hub.agents.orchestrator`)."""
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+            (uuid7(), device.id, bytes(64), agent.agent_id),
+        )
+
+
 def _refused(live: LiveHub, key: SigningKey, path: str) -> None:
     with pytest.raises(InvalidStatus) as refused:
         _connect(live, key, path)
@@ -166,10 +204,11 @@ def _own_identity(hub: HubHarness, agent: TestAgent, gen: int = 1) -> None:
         )
 
 
-def _paired(hub: HubHarness, user: Actor) -> SigningKey:
-    """The key of the tool on the person's computer: an agent of the user with its own identity."""
+def _paired(hub: HubHarness, user: Actor, gen: int = 1) -> SigningKey:
+    """The key of the tool on the person's computer: an agent of the user with its own identity, of the generation
+    `gen` (a user has one agent per generation, index `agent_user_gen`)."""
     agent = stored_agent(hub, uuid.UUID(user.id), state="active")
-    _own_identity(hub, agent)
+    _own_identity(hub, agent, gen)
     return agent.signing_key()
 
 
@@ -233,16 +272,31 @@ def test_a_pass_ends_after_a_minute_and_with_its_request(hub: HubHarness, live: 
     _helper_refused(live, key, request_id, token)
 
 
-def test_only_the_person_gets_a_pass(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
-    """E-39: no other user, and no agent - neither with the user's identity nor with its own."""
+def test_only_the_person_and_its_agent_with_full_access_get_a_pass(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """E-39 and ADR-5429: no other user and no agent without full access - an agent whose certificate is not its
+    person's, the agent of a session, a revoked one. The person's agent with full access takes it like the person."""
     writer, reader = desk.scene.writer, desk.scene.reader
     request_id = _open(desk, writer)
     assert reader.browser.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 404
     assert writer.browser.post("/v1/vnc/not-a-request/passes", json={}).status_code == 404
     longer = writer.browser.post(f"/v1/vnc/{request_id}/passes", json={"seconds": 600}, extensions={"contract": False})
     assert longer.status_code == 400
-    agent = stored_agent(hub, uuid.UUID(writer.id), state="active").client(hub)
-    assert agent.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 403
+    path = f"/v1/vnc/{request_id}/passes"
+    uncertified = _agent(hub, writer)  # an identity of its own, but no certificate of its person
+    assert uncertified.client(hub).post(path, json={}).status_code == 403
+    assert _agent(hub, reader).client(hub).post(path, json={}).status_code == 404  # another person's agent
+    in_session = stored_agent(hub, uuid.UUID(writer.id), state="active")
+    _in_session(hub, in_session, desk.scene.device)
+    assert in_session.client(hub).post(path, json={}).status_code == 403
+    revoked = stored_agent(hub, uuid.UUID(writer.id), state="revoked").client(hub).post(path, json={})
+    assert (revoked.status_code, revoked.json()["error"]) == (401, "key_revoked")
+    assert _proofs(hub, request_id) == []
+    agent = stored_agent(hub, uuid.UUID(writer.id), state="active")  # connected by the person, paired to no session
+    taken = agent.client(hub).post(path, json={})
+    assert taken.status_code == 200, taken.text
+    contracts_registry().validate("api/vnc-pass.response.json", taken.json())
+    assert _proofs(hub, request_id) == [("user", writer.id, str(agent.agent_id), _proof(agent, "screen_pass"))]
+    assert _told(hub, writer) == [f"agent_act:{agent.agent_id}:screen_pass:{request_id}"]
     login = desk.request(writer, desk.scene.device, "claude.login", body={"mode": "manual"})
     assert desk.send(writer, login).status_code == 200
     assert writer.browser.post(f"/v1/vnc/{login['header']['id']}/passes", json={}).status_code == 404
@@ -414,6 +468,110 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     assert _audit(hub, refused) == []
     assert relay.TUNNELS.missed()
     assert [end.recv(timeout=10) for end in joined(_user_key(writer), persons)] == [PAIRED, PAIRED]
+
+
+# --- the person's agent with full access on the screen its person opened (ADR-5429) -----------------------------------
+
+
+def _asked(desk: Desk, actor: Actor, root: str) -> Any:
+    """The follow-up of the person's `vnc.open` that asks its device for the key of the offered screen."""
+    return desk.send(actor, desk.request(actor, desk.scene.device, "vnc.open", follows=root, body={"join": True}))
+
+
+def test_the_agent_with_full_access_joins_the_screen_its_person_opened(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """From the key to the records: the agent asks the device for the key of the screen its person opened, joins the
+    client end as itself and is paired with the device. Both acts are the agent's own in the audit, for its person,
+    and the person is told of each."""
+    own_agent, admin, device = admin_agent(desk), desk.scene.admin, desk.scene.device
+    agent, actor = own_agent.agent, own_agent.actor
+    request_id = _open(desk, admin, slot=uuid7())
+    asked = _asked(desk, actor, request_id)
+    assert asked.status_code == 200, asked.text
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+    device_end.send(b"sealed-record-from-the-device")
+    assert client_end.recv(timeout=10) == b"sealed-record-from-the-device"
+    client_end.send(b"sealed-record-from-the-agent")
+    assert device_end.recv(timeout=10) == b"sealed-record-from-the-agent"
+    who = ("user", admin.id, str(agent.agent_id))
+    assert _proofs(hub, request_id) == [(*who, _proof(agent, "screen_key")), (*who, _proof(agent, "screen_join"))]
+    assert _told(hub, admin) == [
+        f"agent_act:{agent.agent_id}:screen_join:{request_id}",
+        f"agent_act:{agent.agent_id}:screen_key:{request_id}",
+    ]
+    assert "sealed-record" not in json.dumps(_proofs(hub, request_id))
+    # the person ends it with the agent: both ends close, and the agent joins no screen again
+    assert admin.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code in (200, 204)
+    for end in (device_end, client_end):
+        with pytest.raises(ConnectionClosed):
+            end.recv(timeout=10)
+    with pytest.raises(InvalidStatus):
+        _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    refused = _asked(desk, actor, request_id)
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert len(_proofs(hub, request_id)) == 2
+
+
+def test_the_agent_with_full_access_takes_the_pass_and_its_helper_joins(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """The pass of the web's button, taken by the person's agent: the helper's key of the same person presents it once
+    and is paired with the device."""
+    own_agent, admin, device = admin_agent(desk), desk.scene.admin, desk.scene.device
+    agent, actor = own_agent.agent, own_agent.actor
+    request_id = _open(desk, admin, slot=uuid7())
+    taken = actor.browser.post(f"/v1/vnc/{request_id}/passes", json={})
+    assert taken.status_code == 200, taken.text
+    token = str(taken.json()["pass"])
+    helper = _paired(hub, admin, 2)  # the admin's agent with full access holds generation 1
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    helper_end = _helper(live, helper, request_id, token)
+    assert device_end.recv(timeout=10) == PAIRED
+    assert helper_end.recv(timeout=10) == PAIRED
+    _helper_refused(live, helper, request_id, token)  # used up
+    assert _proofs(hub, request_id) == [("user", admin.id, str(agent.agent_id), _proof(agent, "screen_pass"))]
+    assert _told(hub, admin) == [f"agent_act:{agent.agent_id}:screen_pass:{request_id}"]
+    assert token not in json.dumps(_proofs(hub, request_id))
+
+
+def test_nobody_but_the_persons_agent_with_full_access_joins_the_persons_screen(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """Another person's agent with full access, an agent of the person without a certificate of the person and the
+    agent of a session neither join the screen nor get its key, and none of them leaves a row or a notice; the agent
+    with full access loses both the moment it is paired to a session."""
+    own_agent, admin, writer = admin_agent(desk), desk.scene.admin, desk.scene.writer
+    agent, actor, device = own_agent.agent, own_agent.actor, desk.scene.device
+    writers, admins = _open(desk, writer, slot=uuid7()), _open(desk, admin, slot=uuid7())
+    # the screen of another person
+    _refused(live, agent.signing_key(), f"/v1/vnc/{writers}")
+    assert actor.browser.post(f"/v1/vnc/{writers}/passes", json={}).status_code == 404
+    assert _asked(desk, actor, writers).status_code >= 400  # no follow-up of another user's request
+    # an agent of the person whose certificate is not the person's
+    _refused(live, _agent(hub, admin, 2).signing_key(), f"/v1/vnc/{admins}")  # generation 1 is the agent's above
+    # a request that ended is not joined again
+    ended = _open(desk, admin, slot=uuid7())
+    with hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device_request SET state = 'answered' WHERE id = %s", (ended,))
+    _refused(live, agent.signing_key(), f"/v1/vnc/{ended}")
+    # the same agent as the agent of an ordinary session
+    _in_session(hub, agent, device)
+    _refused(live, agent.signing_key(), f"/v1/vnc/{admins}")
+    assert actor.browser.post(f"/v1/vnc/{admins}/passes", json={}).status_code == 403
+    refused = _asked(desk, actor, admins)
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    for request_id in (writers, admins, ended):
+        assert _proofs(hub, request_id) == []
+        assert _audit(hub, request_id) == []
+    assert _told(hub, admin) == []
+    assert _told(hub, writer) == []
+
+
+# --- a browser operated through the same tunnel (ADR-5285) ------------------------------------------------------------
 
 
 def _ended(hub: HubHarness, request_id: str, area: str) -> list[tuple[str, str, dict[str, Any]]]:
