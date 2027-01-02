@@ -754,15 +754,71 @@ def _moved(
 
 
 _ROLE_OF_HOLDER = (
-    "EXISTS (SELECT 1 FROM hub.pr_involvement i WHERE i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag"
-    " AND i.session_id = l.session_id AND i.role = '{role}')"
+    "EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
+    " JOIN hub.pr_involvement i ON i.wg_id = l.wg_id AND i.epoch = n.epoch AND i.tag = n.tag"
+    " WHERE i.session_id = l.session_id AND i.role = '{role}')"
 )
 _ADOPTED_LINK = (
-    "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s AND l.session_id <> %s"
+    "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s"
+    " AND l.session_id <> %(session)s"
     f" AND {_ROLE_OF_HOLDER.format(role='adopted')} AND NOT {_ROLE_OF_HOLDER.format(role='created')}"
 )
-"""The link of a tag while it is another session's that only took the pull request over (`take_adopted`), by the keys
-of `hub.pr_link` and `pr_involvement_pull`."""
+"""The link of a tag while it is another session's that took the pull request over and did not create it
+(`take_adopted`), by the keys of `hub.pr_link` and `pr_involvement_pull`. The holder's rows count under every tag of the
+pull request the request names: its row keeps the tag of its time, its own link may carry that of a newer key."""
+
+
+_OPENED_AS = (
+    "SELECT i.role, i.created_at FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
+    " JOIN hub.pr_involvement i ON i.wg_id = %(wg)s AND i.epoch = n.epoch AND i.tag = n.tag"
+    " WHERE i.session_id = %(session)s AND i.role IN ('created', 'adopted')"
+    " ORDER BY i.role = 'created' DESC, i.created_at DESC LIMIT 1"
+)
+"""How the session came to the pull request, by its own rows: as its creator where one says so."""
+CREATOR_WAIT = timedelta(days=1)
+"""How long the link of a session known only as an adopter waits for its row to change to `created` (`_awaited`): its
+device may have decided since that the session opened the pull request, and says so with that row."""
+
+
+def _asked(session: SessionRow, tags: Sequence[tuple[int, str]]) -> dict[str, Any]:
+    """The parameters of `_ADOPTED_LINK` and `_OPENED_AS`: the session, the link's tag and all tags of `tags`."""
+    return {
+        "wg": session.wg_id,
+        "epoch": tags[0][0],
+        "tag": tags[0][1],
+        "session": session.session_id,
+        "epochs": [one[0] for one in tags],
+        "tags": [one[1] for one in tags],
+    }
+
+
+def _awaited(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]], now: datetime) -> bool:
+    """Whether the link of the session meets one an adoption holds while the session's own row of the pull request may
+    still come and say that it created it (contracts/changes/PR-LINK-CREATOR.md): there is none yet, or one that says
+    adopted for less than `CREATOR_WAIT`."""
+    asked = _asked(session, tags)
+    if connection.execute(_ADOPTED_LINK, asked).fetchone() is None:
+        return False
+    row = connection.execute(_OPENED_AS, asked).fetchone()
+    return row is None or (row[0] == "adopted" and row[1] > now - CREATOR_WAIT)
+
+
+def _created(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]]) -> bool:
+    """Whether a row of the session says that it created the pull request."""
+    row = connection.execute(_OPENED_AS, _asked(session, tags)).fetchone()
+    return row is not None and row[0] == "created"
+
+
+_ADOPTED = (
+    "SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
+    " JOIN hub.pr_involvement i ON i.wg_id = %(wg)s AND i.epoch = n.epoch AND i.tag = n.tag"
+    " WHERE i.session_id = %(session)s AND i.role = 'adopted' LIMIT 1"
+)
+
+
+def adopted(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]]) -> bool:
+    """Whether a row of the session says that it adopted the pull request, whatever its other rows say."""
+    return connection.execute(_ADOPTED, _asked(session, tags)).fetchone() is not None
 
 
 def take_adopted(
@@ -770,18 +826,21 @@ def take_adopted(
     session: SessionRow,
     device: UUID,
     *,
-    epoch: int,
-    tag: str,
-    sealed: str,
+    tags: Sequence[tuple[int, str]],
+    sealed: str | None,
     now: datetime,
     effects: Effects | None,
 ) -> bool:
     """Give the session that created a pull request the link an adoption made before its registration came
-    (`involvement.register`, role `created`): task, session and sealed body become the creator's, the link keeps its
-    time and facts, and both tasks get their attention record and their `task` frame. False where nothing links the tag
-    by an adoption: a person's link, and one of another creator or of a session that only worked on it, stay. The
-    caller holds the workgroup's lock of `same` and the link's row."""
-    found = connection.execute(_ADOPTED_LINK, (session.wg_id, epoch, tag, session.session_id)).fetchone()
+    (`involvement.register`, role `created`, or its link after that row, `link_pr`): task, session and sealed body
+    become the creator's, the link keeps its time and facts, and both tasks get their attention record and their `task`
+    frame. `tags`: the tag of the link, then those of the same pull request under other epochs the request names. False
+    where the tag's link is no adopter's: a person's link, and one of another creator or of a session that worked on
+    the pull request and never adopted it, stay; an adopter's is the creator's also where the adopter worked on it,
+    before or after. The link's stored state and the totals of both tasks follow with the next pass, also of a link
+    that ended (`_told`). The caller holds the workgroup's lock of `same` and the link's row."""
+    epoch, tag = tags[0]
+    found = connection.execute(_ADOPTED_LINK, _asked(session, tags)).fetchone()
     if found is None:
         return False
     connection.execute(
@@ -795,6 +854,43 @@ def take_adopted(
     both = list(dict.fromkeys((session.task_id, found[0])))
     attention.refresh_all(connection, both, now, effects or Effects())
     mark_frames(connection, effects, both)
+    _told(session, (epoch, tag), effects)
+    return True
+
+
+def _told(session: SessionRow, key: tuple[int, str], effects: Effects | None) -> None:
+    """The next pass of the stored states works out the link `key`, whose task changed, after the commit: it looks for
+    the links that go on by itself, and would reach one that ended only with its walk (`contexts.signals`)."""
+    if effects is not None:
+        effects.signal(LINKS_SIGNAL, task_id=session.task_id, wg_id=session.wg_id, epoch=key[0], tag=key[1])
+
+
+def reseal(
+    connection: Connection,
+    session: SessionRow,
+    device: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    sealed: str,
+    now: datetime,
+    effects: Effects | None,
+) -> bool:
+    """Replace the body of the session's own link, audited `session.pr_resealed {epoch}`; False where the link is not
+    the session's. For a pull request it adopted (`link_pr`, CI-02), and for one its row says it created although its
+    link was sealed as adopted (`involvement.register`)."""
+    stored = connection.execute(
+        "UPDATE hub.pr_link SET sealed = %s WHERE wg_id = %s AND epoch = %s AND tag = %s AND session_id = %s"
+        " RETURNING tag",
+        (sealed, session.wg_id, epoch, tag, session.session_id),
+    ).fetchone()
+    if stored is None:
+        return False
+    _device_audit(connection, session, device, now=now, action=RESEALED, tag=tag, epoch=epoch)
+    if effects is not None:  # the lists answer the body itself, no stored state of the link
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
+
+        linkstates.tell(connection, session.wg_id, effects)
     return True
 
 
@@ -835,7 +931,7 @@ def link_pr(
         if aliases
         else same.group(connection, session.wg_id, (epoch, tag))
     )
-    replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
+    replayed = _link_pr(connection, session, device, tags=places, sealed=sealed, now=now, effects=effects)
     same.join(connection, session.wg_id, (epoch, tag), found)
     same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
     changes = same.net(connection, session.wg_id, found, found.held | {(epoch, tag)})
@@ -852,13 +948,16 @@ def _link_pr(
     session: SessionRow,
     device: UUID,
     *,
-    epoch: int,
-    tag: str,
+    tags: Sequence[tuple[int, str]],
     sealed: str | None,
     now: datetime,
     effects: Effects | None,
 ) -> bool:
-    """`link_pr` of a checked session and epoch, without the aliases."""
+    """`link_pr` of a checked session and epoch: the link of the first of `tags`, without the marks of its aliases, the
+    others. A link an adoption of another session holds becomes the session's where its row says it created the pull
+    request; while that row may still come the link is `not_found`, which every runner asks again, and never
+    `id_conflict`, which an older one takes for final (contracts/changes/PR-LINK-CREATOR.md)."""
+    epoch, tag = tags[0]
     if new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects):
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
@@ -874,20 +973,20 @@ def _link_pr(
         attention.refresh(connection, session.task_id, now, effects or Effects())
         for task_id in dict.fromkeys((session.task_id, found[3])):  # the person's task may have lost its link
             mark_frame(connection, effects, task_id)
+        _told(session, (epoch, tag), effects)
         return False
-    if found[3] != session.task_id:
-        raise HubError("id_conflict")
-    if sealed is not None and found[4] == session.session_id and found[2] != sealed:
+    if found[4] != session.session_id:
+        if _awaited(connection, session, tags, now):
+            raise HubError("not_found")
+        if _created(connection, session, tags) and take_adopted(
+            connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects
+        ):
+            return False
+        if found[3] != session.task_id:
+            raise HubError("id_conflict")
+    elif sealed is not None and found[2] != sealed:
         # the same session of this device seals its link again (a pull request it adopted, CI-02): only the body
-        connection.execute(
-            "UPDATE hub.pr_link SET sealed = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (sealed, session.wg_id, epoch, tag),
-        )
-        _device_audit(connection, session, device, now=now, action=RESEALED, tag=tag, epoch=epoch)
-        if effects is not None:  # the lists answer the body itself, no stored state of the link
-            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
-
-            linkstates.tell(connection, session.wg_id, effects)
+        reseal(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
         return True
     recorder.unchanged()
     return True
