@@ -14,6 +14,11 @@ A signed request carries `Agent-Key`, `Agent-Time`, `Agent-Nonce` and `Agent-Sig
    `401 signature_invalid`),
 5. records the nonce for 600 s (`401 nonce_replayed`).
 
+A key whose signature verified once is kept with its verifier (`_KNOWN`). Its next request is verified with it first,
+and check 3, which still reads the key's holder from the database, and check 5 are then one statement
+(`ResolvedKey.again`): every signed request took two connections of the pool one after the other before. What the kept
+key does not verify, and a key that is gone or changed, goes through the checks in the order above.
+
 Every non-streaming response to a request that passed the gate is signed with `agent-response-v1`
 (`response_headers`). Device enrolment proves possession of a key that is not registered yet: the pipeline keeps the
 parsed headers and the body, and the enrolment route completes the check with `verify_enrollment`.
@@ -53,6 +58,11 @@ HEADER_KEY = b"agent-key"
 HEADER_TIME = b"agent-time"
 HEADER_NONCE = b"agent-nonce"
 HEADER_SIGNATURE = b"agent-signature"
+KNOWN_MAX = 4096
+"""The most keys `_KNOWN` keeps; it is emptied when it is full."""
+_KNOWN: dict[str, ResolvedKey] = {}
+"""The last resolution of each key ID whose signature verified, only of resolvers that name `again`. Of it only `verify`
+and `again` are used: the principal and the refusal are read anew for every request."""
 SIGNED_HEADERS = (HEADER_KEY, HEADER_TIME, HEADER_NONCE, HEADER_SIGNATURE)
 
 
@@ -127,25 +137,57 @@ def check_time(context: KeyContext, signed: SignedHeaders) -> None:
         raise HubError("time_skew")
 
 
-def _verify(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes, verify: Verify) -> None:
-    """Checks 3 to 5: time window, signature over the received request, nonce. It records the nonce in the database, so
-    it runs in a worker thread."""
-    now = context.clock()
-    check_time(context, signed)
-    method = scope.get("method", "GET")
-    text = request_text(
+def _signed_text(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes) -> bytes:
+    """The text the request's signature covers, built from what was received."""
+    return request_text(
         signed.key_id,
-        method,
+        scope.get("method", "GET"),
         context.config.public.host,
         request_target(scope),
         signed.agent_time,
         signed.nonce,
         sha256_hex(body),
     )
-    if not verify(signed.signature, text):
+
+
+def _verify(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes, verify: Verify) -> None:
+    """Checks 3 to 5: time window, signature over the received request, nonce. It records the nonce in the database, so
+    it runs in a worker thread."""
+    now = context.clock()
+    check_time(context, signed)
+    if not verify(signed.signature, _signed_text(context, scope, signed, body)):
         raise HubError("signature_invalid")
     if not insert_nonce(context.pool, signed.key_id, signed.nonce, now):
         raise HubError("nonce_replayed")
+
+
+def _verify_known(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes) -> ResolvedKey | None:
+    """The checks for a key that verified before (module docstring): the key as it is now, None when the request has to
+    go through them one by one - which then refuse it before they come to the nonce, if this recorded it already."""
+    known = _KNOWN.get(signed.key_id)
+    if known is None or known.again is None:
+        return None
+    now = context.clock()
+    check_time(context, signed)
+    if not known.verify(signed.signature, _signed_text(context, scope, signed, body)):
+        return None
+    found = known.again(context, signed.nonce, now)
+    if found is None:
+        _KNOWN.pop(signed.key_id, None)
+        return None
+    resolved, new = found
+    if not new:
+        raise HubError("nonce_replayed")
+    return resolved
+
+
+def _keep(key_id: str, resolved: ResolvedKey) -> None:
+    """Keep a key whose signature verified for its next request (`_KNOWN`)."""
+    if resolved.again is None:
+        return
+    if len(_KNOWN) >= KNOWN_MAX:
+        _KNOWN.clear()
+    _KNOWN[key_id] = resolved
 
 
 async def verify_request(
@@ -164,10 +206,14 @@ async def verify_request(
     def verified() -> ResolvedKey:
         """The key lookup and the checks with it in one worker thread: each hand-over to a thread costs the hub's one
         process two switches of the interpreter lock (ADR-1191)."""
+        known = _verify_known(context, scope, signed, body)
+        if known is not None:
+            return known
         resolved = resolver(context, signed.key_id)
         if resolved is None:
             raise HubError("key_unknown")
         _verify(context, scope, signed, body, resolved.verify)
+        _keep(signed.key_id, resolved)
         return resolved
 
     resolved = await asyncio.to_thread(verified)

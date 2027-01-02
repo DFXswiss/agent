@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import psycopg
 import pytest
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
+from agent_hub.auth import gate
 from agent_hub.auth.keys import KeyContext, Principal
 from agent_hub.device import keys, signals
 from agent_hub.errors import HubError
@@ -167,6 +168,75 @@ def test_the_nonce_of_a_device_request_stands_without_the_key_reads_commit(fleet
             (signed["Agent-Key"], signed["Agent-Nonce"]),
         ).fetchone() == (1,)
     assert refusal(fleet.hub.base.get("/v1/device/state", headers=signed)) == (401, "nonce_replayed")
+
+
+def _replayed(fleet: Fleet, response: Any) -> Any:
+    """The same signed request once more."""
+    names = ("Agent-Key", "Agent-Time", "Agent-Nonce", "Agent-Signature")
+    return fleet.hub.base.get("/v1/device/state", headers={name: response.request.headers[name] for name in names})
+
+
+def test_a_known_key_is_read_with_the_nonce_in_one_statement(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """From the second request of a device on, the gate sends one statement; its nonce still counts once."""
+    device, _ = fleet.platform_device()
+    client = fleet.client(device)
+    assert client.get("/v1/device/state").status_code == 200
+
+    def refused(*_args: object) -> bool:
+        raise AssertionError("the nonce was recorded by a statement of its own")
+
+    monkeypatch.setattr(gate, "insert_nonce", refused)
+    second = client.get("/v1/device/state")
+    assert second.status_code == 200
+    with fleet.hub.pool.connection() as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM hub.request_nonce WHERE key_id = %s AND nonce = %s",
+            (second.request.headers["Agent-Key"], second.request.headers["Agent-Nonce"]),
+        ).fetchone() == (1,)
+    assert refusal(_replayed(fleet, second)) == (401, "nonce_replayed")
+
+
+def test_a_known_key_is_refused_as_soon_as_it_is_revoked(fleet: Fleet) -> None:
+    device, _ = fleet.platform_device()
+    client = fleet.client(device)
+    assert client.get("/v1/device/state").status_code == 200
+    fleet.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", device.id)
+    removed = client.get("/v1/device/state")
+    assert (refusal(removed), removed.extensions["hub_signature"]) == ((401, "key_revoked"), True)
+    # the nonce of a refused request counts as well
+    assert refusal(_replayed(fleet, removed)) == (401, "nonce_replayed")
+    fleet.execute("UPDATE hub.device SET state = 'active' WHERE id = %s", device.id)
+    assert client.get("/v1/device/state").status_code == 200
+
+
+def test_a_known_key_does_not_pass_another_ones_signature(fleet: Fleet) -> None:
+    device, _ = fleet.platform_device()
+    assert fleet.client(device).get("/v1/device/state").status_code == 200
+    forged = fleet.client(device, new_device().identity).get("/v1/device/state")
+    assert refusal(forged) == (401, "signature_invalid")
+    assert forged.extensions["hub_signature"] is None
+
+
+def test_a_key_replaced_by_another_one_is_known_no_more(fleet: Fleet) -> None:
+    """A device certified anew with another key: the old one is refused at once, the new one passes."""
+    device, _ = fleet.platform_device()
+    client = fleet.client(device)
+    assert client.get("/v1/device/state").status_code == 200
+    other = new_device()
+    fleet.execute("UPDATE hub.device SET sig_pub = %s WHERE id = %s", other.identity.sig_public(), device.id)
+    assert refusal(client.get("/v1/device/state")) == (401, "signature_invalid")
+    assert fleet.client(device, other.identity).get("/v1/device/state").status_code == 200
+    assert refusal(client.get("/v1/device/state")) == (401, "signature_invalid")
+
+
+def test_the_known_keys_are_bounded(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "_KNOWN", {})
+    monkeypatch.setattr(gate, "KNOWN_MAX", 2)
+    for _ in range(3):
+        device, _ = fleet.platform_device()
+        assert fleet.client(device).get("/v1/device/state").status_code == 200
+        assert keys.key_id_of(device.id) in gate._KNOWN
+    assert len(gate._KNOWN) == 1
 
 
 def test_browser_keys_are_no_device(fleet: Fleet, world: World) -> None:

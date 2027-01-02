@@ -19,8 +19,10 @@ also those of later packages): a pending device gets `403 forbidden` there.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
+from functools import partial
 from types import MappingProxyType
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import Depends
@@ -29,6 +31,7 @@ from agent_hub.auth.keys import DEVICE_PREFIX, KeyContext, KeyResolver, Principa
 from agent_hub.db.pool import single
 from agent_hub.device import signals
 from agent_hub.errors import HubError
+from agent_hub.http import nonces
 from agent_hub.http.context import CurrentPrincipal
 
 ACTIVE = "active"
@@ -36,14 +39,18 @@ PENDING = "pending_certification"
 REVOKED_STATES = frozenset({"decertified", "removed"})
 
 
-RESOLVE = (
-    "SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind,"
+_COLUMNS = (
+    "d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind,"
     " d.kind = 'org' AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = d.owner_org"
     " AND m.principal_id = d.id AND m.removed_seq IS NULL)"
-    " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s"
 )
+_DEVICE = " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s"
+RESOLVE = f"SELECT {_COLUMNS}{_DEVICE}"
 """The one statement of the key lookup of every device request (`resolve_device`); `d.kind` is read in it for
 the device state's section `guest_links` (ML-06), so that section needs no statement of its own."""
+RESOLVE_AND_RECORD = f"WITH recorded AS ({nonces.INSERT}) SELECT {_COLUMNS}, EXISTS (SELECT 1 FROM recorded){_DEVICE}"
+"""`RESOLVE` and the nonce (`http.nonces.INSERT`) in one statement, for a request whose signature the gate verified with
+the key it knows (`_again`); the last column is whether the nonce was new."""
 
 
 def key_id_of(device_id: UUID | str) -> str:
@@ -61,9 +68,29 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
     signals.bind(context)
     with single(context.pool) as connection:
         row = connection.execute(RESOLVE, (device_id,)).fetchone()
-    if row is None:
+    return None if row is None else _resolved(key_id, device_id, row)
+
+
+def _again(
+    key_id: str, device_id: UUID, sig_pub: bytes, context: KeyContext, nonce: str, now: datetime
+) -> tuple[ResolvedKey, bool] | None:
+    """`ResolvedKey.again` of a device: its row as it is now, so a revoked device is refused at once, and the nonce, in
+    one round trip on one connection in place of two (ADR-1191). None when the device is gone or was certified anew
+    with another key than `sig_pub`, with which the gate verified."""
+    signals.bind(context)
+    with single(context.pool) as connection:
+        row = connection.execute(
+            RESOLVE_AND_RECORD, (*nonces.parameters(key_id, nonce, now), device_id)
+        ).fetchone()
+    if row is None or bytes(row[1]) != sig_pub:
         return None
-    state, sig_pub, disabled, kind, left_org = row
+    return _resolved(key_id, device_id, row[:-1]), row[-1]
+
+
+def _resolved(key_id: str, device_id: UUID, row: tuple[Any, ...]) -> ResolvedKey:
+    """The principal and verifier of the device `row` of `RESOLVE`."""
+    state, found, disabled, kind, left_org = row
+    sig_pub = bytes(found)
     revoked = state in REVOKED_STATES or disabled or left_org
     principal = Principal(
         kind="device",
@@ -73,7 +100,10 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
         attributes=MappingProxyType({"state": state, "kind": kind}),
     )
     return ResolvedKey(
-        principal=principal, verify=ed25519_verifier(bytes(sig_pub)), refusal="key_revoked" if revoked else None
+        principal=principal,
+        verify=ed25519_verifier(sig_pub),
+        refusal="key_revoked" if revoked else None,
+        again=partial(_again, key_id, device_id, sig_pub),
     )
 
 

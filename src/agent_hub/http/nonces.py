@@ -56,11 +56,16 @@ same key and nonce inside the window answers no row (a replay); one past the win
 is replaced, as if the purge job had removed it already."""
 
 
+def parameters(key_id: str, nonce: str, now: datetime) -> tuple[str, str, datetime, datetime]:
+    """The parameters of `INSERT`, also where it is a part of another statement (`agent_hub.device.keys`)."""
+    return (key_id, nonce, now, _cutoff(now))
+
+
 def insert_nonce(pool: ConnectionPool[psycopg.Connection[Any]], key_id: str, nonce: str, now: datetime) -> bool:
     """Record a nonce; False when the key ID used it within the window (a replay). One statement in autocommit whose
     commit does not wait for the disk (module docstring); the pooled connection is handed back as it was lent."""
     with single(pool) as connection:
-        inserted = connection.execute(INSERT, (key_id, nonce, now, _cutoff(now))).fetchone()
+        inserted = connection.execute(INSERT, parameters(key_id, nonce, now)).fetchone()
     return inserted is not None
 
 
