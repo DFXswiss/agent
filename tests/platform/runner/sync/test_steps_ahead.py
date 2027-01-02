@@ -287,6 +287,62 @@ def test_a_daemon_takes_up_the_starts_an_earlier_one_left(
     run(body)
 
 
+@pytest.mark.parametrize("last", ["working", "failed"])
+def test_a_daemon_takes_up_a_start_of_which_only_the_last_step_waits(harness: Harness, last: str) -> None:
+    """The hub has the steps before it and names the session in its start. The same step of a session that is past its
+    start stays in the queue."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            sid, later, gone = uuid(), uuid(), uuid()
+            for session in (sid, later):
+                await session_row(env, session)
+            await advance(env, sid, *ALL[:5])
+            await advance(env, later, *ALL, "idle")
+            await env.sync.pusher.drain()
+            stored = env.hub.last
+            await enqueue_many(env, "metrics", [fixture_body("metrics")] * OLDER)
+            await advance(env, later, last)
+            await advance(env, sid, last)
+            loop = asyncio.ensure_future(env.sync.pusher.starts.run())
+            listed = {sid: "prompt_delivering", later: "idle", gone: "vm_ready"}
+            sessions = [{"session_id": session, "state": state} for session, state in listed.items()]
+            env.sync.take({**BOTH, "sessions": sessions})
+            await until(lambda: env.sync.pusher.starts._taken_up and not env.sync.pusher.starts._told)
+            assert sent_ahead(env) == [[(stored + OLDER + 2, last)]]
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+
+    run(body)
+
+
+def test_a_first_turn_that_ends_while_the_outbox_is_read_stays_there(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end is committed after the transitions were read and before the request: the runner knows then that the
+    session rests (E-106)."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            held = outbox._held
+
+            async def ended_meanwhile(*args: Any) -> bool:
+                found = await held(*args)
+                await advance(env, sid, "idle")
+                return found
+
+            monkeypatch.setattr(outbox, "_held", ended_meanwhile)
+            env.sync.take({"starts_ahead": True})
+            await advance(env, sid, *ALL)
+            env.sync.pusher.starts.follow(sid)
+            env.sync.take(BOTH)
+            await until(lambda: sid not in env.sync.pusher.starts._told)
+            assert tuple(told(env)) == ALL[:-1]
+
+    run(body)
+
+
 def test_the_push_loop_runs_it_and_ends_it(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

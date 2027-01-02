@@ -623,7 +623,7 @@ Steps (each idempotent):
   `working` and `failed` go with the outbox alone while an item before them there reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused: the hub reads from that order which prompt was delivered.
   So does `failed` behind the refusal of the session's model access (`access_refused`), and `working` once another transition of the session follows it, because that turn is over.
   What follows the first turn, such as its end, goes with the outbox alone.
-  A daemon that starts takes up the starts whose steps an earlier one left in the outbox.
+  A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,

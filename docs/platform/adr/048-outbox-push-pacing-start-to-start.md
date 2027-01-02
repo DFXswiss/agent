@@ -212,7 +212,9 @@ Decision:
    The hub gives a first turn the oldest prompt it knows of and hands the prompts of a failed start on, so an early step would count a withdrawn prompt as delivered and leave the one that ran waiting.
    `failed` stays there as well while the refusal of the session's model access waits before it, since the hub chooses the device of the next attempt by that refusal.
    `working` also stays there once another transition of the session follows it: that turn is over, and the hub would read a session that rests as working (KONZEPT E-106), for example after a restart of the daemon.
+   The runner reads the session's own state last, right before the request, so an end committed while it read the outbox counts as well.
    The steps before them still go ahead.
+   After a restart the runner takes up the starts whose steps wait in the outbox, and those the device state still names in a state of their start, of which only the last step may wait.
    When a turn ends after its `working` went ahead, the hub learns of the end with the queue, as of every end of a turn.
 3. The hub looks a step that comes ahead up before it applies it, not only when the state machine refuses it: a late repeat of `working` would otherwise set a session back whose turn has ended.
 4. A `failed` comes ahead only for a session the hub reads in the start chain.

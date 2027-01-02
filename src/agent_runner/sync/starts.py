@@ -15,7 +15,8 @@ or the failure goes with the outbox alone while an older item there takes a prom
 behind the refusal of the session's model access, and a first turn that is over already (`outbox.leading_steps`).
 
 A daemon that starts takes up the starts whose steps an earlier one left in the outbox (`outbox.begun`), once the hub
-says that it takes them (`AHEAD`).
+says that it takes them (`AHEAD`). When the hub has every step but the last, the outbox does not tell a first turn from
+a later one; the hub does: it still names such a session in a state of its start (`unfinished`).
 """
 
 from __future__ import annotations
@@ -37,6 +38,16 @@ STARTING = frozenset({"sandbox_ready", "agent_starting", "prompt_delivering"})
 """States after them in which the start goes on; any other state ends the following."""
 
 
+def unfinished(desired: Mapping[str, object]) -> list[str]:
+    """The sessions a device state names in a state of their start: the hub has neither their first turn nor an end."""
+    sessions = desired.get("sessions")
+    return [
+        str(item.get("session_id"))
+        for item in (sessions if isinstance(sessions, list) else ())
+        if isinstance(item, Mapping) and item.get("state") in CONFIRMING | STARTING
+    ]
+
+
 class Starts:
     def __init__(
         self,
@@ -56,14 +67,17 @@ class Starts:
         self.again_s = again_s
         self.enabled = False
         self._taken_up = False
+        self._unfinished: Collection[str] = ()
         self._told: dict[str, str] = {}
         """session -> the newest state whose steps were sent, `requested` before the first."""
         self._sending: dict[str, asyncio.Future[None]] = {}
         self._wake = asyncio.Event()
 
-    def take(self, enabled: bool) -> None:
-        """What the newest device state says of the hub (`AHEAD`)."""
+    def take(self, enabled: bool, unfinished: Collection[str] = ()) -> None:
+        """What the newest device state says: whether the hub takes the steps (`AHEAD`), and the starts it has no end of
+        (`unfinished`), which count until the starts of an earlier daemon are taken up."""
         self.enabled = enabled
+        self._unfinished = unfinished
         self._wake.set()
 
     def follow(self, session_id: str) -> None:
@@ -94,9 +108,10 @@ class Starts:
     async def _look(self) -> None:
         if self.enabled and not self._taken_up:
             begun = await self._begun()
-            self._taken_up = begun is not None
-            for session_id in begun or ():
-                self.follow(session_id)
+            if begun is not None:
+                self._taken_up = True
+                for session_id in (*begun, *self._unfinished):
+                    self.follow(session_id)
         if not self._told:
             return
         asked = list(self._told)

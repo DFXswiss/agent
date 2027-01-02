@@ -612,13 +612,20 @@ def leading_steps(waiting: Sequence[StoredItem]) -> list[StoredItem]:
 
 async def start_steps(conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str) -> list[StoredItem]:
     """The steps of a start the hub has not acknowledged (`leading_steps`), for `sync.push.Pusher.steps_ahead`. Without
-    the last one, the first turn or the failure, while an older item has to reach the hub before it (`_held`)."""
+    the last one, the first turn or the failure, while an older item has to reach the hub before it (`_held`), and
+    without a first turn that ended while the outbox was read: the session's row, which changes together with its
+    transitions, is read last for that (E-106)."""
     steps = leading_steps(
         [item async for item in _transitions(conn, storage_key, after) if _session(item) == session_id]
     )
     if not steps or steps[-1].body.get("state") in STEPS:
         return steps
-    return steps[:-1] if await _held(conn, storage_key, after, steps[-1]) else steps
+    if await _held(conn, storage_key, after, steps[-1]):
+        return steps[:-1]
+    if steps[-1].body.get("state") == FIRST_TURN:
+        now = await session_states(conn, [session_id])
+        return steps if now.get(session_id) == FIRST_TURN else steps[:-1]
+    return steps
 
 
 PROMPT_ENDS = frozenset({"session.prompt_refused", "session.prompt_withdrawn"})

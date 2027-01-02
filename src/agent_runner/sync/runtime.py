@@ -86,7 +86,7 @@ class SyncRuntime:
         `starts.AHEAD`)."""
         self.pusher.transition_resets = desired.get(resync.RESETS) is True
         self.pusher.starts_ahead = desired.get(confirm.AHEAD) is True
-        self.pusher.starts.take(desired.get(starts.AHEAD) is True)
+        self.pusher.starts.take(desired.get(starts.AHEAD) is True, starts.unfinished(desired))
 
     async def close(self) -> None:
         await self.client.aclose()
