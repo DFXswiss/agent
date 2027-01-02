@@ -18,6 +18,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 import agent_hub
 from agent_hub import github_access
@@ -30,6 +31,7 @@ from agent_hub.pulls import frames as pulls_frames
 from agent_hub.pulls import shown as pulls_shown
 from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -736,6 +738,73 @@ def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: De
     refused = {"error": "request_invalid", "detail": {"pointers": ["/show"]}}
     for value in ("", "all", "counted", "true"):
         assert only(status=400, show=value) == refused, value
+
+
+def test_the_read_answers_the_stored_statement_on_the_marks_and_every_writer_of_the_row_stores_it(
+    desk: Desk, seed: Seed, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #5365 (KONZEPT E-101): whether the stored state names its repositories without a current count is a
+    column of the row (`uncounted_named`, the trigger `core_pull_counted_named`), right before any request, and
+    `show=uncounted` answers that column. The test stores false beside entries that all carry the mark, with the
+    trigger switched off: the answer says false (red before: the read looked through the entries at the request and
+    said true). Then the writers: a statement as the hub of the release before sends it, which names no such column
+    and stores entries without the mark, leaves false by an update and by an insert, and the pass of the present hub
+    leaves true."""
+
+    def only() -> Json:
+        response = desk.scene.reader.browser.get(counts_path(desk), params={"show": "uncounted"})
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    def stored() -> list[tuple[Any, ...]]:
+        return list(desk.fleet.rows("SELECT uncounted_named FROM hub.core_pull_counted WHERE org_id = %s", seed.org))
+
+    def said(answer: Json) -> tuple[list[str], int, bool]:
+        return [row["repo"] for row in answer["repos"]], answer["uncounted"], answer["uncounted_named"]
+
+    seed.pull(seed.repo("example-org/lib", read_at=seed.now, reconciled_at=seed.now), 1)
+    # the first save stores the row, and its statement the column with it
+    put(desk, ["example-org/lib", "example-org/never"], counted=False)
+    assert stored() == [(True,)]
+    count(desk)
+    assert stored() == [(True,)]
+    assert said(only()) == (["example-org/never"], 1, True)
+    # the read answers the stored column and looks at no entry for it
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_counted DISABLE TRIGGER core_pull_counted_named")
+        try:
+            admin.execute("UPDATE hub.core_pull_counted SET uncounted_named = false WHERE org_id = %s", (seed.org,))
+        finally:
+            admin.execute("ALTER TABLE hub.core_pull_counted ENABLE ALWAYS TRIGGER core_pull_counted_named")
+    assert stored() == [(False,)]
+    assert said(only()) == (["example-org/never"], 1, False)
+    count(desk)
+    assert stored() == [(True,)]
+    # the hub of the release before updates the row with entries without the mark: its statement stores false
+    legacy = (
+        "SELECT jsonb_agg(e - 'uncounted' ORDER BY n) FROM jsonb_array_elements(c.repos) WITH ORDINALITY AS t(e, n)"
+    )
+    seed.run(f"UPDATE hub.core_pull_counted c SET repos = ({legacy}) WHERE c.org_id = %(org)s", {"org": seed.org})
+    assert stored() == [(False,)]
+    assert said(only()) == ([], 1, False)
+    # and so does its insert, also in the replica role of a restore
+    kept = desk.fleet.rows(
+        "SELECT repos, size, uncounted, known FROM hub.core_pull_counted WHERE org_id = %s", seed.org
+    )
+    with migrated_db.admin() as admin:
+        admin.execute("DELETE FROM hub.core_pull_counted WHERE org_id = %s", (seed.org,))
+        admin.execute("SET session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known) VALUES (%s, %s, %s, %s, %s)",
+            (seed.org, Jsonb(kept[0][0]), *kept[0][1:]),
+        )
+        admin.execute("SET session_replication_role = origin")
+    assert stored() == [(False,)]
+    assert said(only()) == ([], 1, False)
+    # the next pass of the present hub stores the marks, and its statement that the row names them
+    count(desk)
+    assert stored() == [(True,)]
+    assert said(only()) == (["example-org/never"], 1, True)
 
 
 def people_world(desk: Desk, seed: Seed) -> dict[str, str]:

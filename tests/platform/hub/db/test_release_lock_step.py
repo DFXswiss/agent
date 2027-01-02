@@ -1,8 +1,8 @@
-"""MIG-01 for the migrations 20270101060005_core_check_lock_order, 20270101060010_list_totals_lock_order,
-20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
-20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
-20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060002_pull_counted_lock_order, 20270101060005_core_check_lock_order,
+20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
+20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060005_core_check_lock_order"
+STEP = "20270101060002_pull_counted_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 DELIVERED = 810
@@ -50,6 +50,8 @@ PENDING = frozenset(
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",
         "pull_overview_unsettled",
+        "pull_counted_lock_order",
+        "pull_counted_named",
         "core_branch_place_bounds",
         "merge_release_identity",
         "core_base_move_repo",
@@ -131,6 +133,10 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         ("core_pull_wait", "core_pull"),
         ("core_pull", "core_check"),
         ("core_check", "core_pull"),
+        # a pass of the hub of the release before reads the pull requests and writes the stored state of the setting,
+        # which `pull_counted_named` changes (Review 2 of #5365)
+        ("core_pull", "core_pull_counted"),
+        ("core_pull_counted", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -165,7 +171,8 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
 def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDatabase, tmp_path: Path) -> None:
     """A lock that comes later, or is stronger than the one held, is awaited while others are held. Reading waits for
     no writer, and a table the migrations create is known to nobody else. Those before the step lock nothing at all
-    (red while `core_base_move` came with its foreign key, which locks `core_repo`)."""
+    (red while `core_base_move` came with its foreign key, which locks `core_repo`; red for `pull_counted_named`, which
+    changes `core_pull_counted`, while the step was `list_totals_lock_order`, which does not lock that table)."""
     _released(hub_db, tmp_path)
     taken = (
         "SELECT c.relname, l.mode FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
@@ -197,7 +204,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 24
+    assert len(tables) == 25
     assert tables == sorted(tables)
 
 

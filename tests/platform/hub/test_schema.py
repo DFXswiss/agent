@@ -312,6 +312,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
+            # whether the stored state of an overview setting names its repositories without a current count (KONZEPT
+            # E-101, migration 20270102094514_pull_counted_named)
+            ("core_pull_counted_named",),
             # how many blockers a stored decision holds (KONZEPT E-101, migration
             # 20261229125830_decision_blockers_total)
             ("core_pull_decision_blockers_total",),
@@ -889,6 +892,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
         "core_pull_overview_unsettled",  # migration 20270101235000_pull_overview_unsettled
+        "core_pull_counted_named",  # migration 20270102094514_pull_counted_named
         "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
         "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state

@@ -1644,10 +1644,24 @@ describe('the repositories of the setting (switch on)', () => {
     expect(screen.queryByTestId('open-pulls.empty')).toBeNull();
     expect(screen.getByTestId('open-pulls.all.uncounted')).toHaveAttribute('data-count', '1');
     cleanup();
-    // a hub from before the field names them: its empty answer is read as none
+    // Review 2 of #5365: a hub from before the field can answer no row beside a figure above 0, and its answer does
+    // not say whether it names them. The page then says only what the answer holds, never that every repository has
+    // a current count (red before: the missing field was read as true and the page said exactly that)
+    stored = { uncounted: 1 };
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
+    const unknown = await screen.findByTestId('open-pulls.uncounted.empty');
+    expect(unknown).toHaveAttribute('data-named', 'unknown');
+    expect(unknown).toHaveTextContent(
+      'The hub names no repository here. Whether every repository has a current count is not known from this answer.',
+    );
+    expect(unknown).not.toHaveTextContent('Every repository has a current count');
+    expect(screen.queryByTestId('open-pulls.empty')).toBeNull();
+    expect(screen.getByTestId('open-pulls.all.uncounted')).toHaveAttribute('data-count', '1');
+    cleanup();
+    // the same without the field beside a figure of 0: still no statement of the hub, so the same neutral sentence
     stored = { uncounted: 0 };
     mount(t, ROUTES, `/o/${t.org}/pulls/repos?show=uncounted&person=all`);
-    expect(await screen.findByTestId('open-pulls.uncounted.empty')).toHaveAttribute('data-named', 'true');
+    expect(await screen.findByTestId('open-pulls.uncounted.empty')).toHaveAttribute('data-named', 'unknown');
     cleanup();
     // every repository: an overview without one keeps its sentence
     mount(t, ROUTES, `/o/${t.org}/pulls/repos?person=all`);

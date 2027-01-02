@@ -674,8 +674,10 @@ CORE_RECORDS = {
         "older_7d",
     ),
     # ADR-1516 section 13 (migration `20261229140500_pull_figures`): which repositories of the setting have a current
-    # read, the figures of the page and what its chart shows, per workgroup and person; numbers and fixed words only
-    "core_pull_counted": ("org_id", "repos", "size", "uncounted", "known", "counted_at"),
+    # read, the figures of the page and what its chart shows, per workgroup and person; numbers and fixed words only;
+    # and whether the stored entries name the repositories without a current count (migration
+    # `20270102094514_pull_counted_named`)
+    "core_pull_counted": ("org_id", "repos", "size", "uncounted", "known", "counted_at", "uncounted_named"),
     "core_pull_figure": (
         "id",
         "org_id",

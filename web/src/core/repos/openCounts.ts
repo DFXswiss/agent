@@ -63,9 +63,10 @@ export interface OpenCounts {
   /** The number of all repositories, only in an answer that was asked for the first ones (`limit`). */
   readonly reposTotal?: number;
   /** Only in an answer that was asked for the repositories without a current count (`uncounted`): whether the hub's
-   *  stored state names them. False while it does not, so `repos` is empty and says nothing about them; true also of a
-   *  hub from before this field, whose answer names them. */
-  readonly uncountedNamed?: boolean;
+   *  stored state names them. False while it does not, so `repos` is empty and says nothing about them. Null when the
+   *  answer does not say it - a hub from before this field, which can answer an empty `repos` beside an `uncounted`
+   *  above 0: then nobody knows whether an empty list means that every repository has its count (Review 2 of #5365). */
+  readonly uncountedNamed?: boolean | null;
   /** The repositories outside every figure above (0 of a hub that does not name them). */
   readonly unreadableTotal: number;
   /** Those repositories by name, only for an admin of the organization; empty for every other member. */
@@ -184,7 +185,7 @@ async function readFor(context: TasksContext, target: string, person: string | n
  *  the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section 12); with
  *  `uncounted` the hub names only the repositories without a current count, exactly the ones its figure `uncounted`
  *  counts (contracts/changes/PULLS-UNCOUNTED-REPOS.md): the hub selects them, the client filters none; the hub also
- *  says whether its stored state names them at all (`uncountedNamed`). */
+ *  says whether its stored state names them at all (`uncountedNamed`, null when the answer does not say it). */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
@@ -225,7 +226,8 @@ export async function loadOpenCounts(
     total: body.total,
     uncounted: body.uncounted,
     ...(limit !== null && { reposTotal: body.repos_total as number }),
-    ...(uncounted && { uncountedNamed: body.uncounted_named !== false }),
+    // a missing field is no statement: never read as true (Review 2 of #5365)
+    ...(uncounted && { uncountedNamed: body.uncounted_named ?? null }),
     unreadableTotal,
     unreadable: (unreadable ?? []).map(unreadableRepo),
     pendingTotal,
