@@ -1287,6 +1287,169 @@ def test_a_check_that_runs_stays_the_newest_over_a_run_the_record_names(tmp_path
     assert scene.runs(UNIT) == [("cancelled", REPLACED)] * 2 + [("in_progress", "running")]
 
 
+@pytest.mark.parametrize("old", [False, True])
+def test_a_failure_goes_to_no_waiting_run_under_a_newer_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, old: bool
+) -> None:
+    """The creation of a success is lost and the check fails then. The record names a success that ended just now, a
+    run that waits, and above both a success from long before. `old`: a hub from before its rule on newer runs still
+    names the first one. Red on the old state: the failure went to the run that waits, and the newest one stayed
+    green."""
+    scene = Scene(tmp_path)
+    for conclusion in ("success", None, "success"):
+        _stands(scene, conclusion)
+    scene.time += 600
+    _arrives(scene, 1)
+    scene.time += 1
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "success", "passed", "server_error")
+    scene.time += 10
+    if old:
+        monkeypatch.setattr(cireports, "decide", lambda *_asked: ("adopt", 1, None))
+    else:
+        _reports(scene, "failure", "failed", AWAITED)
+        scene.time += SETTLED_S
+    _reports(scene, "failure", "failed")
+    _tidied(scene)
+    other = ("success", "of another start")
+    assert scene.runs(UNIT) == [other, ("cancelled", REPLACED), other, ("failure", "failed")]
+    assert (scene.created(), scene.unfinished()) == (2, [])
+
+
+def test_a_success_an_older_hub_names_under_a_newer_failure_is_reported_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub from before its rule on newer runs names the success that was lost, and the newest run failed: the report
+    did not change, and the newest run has to say it all the same."""
+    scene = Scene(tmp_path)
+    for conclusion in ("success", "failure"):
+        _stands(scene, conclusion)
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "success", "passed", "server_error")
+    scene.time += 10
+    monkeypatch.setattr(cireports, "decide", lambda *_asked: ("adopt", 1, None))
+    _reports(scene, "success", "passed")
+    assert [shown for shown, _text in scene.runs(UNIT)] == ["success", "failure", "success"]
+
+
+def test_a_waiting_run_under_a_newer_ended_one_gets_no_report_beside_a_status(tmp_path: Path) -> None:
+    """The hub lets the report go out as a commit status. The run that waits is not the newest of its name, so it ends
+    without a result instead of saying one nobody sees."""
+    scene = Scene(tmp_path)
+    for conclusion in (None, "success"):
+        _stands(scene, conclusion)
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "failure", "failed", "server_error")
+    scene.time += 10
+    scene.record.foreign = True
+    _reports(scene, "failure", "failed")
+    _tidied(scene)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "of another start")]
+    assert (scene.statuses(UNIT), scene.created()) == (["failure"], 1)
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+@pytest.mark.parametrize("waits", [True, False])
+def test_a_newer_ended_run_the_record_names_gives_way_to_the_last_report(
+    tmp_path: Path, state: str, *, waits: bool
+) -> None:
+    """The commit's record is read once the last report is written, and it names a newer success of another start, with
+    a run that waits between the two or without one. Red on the old state: the run that waits got the report, or
+    nothing did, and the newest one stayed green."""
+    scene = Scene(tmp_path)
+    _reports(scene, state, "running" if state == "pending" else "failed")
+    if waits:
+        _stands(scene, None)
+    _stands(scene, "success")
+    scene.time += SETTLED_S
+    _tidied(scene)
+    said = ("in_progress", "running") if state == "pending" else ("failure", "failed")
+    first = ("cancelled", REPLACED) if state == "pending" else said
+    between = [("cancelled", REPLACED)] if waits else []
+    assert scene.runs(UNIT) == [first, *between, ("success", "of another start"), said]
+    assert len(scene.app.runs.standing) == 1
+    writes = len(scene.double.run_writes)
+    for _ in range(3):
+        _tidied(scene)
+    assert len(scene.double.run_writes) == writes
+
+
+def test_a_late_success_of_a_given_up_creation_never_stays_over_the_failure(tmp_path: Path) -> None:
+    """The commit's record was read long ago. The creation of a success gets no answer, the check fails again, and the
+    run of that success turns up after the hub had let the search go. Red on the old state: only an unfinished one was
+    taken up then, so the newest run of a check that failed stayed green."""
+    scene = Scene(tmp_path)
+    _reports(scene, "failure", "failed")
+    scene.time += SETTLED_S
+    _tidied(scene)
+    assert len(scene.app.runs.standing) == 1
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "success", "passed", "server_error")
+    scene.time += 10
+    _reports(scene, "failure", "failed", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "failure", "failed")
+    assert (scene.runs(UNIT), scene.unsure()) == ([("failure", "failed")], {True})
+    _stands(scene, "success")
+    for _ in range(3):
+        _tidied(scene)
+    assert scene.runs(UNIT) == [("failure", "failed"), ("success", "of another start"), ("failure", "failed")]
+
+
+def test_a_newer_ended_run_with_the_same_result_stands(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    _reports(scene, "success", "passed")
+    _stands(scene, "success")
+    for _ in range(3):
+        _tidied(scene)
+    assert scene.created() == 1
+
+
+def test_a_result_over_a_newer_ended_run_outlives_an_unanswered_creation(tmp_path: Path) -> None:
+    """Its creation gets no answer: the hub decides on it as on every other one, also after a restart, and there is no
+    second one without its word (E-76)."""
+    scene = Scene(tmp_path)
+    _reports(scene, "failure", "failed")
+    _stands(scene, "success")
+    scene.double.faults["check_runs"] = [(502, {})]
+    _tidied(scene)
+    assert scene.created() == 2
+    scene.start()
+    _tidied(scene)
+    assert (scene.created(), scene.record.decided[-1]) == (2, ("wait", None))
+    scene.time += SETTLED_S
+    _tidied(scene)
+    assert (scene.created(), scene.record.decided[-1]) == (3, ("create", "absent"))
+    assert scene.runs(UNIT)[-1] == ("failure", "failed")
+
+
+@pytest.mark.parametrize("lost", ["made", "missing", "refused"])
+def test_a_creation_that_fails_once_there_is_room_is_made_up_for(tmp_path: Path, lost: str) -> None:
+    """The book has room again, and the first creation gets no answer, `made` at GitHub or not, or is `refused` as
+    faulty: the place the name has now goes on with it, without a second check run or commit status."""
+    scene = Scene(tmp_path, "both")
+    scene.app.runs.kept = 0
+    for name in (UNIT, LINT):
+        _reports(scene, "success", "passed", name=name)
+    scene.app.runs.kept = 10
+    if lost == "made":
+        scene.lost = ["POST"]
+    else:
+        scene.double.faults["check_runs"] = [(502 if lost == "missing" else 422, {})]
+    _tidied(scene)
+    assert [name for _repo, _sha, name in scene.app.roomless] == [LINT]
+    assert (scene.created(), list(scene.app.runs.places)) == (1, [(REPO, SHA, UNIT)])
+    _tidied(scene)
+    assert (scene.app.roomless, scene.runs(LINT)) == ({}, [("success", "passed")])
+    scene.time += SETTLED_S
+    for _ in range(3):
+        _tidied(scene)
+    assert [scene.runs(name) for name in (UNIT, LINT)] == [[("success", "passed")]] * 2
+    assert scene.created() == (2 if lost == "made" else 3)
+    assert [scene.statuses(name) for name in (UNIT, LINT)] == [["success"]] * 2
+
+
 def test_the_reports_without_room_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The oldest one is forgotten first, its commit status stands, and all go with their commit."""
     monkeypatch.setattr(github, "ROOMLESS_MAX", 2)

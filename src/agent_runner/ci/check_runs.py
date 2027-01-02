@@ -112,8 +112,9 @@ class Place:
     """The report GitHub answered with `403` as a check run, as the hub names it (or `OLDER_END`), until the hub answers
     what becomes of it: no check run of the name is written before (`AppGitHub._after_refusal`)."""
     owed: bool = False
-    """The last report went out as a commit status and not as a check run yet, and nobody makes it again: a poll writes
-    it once the hub lets it (`AppGitHub.tidy_runs`)."""
+    """The last report went out as a commit status and not as a check run yet, or a newer run that ended with something
+    else stands over it (`AppGitHub._overtaken`), and nobody makes it again: a poll writes it once the hub lets it
+    (`AppGitHub.tidy_runs`)."""
 
     @property
     def open(self) -> bool:

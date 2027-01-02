@@ -27,7 +27,7 @@ the controller began) and one decision for each of them:
 
 | `decision` | The controller |
 |---|---|
-| `adopt` | takes `run`, which shows what the newest attempt said, as that creation's; no newer one ended otherwise |
+| `adopt` | takes `run`, which shows what the newest attempt said, as that creation's; no newer one has ended |
 | `wait` | creates nothing and asks again |
 | `create` | may send it once more; `reason` `absent`: the record proves that it made none; `unproven`: it does not |
 | `stop` | creates nothing and asks again; the report it names had its creation without a proof |
@@ -333,8 +333,9 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
     delivery came first, or from before a lost file, or somebody else ended it. The record names it, so it stands
     against no proof that the report is not there.
 
-    Nor is one that fits taken up under a newer one that ended with something else: GitHub shows that newer one, so a
-    failure would stand under somebody's success. The creation is sent again once it may be, and its run is the newest.
+    Nor is one that fits taken up under a newer one that ended and is not the one looked for, with another result or
+    long before the creation was sent: GitHub shows that newer one, so a failure would stand under somebody's success.
+    The creation is sent again once it may be, and its run is the newest.
     A newer one that is unfinished does not matter: the controller brings it to the report."""
     waited = now - heard.attempted_at
     proven = missing(found.current, found.lost_at, sent_at=heard.sent_at, waited=waited)
@@ -346,11 +347,10 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
     for number, name, status, conclusion, as_of in found.runs:  # newest first
         if name != asked.name or number <= asked.known:
             continue
-        if not _answers(asked, heard, status, conclusion):
-            if status == "completed":
-                break
-        elif as_of >= since:
+        if as_of >= since and _answers(asked, heard, status, conclusion):
             return "adopt", number, None
+        if status == "completed":
+            break
     return _again(asked, heard, waited, proven=proven)
 
 

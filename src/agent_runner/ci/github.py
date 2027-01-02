@@ -1284,10 +1284,11 @@ class AppGitHub:
     def _take_up(self, runs: Sequence[OwnRun], key: Key, place: Place) -> None:
         """Take up the unfinished runs of the name in the hub's record (`runs`) that the place does not know, as of an
         earlier attempt: the newest one where it is newer than the place's, which a later write brings to the report, so
-        the newest run of the name says what holds; the others are ended."""
+        the newest run of the name says what holds; the others are ended. So is one under a newer run that ended: what
+        it says nobody sees."""
         unknown = self._unfinished(runs, key, place)
-        newest = max(unknown, default=0)
-        if newest > (place.run or 0):
+        newest, ended = max(unknown, default=0), self._last_ended(runs, key)
+        if newest > max(place.run or 0, 0 if ended is None else ended.number):
             if place.run is not None and place.phase != "completed":
                 place.older.append(place.run)
             place.run, place.shown = newest, None
@@ -1295,12 +1296,32 @@ class AppGitHub:
         place.older += [number for number in unknown if number != place.run]
 
     @staticmethod
-    def _leave_behind(runs: Sequence[OwnRun], key: Key, place: Place) -> None:
+    def _last_ended(runs: Sequence[OwnRun], key: Key) -> OwnRun | None:
+        """The newest ended run of the name in the hub's record (`runs`, newest first)."""
+        return next((run for run in runs if run.name == key[2] and run.phase == "completed"), None)
+
+    def _overtaken(self, runs: Sequence[OwnRun], key: Key, place: Place, word: Word) -> None:
+        """Where the hub's record (`runs`) names an ended run of the name that is newer than the place's, that one is
+        what GitHub shows, so it is the place's from now on, and the run before it is ended if it is unfinished. With
+        the conclusion of the last report (`word`) it stands for it; else the report is owed as a new run
+        (`Place.owed`). That run is the first one for this state and rests on what the hub named; once it gets no answer
+        the hub decides on it (`_find_asked`)."""
+        ended = self._last_ended(runs, key)
+        if place.run is None or ended is None or ended.number <= place.run:
+            return
+        conclusion = self._phase(key, place, word)[1]
+        if place.phase != "completed":
+            place.older.append(place.run)
+        same = conclusion is not None and ended.conclusion == conclusion
+        place.run, place.phase, place.shown = ended.number, "completed", word if same else None
+        place.owed = place.owed or not same
+
+    def _leave_behind(self, runs: Sequence[OwnRun], key: Key, place: Place) -> None:
         """Where the hub's record (`runs`) names an ended run of the name that is newer than the place's, the report
         needs a new run: GitHub shows the newest one of the name, so a failure written to an earlier one would stand
         under somebody's success. The place's own is ended then, if it is unfinished."""
-        ended = max((run.number for run in runs if run.name == key[2] and run.phase == "completed"), default=0)
-        if place.run is None or ended <= place.run:
+        ended = self._last_ended(runs, key)
+        if place.run is None or ended is None or ended.number <= place.run:
             return
         if place.phase != "completed":
             place.older.append(place.run)
@@ -1313,7 +1334,9 @@ class AppGitHub:
         KONZEPT E-76):
 
         - `adopt`: the run it names is taken up, and what was unfinished before it is ended; an unfinished one that is
-          newer takes its place and gets the report (`_take_up`), since ended it would stand over the result;
+          newer takes its place and gets the report (`_take_up`), since ended it would stand over the result. An ended
+          one that is newer, which only a hub from before its rule on those leaves above it, is no result of this
+          creation: the report gets a new run over it (`_overtaken`);
         - `create`: the creation may be sent once more, with `word` where the grant is for that report; it is returned
           for `_create_run`, which makes a run even where an earlier one is unfinished, if an ended one is newer than
           that (`_leave_behind`);
@@ -1342,6 +1365,7 @@ class AppGitHub:
             )
             place.shown = sent if says else None
             self._take_up(runs, key, place)
+            self._overtaken(runs, key, place, word)
             self._answered(place, asked)
             return None
         if decision.what in ("create", "done", "status"):
@@ -1385,13 +1409,16 @@ class AppGitHub:
     async def _late(self, repository: Repository, key: Key, place: Place, *, followed: bool) -> None:
         """Look for the run of a creation another one followed without a proof (`Place.unsure`): one the hub's record
         names after all is ended, or brought to the last report where it is the newest of the name (`_take_up`), since
-        ended without one it would stand over the result. Over once the hub says so: `done`, or `status` on a commit
+        ended without one it would stand over the result. Over one that ended with something else the report gets a new
+        run (`_overtaken`). The search is over once the hub says so: `done`, or `status` on a commit
         nobody follows any more. While a creation waits the runs of the name may be its own."""
         if place.unsure is None or (place.asked is not None and (followed or not place.asked.over)):
             return
         found, decision = await self._told(repository, key[1], place.unsure)
         if found is not None:
             self._take_up(found.runs, key, place)
+            if place.word is not None and place.asked is None:
+                self._overtaken(found.runs, key, place, place.word)
         if decision.attempts > place.unsure.attempts:
             place.unsure = replace(place.unsure, attempts=decision.attempts)
         if decision.what == "done" or (decision.what == "status" and not followed):
@@ -1511,10 +1538,8 @@ class AppGitHub:
         the creation (`Place.owed`)."""
         for key in [key for key in self.roomless if key[0] == repository.key and key[1] not in shas]:
             del self.roomless[key]
-        for key in [key for key in self.roomless if key[0] == repository.key]:
-            word = self.roomless.get(key)
-            if word is None:
-                continue  # a newer report took its place meanwhile
+        # no report comes in between: the controller polls and reports one after the other (`controller.serve`)
+        for key, word in [(key, word) for key, word in self.roomless.items() if key[0] == repository.key]:
             try:
                 await self.check_run(
                     repository,
@@ -1529,9 +1554,9 @@ class AppGitHub:
                     return  # still no room, and none for the others either
                 self._not_done(error)
                 if error.kind not in ("forbidden", AWAITED, AS_STATUS):
-                    self.roomless.pop(key, None)
+                    del self.roomless[key]
                     return  # GitHub does not answer now
-            self.roomless.pop(key, None)
+            del self.roomless[key]
 
     async def _tidy_place(self, repository: Repository, key: Key, place: Place, shas: set[str]) -> None:
         """`tidy_runs` for one name on one commit."""
@@ -1556,7 +1581,7 @@ class AppGitHub:
         if key[:2] not in self.runs.standing:
             await self._read_commit(repository, key[1])
             # what the read found; the names after this one do theirs, those before it with the next poll
-            if place.open and place.asked is None and place.shown != word:
+            if place.asked is None and (place.owed or (place.open and place.shown != word)):
                 await self._show(repository, key, place, word)
             await self._end_older(repository, key, place)
         await self._beside(repository, key, word)
@@ -1565,7 +1590,8 @@ class AppGitHub:
         """Take up what the hub's record names on a commit and this controller does not know: the App's statuses
         (`partly`) and its unfinished check runs, as after a lost file. One of a name this controller reported is
         brought to that report where it is the newest (`_take_up`), and every other one is ended, by this poll or the
-        next. What the record names is taken at once; the commit is done (`Book.standing`) once the hub says that
+        next; over a newer one that ended with something else the report gets a run of its own (`_overtaken`). What the
+        record names is taken at once; the commit is done (`Book.standing`) once the hub says that
         nothing an earlier controller wrote is still under way (`Reports.settled`). Until then, and while the hub cannot
         tell, a later poll asks again (`Book.unread`)."""
         self.runs.unread.add((repository.key, sha))
@@ -1581,6 +1607,7 @@ class AppGitHub:
                 continue
             if place is not None and place.word is not None:
                 self._take_up(found.runs, key, place)  # a newer one gets the report: ended it would stand over it
+                self._overtaken(found.runs, key, place, place.word)
                 continue
             left = self._unfinished(found.runs, key, place or Place())
             if left and (place := self.runs.place(key)) is not None:

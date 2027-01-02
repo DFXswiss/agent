@@ -387,10 +387,14 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
    The controller remembers it, and a poll creates its check run once there is room.
    It remembers the last report of at most 10,000 names, in memory only.
    After a restart the followed heads report again, which makes the check run; a name forgotten beyond that number gets one with its next report.
+   A draft whose ordered checks have ended is not followed again after a restart, so its report without room stays a commit status.
 2. **An unfinished check run newer than the one the hub names takes the report.**
    Before, the controller ended it as `cancelled`, which then stood over the result.
    It is the same for one the hub's record of a commit names beside a report of this controller.
-3. **The hub names no check run of a device's creation under a newer one that ended with something else** (`ghmirror/cireports.py`, `decide`).
+   An unfinished one under a newer run that ended never takes it, since nobody would see it there; it is ended.
+   Where the record names a newer run that ended with something else than the last report, that report gets a new check run over it.
+   This is the first creation for that state and rests on what the hub named; without an answer the hub decides on it as on every other one (E-76).
+3. **The hub names no check run of a device's creation under a newer one that ended and is not the one looked for**, by its result or its time (`ghmirror/cireports.py`, `decide`).
    It is the rule of point 3 of amendment 5 for the device's controller: a lost failure was found again under a newer success, and the check stayed green.
    The creation counts as missing then and is sent again after the usual wait.
    The controller also writes the report to no earlier unfinished check run there, but makes a new one.

@@ -499,6 +499,17 @@ SKEW = int(cireports.SKEW.total_seconds())
             WAIT,
         ),
         ({"sent": "failure"}, heard(SETTLED), True, (listed(10, ended="success"), listed(9, ended="failure")), ABSENT),
+        *(  # one that ended just now under a newer one that says the same and ended long before: it is no new one
+            (
+                {"sent": "success", "report": report},
+                heard(seconds),
+                True,
+                (listed(13, ago=600, ended="success"), listed(12, ago=300), listed(11, ended="success")),
+                decision,
+            )
+            for report in ("success", "failure")
+            for seconds, decision in ((5, WAIT), (SETTLED, ABSENT))
+        ),
         ({}, heard(5), True, (listed(11), listed(10, ended="success"), listed(9)), ("adopt", 11, None)),
         ({}, heard(5), True, (listed(10, ended="success"), listed(9)), WAIT),
         ({}, heard(5), True, (listed(10, "agent/ci", ended="success"), listed(9)), ("adopt", 9, None)),
