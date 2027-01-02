@@ -59,7 +59,7 @@ Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): th
    An entry of many lines is apart by them and gets no such characters, and a reader passes over them as over the mark.
 5. **Every call tidies a little.**
    It removes at most ten of the oldest entries no row needs any more, and none that has a line of at least 128 bytes without its random characters: before them a new line could repeat more than half of such a line, and it stays as before.
-   An entry from before the random characters still meets the chance of point 4 against a new entry of a branch that writes without them, until no such branch is left.
+   An entry from before the random characters still meets the chance of point 4 against every small added file of one piece in a branch that removed it, such as a new entry of a branch that writes without them, until the last such entry is removed.
    Two branches may remove the same file, and no order of merges loses the newest run.
    A good run that a newer bad one replaced is removed too, when the list holds no ignored time it takes back.
    If a branch that ignored the row before that good run is merged only then, its time holds the newer bad run, until it ends or is taken back by hand.

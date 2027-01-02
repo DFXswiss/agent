@@ -74,7 +74,7 @@ NEVER, NEW, GONE, TAKEN_BACK = "0", "new", "gone", "0"
 CLOCKS = timedelta(minutes=5)
 """How far the clocks of two machines may lie apart."""
 STAMP = "%Y%m%dT%H%M%SZ"
-FILE = re.compile(r"(\d{8}T\d{6}Z)-([0-9a-f]{8})\.csv", re.ASCII)
+FILE = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}\.csv", re.ASCII)
 TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 """The ID of a task of agent.dfx.swiss, as a line names it."""
 TASK_AHEAD = timedelta(days=3)
@@ -576,11 +576,10 @@ def _named(
 
 
 def _mark(file: str) -> str:
-    """The mark in the name of an entry."""
-    found = FILE.fullmatch(file)
-    if found is None:
-        raise ValueError(f"{file} is not named as an entry of a list")
-    return found.group(2)
+    """The mark in the name of an entry. It is read without `FILE`, which is a rule of the hub's reader: a change of
+    it would have every hub read each list once more (`READER` of `agent_hub.pulls.lists`)."""
+    _entered(file)
+    return file.rpartition("-")[2].removesuffix(".csv")
 
 
 def apart(mark: str, text: str) -> bool:
