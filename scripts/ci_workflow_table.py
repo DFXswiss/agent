@@ -46,6 +46,7 @@ agent-resources: cpus=1
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -906,32 +907,72 @@ def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, 
     )
 
 
-def matrix_values(expression: str, job: Json) -> str | None:
-    """The pattern of the values of `${{ matrix.<key> }}` where the job lists them; None: they are not known."""
-    key = re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", expression)
-    matrix = (job.get("strategy") or {}).get("matrix")
-    if key is None or not isinstance(matrix, dict):
+def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
+    """The keys of the matrix of a job and its combinations as GitHub builds them: each one of the listed values without
+    those of `exclude`, and with `include` added to the ones it fits or as new ones. A job without a matrix has one
+    empty combination. A list that is an expression stands as that one value; None: nothing is known."""
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    if not isinstance(matrix, dict):
         return None
-    own, more = matrix.get(key[1]) or [], matrix.get("include") or []
-    if not isinstance(own, list) or not isinstance(more, list):
+    lists = {key: value if isinstance(value, list) else ["${{ }}"] for key, value in matrix.items()}
+    include, exclude = lists.pop("include", []), lists.pop("exclude", [])
+    if not all(isinstance(entry, dict) for entry in include):
         return None
-    values = [*own, *(entry[key[1]] for entry in more if isinstance(entry, dict) and key[1] in entry)]
-    texts = [str(value).lower() if isinstance(value, bool) else str(value) for value in values]
-    if not texts or any("${{" in text for text in texts) or any(isinstance(value, dict | list) for value in values):
-        return None
-    return f"(?:{'|'.join(map(re.escape, texts))})"
+    rows: list[Json] = [dict(zip(lists, values, strict=True)) for values in itertools.product(*lists.values())]
+    for out in exclude:
+        if isinstance(out, dict):
+            rows = [row for row in rows if any(key not in row or row[key] != value for key, value in out.items())]
+    if include and not lists:
+        rows = []
+    added = []
+    for entry in include:
+        own = {key: value for key, value in entry.items() if key in lists}
+        if any("${{" in str(row[key]) + str(value) for row in rows for key, value in own.items()):
+            return None  # it may fit a combination or be a new one
+        fits = [row for row in rows if all(row[key] == value for key, value in own.items())]
+        for row in fits:
+            row.update(entry)
+        added += [] if fits else [dict(entry)]
+    return [*lists], rows + added
 
 
-def matrix_suffix(job: Json, any_text: str) -> str:
-    """The pattern of the ` (<value>, <value>)` GitHub adds to the name of a job with a matrix; nothing without one."""
-    matrix = (job.get("strategy") or {}).get("matrix")
-    if not matrix:
+ANY_TEXT = r"(?:(?! / ).)*"
+"""The pattern of a part of a job's name that is not known."""
+
+
+def value_pattern(value: Json) -> str:
+    """The pattern of a value of a matrix as GitHub writes it into a name."""
+    if isinstance(value, dict | list):
+        return ANY_TEXT
+    if isinstance(value, bool):
+        value = str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return ANY_TEXT.join(map(re.escape, re.split(r"\$\{\{.*?\}\}", "" if value is None else str(value))))
+
+
+def expression_pattern(expression: str, row: Json) -> str:
+    """The pattern of an expression in a name: the value of `${{ matrix.<key> }}` in a combination, else any text."""
+    path = re.fullmatch(r"\$\{\{\s*matrix((?:\.[\w-]+)+)\s*\}\}", expression)
+    if path is None:
+        return ANY_TEXT
+    value = row
+    for key in path[1].split(".")[1:]:
+        if not isinstance(value, dict) or key not in value:
+            return ANY_TEXT
+        value = value[key]
+    return value_pattern(value)
+
+
+def suffix_pattern(keys: list[str], row: Json, *, named: bool) -> str:
+    """The pattern of the ` (<value>, <value>)` GitHub adds to the name of a job with a matrix. It may leave out what
+    `include` added to a combination, and the whole of it when the job is `named` by an expression."""
+    if not row:
         return ""
-    values: list[str | None] = [None]
-    if isinstance(matrix, dict) and "include" not in matrix:
-        values = [matrix_values(f"${{{{ matrix.{key} }}}}", job) for key in matrix if key != "exclude"]
-    known = [value for value in values if value is not None]
-    return rf"(?: \({', '.join(known) if len(known) == len(values) else any_text}\))?"
+    values = [", ".join(map(value_pattern, row.values()))]
+    own = [value_pattern(row[key]) for key in keys if key in row]
+    values += [", ".join(own)] if own else []
+    return rf"(?: \((?:{'|'.join(values)})\))" + ("?" if named else "")
 
 
 def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
@@ -939,15 +980,24 @@ def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
     <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and for an expression its values or
     any text. None for a name of which nothing is known. That of a `check` rules names out, so it stands for every name
     there is then, and has the values of a matrix only where the job has one."""
-    any_text = r"(?:(?! / ).)*"
     patterns = []
     for name, job in steps:
-        texts = [text for text in re.split(r"(\$\{\{.*?\}\})", name) if text]
-        parts = [(matrix_values(text, job) or any_text) if text[:3] == "${{" else re.escape(text) for text in texts]
-        if not check and all(part == any_text or not part.strip("\\ ") for part in parts):
-            return None
-        patterns.append("".join(parts) + (matrix_suffix(job, any_text) if check else rf"(?: \({any_text}\))?"))
-    return " / ".join(patterns) + (r"(?: / .*)?" if steps and "uses" in steps[-1][1] else "")
+        found = combinations(job)
+        keys, rows = found or ([], [{"": "${{ }}"}])
+        names = []
+        for row in rows:
+            texts = re.split(r"(\$\{\{.*?\}\})", name)
+            title = "".join(
+                expression_pattern(text, row) if text.startswith("${{") else re.escape(text) for text in texts
+            )
+            if not check and not title.replace(ANY_TEXT, "").strip("\\ "):
+                return None
+            suffix = suffix_pattern(keys, row, named="${{" in name) if check else rf"(?: \({ANY_TEXT}\))?"
+            names.append(title + suffix)
+        patterns.append(f"(?:{'|'.join(dict.fromkeys(names))})")
+    # a job that calls a workflow, or one of another repository of which only the name is known, may have jobs below it
+    below = bool(steps) and ("uses" in steps[-1][1] or not steps[-1][1])
+    return " / ".join(patterns) + (r"(?: / .*)?" if below else "")
 
 
 def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:

@@ -427,12 +427,7 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
 
     assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests")
     assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests (arm)", {"os": ["arm", "x64"]})
-    # only the values of a matrix stand behind the name of a check, and only where it has one
-    assert deployed("Package", "Package (prod)", "Package (prod)")
-    assert deployed("Package", "Package (prod)", "Package (prod)", {"os": ["arm", "x64"], "exclude": [{"os": "arm"}]})
     assert not deployed("Package", "Package (arm, 22)", "Package (arm, 22)", {"os": ["arm"], "node": [20, 22]})
-    for unknown in ("${{ fromJSON(inputs.matrix) }}", {"include": [{"os": "prod"}]}, {"os": [{"name": "prod"}]}):
-        assert not deployed("Package", "Package (prod)", "Package (prod)", unknown)
     assert deployed("Run tests", "Run ${{ matrix.target }}", "Run web")
     # the check may have any name, so a name that is not fixed proves nothing
     assert not deployed("${{ matrix.name }}", "Run ${{ matrix.target }}", "Run web")
@@ -441,6 +436,47 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
     assert not deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit"], "include": [{"name": "Deploy"}]})
     # the matrix lists the names, and the deployment has none of them
     assert deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit", "e2e"], "include": [{"os": "arm"}]})
+
+
+@pytest.mark.parametrize(
+    ("name", "matrix", "could_be"),
+    [
+        ("Package", None, False),
+        ("Package", {"os": ["arm", "x64"]}, False),
+        ("Package", {"include": [{"os": "arm"}, {"os": "x64"}]}, False),
+        ("Package", {"os": ["arm"], "include": [{"os": "x64"}, {"os": "arm", "fast": True}]}, False),
+        ("Package", {"os": ["arm", "prod"], "exclude": [{"os": "prod"}]}, False),
+        ("Package", {"os": ["arm"], "node": "${{ fromJSON(inputs.node) }}"}, False),
+        ("${{ matrix.n }}", {"include": [{"n": "Package"}]}, False),
+        ("${{ matrix.suite.name }}", {"suite": [{"name": "unit"}]}, False),
+        ("Package", "${{ fromJSON(inputs.matrix) }}", True),
+        ("Package", {"os": "${{ fromJSON(inputs.os) }}"}, True),
+        ("Package", {"os": "${{ fromJSON(inputs.os) }}", "include": [{"os": "arm"}]}, True),
+        ("Package", {"include": "${{ fromJSON(inputs.jobs) }}"}, True),
+        ("Package", {"os": [{"name": "prod"}]}, True),
+        ("Package", {"os": ["arm"], "include": [{"os": "prod"}]}, True),
+        ("Package", {"os": ["prod"], "include": [{"os": "prod", "fast": True}]}, True),
+        ("Package (${{ matrix.os }})", {"os": ["arm", "prod"]}, True),
+        ("${{ matrix.suite.name }}", {"suite": [{"name": "Package (prod)"}]}, True),
+    ],
+)
+def test_a_check_has_the_names_its_matrix_gives_it(name: str, matrix: Any, could_be: bool) -> None:
+    check = {"name": name, "strategy": {"matrix": matrix}}
+    files = {"x.yml": {"jobs": {"test": check, "push": {"name": "Package (prod)", "steps": []}}}}
+    (pattern,) = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["push"]}, files)
+    assert (re.fullmatch(pattern, "Package (prod)") is None) is could_be
+
+
+def test_the_values_of_a_matrix_stand_in_a_name_as_github_writes_them() -> None:
+    def names(name: str, matrix: Any) -> str:
+        return str(m.listed([(name, {"strategy": {"matrix": matrix}})], check=True))
+
+    assert re.fullmatch(names("Test", {"v": [1.0]}), "Test (1)")
+    assert re.fullmatch(names("Test", {"v": [3.12], "fast": [False]}), "Test (3.12, false)")
+    assert not re.fullmatch(names("Test", {"v": [1]}), "Test")  # GitHub always adds the values to a fixed name
+    # a job of another repository's workflow may call one itself
+    foreign = {"files": ["foreign.yml"], "deploy_jobs": ["ship/deploy"]}
+    assert re.fullmatch(m.job_patterns(foreign, CALLED)[0], "ship / deploy / push")
 
 
 def test_a_check_of_any_name_is_told_apart_from_a_deployment_elsewhere() -> None:
