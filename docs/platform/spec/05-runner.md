@@ -693,11 +693,14 @@ Steps (each idempotent):
   Nothing proves more about the other items stored by then, as far as the hub's position reaches.
   They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
-  `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` counts them, so their order stays).
-  With it move all later items of the range, in their order (`item_moved … others=…`), because a later one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
-  Only the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) keep their numbers, because the hub may have one of them already; each names all it is charged by, so it needs no item before it, and one of them that is foreign itself moves alone.
-  Any other item the hub has already it takes again without counting anything.
+  `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` keeps the former numbers of all that moved, and behind the range they stand in the order of these).
+  The later items of the range whose order counts stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
+  Up to the hub's position the hub compares each of them first, so none it has already goes again under another number, and one that is foreign follows by itself.
+  Those behind the hub's position the hub does not have: they move at once (`item_moved … others=…`), also when it is restored to before them later (`range_again … others=…`).
+  The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
+  The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
+  The hub's position that closes it must come within 10 s as well; a later one is asked for again (`position_late`), because the hub may have been restored since to before the end of the range.
   The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
   So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
   All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
@@ -708,7 +711,7 @@ Steps (each idempotent):
   | Of the range | yes or no | `replayed` | gone or not known | stored | acknowledged, named (`item_unproven`), no other number |
   | Of the range | yes or no | `replayed`, the hub's position is the item | there | stored | acknowledged |
   | Of the range | no, or lost by a restored hub | `ok` | there now | stored | charged under its number |
-  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | this item moves behind the range; one the hub does not add up takes the later ones of that sort along |
+  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | this item moves behind the range, and with it the later ones whose order counts and the hub does not have |
   | Of the range, an event that cannot be sealed | no | not asked | – | stored | waits in its scope's queue, no other number changes |
   | None left, the hub is at the stored position | – | – | – | stored | range closed: the stored position counts as pushed |
   | None left, the hub is before the stored position | – | – | – | stored | the numbers from there on are filled, as below |

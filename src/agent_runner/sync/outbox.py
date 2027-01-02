@@ -37,7 +37,7 @@ back by `rewind` and `realign` for an `origin_seq_gap`),
 position, `asked`; removed when the hub lost items), `outbox_narrowed` (the last number of a push of several items that
 met a conflict, `narrowed`; removed when that is settled), `outbox_unproven` (the end of the open
 range: the hub's position when the receipt of an item in conflict was missing, `unproven`; removed by `step_range`),
-`outbox_aside` (how many items of that range were moved behind it),
+`outbox_aside` (the former numbers of the items of that range that were moved behind it),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -71,7 +71,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -109,10 +109,11 @@ UNPROVEN = "outbox_unproven"
 whether the hub has the items up to it, the open range. An item written later gets a number behind it (`_next_seq`), so
 it is none of them. `step_range` removes the key with the stop that follows."""
 ASIDE = "outbox_aside"
-"""The `sync_state` key with how many items of the open range were moved behind it (`_set_aside`); gone with it."""
+"""The `sync_state` key with the former numbers of the items moved behind the open range (`_move`), ascending, as they
+stand there; gone with it."""
 COUNTED = ("runtime", "usage", "run_usage")
-"""The kinds the hub adds up: taken under two numbers, one of them counts twice. Each names all it is charged by, so it
-needs no item before it. Any other item says what is true from its time on, or is known to the hub by its content."""
+"""The kinds the hub adds up. Each item names all it is charged by, so it needs no item before it, but for the first
+`runtime` of a Mac (`_sort`)."""
 FLOOR = [PUSHED, UNPROVEN]
 """The keys whose numbers no new item gets."""
 NUMBERING = "outbox_numbering"
@@ -532,9 +533,17 @@ async def set_unproven(conn: AsyncConnection[Any], hub: int) -> None:
     await set_state(conn, UNPROVEN, str(hub))
 
 
-async def aside(conn: AsyncConnection[Any]) -> int:
-    """How many items were moved behind the open range so far (`ASIDE`)."""
-    return int(await get_state(conn, ASIDE) or 0)
+async def aside(conn: AsyncConnection[Any]) -> list[int]:
+    """The former numbers of the items moved behind the open range, ascending (`ASIDE`)."""
+    return [int(number) for number in (await get_state(conn, ASIDE) or "").split()]
+
+
+async def behind(conn: AsyncConnection[Any]) -> int:
+    """How many items stand behind the open range."""
+    cur = await conn.execute("SELECT count(*) FROM runner.outbox WHERE origin_seq > %s", (await unproven(conn),))
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 async def range_done(conn: AsyncConnection[Any], pushed: int) -> bool:
@@ -567,10 +576,11 @@ async def step_range(
     - the hub is beyond the end of the range: nothing behind the range was sent yet, so the store lost what it knew
       later, also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another
       number. The range is closed.
-    - else with `foreign`: that item gets a number behind the range, together with the later ones whose order counts
-      (`_set_aside`). The range stays open.
-    - the hub is before the end: it was restored. The items go again from there, each under its own number, and a number
-      without an item gets one that says so, a bounded part of them at a time (`_refill`). The range stays open.
+    - else with `foreign`: that item gets a number behind the range (`_set_aside`), and so do the later ones the hub does
+      not have and that must not go before it (`_follow_aside`). The range stays open.
+    - the hub is before the end: it was restored. The items go again from there, each under its own number but for those
+      that must not go before one that moved, and a number without an item gets one that says so, a bounded part of them
+      at a time (`_refill`). The range stays open.
     - else: the end of the range counts as pushed, since the hub has others under the numbers without an item. The
       range is closed.
 
@@ -581,8 +591,9 @@ async def step_range(
     await _lock(conn)
     hub = await unproven(conn)
     if hub_last <= hub and foreign:
-        return False, await _set_aside(conn, storage_key, hub)
+        return False, await _set_aside(conn, storage_key, hub_last, hub)
     if hub_last < hub:
+        await _follow_aside(conn, storage_key, hub_last, hub)
         return False, await _refill(conn, storage_key, hub_last, hub)
     await acknowledge(conn, hub_last)
     await forget_questions(conn)
@@ -590,37 +601,89 @@ async def step_range(
     return True, 0
 
 
-async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> int:
-    """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`: after the ones moved
-    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. One of `COUNTED` moves
-    alone. Any other takes every later item of the range along that is none of `COUNTED`, all in their order: a later
-    one may need it, as an operation's end its result event, or replace what it says, as a later state of a session, an
-    operation or a VM. The hub may have one of them already; it takes it again without counting anything. Returns the
-    number of the first one."""
+async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, hub: int) -> int:
+    """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`, and with it what must not
+    go before it (`_follow_aside`). Returns its number."""
     first = (await pushed_origin_seq(conn) or 0) + 1
-    before = await aside(conn)
-    cur = await conn.execute(
-        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq = %s OR origin_seq > %s"
-        " OR (origin_seq > %s AND item_kind <> ALL(%s)) ORDER BY origin_seq",
-        (first, hub, first, list(COUNTED)),
-    )
-    rows = [(int(seq), str(kind), bytes(blob)) for seq, kind, blob in await cur.fetchall()]
-    assert rows[0][0] == first
-    behind = [row for row in rows if row[0] > hub]
-    moving = rows[:1] if rows[0][1] in COUNTED else [row for row in rows if row[0] <= hub]
-    place = hub + 1 + min(before, len(behind))  # fewer are left when a scope's queue took some (`hold`)
-    later = [(row, row[0] + len(moving)) for row in behind if row[0] >= place]
-    for (seq, kind, blob), new_seq in [*reversed(later), *zip(moving, count(place), strict=False)]:
-        raw = _json(open_item(storage_key, seq, kind, blob))
-        await conn.execute(
-            "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
-            (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
-        )
-    await set_state(conn, ASIDE, str(before + len(moving)))
+    place = await _move(conn, storage_key, hub, await _rows(conn, first, first))
+    await _follow_aside(conn, storage_key, hub_last, hub)
     await set_state(conn, PUSHED, str(first))
     await settle(conn)
-    await _renumbered(conn)
     return place
+
+
+async def _follow_aside(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, hub: int) -> None:
+    """Keep the order of the items moved behind the open range (`ASIDE`) and the later ones of their sort (`_sort`).
+    Those the hub may have, up to its position `hub_last`, it compares first, so each of them that is foreign follows by
+    itself. Those behind it the hub does not have: it would take them under their numbers, before the ones they have to
+    follow. So they move as well."""
+    former = await aside(conn)
+    since: dict[str, int] = {}
+    for number, row in zip(former, await _rows(conn, hub + 1, hub + len(former)), strict=True):
+        if (sort := _sort(row[1], open_item(storage_key, *row))) is not None:
+            since.setdefault(sort, number)
+    if not since:
+        return
+    lost = _alert(GAP, LOST_ALERT, 1)  # a number filled before (`_refill`): it follows nothing
+    following = []
+    for row in await _rows(conn, hub_last + 1, hub):
+        body = open_item(storage_key, *row)
+        if row[0] > since.get(_sort(row[1], body) or "", hub) and body != lost:
+            following.append(row)
+    if following:
+        await _move(conn, storage_key, hub, following)
+
+
+def _sort(item_kind: str, body: Mapping[str, Any]) -> str | None:
+    """Items of one sort keep their order, None for one whose order does not count. The hub adds up those of `COUNTED`,
+    each for itself; only the first `runtime` of a Mac starts its booking or its minimum time. Any other item may need
+    one before it, as an operation's end its result event, or replace what it says, as a later state of a session."""
+    if item_kind == "runtime" and body.get("vm_kind") == "mac":
+        return "mac"
+    return None if item_kind in COUNTED else "report"
+
+
+async def _rows(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[int, str, bytes]]:
+    cur = await conn.execute(
+        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq BETWEEN %s AND %s"
+        " ORDER BY origin_seq",
+        (first, last),
+    )
+    return [(int(seq), str(kind), bytes(blob)) for seq, kind, blob in await cur.fetchall()]
+
+
+async def _move(
+    conn: AsyncConnection[Any], storage_key: bytes, hub: int, rows: Sequence[tuple[int, str, bytes]]
+) -> int:
+    """Move `rows` of the open range that ends at `hub` right behind it, in front of everything written since, none of
+    which was sent. All items moved so stand there in the order of their former numbers, which the store keeps
+    (`ASIDE`). Returns the number of the first of `rows`."""
+    former = await aside(conn)
+    there = await _rows(conn, hub + 1, await last_origin_seq(conn))
+    moved, later = there[: len(former)], there[len(former) :]
+    order = sorted([*zip(former, moved, strict=True), *((row[0], row) for row in rows)], key=lambda one: one[0])
+    targets = {row[0]: number for (_former, row), number in zip(order, count(hub + 1), strict=False)}
+    # the highest first, each to a free number at or above its own; the ones of the range come last, into the gaps
+    steps = [(row, row[0] + len(rows)) for row in reversed(later)]
+    steps += [(row, targets[row[0]]) for row in [*reversed(moved), *rows]]
+    for (seq, kind, blob), new_seq in steps:
+        if new_seq != seq:
+            raw = _json(open_item(storage_key, seq, kind, blob))
+            await conn.execute(
+                "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
+                (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
+            )
+    await set_state(conn, ASIDE, " ".join(str(number) for number, _row in order))
+    await _renumbered(conn)
+    return targets[rows[0][0]]
+
+
+async def _left(conn: AsyncConnection[Any], gone: Collection[int]) -> None:
+    """Items with these numbers left the outbox: forget the ones among them that were moved (`ASIDE`)."""
+    hub, former = await unproven(conn), await aside(conn)
+    kept = [number for number, seq in zip(former, count(hub + 1), strict=False) if seq not in gone]
+    if len(kept) < len(former):
+        await set_state(conn, ASIDE, " ".join(map(str, kept)))
 
 
 REFILL_BATCH = 5000
@@ -1154,15 +1217,17 @@ async def purge_recordings(
         "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq", (floor,)
     )
     kept: list[tuple[int, str, bytes]] = []
-    numbered = False  # a numbered item left: a number above the floor may be given again
+    gone: list[int] = []
     for seq, kind, blob in await cur.fetchall():
         body = open_item(storage_key, int(seq), kind, bytes(blob))
         if _recording(kind, body, kinds):
             await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = %s", (seq,))
-            removed += 1
-            numbered = True
+            gone.append(int(seq))
         else:
             kept.append((int(seq), kind, _json(body)))
+    removed += len(gone)
+    await _left(conn, gone)
+    numbered = bool(gone)  # a numbered item left: a number above the floor may be given again
     for new_seq, (seq, kind, raw) in enumerate(kept, start=floor + 1):
         if new_seq != seq:
             numbered = True  # also without a recording, when a conflict left a hole
@@ -1255,6 +1320,7 @@ async def hold(
     await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = ANY(%s)", (moved,))
     # ascending, each to a number at or below its own: the target is free (moved away or vacated just before)
     hub = await unproven(conn)
+    await _left(conn, moved)
     new_seq = max(origin_seq, hub + 1)
     for seq, kind, raw in staying:
         if seq <= hub:

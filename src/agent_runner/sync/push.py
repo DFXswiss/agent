@@ -106,10 +106,10 @@ Answer handling:
   position reaches: the stop names them all (`conflict_range`), and the store keeps that position (`outbox.UNPROVEN`):
   the range is open. An item written from then on gets a number behind it. The items of the range go on
   alone: one that is `replayed` is done, whatever its age, and the log names it (`item_unproven`). One the hub proves
-  to be foreign moves behind the range (`item_moved`), an event with the later events of its scope and the ends of
-  operations that name one of them (`others`), which the hub takes only after it, and
-  every other keeps its number, also when the hub is restored to a position in the range: then the items go again from
-  there. With no item left the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
+  to be foreign moves behind the range (`item_moved`), and with it the later ones the hub does not have and that must
+  not go before it (`others`, `outbox._follow_aside`). Every other keeps its number, also when the hub is restored to a
+  position in the range: then the items go again from there. With no item left, and a position of the hub that came in
+  time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
   all of it. Nothing behind the range is sent before, so a hub that is not beyond it has no item under a second number,
   whatever commits the store lost. The table of all states stands in 05-runner.md section 2.3. When the item
   asked for met no conflict, only its receipt is gone, as after any hour without a connection: it
@@ -553,7 +553,13 @@ class Pusher:
             done = await outbox.range_done(conn, pushed)
         self._acked, self._unsaved = None, False  # committed with the batch
         if done:  # nothing behind the range is sent before it is closed
-            await self._step_range(pushed, await self._confirmed_position())
+            asked = self.elapsed()
+            hub_last = await self._confirmed_position()
+            if self.elapsed() - asked > SERIES_S:
+                # the hub may have been restored since it named this position: then the range must not be closed by it
+                self.line(f"position_late origin_seq={pushed + 1}")
+                raise HubTransportError("position_late")
+            await self._step_range(pushed, hub_last)
             return await self._prepare()  # a restored hub gets the items of the range again
         return pushed, batch
 
@@ -962,10 +968,10 @@ class Pusher:
             await outbox.order_lock(conn)
             if hub_last > self._open:
                 await self._name(conn, pushed + 1, hub_last)
-            before = await outbox.aside(conn)
+            before = await outbox.behind(conn)
             try:
                 closed, found = await outbox.step_range(conn, self.storage_key, hub_last, foreign=foreign)
-                others = await outbox.aside(conn) - before - 1
+                others = await outbox.behind(conn) - before - foreign
             except CryptoError:
                 await conn.rollback()
                 corrupt = True
@@ -977,11 +983,12 @@ class Pusher:
             raise await self._stop(UNPROVEN)
         self._asked, self._narrowed, self._answers = None, None, []
         self.reseal.clear()  # a pending reseal may name an item that has another number now
+        along = f" others={others}" if others else ""
         if foreign:
-            self.line(f"item_moved origin_seq={pushed + 1} to={found}" + (f" others={others}" if others else ""))
+            self.line(f"item_moved origin_seq={pushed + 1} to={found}{along}")
             return
         self._hub_has = 0  # the hub was restored
-        self.line(f"range_again from={hub_last + 1} filled={found}")
+        self.line(f"range_again from={hub_last + 1} filled={found}{along}")
         if found:
             self.log.write(f"runner.alert {outbox.LOST_ALERT} expected={hub_last + 1} lost={found}\n")
             self.log.flush()

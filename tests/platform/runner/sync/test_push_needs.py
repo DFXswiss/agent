@@ -1431,15 +1431,18 @@ def test_a_single_tick_in_conflict_is_charged_once_when_the_hub_is_restored_befo
 
 
 def test_a_foreign_item_takes_along_every_later_one_the_hub_does_not_add_up(harness: Harness) -> None:
-    """One item of each kind: those the hub adds up stay, the others follow the first one in their order, in front of
-    what was written behind the range. A foreign one of those that stay moves alone, behind them."""
+    """One item of each kind, and a hub that has none but the first number: those the hub adds up stay, the others
+    follow in their order, in front of what was written behind the range. A foreign one of those that stay moves alone,
+    to its place among them."""
+    alert = {"alert": "outbox_items_lost", "value": 2}
+    written = {"action": "runner.alert", "result": "failed", "target_kind": "outbox", "target_id": "x", "detail": alert}
 
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
             kinds = ["metrics", *sorted(set(ITEM_KINDS) - {"metrics"})]
             for kind in kinds:
-                await env.enqueue(kind, recording() if kind == "event" else {"at": kind})
+                await env.enqueue(kind, {"event": recording(), "audit": written}.get(kind, {"at": kind}))
             end, key = len(kinds), env.sync.storage_key
             async with env.pool.connection() as conn, conn.transaction():
                 await outbox.set_unproven(conn, end)
@@ -1451,23 +1454,142 @@ def test_a_foreign_item_takes_along_every_later_one_the_hub_does_not_add_up(harn
             stay = [(seq, kind) for seq, kind in enumerate(kinds, start=1) if kind in ("run_usage", "runtime", "usage")]
             move = [kind for kind in kinds if kind not in ("run_usage", "runtime", "usage")]
             async with env.pool.connection() as conn, conn.transaction():
-                assert await outbox.step_range(conn, key, end, foreign=True) == (False, end + 1)
+                assert await outbox.step_range(conn, key, 1, foreign=True) == (False, end + 1)
                 assert await stored(conn) == stay + list(enumerate([*move, "quota"], start=end + 1))
-                await outbox.acknowledge(conn, stay[0][0] - 1)
-                place = end + 1 + len(move)
-                assert await outbox.step_range(conn, key, end, foreign=True) == (False, place)
-                behind = [*move, stay[0][1], "quota"]
+                number, kind = stay[0]
+                await outbox.acknowledge(conn, number - 1)
+                assert await outbox.step_range(conn, key, number, foreign=True) == (False, end + number)
+                behind = [*move[: number - 1], kind, *move[number - 1 :], "quota"]
                 assert await stored(conn) == stay[1:] + list(enumerate(behind, start=end + 1))
 
     run(body)
 
 
+async def nine_numbers(env: Env, bodies: list[tuple[str, dict[str, Any]]]) -> None:
+    """The items of an open range that ends with the last of them."""
+    await adopt(env)
+    for kind, item in bodies:
+        await env.enqueue(kind, item)
+    async with env.pool.connection() as conn, conn.transaction():
+        await outbox.set_unproven(conn, len(bodies))
+
+
+def test_only_what_the_hub_does_not_have_moves_along_also_after_a_restore(harness: Harness) -> None:
+    """The findings of Review 2 of #5531: an item the hub had was sent again under another number, and was counted or
+    written down twice. Restored, the hub gets every item behind the foreign one after it, in the order of the range."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await nine_numbers(env, [("quota", {"at": str(number)}) for number in range(1, 10)])
+            key = env.sync.storage_key
+
+            async def reports(conn: Any) -> list[tuple[int, str]]:
+                found = await outbox.load_batch(conn, key, 0, 99)
+                return [(item.origin_seq, item.body["at"]) for item in found if item.item_kind == "quota"]
+
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.acknowledge(conn, 3)
+                assert await outbox.step_range(conn, key, 6, foreign=True) == (False, 10)
+                own = [(number, str(number)) for number in (1, 2, 3, 5, 6)]
+                assert await reports(conn) == [*own, (10, "4"), (11, "7"), (12, "8"), (13, "9")]
+                assert await outbox.step_range(conn, key, 2) == (False, 6)
+                moved = [(number + 6, str(number)) for number in range(4, 10)]
+                assert await reports(conn) == own[:3] + moved
+                assert await outbox.aside(conn) == [4, 5, 6, 7, 8, 9]
+                assert await outbox.step_range(conn, key, 1) == (False, 0)  # what was filled stays
+                assert await reports(conn) == own[:3] + moved
+
+    run(body)
+
+
+def test_the_first_runtime_of_a_mac_stays_the_first(harness: Harness) -> None:
+    """The finding of Review 2 of #5531: it starts a booking or the minimum time of the Mac, at its own time."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            kinds = ["mac", "session", "mac", "session", "mac"]
+            await nine_numbers(env, [("runtime", {"vm_kind": kind}) for kind in kinds])
+            key = env.sync.storage_key
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.step_range(conn, key, 1, foreign=True) == (False, 6)
+                found = await outbox.load_batch(conn, key, 0, 99)
+                assert [item.origin_seq for item in found] == [2, 4, 6, 7, 8]
+                assert [item.body["vm_kind"] for item in found] == ["session"] * 2 + ["mac"] * 3
+                await outbox.acknowledge(conn, 1)
+                assert await outbox.step_range(conn, key, 2, foreign=True) == (False, 7)
+                assert await outbox.aside(conn) == [1, 2, 3, 5]
+                assert await numbers(env, conn) == [4, 6, 7, 8, 9]
+
+    run(body)
+
+
+@pytest.mark.parametrize("leaving", ["hold", "purge_recordings"])
+def test_a_moved_item_that_leaves_the_outbox_is_forgotten(harness: Harness, leaving: str) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await nine_numbers(env, [("event", recording()), ("quota", {}), ("quota", {})])
+            key = env.sync.storage_key
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.step_range(conn, key, 2, foreign=True) == (False, 4)
+                assert (await outbox.aside(conn), await numbers(env, conn)) == ([1, 3], [2, 4, 5])
+                if leaving == "hold":
+                    await outbox.hold(conn, key, 4)
+                else:
+                    assert await outbox.purge_recordings(conn, key, 2) == 1
+                assert (await outbox.aside(conn), await numbers(env, conn)) == ([3], [2, 4])
+                assert await outbox.step_range(conn, key, 2, foreign=True) == (False, 4)
+                assert (await outbox.aside(conn), await numbers(env, conn)) == ([2, 3], [4, 5])
+
+    run(body)
+
+
+def test_a_late_position_does_not_close_a_range(harness: Harness) -> None:
+    """The finding of Review 2 of #5531: the hub named its position and was restored to before the end of the range
+    before the answer came. Closed by it, the range would leave the runtime behind it to a number within it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            for _ in range(3):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            restart(env)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 3)
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            charged = book(env)
+            route, restored = env.hub.route, list[int]()
+
+            def restoring(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                answer = route(method, target, body)
+                if method == "GET" and not restored:
+                    restored.append(env.hub.last)
+                    restore(env, 2)
+                    pass_time(env, RESTORE_S)
+                return answer
+
+            env.hub.route = restoring  # type: ignore[method-assign]
+            with pytest.raises(HubTransportError, match="position_late"):
+                await env.sync.pusher.drain()
+            async with env.pool.connection() as conn:
+                assert await outbox.unproven(conn) == 3
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert (restored, env.hub.last) == ([3], 3)
+            later = await clear_and_drain(env)
+            assert charged() == sorted(expected(sent) + later)
+            assert env.hub.items()[3]["item_kind"] == "runtime"
+
+    run(body)
+
+
 @pytest.mark.parametrize("first", ["event", "session_transition"])
-@pytest.mark.parametrize("hub", [3, 9], ids=["restored-to-the-item", "at-the-end"])
+@pytest.mark.parametrize("hub", [3, 6, 9], ids=["restored-to-the-item", "restored-behind-it", "at-the-end"])
 def test_the_order_of_what_moves_with_a_foreign_item_stays(harness: Harness, hub: int, first: str) -> None:
     """The findings of Review 2 of #5531: what an item behind the foreign one needs, or what it replaces, moved behind
     it or stayed in front of it. So the hub refused the end of an operation, or its `executing`, and a session whose
-    turn was over stood at work. Runtime stays."""
+    turn was over stood at work. Runtime moves only when it is foreign itself."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -1512,11 +1634,15 @@ def test_the_order_of_what_moves_with_a_foreign_item_stays(harness: Harness, hub
             env.hub.reject = refusing
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
-            assert "runner.sync item_moved origin_seq=3 to=10 others=5\n" in env.log()
+            others = {3: " others=5", 6: " others=3", 9: ""}[hub]
+            assert f"runner.sync item_moved origin_seq=3 to=10{others}\n" in env.log()
             later = await clear_and_drain(env)
-            moved = [(kind, item.get("state")) for kind, item in items if kind != "runtime"]
+            moved = [(kind, item.get("state")) for kind, item in items]
             runtime, filled = ("runtime", None), ("audit", None)
-            behind = [filled, runtime, *[filled] * 4, *moved] if hub == 3 else [*moved, runtime]
+            behind = [filled] * (9 - hub) + moved
+            if hub == 3:
+                moved.remove(runtime)
+                behind = [filled, runtime, *[filled] * 4, *moved]
             stored = [(item["item_kind"], item["body"].get("state")) for item in env.hub.items()]
             assert stored == [("metrics", None)] * hub + behind + [runtime] * 2
             assert env.sync.pusher.rejected == 0
