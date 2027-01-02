@@ -108,8 +108,8 @@ def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool, tag: str = COR
     )
     ops.desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-        " conflict_at, told_key, told_at, told_session_id, repo_id, number)"
-        " VALUES (%s, 1, %s, 'conflict', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " conflict_at, told_key, told_at, told_session_id, told_head, repo_id, number)"
+        " VALUES (%s, 1, %s, 'conflict', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         ops.scene.wg,
         tag,
         KEY,
@@ -120,6 +120,7 @@ def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool, tag: str = COR
         KEY if told else None,
         at if told else None,
         scene.session if told else None,
+        HEAD if told and tag != OUTSIDE else None,
         None if tag == OUTSIDE else scene.repo,
         None if tag == OUTSIDE else NUMBER,
     )
@@ -137,8 +138,9 @@ def _reminds(ops: Ops) -> dict[str, str]:
     return {entry["tag"]: entry["remind"] for entry in answer.json()["items"] if "remind" in entry}
 
 
-def _taken(ops: Ops, scene: Scene, due: dict[str, str]) -> None:
-    """The device reports that the scene's session took the prompt that names the conflicts `due`."""
+def _taken(ops: Ops, scene: Scene, due: dict[str, str], *, head: str | None = None) -> None:
+    """The device reports that the scene's session took the prompt that names the conflicts `due`; with `head` it names
+    the head of the core pull request it told."""
     items = [
         {
             "wg_id": str(ops.scene.wg),
@@ -148,6 +150,7 @@ def _taken(ops: Ops, scene: Scene, due: dict[str, str]) -> None:
             "conflict_key": KEY,
             "told_session_id": scene.session,
             "reminded": named,
+            **({"pull": {"repo": REPO, "number": NUMBER, "head_sha": head}} if head and tag == CORE else {}),
         }
         for tag, named in due.items()
     ]
@@ -182,6 +185,76 @@ def test_a_task_with_conflicts_of_both_kinds_gets_one_reminder_for_all(ops: Ops)
     assert _reminds(ops) == {}
     assert "notice" not in _sweep(ops, at + LATER)
     assert _kinds(ops, scene)[-1][0] == "limit"
+
+
+@pytest.mark.parametrize("head", [HEAD, None], ids=["named", "an older runner"])
+def test_a_reminder_of_the_head_before_counts_for_none_of_the_new_one(ops: Ops, head: str | None) -> None:
+    """The session took the reminder, then pushed, and then the report of the reminder arrives: it is no notice of the
+    new head, whose conflict nobody was told of, so the guard's first one follows once the task's hour is over. The head
+    counts that the report names, else the one the conflict was told of. Red before: the report was stored as the
+    notice of the new head."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    for tag in (CORE, OUTSIDE):
+        _watched(ops, scene, scene.ended, told=True, tag=tag)
+    at = scene.ended + store.REPEAT_AFTER
+    _clock(ops, at)
+    due = _reminds(ops)
+    assert set(due) == {CORE, OUTSIDE}
+    _moved(ops, scene, "conflict")
+    _taken(ops, scene, due, head=head)
+    assert _kinds(ops, scene) == []
+    assert ops.desk.rows("SELECT told_head FROM hub.pr_link_watch WHERE tag = %s", CORE) == [(HEAD,)]
+    assert _sweep(ops, at + store.REPEAT_AFTER) == {"notice": 1}
+    assert ops.desk.rows("SELECT head_sha FROM hub.core_pull_order") == [(NEXT_HEAD,)]
+
+
+def test_what_the_watch_told_of_an_earlier_head_holds_no_notice_back(ops: Ops) -> None:
+    """Until the device reports again, the watch row says told of the head before the push: the guard gives the new one
+    the ten minutes of every conflict nobody was told of, not the hour of a told one."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    _watched(ops, scene, scene.ended, told=True)
+    _moved(ops, scene, "conflict")
+    assert _sweep(ops, scene.ended + 9 * MINUTE) == {"left": 1}
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+
+
+def test_a_notice_handed_late_is_repeated_an_hour_after_its_hand_over(ops: Ops) -> None:
+    """The device took the notice forty minutes after its order: the hour of the next one counts from then. Red before:
+    it counted from the order, so the session was told again after twenty minutes."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    handed = at + 40 * MINUTE
+    _clock(ops, handed)
+    _delivered(ops, scene.session, handed)
+    for later in (at + AGAIN, handed + 59 * MINUTE):
+        assert "notice" not in _sweep(ops, later)
+    assert _sweep(ops, handed + store.REPEAT_AFTER) == {"notice": 1}
+
+
+def test_the_limit_of_a_listing_never_splits_the_conflicts_of_a_task(ops: Ops) -> None:
+    """Two tasks, one with three conflicts: a listing of fewer notices than orders names whole notices, the same ones a
+    longer one names first. Red before: the limit counted orders, so a notice named some of its task's conflicts and the
+    next listing gave the session a second prompt with the rest."""
+    scene, single = _idle(ops), _idle(ops, name="invented-org/invented-single")
+    for one in (scene, single):
+        _shown(ops, one, "conflict")
+    for word in ("second", "third"):
+        _other(ops, scene, f"invented-org/invented-{word}")
+    at = max(scene.ended, single.ended) + LATER
+    _sweep(ops, at)
+    hub = ops.hub.app.state.hub
+
+    def listed(limit: int) -> list[dict[str, Any]]:
+        with ops.hub.pool.connection() as connection:
+            return pull.listed(connection, UUID(str(ops.device.id)), limit, hub.config.features, at)
+
+    every = listed(50)
+    assert sorted(len(notice["covers"]) for notice in every) == [1, 3]
+    assert [listed(limit) for limit in (1, 2, 3)] == [every[:1], every, every]
 
 
 def test_the_guard_tells_its_conflict_when_the_watch_does_not(ops: Ops) -> None:

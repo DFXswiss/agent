@@ -228,6 +228,26 @@ def test_a_conflict_the_watch_told_gets_no_order(checkpoints: Checkpoints, order
     assert len(fetch(checkpoints)) == 1
 
 
+def test_what_the_watch_told_of_an_earlier_head_holds_no_order_back(checkpoints: Checkpoints) -> None:
+    """A push and then a conflict: until the device reports again, the watch row still says that a session was told of
+    the conflict - the one of the head before. The new head gets its order at once. Red before: the order waited for
+    that report."""
+    task, session = scene(checkpoints)
+    core = Core(checkpoints)
+    core.branch("develop", BASE)
+    core.pull(5)
+    core.task(5, task)
+    core.write(5, "mergeable", "conflict")
+    told_by_the_watch(checkpoints, core, 5, session)
+    core.desk.execute("UPDATE hub.pr_link_watch SET told_head = %s", HEAD)
+    assert jobs.sweep(job(checkpoints)) == 0
+    later(checkpoints, 1)
+    moved = "2" * 40
+    core.write(5, "mergeable", "conflict", head_sha=moved, mergeable_head_sha=moved)
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert [row[2] for row in rows(checkpoints)] == [moved]
+
+
 def test_a_conflict_the_guard_named_gets_no_order_beside_it(checkpoints: Checkpoints) -> None:
     """A notice of the guard of open pull requests that names the conflict stands for the order of that head; one that
     was taken back before a device took it told nobody."""

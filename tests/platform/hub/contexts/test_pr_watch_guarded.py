@@ -158,6 +158,27 @@ def test_a_conflict_the_guard_told_first_gets_no_second_prompt(scene: Scene) -> 
     assert ("guarded" in entry, entry["told_key"], entry["tell"]) == (False, KEY, False)
 
 
+def test_a_report_of_an_earlier_head_takes_nothing_from_the_prompt_of_the_present_one(scene: Scene) -> None:
+    """The device read the conflict on the head before the push, the guard told the one of the present head, and then
+    the report arrives: it names its head, so the prompt does not count for the conflict it reports. The report that
+    names the present head stores it. Red before: the old conflict was kept as told by the new one's prompt."""
+    at = scene.ordered()
+    for head, told in (("d" * 40, (None, None, None)), (HEAD, (KEY, scene.session, at))):
+        sent = item(reason="handed", pull=named(head_sha=head))
+        assert report(scene.checkpoints, sent)[0] == 200
+        assert scene.told() == told
+    assert scene.desk.rows("SELECT told_head FROM hub.pr_link_watch") == [(HEAD,)]
+
+
+def test_a_report_takes_a_head_only_where_the_hub_reads_a_repository(scene: Scene) -> None:
+    """The assignment says that a report may name the head (`pull_heads`) while it lists a core repository."""
+    found = watched(scene.checkpoints)
+    assert (found["core_repos"], found["pull_heads"]) == ([REPO], True)
+    scene.desk.execute("UPDATE hub.core_repo SET unlisted_at = now()")
+    found = watched(scene.checkpoints)
+    assert (found["core_repos"], "pull_heads" in found) == ([], False)
+
+
 def test_a_notice_nobody_took_yet_holds_the_watch_back_for_the_interval(scene: Scene) -> None:
     """It is still to come, so the device hands nothing beside it; but nobody was told, so nothing is stored as told.
     After `REPEAT_AFTER` without a device that takes it the watch tells the conflict itself."""

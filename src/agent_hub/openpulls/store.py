@@ -733,8 +733,8 @@ _NEWEST_ORDER = (
     " AND (%s::uuid IS NULL OR task_id = %s::uuid) ORDER BY ordered_at DESC, id DESC LIMIT 1"
 )
 """The newest order of the given kinds for the pull request's head (and of a given task), by the index
-`core_pull_order_head`, with the time its session took it, or of the order while none did ("Again"); of a given session the newest one that was not retired before its device took it (module
-docstring, "Retired")."""
+`core_pull_order_head`, with the time its session took it, or of the order while none did ("Again"); of a given session
+the newest one that was not retired before its device took it (module docstring, "Retired")."""
 
 
 def _newest_order(
@@ -858,9 +858,9 @@ pull request left since: it would count as a prompt of the new head, which nobod
 def reminded(connection: Connection, taken: Sequence[Reminded], device: UUID, now: datetime, *, records: str) -> bool:
     """A session took a reminder of the conflict watch that names these conflicts (module docstring, "One notice for
     the conflicts of a task"): each is a notice of the guard at the head it was for, ordered and handed now, so it
-    counts for "Again" and "The limit" while that is the present head, and is none otherwise; audited `pr.unattended` and recorded as every notice is; once for a pull request that
-    several links name. In the report's transaction, which holds the audit lock and keeps the rows for its one append;
-    whether there was one."""
+    counts for "Again" and "The limit" while that is the present head, and is none otherwise; audited `pr.unattended`
+    and recorded as every notice is; once for a pull request that several links name. In the report's transaction, which
+    holds the audit lock and keeps the rows for its one append; whether there was one."""
     orders = {UUID(uuid7()): one for one in dict.fromkeys(taken)}
     if not orders:
         return False
@@ -1251,11 +1251,11 @@ _CONFLICT_TOLD = (
 )
 """Until when the conflict of each pull request is told by its own prompt (module docstring, "A conflict that was
 told"): `again` after auto-fix's order of the head was taken, or ordered while nobody took it, and after the watch told
-a session of the task (of this head, `watch.TOLD_HEAD`), or `first` after the watch first saw a conflict nobody of the task was told of; of a prompt given
-after `after`, where one is named; an open order is still to come, whatever its time. A conflict nobody was told of is
-no prompt, so it never holds back a notice that was ordered already: that notice is the conflict's first one, and the
-watch counts it as told (`contexts.watch`, "Once per conflict"). By the indexes `pr_fix_pull` and
-`pr_link_watch_pull` and the primary keys."""
+a session of the task (of this head, `watch.TOLD_HEAD`), or `first` after the watch first saw a conflict nobody of the
+task was told of; of a prompt given after `after`, where one is named; an open order is still to come, whatever its
+time. A conflict nobody was told of is no prompt, so it never holds back a notice that was ordered already: that notice
+is the conflict's first one, and the watch counts it as told (`contexts.watch`, "Once per conflict"). By the indexes
+`pr_fix_pull` and `pr_link_watch_pull` and the primary keys."""
 
 
 def _conflict_told(

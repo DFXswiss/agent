@@ -191,10 +191,105 @@ def test_reminded_belongs_to_a_conflict(checkpoints: Checkpoints) -> None:
     for form in (True, "an hour ago"):
         sent = item(reminded=form)
         assert report(checkpoints, sent, extensions=NOT_CONTRACT) == (400, refused)
-    # a conflict on another head than the one told: nothing to start anew and nothing to count
-    assert report(checkpoints, item(key=NEWER, reminded=at))[0] == 200
-    assert links(checkpoints)[0]["watch"]["told_at"] is None
+    # a conflict on another head than the one told: nothing to start anew, nothing to count and nothing to store
+    assert report(checkpoints, item(key=NEWER, reminded=at)) == (200, {"items": [answer("told")]})
+    assert links(checkpoints)[0]["watch"]["told_at"] == at
+    assert checkpoints.outbox.desk.rows("SELECT conflict_key FROM hub.pr_link_watch") == [(KEY,)]
     assert counts(checkpoints) == (0, 0, False)
+
+
+@pytest.mark.parametrize("arrived", [True, False], ids=["a second time", "late"])
+def test_a_report_of_a_reminder_after_a_clean_read_changes_nothing(checkpoints: Checkpoints, *, arrived: bool) -> None:
+    """The report of a reminder comes again, or for the first time, after the pull request was read clean: the conflict
+    it names ended, so neither the conflict nor what was told of it comes back; the other items of the report are
+    stored. Red before: the link was in conflict and told again, so the conflict that returned was told to nobody."""
+    task, session, at = told(checkpoints)
+    body = sealed(task, f"device:{session}", tag=OTHER)
+    assert device_link(checkpoints, session, tag=OTHER, sealed=body)[0] == 200
+    checkpoints.outbox.hub.clock.advance(AGAIN)
+    assert reminds(checkpoints) == {TAG: at}
+    sent = item(told_session_id=session, reminded=at)
+    if arrived:
+        assert report(checkpoints, sent)[0] == 200
+    assert report(checkpoints, item("clean"))[0] == 200
+    assert report(checkpoints, sent, item("clean", tag=OTHER)) == (
+        200,
+        {"items": [answer("told"), answer(tag=OTHER)]},
+    )
+    stored = "SELECT state, conflict_key, told_key, told_session_id, reminders FROM hub.pr_link_watch ORDER BY tag = %s"
+    assert checkpoints.outbox.desk.rows(stored, OTHER) == [("clean", None, None, None, 0)] * 2
+    assert report(checkpoints, item())[0] == 200
+    assert watched(checkpoints)["items"][0]["told_key"] is None  # the device tells it anew
+
+
+def standstills(checkpoints: Checkpoints, number: int) -> list[dict[str, Any]]:
+    """`number` idle tasks, each with a conflict whose reminders are used up: what the device reports of them."""
+    desk = checkpoints.outbox.desk
+    at = checkpoints.outbox.hub.clock() - 2 * wakes.REPEAT_AFTER
+    found = []
+    for place in range(number):
+        task, session = checkpoints.outbox.session()
+        state(checkpoints, session, "idle")
+        desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+        tag = f"{place:042d}A"
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, sealed)"
+            " VALUES (%s, 1, %s, %s, %s, %s, repeat('A', 379))",
+            desk.wg,
+            tag,
+            task,
+            session,
+            at,
+        )
+        desk.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+            " conflict_since, conflict_at, told_key, told_at, told_session_id, reminders, reminders_total)"
+            " VALUES (%s, 1, %s, 'conflict', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            desk.wg,
+            tag,
+            KEY,
+            *[at] * 4,
+            KEY,
+            at,
+            session,
+            wakes.MAX_WAKES,
+            wakes.MAX_WAKES,
+        )
+        found.append(item(tag=tag, told_session_id=session))
+    return found
+
+
+def test_a_report_changes_every_record_of_the_standstills_it_names(checkpoints: Checkpoints) -> None:
+    """More conflicts than one pass of a job recorded: the report that finds them used up shows every task, and the
+    report that reads them clean takes every record back, each in its own transaction and without a job (KONZEPT E-105).
+    Red before: twenty of them, the rest with the next pass of the job `attention.recheck`."""
+    scene(checkpoints)
+    number = 21
+    items = standstills(checkpoints, number)
+    shown = "SELECT count(*) FROM hub.task_attention WHERE category = %s AND reason = %s"
+    assert report(checkpoints, *items)[0] == 200
+    assert checkpoints.outbox.desk.rows(shown, *UNFINISHED) == [(number,)]
+    assert report(checkpoints, *(item("clean", tag=one["tag"]) for one in items))[0] == 200
+    assert checkpoints.outbox.desk.rows(shown, *UNFINISHED) == [(0,)]
+
+
+def test_a_limit_without_its_record_is_not_kept(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The attention record cannot be derived, as when the hub stops right then: the end of the reminders is not
+    recorded either, so the next pass finds it and shows the task. Red before: the end was committed first, and nothing
+    looked for the record any more."""
+    task, session, _at = told(checkpoints)
+    reminded(checkpoints, session, wakes.MAX_WAKES)
+    checkpoints.outbox.hub.clock.advance(AGAIN)
+
+    def stopped(*_args: Any) -> None:
+        raise RuntimeError("the hub stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs.attention, "refresh_all", stopped)
+        jobs.pr_watch_untold(job_context(checkpoints))
+    assert (counts(checkpoints)[2], record(checkpoints, task) == UNFINISHED) == (False, False)
+    jobs.pr_watch_untold(job_context(checkpoints))
+    assert (counts(checkpoints)[2], record(checkpoints, task)) == (True, UNFINISHED)
 
 
 def test_a_reminder_reported_twice_counts_once(checkpoints: Checkpoints) -> None:

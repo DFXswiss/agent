@@ -3,8 +3,9 @@ path that does the most for it, and the hold of the global audit lock by the gua
 several conflicts at once (ADR-608 section 7, ADR-1517 section 14).
 
 - The assignment of the conflict watch with as many links as one read assigns, every one a told conflict that is due for
-  a reminder, and the report of as many of them as one report holds, every one `reminded`, or as many standstills as
-  one report shows to a person.
+  a reminder, and the report of as many of them as one report holds, every one `reminded`; both also where half of them
+  are of a core repository, whose reminders the guard counts as its own notices. And the report whose every item is a
+  standstill it shows to a person, or ends.
 - The list of the notices with one prompt of as many conflicts as a notice names, and its report that delivers them all.
 - The step of the guard that reads, orders and audits these conflicts (`openpulls.store._others_due`, `_with_others`).
 
@@ -23,19 +24,21 @@ import pytest
 
 from agent_hub.contexts import watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits, maximum
 from agent_hub.openpulls import jobs, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_audit_lock_hold_timing import Holds, holds
+from tests.platform.hub.contexts.test_pr_watch_pull import CoreOrg, core_org
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.openpulls.test_conflict_nudge import _other
 from tests.platform.hub.openpulls.test_openpulls import LATER, _now, _sweep
-from tests.platform.hub.openpulls.test_wakes import _idle, _shown
+from tests.platform.hub.openpulls.test_wakes import APP, _idle, _shown
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
-__all__ = ["holds"]  # the fixture of the audit lock's measure
+__all__ = ["core_org", "holds"]  # the fixtures of the core organization and of the audit lock's measure
 
 pytestmark = [pytest.mark.timing]
 
@@ -46,6 +49,7 @@ TASKS = watch.ASSIGNED_MAX // watch.REMIND_NAMED
 CONFLICTS = store.OTHERS_MAX + 1
 """The conflicts of the one task of the guard: its own and as many others as one notice takes with it."""
 KEY = "B" * 42 + "Q"
+CORE, HEAD = "invented-org/invented-core", "a" * 40
 WATCHED = ("hub.pr_link", "hub.pr_link_watch", "hub.session", "hub.session_transition", "hub.task")
 GUARDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.core_pull_shown", "hub.core_pull_order")
 
@@ -107,6 +111,61 @@ def _standing(
     quiet(database, *WATCHED)
 
 
+def _mixed(ops: Ops, owner: psycopg.Connection[Any], database: HubDatabase) -> None:
+    """`_standing` where every second link of a task is a pull request of one core repository, in conflict for the
+    hub's reader too, own work of the task and told at its present head."""
+    _standing(ops, owner, database)
+    named = {"org": ops.desk.org, "repo": str(uuid7()), "core": CORE, "head": HEAD, "base": "b" * 40, "app": APP}
+    named["at"] = _now(ops) - timedelta(hours=2)
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%(repo)s, %(org)s, %(core)s, %(at)s, 'ok', 60, false)",
+        named,
+    )
+    owner.execute(
+        "UPDATE hub.pr_link_watch w SET repo_id = %(repo)s, number = k.number, told_head = %(head)s FROM (SELECT wg_id,"
+        " epoch, tag, row_number() OVER (ORDER BY task_id, tag) AS number FROM hub.pr_link) k"
+        " WHERE k.wg_id = w.wg_id AND k.epoch = w.epoch AND k.tag = w.tag AND k.number %% 2 = 0",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by) SELECT gen_random_uuid(), %(org)s, w.repo_id, w.number,"
+        " 'Invented change', %(app)s, true, 'open', 'develop', 'feature', %(head)s, 'conflict', %(head)s, %(base)s,"
+        " true, %(at)s, %(at)s, 'draft', true, false, false, %(at)s, 'reconcile' FROM hub.pr_link_watch w"
+        " WHERE w.repo_id IS NOT NULL",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+        " SELECT gen_random_uuid(), %(org)s, w.repo_id, w.number, l.task_id, 'created', 'operation',"
+        " gen_random_uuid(), %(at)s FROM hub.pr_link_watch w JOIN hub.pr_link l ON l.wg_id = w.wg_id"
+        " AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.repo_id IS NOT NULL",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_shown (pull_id, org_id, repo_id, number, counted, state, rank, blockers, next,"
+        " age_hours, release, created_at, changed_at, wgs, work, outside, stored_at) SELECT p.id, p.org_id, p.repo_id,"
+        " p.number, true, 'waiting', 1, '{conflict}', 'session', 0, false, p.created_at,"
+        " coalesce(p.changed_at, p.read_at), '{}', '{\"kind\": \"idle\", \"by\": null}', '{}', now()"
+        " FROM hub.core_pull p"
+    )
+    quiet(database, *WATCHED, *GUARDED)
+
+
+def _told_item(ops: Ops, tag: str, session: str) -> dict[str, Any]:
+    """What the device reports of a conflict of `_standing` whose session was told of it."""
+    return {
+        "wg_id": str(ops.scene.wg),
+        "epoch": 1,
+        "tag": tag,
+        "state": "conflict",
+        "conflict_key": KEY,
+        "told_session_id": session,
+    }
+
+
 def _conflicts(ops: Ops, database: HubDatabase) -> str:
     """One resting task with `CONFLICTS` conflicting pull requests of its own; the session."""
     scene = _idle(ops)
@@ -139,17 +198,7 @@ def test_a_report_full_of_reminders_stays_below_the_maximum(
     _standing(ops, owner, migrated_db)
     device = ops.fleet.client(ops.device)
     rows = ops.desk.rows("SELECT tag, session_id::text FROM hub.pr_link ORDER BY tag LIMIT %s", watch.ITEMS_MAX)
-    items: list[dict[str, Any]] = [
-        {
-            "wg_id": str(ops.scene.wg),
-            "epoch": 1,
-            "tag": tag,
-            "state": "conflict",
-            "conflict_key": KEY,
-            "told_session_id": session,
-        }
-        for tag, session in rows
-    ]
+    items = [_told_item(ops, tag, session) for tag, session in rows]
 
     def reminded() -> None:
         """Each report names the time of the last prompt, which the one before it moved, so every one counts."""
@@ -169,38 +218,109 @@ def test_a_report_full_of_reminders_stays_below_the_maximum(
     assert counted == [(WARM + CALLS, watch.ITEMS_MAX)]
 
 
-def test_a_report_at_the_most_standstills_stays_below_the_maximum(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+def test_an_assignment_of_both_kinds_stays_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, core_org: CoreOrg
 ) -> None:
-    """The report that reads the most standstills one report records, each of a task of its own with its attention
-    record derived in the request (`watch.SHOWN_PER_REPORT`); before each call none is recorded."""
-    _standing(ops, owner, migrated_db, tasks=watch.ITEMS_MAX, each=1)
+    """Half of the due reminders name a pull request of a core repository, whose guard facts the read asks for."""
+    core_org(str(ops.desk.org))
+    _mixed(ops, owner, migrated_db)
     device = ops.fleet.client(ops.device)
-    owner.execute("UPDATE hub.task SET state = 'idle'")
-    rows = ops.desk.rows("SELECT tag, session_id::text FROM hub.pr_link ORDER BY tag")
-    items = [
+
+    def read() -> None:
+        answer = device.get("/v1/device/pr-watch", extensions=NOT_CONTRACT)
+        assert answer.status_code == 200, answer.text
+        items = answer.json()["items"]
+        assert sum("remind" in item for item in items) == watch.ASSIGNED_MAX
+        assert sum("pull" in item for item in items) == watch.ASSIGNED_MAX // 2
+
+    _measured(f"the assignment with {watch.ASSIGNED_MAX} due reminders of both kinds", read)
+
+
+def test_a_report_of_reminders_of_both_kinds_stays_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, core_org: CoreOrg
+) -> None:
+    """Half of the reminders are of a core repository: each is a notice of the guard too, with its order, its audit row
+    and its notice record (`openpulls.store.reminded`)."""
+    core_org(str(ops.desk.org))
+    _mixed(ops, owner, migrated_db)
+    device = ops.fleet.client(ops.device)
+    half = watch.ITEMS_MAX // 2
+    rows = [
+        row
+        for core in (True, False)
+        for row in ops.desk.rows(
+            "SELECT l.tag, l.session_id::text, w.number FROM hub.pr_link l JOIN hub.pr_link_watch w USING (wg_id,"
+            " epoch, tag) WHERE (w.number IS NOT NULL) = %s ORDER BY l.tag LIMIT %s",
+            core,
+            half,
+        )
+    ]
+    items: list[dict[str, Any]] = [
         {
-            "wg_id": str(ops.scene.wg),
-            "epoch": 1,
-            "tag": tag,
-            "state": "conflict",
-            "conflict_key": KEY,
-            "told_session_id": session,
+            **_told_item(ops, tag, session),
+            **({} if number is None else {"pull": {"repo": CORE, "number": number, "head_sha": HEAD}}),
         }
-        for tag, session in rows
+        for tag, session, number in rows
     ]
 
-    def unrecorded() -> None:
-        owner.execute("UPDATE hub.pr_link_watch SET reminders = 2, remind_limit_at = NULL, remind_limit_task = NULL")
-        owner.execute("DELETE FROM hub.task_attention")
+    def reminded() -> None:
+        ops.hub.clock.advance(1)
+        last = {tag: format_time(at) for tag, at in ops.desk.rows("SELECT tag, told_at FROM hub.pr_link_watch")}
+        for item in items:
+            item["reminded"] = last[item["tag"]]
 
     def report() -> None:
         answer = device.post("/v1/device/pr-watch", json={"items": items}, extensions=NOT_CONTRACT)
         assert answer.status_code == 200, answer.text
+        assert {item["wake"] for item in answer.json()["items"]} == {"told"}
 
-    _measured(f"the report of {watch.SHOWN_PER_REPORT} standstills", report, unrecorded)
-    shown = ops.desk.rows("SELECT count(*) FROM hub.pr_link_watch WHERE remind_limit_at IS NOT NULL")
-    assert shown == [(watch.SHOWN_PER_REPORT,)]
+    _measured(f"the report of {watch.ITEMS_MAX} reminders of both kinds", report, reminded)
+    counted = (WARM + CALLS) * half
+    assert ops.desk.rows("SELECT count(*), count(DISTINCT number) FROM hub.core_pull_order") == [(counted, half)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pull_record WHERE kind = 'notice'") == [(counted,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.audit WHERE action = %s", store.AUDIT) == [(counted,)]
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["recorded", "ended"])
+def test_a_report_full_of_standstills_stays_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, *, ends: bool
+) -> None:
+    """The heaviest report of standstills: every item a conflict of a task of its own whose attention record the request
+    derives (`watch.ITEMS_MAX` bounds them) - the report that finds every one used up, and the one that reads every
+    shown one clean. Before each call none is recorded, or every one is."""
+    _standing(ops, owner, migrated_db, tasks=watch.ITEMS_MAX, each=1)
+    device = ops.fleet.client(ops.device)
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    rows = ops.desk.rows("SELECT tag, session_id::text FROM hub.pr_link ORDER BY tag")
+    conflict = [_told_item(ops, tag, session) for tag, session in rows]
+    clean = [
+        {"wg_id": str(ops.scene.wg), "epoch": 1, "tag": tag, "state": "clean", "conflict_key": None} for tag, _ in rows
+    ]
+    told = _now(ops) - timedelta(hours=2)
+    recorded = "SELECT count(*) FROM hub.pr_link_watch WHERE remind_limit_at IS NOT NULL"
+    shown = "SELECT count(*) FROM hub.task_attention WHERE reason = 'pulls_unfinished'"
+
+    def sent(items: list[dict[str, Any]]) -> None:
+        answer = device.post("/v1/device/pr-watch", json={"items": items}, extensions=NOT_CONTRACT)
+        assert answer.status_code == 200, answer.text
+
+    def before() -> None:
+        owner.execute(
+            "UPDATE hub.pr_link_watch w SET state = 'conflict', conflict_key = %(key)s, conflict_since = %(at)s,"
+            " conflict_at = %(at)s, told_key = %(key)s, told_at = %(at)s, told_session_id = l.session_id,"
+            " reminders = 2, reminders_total = 2, remind_limit_at = NULL, remind_limit_task = NULL FROM hub.pr_link l"
+            " WHERE l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag",
+            {"key": KEY, "at": told},
+        )
+        owner.execute("DELETE FROM hub.task_attention")
+        if ends:
+            sent(conflict)
+            assert ops.desk.rows(shown) == [(watch.ITEMS_MAX,)]
+
+    name = f"the report that {'ends' if ends else 'records'} {watch.ITEMS_MAX} standstills"
+    _measured(name, lambda: sent(clean if ends else conflict), before)
+    left = 0 if ends else watch.ITEMS_MAX
+    assert (ops.desk.rows(recorded), ops.desk.rows(shown)) == ([(left,)], [(left,)])
 
 
 def test_the_notice_of_many_conflicts_is_listed_below_the_maximum(ops: Ops, migrated_db: HubDatabase) -> None:
