@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -306,6 +307,116 @@ def test_a_start_somebody_asked_for_does_not_wait_behind_the_signals_of_the_devi
     finally:
         release.set()
         scheduler_signals.wait()
+
+
+def _two_queues(desk: Desk) -> tuple[list[str], str, UUID]:
+    """Three waiting sessions of the scene's workgroup and a younger one of another workgroup, with that workgroup."""
+    queue = [session for _task, session in in_turn(desk, None, None, None)]
+    draft = desk.scene.draft
+    response = desk.create(draft.founder, wg=draft.default_wg)
+    assert response.status_code == 200, response.text
+    return queue, response.json()["session"]["session_id"], UUID(draft.default_wg)
+
+
+def _turns_of(monkeypatch: pytest.MonkeyPatch, then: Callable[[], None] = lambda: None) -> list[str]:
+    """The sessions in the order of their turns from now on, each left as it is; `then` runs in every turn."""
+    turns: list[str] = []
+
+    def turn(_context: Any, _task: UUID, session_id: UUID, *_args: Any, **_kwargs: Any) -> int:
+        turns.append(str(session_id))
+        then()
+        return 0
+
+    monkeypatch.setattr(reschedule, "_placed", turn)
+    return turns
+
+
+def test_a_start_does_not_wait_behind_the_queue_of_another_workgroup(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5918: while the pass of a workgroup with three waiting sessions is under way, another one asks for a start: it
+    gets its turn after at most one more session of the queue, not after all of them."""
+    queue, asked, other = _two_queues(desk)
+    scheduler_signals.bind(desk.hub.app.state.hub)
+    scheduler_signals.wait()
+    asks = iter([other])
+
+    def ask() -> None:
+        for wg in asks:
+            scheduler_signals.on_workgroup(wg)
+
+    turns = _turns_of(monkeypatch, ask)
+    scheduler_signals.on_workgroup(UUID(desk.wg))
+    scheduler_signals.wait()
+    assert turns == [queue[0], queue[1], asked, queue[2]]
+
+
+def test_a_pass_over_two_workgroups_takes_them_in_turn(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5918: the pass of a device's signal or of the job: the younger session of the other workgroup comes second."""
+    queue, asked, other = _two_queues(desk)
+    scheduler_signals.wait()
+    turns = _turns_of(monkeypatch)
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg), other]) == 0
+    assert turns == [queue[0], asked, queue[1], queue[2]]
+
+
+def test_the_urgency_comes_before_the_turn_of_a_workgroup() -> None:
+    one, two = UUID(int=1), UUID(int=2)
+    rows = [
+        (UUID(int=number), UUID(int=number), wg, False, urgency)
+        for number, (wg, urgency) in enumerate(
+            [(one, "high"), (one, "high"), (one, "normal"), (one, "normal"), (two, "normal")], start=10
+        )
+    ]
+    assert [row[0].int for row in reschedule.in_turn(rows)] == [10, 11, 12, 14, 13]
+
+
+def test_the_pause_of_a_pass_holds_up_no_other_and_a_failing_step_ends_only_its_own(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    ran: list[tuple[int, int]] = []
+    begun, gate = threading.Event(), threading.Event()
+
+    def started(_where: str, params: tuple[Any, ...]) -> Iterator[float]:
+        number = params[0].int
+        if number == 0:
+            begun.set()
+            assert gate.wait(30)  # the others are queued while the first step of this pass runs
+        for step in range(2):
+            ran.append((number, step))
+            if number == 2:
+                raise RuntimeError("step broken")
+            yield 0.2 if number == 1 else 0.0
+
+    monkeypatch.setitem(scheduler_signals._context, "hub", object())
+    monkeypatch.setattr(scheduler_signals, "started", started)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        for number in range(4):
+            scheduler_signals.on_workgroup(UUID(int=number))
+            assert begun.wait(30)
+        gate.set()
+        scheduler_signals.wait()
+    # the first pass goes on beside the others; the second pauses and comes last; the third ends with its error
+    assert ran == [(0, 0), (0, 1), (1, 0), (2, 0), (3, 0), (3, 1), (1, 1)]
+    assert "scheduler.signal_failed work=started" in caplog.text
+    assert not scheduler_signals._STARTING.pending
+    assert not scheduler_signals._STARTING.drain
+
+
+def test_a_start_that_cannot_be_read_is_logged(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: Any) -> list[UUID]:
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(scheduler_signals, "waiting_wgs", broken)
+    scheduler_signals.bind(desk.hub.app.state.hub)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        scheduler_signals.on_workgroup(UUID(desk.wg))
+        scheduler_signals.wait()
+    assert "could not be re-scheduled" in caplog.text
+    monkeypatch.setitem(scheduler_signals._context, "hub", SimpleNamespace(pool=SimpleNamespace(closed=True)))
+    assert list(scheduler_signals.started(reschedule.BY_WG, (UUID(desk.wg),))) == []
 
 
 def test_the_attempts_after_a_model_credential_do_not_wait_behind_the_sweep_of_a_retired_device(

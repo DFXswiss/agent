@@ -273,13 +273,13 @@ def test_a_call_measured_at_the_client_ends_with_its_answer_not_with_the_placeme
     desk.online(desk.scene.device)
     returned = threading.Event()
     in_time: list[bool] = []
-    work = scheduler_signals.run
+    work = scheduler_signals.started
 
-    def run(where: str, params: tuple[Any, ...]) -> None:
+    def started(where: str, params: tuple[Any, ...]) -> Iterator[float]:
         in_time.append(returned.wait(10))
-        work(where, params)
+        return work(where, params)
 
-    monkeypatch.setattr(scheduler_signals, "run", run)
+    monkeypatch.setattr(scheduler_signals, "started", started)
     with unwaited():
         response = desk.create(desk.scene.writer)
         returned.set()

@@ -67,6 +67,7 @@ Narrowed by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-
     A subagent placed after its registration goes to any device with room, its parent's included, once that runner announced `subagent.beside`.
 13. **The most urgent task first.**
     Waiting sessions are placed by the urgency of their task, then by age.
+    Amended 2027-01-02 (#5918): within one urgency the workgroups take turns, each with its oldest session first ([ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md)).
 14. **The shown reason is the last judgment.**
     A waiting subagent names why the scheduler placed it nowhere, and nothing while no pass could judge it.
 
