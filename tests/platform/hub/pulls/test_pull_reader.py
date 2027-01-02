@@ -2158,6 +2158,24 @@ def test_below_a_thousand_points_the_reconciliation_waits_300_seconds(scene: Sce
     assert scene.one("SELECT reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == (300,)
 
 
+def test_a_low_core_window_leaves_the_reconciliation_at_60_seconds(scene: Scene) -> None:
+    """The reconciliation's pages spend GraphQL: fewer than 1,000 points of a window of `core` make the guard `slow`
+    and leave the period, so the mark stays younger than the 120 seconds it proves the mirror for (measured on
+    2027-01-02: at 300 seconds it did not, and every build then asked `core` for everything)."""
+    scene.run()
+    app = scene.reader.app
+    assert app is not None
+    app.guard.observe(999, scene.now() + 3000, "core", now=scene.now())
+    assert app.guard.state(scene.now()) == "slow"
+    for passed in (60, 120, 180):
+        scene.run(60)
+        assert scene.one("SELECT reader, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == (
+            "ok",
+            60,
+        )
+        assert _marks(scene)[1] == FIXED_NOW + timedelta(seconds=passed)
+
+
 def test_a_secondary_limit_ends_the_pass_and_keeps_the_queue(scene: Scene) -> None:
     scene.run()
     repo = scene.repo().id

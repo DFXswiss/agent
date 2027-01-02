@@ -402,6 +402,127 @@ def test_point_3_github_takes_no_commit_as_head_ref_the_reader_asks_rest(
     assert sum("asked over REST" in record.getMessage() for record in caplog.records) == 1
 
 
+def test_a_low_core_window_holds_the_rest_compares_to_one_read_per_slow_period(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """The period of the reconciliation does not follow `core` (`RateGuard.reconcile_seconds`), so the REST compares of
+    a read do: while a window of `core` has fewer than 1,000 points left, one read per `SLOW_RECONCILE_SECONDS` makes
+    them, at most `heads.REST_MAX`, and the reads between make none while the default branch's tip stands. Such
+    a read is a whole reconciliation all the same, marked as one. Once the window is over every read compares again."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False
+    known(scene)  # both reads compared over REST; the second one is where the slow period counts from
+    assert scene.reader.compare_rest
+    app = scene.reader.app
+    assert app is not None
+    mark = "SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s"
+    ASKED[:] = [format(0xF00 + number, "040x") for number in range(10)]
+    app.guard.observe(999, scene.now() + 400, "core", now=scene.now())
+    assert app.guard.reconcile_seconds(scene.now()) == 60
+    scene.github.rest.clear()
+    for _ in range(4):  # 60 to 240 seconds after the last compares
+        before = scene.one(mark, NAME)[0]
+        scene.run(60)
+        assert scene.github.rest == [], "a read spent the low window of core on compares"
+        assert scene.one(mark, NAME)[0] > before, "a read without compares was not marked as a reconciliation"
+    scene.run(60)  # 300 seconds: the read of the slow period
+    assert len(scene.github.rest) == heads.REST_MAX
+    scene.run(60)  # the window is still low, 40 seconds before its end
+    assert len(scene.github.rest) == heads.REST_MAX
+    scene.run(60)  # it is over
+    assert len(scene.github.rest) == 2 * heads.REST_MAX
+
+
+def test_a_spared_read_compares_a_moved_kept_tip_alone(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 1 of #5916, finding 1: while a window of `core` is low, a read that spares the bases made no compare at
+    all, so after a push to the default branch the moved kept tip waited for the next round of the slow period. Now that
+    read compares the kept tip alone and confirms the chain with the new tip; with a tip that stands it compares
+    nothing. The one compare is no round: the bases come 300 seconds after the last one, not later."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False
+    known(scene)  # the last round of compares
+    app = scene.reader.app
+    assert app is not None
+    ASKED[:] = [format(0xF00 + number, "040x") for number in range(10)]
+    app.guard.observe(999, scene.now() + 3000, "core", now=scene.now())
+    scene.github.rest.clear()
+    at(scene, C, A, B)  # a plain push: the tip moved
+    scene.run(60)
+    alone = [f"/repos/{NAME}/compare/{C}...{B}"]
+    assert scene.github.rest == alone, "a spared read compares the moved kept tip and nothing else"
+    assert answer(scene)[3] == C, "the spared read did not confirm the chain with the new tip"
+    for _ in range(3):  # 120 to 240 seconds after the round, the tip stands
+        scene.run(60)
+        assert scene.github.rest == alone
+    scene.run(60)  # 300 seconds
+    assert len(scene.github.rest) == 1 + heads.REST_MAX, "the compare of the tip alone put the next round off"
+
+
+@pytest.mark.parametrize(
+    ("error", "sent"),
+    [(GitHubAppError("unavailable", 502), heads.REST_MAX), (GitHubAppError("rate_limited", 403), 1)],
+    ids=["every compare fails", "a hold"],
+)
+def test_a_round_of_compares_github_answers_nothing_of_is_made_again_by_the_next_read(
+    writer: psycopg.Connection[Any],
+    pool: Any,
+    key: Any,
+    frames: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    error: GitHubAppError,
+    sent: int,
+) -> None:
+    """Review 1 of #5916, finding 2: the time of a round was kept before its first request, so a round that a hold ended
+    or whose compares all failed spared the bases for 300 seconds although GitHub had answered nothing. Only an answer
+    counts now: the next read makes the round again, and the one after that answered round spares the bases."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False
+    known(scene)
+    app = scene.reader.app
+    assert app is not None
+    ASKED[:] = [format(0xF00 + number, "040x") for number in range(10)]
+    app.guard.observe(999, scene.now() + 3000, "core", now=scene.now())
+    usual = app.rest
+    tried: list[str] = []
+
+    async def failing(path: str, *_args: Any, **_kwargs: Any) -> Any:
+        tried.append(path)
+        raise error
+
+    monkeypatch.setattr(app, "rest", failing)
+    scene.run(300)  # the round of the slow period
+    assert len(tried) == sent
+    monkeypatch.setattr(app, "rest", usual)
+    scene.github.rest.clear()
+    scene.run(60)
+    assert len(scene.github.rest) == heads.REST_MAX, "a round without an answer spared the next read's compares"
+    scene.run(60)
+    assert len(scene.github.rest) == heads.REST_MAX, "the answered round did not spare the bases"
+
+
+def test_a_round_of_bases_github_does_not_know_counts_as_answered(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """A 404 is GitHub's answer that it does not know the commit: a round of such bases is not made again by every read
+    of a low window of `core`, which would spend `heads.REST_MAX` requests every 60 seconds."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False
+    known(scene)
+    app = scene.reader.app
+    assert app is not None
+    ASKED[:] = [format(0xF00 + number, "040x") for number in range(10)]
+    scene.github.repos[NAME].unknown = set(ASKED)
+    app.guard.observe(999, scene.now() + 3000, "core", now=scene.now())
+    scene.github.rest.clear()
+    scene.run(300)  # the round of the slow period
+    assert len(scene.github.rest) == heads.REST_MAX
+    scene.run(60)
+    assert len(scene.github.rest) == heads.REST_MAX, "a round of unknown commits was made again at once"
+
+
 def test_point_3_github_takes_a_commit_as_head_ref_no_rest(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:

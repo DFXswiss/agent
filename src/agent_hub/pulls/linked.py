@@ -73,8 +73,8 @@ nothing either. The ties are those of the statement's snapshot.
   one known closed, which may be reopened, unless its newest read failed). Per pass at most
   `REPOS_PER_PASS` repositories, each with one GraphQL query of at most `PULLS_PER_QUERY` pull requests (`state`,
   `updatedAt`), with a client of the core organization's installation bound to every repository it reaches
-  (`agent_hub.github_access.linked_client_for`) and only while its budget is `ok` (above 1,000 points, the bound
-  where the pull reader stretches its reconciliation, ADR-1137 section 3), so it never takes the reader's points. The
+  (`agent_hub.github_access.linked_client_for`) and only while its budget is `ok` (above 1,000 points of every live
+  window, the bound of the guard's state `slow`, ADR-1137 section 3), so it never takes the reader's points. The
   pass claims what it reads first (`claim`, under the transaction lock `LOCK_KEY`) and holds no connection while GitHub
   answers. A `pull_request` delivery (`agent_hub.pulls.handoff`, ADR-2032) writes the state at once (`from_delivery`).
 - Every named pull request the hub cannot read has a visible cause (`read_error`), never an end: the code of the App
