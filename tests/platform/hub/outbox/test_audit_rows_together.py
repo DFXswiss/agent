@@ -26,6 +26,8 @@ READ = "read.session.get_operation"
 PING = "ping.delivered"
 STEP = "subagent.finished"
 APPEND = "INSERT INTO hub.audit"
+LOOKED = ("SELECT s.id, s.org_id", "SELECT org_id, wg_id, task_id, id, device_id", "SELECT s.depth", "SELECT p.")
+"""How the reads of a session, of its actor and of open pings begin, for one item and for all of a part."""
 REFUSED = 4
 """The alert the database refuses as data in the tests of a refused row (`refusing`)."""
 
@@ -77,6 +79,43 @@ def test_the_audit_rows_of_a_part_are_appended_together(outbox: Outbox, appends:
     # the row that takes the lock and the seven others together; eight while each item appended its own
     assert len(appends) <= 2, appends
     assert chain(outbox) == list(range(1, 10))
+
+
+@pytest.fixture
+def selects(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The reads of sessions and of open pings by the pushes, in their order."""
+    found: list[str] = []
+    done = timing.statement_done
+
+    def measured(query: Any, seconds: float, **options: Any) -> None:
+        done(query, seconds, **options)
+        owner = timing.CURRENT.get()
+        if owner is not None and owner.route == ROUTE and options.get("fixed") is None and not options.get("command"):
+            text = timing.shape_of(query).text
+            if text.startswith(LOOKED):  # a shape is cut, so its beginning tells it
+                found.append(text)
+
+    monkeypatch.setattr(timing, "statement_done", measured)
+    return found
+
+
+def test_the_sessions_and_open_pings_of_a_part_are_read_once(outbox: Outbox, selects: list[str]) -> None:
+    """Every read of a step asks for its session, its actor and the pings it proves: once per part, not per item."""
+    sessions = [outbox.session()[1] for _ in range(2)]
+    assert outbox.statuses(alert(outbox, 1)) == [(1, "ok", None)]
+    selects.clear()
+    # the first item takes the audit lock, behind which the pings are read together
+    items = [alert(outbox, 2), *(read(outbox, seq, sessions[seq % 2]) for seq in range(3, 11))]
+    assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * 9
+    assert len(selects) == 2, selects
+    rows = outbox.desk.rows("SELECT session_id, actor_id, actor_kind FROM hub.audit WHERE action = %s", READ)
+    assert {(str(row[0]), str(row[1]), row[2]) for row in rows} == {(each, each, "main_agent") for each in sessions}
+
+
+def test_an_unknown_session_among_known_ones_is_refused_alone(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    items = [read(outbox, 1, session), read(outbox, 2, new_id()), read(outbox, 3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "not_found"), (3, "ok", None)]
 
 
 def test_a_kept_row_keeps_its_place_before_a_row_that_is_appended_at_once(outbox: Outbox, appends: list[str]) -> None:
