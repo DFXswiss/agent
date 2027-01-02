@@ -5,7 +5,7 @@ runner is delayed takes no new work while another device can, and the hub's text
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -979,7 +979,8 @@ def test_the_job_finds_a_connected_device_whose_reports_stopped(
     assert f"{device.id}:behind({late:.0f}s)" in caplog.text
     two.transition(session, "working", device=device)
     assert jobs.measure_delivery(context) == 0
-    assert delivery.STATE.unheard() == {}
+    # the report came: what the job still keeps of it counts for nothing (`Unheard.missed`)
+    assert [owed.missed for owed in delivery.STATE.unheard().values()] == [load.online_after(two.hub.clock(), 30)]
 
 
 def test_a_device_that_has_nothing_to_report_is_not_delayed(two: Desk) -> None:
@@ -1012,9 +1013,9 @@ def test_a_report_the_hub_refused_is_no_delay(two: Desk, sample: str) -> None:
     assert jobs.measure_delivery(context) == 0
 
 
-def unheard(desk: Desk) -> dict[str, watchdog.Unheard]:
+def unheard(desk: Desk, before: Mapping[str, watchdog.Unheard] | None = None) -> dict[str, watchdog.Unheard]:
     with desk.hub.pool.connection() as connection:
-        return watchdog.unheard(connection, load.online_after(desk.hub.clock(), 30), {})
+        return watchdog.unheard(connection, load.online_after(desk.hub.clock(), 30), before or {})
 
 
 def test_which_heartbeats_prove_a_missing_report(two: Desk) -> None:
@@ -1072,6 +1073,110 @@ def test_a_turn_that_ended_again_unheard_is_a_missing_report(two: Desk) -> None:
     found = unheard(two)
     assert {name: owed.first for name, owed in found.items()} == {session: worked}
     assert watchdog.unheard_lags(found, two.hub.clock()) == {device.id: timedelta(seconds=60)}
+
+
+def last_worked(desk: Desk, session: str, device: Actor, at: datetime) -> None:
+    """The last heartbeat of the device that named the session `working` came at `at`."""
+    desk.execute(
+        "UPDATE hub.device_presence SET worked_at = jsonb_build_object(%s::text, %s::float8) WHERE device_id = %s",
+        session,
+        at.timestamp(),
+        device.id,
+    )
+
+
+def test_reports_that_stop_after_a_refused_one_are_found(two: Desk) -> None:
+    """The hub refused a report and keeps its state, which a later sample shows: the report did not wait. When the
+    outbox stands still afterwards, the time counts from the first frame after that sample that names the session
+    further on, not from the frame of the refused report - and not at all while no frame came since."""
+    context = two.hub.app.state.hub
+    session, device = reported(two, *READY, "working", "idle")
+    heartbeat_names(two, session, "working")
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, 60)
+    sampled(two, device, two.hub.clock())
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, delivery.BEHIND_SECONDS + 1)
+    assert jobs.measure_delivery(context) == 0  # no frame since the sample
+    assert not delivery.STATE.unheard()[session].waits
+    heartbeat_names(two, session, "working")
+    began = two.hub.clock()
+    assert jobs.measure_delivery(context) == 0
+    assert (delivery.STATE.unheard()[session].first, delivery.STATE.unheard()[session].waits) == (began, True)
+    pass_time(two, delivery.BEHIND_SECONDS)
+    heartbeat_names(two, session, "working")  # the count stays at the first frame after the sample
+    assert jobs.measure_delivery(context) == 0
+    pass_time(two, 1)
+    assert jobs.measure_delivery(context) == 1
+    assert delivery.STATE.behind(two.hub.clock()) == {device.id: delivery.BEHIND_SECONDS + 1.0}
+    sampled(two, device, two.hub.clock())  # the outbox moves again and passed this one too
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.unheard()[session].first == began
+
+
+def test_the_count_begins_anew_with_a_newer_report_and_on_another_device(two: Desk) -> None:
+    """A report that came changes since when the hub reads its state: what a heartbeat named before it says nothing of
+    the next report, also while the states still differ. Neither does the count of another device."""
+    session, device = reported(two, "vm_assigning")
+    other = two.scene.other_device if device.id == two.scene.device.id else two.scene.device
+    heartbeat_names(two, session, "sandbox_ready")
+    first = unheard(two)
+    assert first[session].first == two.hub.clock()
+    pass_time(two, 200)
+    heartbeat_names(two, session, "sandbox_ready")
+    assert unheard(two, first) == first  # the same report is still missing
+    two.transition(session, "vm_ready", device=device)
+    pass_time(two, 20)
+    heartbeat_names(two, session, "sandbox_ready")
+    [found] = unheard(two, first).values()
+    assert (found.first, found.began > first[session].began, found.waits) == (two.hub.clock(), True, True)
+    elsewhere = {session: replace(found, device=other.id, first=found.first - timedelta(hours=1))}
+    assert unheard(two, elsewhere) == {session: found}
+
+
+def test_a_session_named_in_both_columns_counts_once_from_its_earliest_frame(two: Desk) -> None:
+    """One pass finds the session twice, by its state and by when it last worked: it owes one report, since the earlier
+    of the two frames. After a sample that passed that one the later frame counts."""
+    session, device = reported(two, *READY, "working", "idle")
+    pass_time(two, 20)
+    earlier = two.hub.clock()
+    last_worked(two, session, device, earlier)
+    pass_time(two, 60)
+    heartbeat_names(two, session, "working")
+    found = unheard(two)
+    assert {name: (owed.first, owed.waits) for name, owed in found.items()} == {session: (earlier, True)}
+    assert watchdog.unheard_lags(found, two.hub.clock()) == {device.id: timedelta(seconds=60)}
+    sampled(two, device, earlier + timedelta(seconds=30))
+    [after] = unheard(two, found).values()
+    assert (after.first, after.waits) == (two.hub.clock(), True)
+    assert not unheard(two)[session].waits  # without the count before, the earliest frame and the sample after it
+
+
+def test_a_connection_that_drops_between_two_measurements_keeps_the_count(two: Desk) -> None:
+    """A measurement does not find the device connected: what it owed counts for nothing then, and from its first frame
+    again once the device is back. Kept for `UNHEARD_KEPT_SECONDS`, and not carried past a report that came."""
+    context = two.hub.app.state.hub
+    session, device = reported(two, "vm_assigning")
+    heartbeat_names(two, session, "vm_ready")
+    first = two.hub.clock()
+    assert jobs.measure_delivery(context) == 0
+    two.hub.clock.advance(delivery.BEHIND_SECONDS - 14)  # no device is connected
+    away = load.online_after(two.hub.clock(), 30)
+    assert jobs.measure_delivery(context) == 0
+    kept = delivery.STATE.unheard()
+    assert [(owed.first, owed.missed) for owed in kept.values()] == [(first, away)]
+    assert watchdog.unheard_lags(kept, two.hub.clock()) == {}
+    pass_time(two, 15)
+    assert jobs.measure_delivery(context) == 1
+    assert delivery.STATE.behind(two.hub.clock()) == {device.id: delivery.BEHIND_SECONDS + 1.0}
+    assert [(owed.first, owed.missed) for owed in delivery.STATE.unheard().values()] == [(first, None)]
+    two.transition(session, "vm_ready", device=device)
+    gone = unheard(two, kept)
+    assert gone == kept  # still kept from the first read that missed it
+    pass_time(two, watchdog.UNHEARD_KEPT_SECONDS - 16)
+    assert unheard(two, gone) == gone
+    pass_time(two, 1)
+    assert unheard(two, gone) == {}
 
 
 def test_a_missing_report_counts_up_to_the_cap_of_every_delay() -> None:

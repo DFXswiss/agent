@@ -515,12 +515,14 @@ def moved_on(state: str, named: str | None) -> bool:
 class Unheard:
     """A report the device of an open session owes the hub (`unheard`): the session's state at the hub since `began`,
     when a heartbeat named it in a later one for the first time (`first`), and the device's time of its newest sample
-    that came through its outbox (`passed`)."""
+    that came through its outbox (`passed`). `missed`: a read did not find it any more, since then (None: the newest
+    read found it); it is kept for a while and counts for nothing until a read finds it again (`unheard`)."""
 
     device: str
     began: datetime
     first: datetime
     passed: datetime
+    missed: datetime | None = None
 
     @property
     def waits(self) -> bool:
@@ -537,64 +539,96 @@ class Unheard:
         return self.passed <= self.first + timedelta(seconds=ON_TIME_SECONDS)
 
 
+UNHEARD_KEPT_SECONDS = LAG_CAP_SECONDS
+"""How long `unheard` keeps a missing report that its reads do not find any more (`Unheard.missed`), by the time its
+reads count a device as connected from: as long as a delay counts at most, so the memory of the job stays small."""
 UNHEARD_SQL = (
-    "SELECT p.device_id::text, s.id::text, s.state, f.state, f.at, s.since, q.ts FROM hub.device_presence p"
-    " JOIN hub.device_vm_queue q ON q.device_id = p.device_id CROSS JOIN LATERAL ("
+    "SELECT p.device_id::text, s.id::text, s.state, s.named, s.at, s.since, s.ts FROM hub.device_presence p"
+    " CROSS JOIN LATERAL (SELECT o.id, o.state, f.state AS named, f.at, q.ts,"
+    " CASE WHEN o.state = 'requested' THEN GREATEST(o.active_at, o.placed_at) ELSE o.active_at END AS since"
+    " FROM hub.device_vm_queue q JOIN hub.session o ON o.device_id = q.device_id"
+    " AND o.state NOT IN ('stopped', 'failed') AND o.state <> 'stopping' JOIN ("
     "SELECT e.key, e.value ->> 0 AS state, (e.value ->> 1)::float8 AS at FROM"
     f" jsonb_each(COALESCE(p.reported_states -> '{BEFORE}', '{{}}'::jsonb) || p.reported_states) e"
     " WHERE jsonb_typeof(e.value) = 'array'"
     f" UNION ALL SELECT w.key, '{WORKING}', w.value::float8 FROM jsonb_each(p.worked_at) w) f"
-    " CROSS JOIN LATERAL (SELECT o.id, o.state, CASE WHEN o.state = 'requested' THEN GREATEST(o.active_at, o.placed_at)"
-    " ELSE o.active_at END AS since FROM hub.session o WHERE o.id = f.key::uuid AND o.device_id = p.device_id"
-    " AND o.state <> f.state AND o.state NOT IN ('stopping', 'stopped', 'failed') LIMIT 1) s"
-    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND s.since < to_timestamp(f.at - %s)"
+    " ON f.key = o.id::text AND f.state <> o.state WHERE q.device_id = p.device_id OFFSET 0) s"
+    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND s.since < to_timestamp(s.at - %s)"
     " AND (s.state = 'requested' OR (SELECT t.reported_by FROM hub.session_transition t WHERE t.session_id = s.id"
-    " ORDER BY t.seq DESC LIMIT 1) = p.device_id) ORDER BY p.device_id, s.id, f.at"
+    " ORDER BY t.seq DESC LIMIT 1) = p.device_id) ORDER BY p.device_id, s.id, s.at"
 )
 """The open sessions of every connected device that a heartbeat named in another state than the hub reads, more than a
 moment after the hub received that state (`requested`: after it placed the session), with both states: what the last
 frame said, and when one last said `working` (`device_presence.worked_at`, which also shows a turn that ended again).
 Both times are the hub's: of the frame, and of the newest transition (`session.active_at`). A state the hub set itself
-is no report of the device and left out. One row per device, and for each session its heartbeats name one read by the
-primary key of the session and, where the states differ for so long, one of its newest transition. A device names at
-most `agent_hub.stream.presence.KEPT_SESSIONS` sessions in each of the three places (twice as many from before a
-connect until its first frame), so the reads are bounded whatever it sends."""
+is no report of the device and left out.
+
+Its reads follow the open sessions, never what a device names: per device the open sessions on it (the partial index
+`session_device_open`), joined with the words of its heartbeats by their text, and, where the states differ for so
+long, the newest transition of the session. `worked_at` keeps a session for 2 hours, also one that ended meanwhile, so
+a read of the session row for every word - as the statement did at first - cost one read for each session that ended
+on the device lately, up to 2,000 per device, which no maximum holds with hundreds of devices. A word that names no
+open session of the device is dropped without a read. The words themselves are bounded: a device names at most
+`agent_hub.stream.presence.KEPT_SESSIONS` sessions in each of the three places (twice as many from before a connect
+until its first frame). `OFFSET 0` keeps the planner from merging the inner query into the outer one, so the words of
+each device are unpacked once."""
 
 
 def unheard(connection: Connection, online_after: datetime, before: Mapping[str, Unheard]) -> dict[str, Unheard]:
     """The reports the connected devices owe the hub, by session: a heartbeat, which does not pass the outbox, showed
     that the session moved on (`moved_on`), and the report of that has not come. A device that has nothing to report
     names its sessions as the hub reads them and owes none. `before`: the last answer, whose `first` stays while the
-    hub holds no newer report of the session, so the time since then is a delay the report has at least.
+    hub holds no newer report of the session from the same device, so the time since then is a delay the report has at
+    least.
+
+    **A sample that passed it.** Once a sample shows that the outbox passed the report `before` counts from
+    (`Unheard.waits`), that report did not wait, and its `first` says nothing of a later one: the hub may keep the state
+    it refused the report for, and the outbox may stand still afterwards. So the count of the session begins anew with
+    the first frame after that sample that names it further on, and stays as it is until one does.
+
+    **A read that does not find it.** A report of `before` that this read does not find is kept for
+    `UNHEARD_KEPT_SECONDS` (`Unheard.missed`) and counts for nothing meanwhile: the connection of its device may have
+    dropped for a moment, and a device that connects every few seconds would never be found late otherwise. Found again
+    in the same state of the hub and on the same device, it keeps its `first`: the hub held no report since, so the one
+    a heartbeat proved then is still owed. A report that came changes `began`, and the count begins anew.
 
     A heartbeat sent while a report was on its way may arrive after it, so the first `ON_TIME_SECONDS` of a state prove
     nothing. Left out is a device whose samples never came (`hub.device_vm_queue`), since nothing shows then whether its
     outbox passed the report (`Unheard.waits`). A session `before` does not hold begins anew with the time of the
-    frame that names it now: after a start of the hub, and after a read that did not find its device connected.
+    earliest frame that names it now, after a start of the hub for one.
 
-    One statement however many devices are connected, without JIT as `report_lags`: the planner counts a read of every
-    session the heartbeats name as expensive, and compiling it anew with every pass costs more than it saves."""
+    One statement however many devices are connected, without JIT as `report_lags`: the planner counts the words of
+    every heartbeat as expensive, and compiling the statement anew with every pass costs more than it saves."""
     connection.execute(NO_JIT)
-    found: dict[str, Unheard] = {}
-    for device, session, state, named, at, since, passed in connection.execute(
+    named: dict[str, tuple[str, datetime, datetime, list[datetime]]] = {}
+    for device, session, state, said, at, since, passed in connection.execute(
         UNHEARD_SQL, (online_after, ON_TIME_SECONDS)
     ).fetchall():
-        if not moved_on(state, named):
-            continue
-        first = datetime.fromtimestamp(at, UTC)
-        for known in (found.get(session), before.get(session)):
-            if known is not None and (known.device, known.began) == (device, since):
+        if moved_on(state, said):  # the frames of a session come in the order of their times
+            named.setdefault(session, (device, since, passed, []))[3].append(datetime.fromtimestamp(at, UTC))
+    found: dict[str, Unheard] = {}
+    for session, (device, since, passed, frames) in named.items():
+        first, known = frames[0], before.get(session)
+        if known is not None and (known.device, known.began) == (device, since):
+            if replace(known, passed=passed).waits:
                 first = min(first, known.first)
+            else:
+                first = next((frame for frame in frames if frame > passed), known.first)
         found[session] = Unheard(device, since, first, passed)
+    kept = timedelta(seconds=UNHEARD_KEPT_SECONDS)
+    for session, known in before.items():
+        missed = online_after if known.missed is None else known.missed
+        if session not in found and online_after - missed < kept:
+            found[session] = replace(known, missed=missed)
     return found
 
 
 def unheard_lags(found: Mapping[str, Unheard], now: datetime) -> dict[str, timedelta]:
     """How long the oldest report each device owes the hub (`unheard`) waits at least, within the bounds of
-    `report_lag`; a device that owes none is missing."""
+    `report_lag`; a device that owes none is missing, and a report the newest read did not find counts for nothing."""
     lags: dict[str, timedelta] = {}
     for owed in found.values():
-        if owed.waits:
+        if owed.missed is None and owed.waits:
             lags[owed.device] = max(lags.get(owed.device, timedelta(0)), _bounded(now - owed.first))
     return lags
 

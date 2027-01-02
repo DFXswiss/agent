@@ -18,9 +18,10 @@ history of production (933 steps on 2026-12-25).
 device reported. So every open session of the estate has `STEPS` reported steps, and one device reports late. Its figure
 is the row `WORK delivery.behind` of the response times (`measured-work.csv`), which the list alone judges.
 
-`watchdog.unheard` reads every connected device in one statement as well and, for each session its heartbeats name, the
-row of the session: here every open session of the estate twice, by its state and by when it last worked. Its figure is
-the row `WORK delivery.unheard`.
+`watchdog.unheard` reads every connected device in one statement as well: its open sessions, and what its heartbeats
+name of them - here every open session of the estate twice, by its state and by when it last worked, beside `ENDED`
+sessions per device that worked within the last two hours and ended since. Its figure is the row
+`WORK delivery.unheard`.
 
 Two calls that store such steps are measured as a whole at the hub (ADR-1191 section 2, `HubTime`), each call for
 another session with such a history: `POST /v1/device/outbox` with a paused session's step to `resuming`, which reads
@@ -40,6 +41,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.failover import watchdog
 from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import transitions
+from agent_hub.stream import presence
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -69,6 +71,9 @@ LONG = 2 * TRIES
 LONG_STEPS = 933
 LATE_SECONDS = 600
 """How late the reports of one device of the estate reach the hub: more than `delivery.BEHIND_SECONDS`."""
+ENDED = 1_600
+"""Ended sessions each device still names in `worked_at`: nearly all of the about 1,650 that ended on each device of
+the estate, so with its open ones a device stays below what the column keeps (`presence.KEPT_SESSIONS`)."""
 
 
 def _credited(owner: psycopg.Connection[Any], sessions: list[UUID], now: datetime) -> None:
@@ -179,7 +184,9 @@ def _called(
 
 def _named(owner: psycopg.Connection[Any], crowd: list[UUID], now: datetime) -> None:
     """The heartbeats of every device name its open sessions, those of the crowd at work and the others as the hub reads
-    them, each at work once before the hub's last report; every device has sent a sample."""
+    them, each at work once before the hub's last report; every device has sent a sample. `worked_at` also holds
+    `ENDED` sessions that ended on the device since, each at work an hour ago: the column keeps a session for two
+    hours, whatever became of it."""
     owner.execute(
         "UPDATE hub.device_presence p SET reported_states = n.named, worked_at = n.worked FROM (SELECT s.device_id,"
         " jsonb_object_agg(s.id::text, jsonb_build_array(CASE WHEN s.id = ANY(%(crowd)s) THEN 'working'"
@@ -189,6 +196,21 @@ def _named(owner: psycopg.Connection[Any], crowd: list[UUID], now: datetime) -> 
         " WHERE n.device_id = p.device_id",
         {"crowd": crowd, "at": now.timestamp()},
     )
+    owner.execute(
+        "UPDATE hub.device_presence p SET worked_at = COALESCE(p.worked_at, '{}'::jsonb) || n.worked FROM ("
+        "SELECT k.device_id, jsonb_object_agg(k.id::text, %(at)s::float8) AS worked FROM ("
+        "SELECT s.device_id, s.id, row_number() OVER (PARTITION BY s.device_id ORDER BY s.id) AS place"
+        " FROM hub.session s WHERE s.device_id IS NOT NULL AND s.state = 'stopped') k"
+        " WHERE k.place <= %(ended)s GROUP BY k.device_id) n WHERE n.device_id = p.device_id",
+        {"at": (now - timedelta(hours=1)).timestamp(), "ended": ENDED},
+    )
+    named = owner.execute(
+        "SELECT count(*), min(n.sessions), max(n.sessions) FROM hub.device_presence p, LATERAL ("
+        "SELECT count(*) AS sessions FROM jsonb_object_keys(p.worked_at)) n WHERE p.worked_at IS NOT NULL"
+    ).fetchone()
+    assert named is not None
+    assert named[0] >= DEVICES
+    assert ENDED <= named[1] <= named[2] <= presence.KEPT_SESSIONS, named
     owner.execute(
         "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries)"
         " SELECT p.device_id, %s, '{}', '[]' FROM hub.device_presence p ON CONFLICT (device_id) DO NOTHING",
@@ -254,7 +276,8 @@ def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
         # checked, so the first call is among the figures
         every = now - timedelta(hours=1)
         owed = _slowest(lambda: watchdog.unheard(connection, every, {}))
-        measured("delivery.unheard", max(owed), f"{DEVICES} devices, {RESTING} open sessions, each named twice")
+        volume = f"{DEVICES} devices, {RESTING} open sessions, each named twice, {ENDED} ended ones named per device"
+        measured("delivery.unheard", max(owed), volume)
         missing = watchdog.unheard(connection, every, {})
         assert set(missing) == {str(item) for item in crowd}
         assert {owes.device for owes in missing.values()} == {str(device)}

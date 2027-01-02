@@ -21,7 +21,9 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   after its connection ended the load measurement alone is stored, its free figure only beside the disk figures of the
   stored capacity. The states of the sessions it names go to `reported_states` (session ID to state and the hub's time
   of the frame): they do not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
-  (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
+  (`agent_hub.failover.watchdog`), and the job `scheduler.delivery` that a device owes the hub a report
+  (`agent_hub.failover.watchdog.unheard`, which reads `worked_at` as well); nothing else reads them. Every frame adds
+  its share, because a heartbeat may be
   split into several, and an entry goes once a complete heartbeat left the session out (`WHOLE`). A connect
   keeps the entries apart, as the words of an earlier connection (`BEFORE`). Beside them stand the time of the newest
   frame, of the first frame of the newest heartbeat, of the newest heartbeat known to be complete and since when none
