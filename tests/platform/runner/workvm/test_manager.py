@@ -928,6 +928,9 @@ def test_ensure_running_accepts_only_running_vms(world: World) -> None:
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
         assert (await vms.ensure_running(vm)).state == "running"
+        with vms._refusing(vm.id), pytest.raises(WorkVmError, match="workvm_gone"):  # its end is being written
+            await vms.ensure_running(vm)
+        assert (await vms.ensure_running(vm)).state == "running"
         codes = []
         for state in ("starting", "deleted"):
             await records.update(vms.deps.db, vm.id, state=state)

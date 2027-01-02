@@ -75,7 +75,9 @@
   another VM holds is deleted without the mark `deleting`, which holds the slot (`_mark_deleting`, `_delete_parked`);
   when Lima fails it stays stopped, and its release answers `upstream_error` (`RELEASE_FAILED`) instead of `released`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
-  the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way.
+  the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way. A main
+  session whose own VM ended by itself stays in its own scope: its next `workvm_exec` starts an own VM, and nothing is
+  read from the task VM until the session requests that one or releases its own (`_located`).
 - **implicit start in flight**: the start of an implicit VM runs as its own asyncio task, remembered per scope (the
   task, or the session of a subagent: `_vm_of`) in memory only (`starting`); a further `workvm_exec` or
   `workvm_browse` of the scope joins it instead of starting another VM. A call waits for the start at most
@@ -355,9 +357,8 @@ START_KEPT = (
 """The message when a stopped VM that may hold unsaved work did not start for a reason that does not pass by itself."""
 NOT_THERE = (
     "The stopped work VM did not start: the device that holds its disk is not reachable or has no room for it right"
-    " now. It is kept stopped with its files on that device, but not for ever: it goes when the session ends or when"
-    " the time a stopped VM is kept is over. Try again in a few minutes. When it keeps failing, tell the user what may"
-    " be lost: workvm.release gives this work VM and its files up at once, and the next request gets a new one."
+    " now. A stopped work VM is not kept: this one goes with the files on its disk, usually within a few minutes, and"
+    " the next request after that gets a new one. Tell the user what may be lost, and try again in a few minutes."
 )
 """The message when a stopped VM on another device could not start again (`WorkVms._resume_placed`)."""
 STOPPED = "Stopped"
@@ -1884,8 +1885,9 @@ class WorkVms:
         self.unsure: dict[str, str] = {}
         """Those of `ending` whose end may not have begun, each with the child whose row says it (`end_unsure`)."""
         self.marking = asyncio.Lock()
-        """One writer at a time for the mark of `ending` on the rows of the VMs (`end_marks`, `_release_unneeded`,
-        `_restore`)."""
+        """One writer at a time for the mark of `ending` on the rows of the VMs (`end_marks`, `_release_unneeded`)."""
+        self.refusing: set[str] = set()
+        """The work VMs whose confirmed end is being written to their row (`_refusing`): no call begins in them."""
         self.older: dict[str, Older] | None = None
         """The VMs that may still run a job from before this daemon, by ID (`older_job`); None before the first look."""
         self.older_looked = -math.inf
@@ -2056,7 +2058,8 @@ class WorkVms:
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
-        (`request`) or releases its own VM (`release`)."""
+        (`request`) or releases its own VM (`release`). One whose own VM ended by itself is known by its rows
+        (`records.keeps_own_scope`)."""
         self.left: list[WorkVm] | None = None
         """The live VMs when this daemon started (`left_over`, taken once)."""
         self.alarm = PassAlarm(self._alarm_line, "workvm")
@@ -4475,8 +4478,8 @@ class WorkVms:
         in flight (an implicit start, an explicit `workvm.request` or a resume, `_start_in_flight`), a job from before a
         restart or a job list that cannot be read): the answer is `released: false` with `in_use` (log
         `release_refused ... holders=<n>`); a running job of another session is never ended by a release. The check
-        runs under the VM's lock in `_delete` (`keep_for`), and the calls are looked at again after the VM is marked
-        `deleting`, as `unless_busy` does: a call that began meanwhile keeps the VM as well."""
+        runs under the VM's lock in `_delete` (`keep_for`), and the calls are looked at again right before the
+        VM is marked `deleting`, as `unless_busy` does: a call that began meanwhile keeps the VM as well."""
         own = session.id if session.parent_id is not None or params.get("scope", "task") == "session" else None
         cancelled = None
         if own is not None:
@@ -4543,8 +4546,9 @@ class WorkVms:
         """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
         start of its own scope still in flight is cancelled (`_cancel_starts`; what it left goes with `reason`, else
         `failed`), and its own scope and its kept start failure are forgotten. A call resizing that start (`_implicit`)
-        may begin a larger one meanwhile: that one goes as well, until no start of the scope is in flight. Returns the
-        last start it cancelled itself."""
+        may begin a larger one meanwhile: that one goes as well, until no start of the scope is in flight. With `reason`
+        the session chose it (a release, a request of the task VM), so its own VMs that ended before hold it there no
+        more either (`records.leave_own_scope`). Returns the last start it cancelled itself."""
         key = ("session", session.id)
         cancelled: Starting | None = None
         while self.starting.get(key) is not None:
@@ -4552,6 +4556,8 @@ class WorkVms:
                 cancelled = start
         self.own_scope.discard(session.id)
         self.start_failed.pop(key, None)
+        if reason is not None:
+            await records.leave_own_scope(self.deps.db, session.id)
         return cancelled
 
     async def delete(
@@ -4576,14 +4582,15 @@ class WorkVms:
         failed deletion leaves the row `deleting` for the sweep - a stopped VM whose slot another VM holds stays
         `stopped` instead, `_delete_parked`). With `unless_busy` (a VM replaced by a larger one,
         ADR-390) only a running VM without a call or a job in progress, or a stopped one, goes - checked under the
-        VM's lock before it is marked `deleting`, and the calls again after, also one that began and ended meanwhile;
-        else `InUse` and the VM stays as it was. With `retiring` (`retire`) only a VM goes that still runs under the
-        VM's lock, else False, and one that ends for `idle` stays for a call as well. `look`: what the caller saw before
-        it asked for the jobs; the VM stays when it was used since (`_used_since`), looked at the same two times. A job
-        still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing session). `keep_for` (a
-        release, `release`): what holds the VM for another session (`_held_by`) is looked at under the VM's lock before
-        the VM is marked, and the calls again after; whatever holds it goes into `holders`, the VM stays as it was and
-        the answer is False. A VM that stays keeps the reason its row had (`_restore`, `_held_for_jobs`).
+        VM's lock, and the calls again once its jobs answered, also one that began and ended meanwhile; else `InUse`.
+        With `retiring` (`retire`) only a VM goes that still runs under the VM's lock, else False, and one that ends for
+        `idle` stays for a call as well. `look`: what the caller saw before it asked for the jobs; the VM stays when it
+        was used since (`_used_since`), looked at the same two times. A job still running ends with the VM and keeps why
+        (`lost_jobs`; `by`: the releasing session). `keep_for` (a release, `release`): what holds the VM for another
+        session (`_held_by`) is looked at under the VM's lock, and the calls again after; whatever holds it goes into
+        `holders` and the answer is False. Every look comes before the mark `deleting`, which the sweep and a restart
+        finish without another one: a VM that stays was never marked and keeps its row as it is, with the reason of a
+        hold (`_held_for_jobs`), and a call that begins while the mark is written is refused (`_refusing`).
         With `saved_for` (`give_back_pass`: the suspended
         sessions, `records.suspended_users`, whose checkpoints hold what is in it) only a VM goes that is still stopped
         since the same stop with nothing unsaved and without a call, while exactly these sessions could still use it and
@@ -4669,22 +4676,20 @@ class WorkVms:
                 unless_busy and await self._in_use(current, reason, listed=current.remote_placement is not None)
             ):
                 raise InUse  # it stays as it was, never marked
-            # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
-            # that begins now finds the VM not running and starts nothing in it (`ensure_running`). The mark and the
-            # look at the slot are one step under the slot lock (store work only): a stopped VM whose slot another VM
-            # holds is not marked (`_mark_deleting`, `_delete_parked`)
-            before = await records.delete_reason(self.deps.db, vm.id)  # a live row may be held for a job by it
-            marked = await self._mark_deleting(current, reason, saved_for, claim)
+            # the last look, before the mark: a row `deleting` is deleted by the sweep, by the reconcile step and after
+            # a restart without another look, so only an end that is confirmed is ever stored
+            if guarded and await self._used_since(current, seen):
+                raise InUse
+            if keep_for is not None and self.calls[vm.id]:
+                found.add("call")
+                return False
+            # no `await` between that look and the guard: a call either was seen by it or is refused (`_refusing`)
+            with self._refusing(vm.id):
+                # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile). A
+                # stopped VM whose slot another VM holds is not marked (`_mark_deleting`, `_delete_parked`)
+                marked = await self._mark_deleting(current, reason, saved_for, claim)
             if not marked:  # None: it started or its session came back meanwhile, and it stays
                 return marked is False and await self._delete_parked(current, reason=reason, by=by)
-            if (guarded and await self._used_since(current, seen)) or (keep_for is not None and self.calls[vm.id]):
-                # a call began while the state changed: it saw the VM as it was, so the VM stays - also when a session
-                # that may use it was resumed since the looks above
-                await self._restore(current, before)
-                if keep_for is not None:
-                    found.add("call")
-                    return False
-                raise InUse
             if current.state == "running" and not self._beyond(current):
                 ended = Ended(vm.id, vm.task_id, "deleted", reason, by, lost)
                 await self._settle_runs(current, ended=ended, ask=ask and not lost)
@@ -4693,31 +4698,38 @@ class WorkVms:
                 return False
         return True
 
-    async def _restore(self, vm: WorkVm, before: str | None) -> None:
-        """The VM stays after its mark `deleting` (`records.restore`), with the reason `before` its row had. While an
-        end for a move is under way that holds it (`ending`), it keeps or gets the mark of that end, although the
-        session that ends still seems to stay: `end_marks` passes over a row that is `deleting`. One step at a time
-        with `end_marks` and with the slot pass, which takes the mark off later (`marking`)."""
-        async with self.marking:
-            held = vm.session_id in self.ending if vm.session_id else vm.task_id in self.ending.values()
-            reason = before or "session_ended" if held else before
-            await records.restore(self.deps.db, vm, reason, held=held)
+    @contextlib.contextmanager
+    def _refusing(self, workvm_id: str) -> Iterator[None]:
+        """The end of the VM is confirmed and its row not marked yet (`_delete`, under the VM's lock): a call that
+        begins meanwhile is refused and starts nothing in it (`ensure_running`). In memory only: when the mark is not
+        written, as when the store fails or this process ends, the VM runs on and is used again."""
+        self.refusing.add(workvm_id)
+        try:
+            yield
+        finally:
+            self.refusing.discard(workvm_id)
 
     async def _used_since(self, vm: WorkVm, look: Look) -> bool:
-        """Whether the VM is used again since `look`, looked at under the VM's lock before the row is marked and after:
-        a call is in progress, or one began or ended since - it may have started a job and returned -, or what the VM
-        was chosen for holds no more: its last use is newer than the idle time (`idle`), it is not `_unused`
-        (`unused`), or, for the VM of a suspended session (`paused`), a working session may use it: that one came back,
-        or another one of the task began. There the state of a session that changes right now is waited for, because its
-        observer runs before the change is committed (`session_state`). A call that begins after the mark finds the VM
-        not running."""
-        if self.calls[vm.id] or self.uses[vm.id] != look.uses:
+        """Whether the VM is used again since `look`, looked at under the VM's lock before the jobs are asked and again
+        right before the row is marked: a call is in progress, or one began or ended since - it may have started a job
+        and returned -, or what the VM was chosen for holds no more: its last use is newer than the idle time (`idle`),
+        it is not `_unused` (`unused`), or, for the VM of a suspended session (`paused`), a working session may use it:
+        that one came back, or another one of the task began. There the state of a session that changes right now is
+        waited for, because its observer runs before the change is committed (`session_state`). The calls are looked at
+        once more after that wait, so an answer False holds until the caller waits again."""
+
+        def called() -> bool:
+            return self.calls[vm.id] > 0 or self.uses[vm.id] != look.uses
+
+        if called():
             return True
         if look.idle and self.deps.now() - self._last_use(vm) < timedelta(seconds=self.deps.settings.idle_seconds):
             return True
         if look.unused and not await self._unused(vm):
             return True
-        return look.paused and await records.stays(self.deps.db, vm.task_id, session_id=vm.session_id, working=True)
+        if look.paused and await records.stays(self.deps.db, vm.task_id, session_id=vm.session_id, working=True):
+            return True
+        return called()
 
     async def _in_use(self, vm: WorkVm, reason: str, *, listed: bool = True) -> bool:
         """Whether a deletion with `unless_busy` leaves the VM as it is (called under the VM's lock): it neither runs
@@ -4783,7 +4795,12 @@ class WorkVms:
         stopped again, the time of its stop renewed or a call waits for its start. The guard renews it without this
         lock, so the mark itself asks for the same stop (`_mark_stopped`), nothing is awaited between that look and
         `parked_deleting`, and a round of the guard that ran during the look may have renewed it after the store read
-        it. None as well when the disk is one of a placement and the guard keeps it (`_disk_goes`)."""
+        it. None as well when the disk is one of a placement and the guard keeps it (`_disk_goes`). A running VM of this
+        device's own or on another device keeps its slot through the mark, so it waits for no slot lock: nothing but the
+        write lies between the last look at its use and its mark (`_delete`)."""
+        if vm.state == "running" and vm.placement is None:
+            await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+            return True
         async with self.slot_lock:
             if claim is None and not self._disk_goes(vm):
                 self._disk_held(vm, reason)
@@ -5202,7 +5219,10 @@ class WorkVms:
         return self.locks.setdefault(workvm_id, asyncio.Lock())
 
     async def ensure_running(self, vm: WorkVm) -> WorkVm:
-        """The VM when it is running; a VM that is starting, being deleted or gone cannot be used."""
+        """The VM when it is running; a VM that is starting, being deleted or gone cannot be used, nor one whose end is
+        being written (`_refusing`). The caller counted its use before (`_using`), and nothing is awaited in between."""
+        if vm.id in self.refusing:
+            raise WorkVmError("workvm_gone")
         current = await records.get(self.deps.db, vm.id)
         if current is None or current.state == "deleted":
             self.uses.pop(vm.id, None)  # a use that began after its VM went (`_use_begins`)
@@ -5450,8 +5470,8 @@ class WorkVms:
         return True
 
     async def _stop_placed(self, vm: WorkVm, *, reason: str) -> bool:
-        """The stop of a VM on another device (`stop`), which follows the hub's word that its target stopped it
-        (`PlacedSource._follow_stop`); one that is not needed ends with its placement instead (`retire`). It stops and
+        """The stop of a VM on another device (`stop`). No path of the daemon asks for it any more: one that is not
+        needed, or that its target stopped, ends with its placement (`retire`, `PlacedSource._over`). It stops and
         its target keeps the disk (`keep_placed`), or it ends when no disk is kept; False when it does not run or the
         hub gave no word yet (its row stays `stopping`, and the pass tells the hub again). A VM of `OWNED_SCOPES` ends
         with the reason of the stop."""
@@ -7659,7 +7679,7 @@ class WorkVms:
         if isinstance(found, dict):
             return await self._for_guest(session, found)
         self._no_work_on_drained(session, tool, found)  # also a larger start that was in flight before the cap
-        # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping (`stop`)
+        # counted before the state is read: an idle end either sees the call or the call sees that the VM ends (`delete`)
         with self._using(found.id):
             try:
                 vm = await self.ensure_running(found)
@@ -7892,11 +7912,10 @@ class WorkVms:
         fewer cores than `choice`, in whatever state, is
         `TooSmall` (the caller replaces it, or says it is in use) - except the implicit start in flight, which
         `_implicit` starts again larger. After a replacement (`scope`, ADR-390) only the VM of the replaced VM's scope
-        counts: a main session whose own VM was replaced does not fall back to the task VM (`_own_scope`), and a new
-        start of it is begun in that scope."""
-        scope = self._own_scope(session, scope)
+        counts: a main session whose own VM was replaced or ended by itself does not fall back to the task VM
+        (`_located`), and a new start of it is begun in that scope."""
         await self.reports.save()  # after a restart: what no session heard before it (`_resume_within`)
-        vm = await self._scoped_vm(session, scope)
+        vm, scope = await self._located(session, scope)
         if vm is not None:
             # a larger VM from before the hub's cap is neither resumed nor given a job (ADR-1836)
             self._no_work_on_drained(session, tool, vm)
@@ -8040,12 +8059,25 @@ class WorkVms:
         return scope
 
     async def _scoped_vm(self, session: LocalSession, scope: str | None = None) -> WorkVm | None:
-        """The VM of a tool call or of `workvm_status`: `_vm_of`, or only the VM of the scope `_own_scope` names - a
-        main session whose own VM was replaced never falls back to the task VM."""
+        """The VM of the session (`_vm_of`), or only the VM of `scope` (`_located`)."""
         if scope is None:
             return await self._vm_of(session)
         own = session.id if scope == "session" else None
         return await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
+
+    async def _located(self, session: LocalSession, scope: str | None = None) -> tuple[WorkVm | None, str | None]:
+        """The VM of a tool call, of `workvm_status` or of an operation that takes files from it, and the scope it was
+        looked for in (None: `_vm_of`). A main session never falls back from its own VM to the task VM, whose files are
+        others: not while its own VM is replaced (`_own_scope`), and not after that VM ended by itself, as by the idle
+        end or a pause, also before a restart (`records.keeps_own_scope`). It works in the task VM again once it
+        chooses it (`_leave_own_scope`). The rows are asked after the VM was looked for, so one that ends in between is
+        seen either way."""
+        scope = self._own_scope(session, scope)
+        vm = await self._scoped_vm(session, scope)
+        fell_back = scope is None and session.parent_id is None and (vm is None or vm.scope != "session")
+        if fell_back and await records.keeps_own_scope(self.deps.db, session.id):
+            return await self._scoped_vm(session, "session"), "session"
+        return vm, scope
 
     def _in_flight(self, session: LocalSession, vm: WorkVm | None) -> Starting | None:
         """The implicit start of the session's scope while it runs (also a main session's own one, ADR-390), unless the
@@ -8451,7 +8483,7 @@ class WorkVms:
         old) is taken as it is - never a new full export each time, which could outlast every repetition. The command
         then runs on the workspace as it was at the first call (said in `MIRRORING`). Any other command gets a mirror
         of its own (after the running one, `push` holds the mirror lock), so it never runs on an outdated copy. A mirror
-        counts as a call in progress of its VM until it ends, so no idle stop tears the VM down under it."""
+        counts as a call in progress of its VM until it ends, so no idle end tears the VM down under it."""
         key = (vm.id, session.id)
         mirrors = self.mirrors
         running = mirrors.pushing.get(key)
@@ -8555,16 +8587,18 @@ class WorkVms:
         if result.returncode != 0 or result.truncated:
             raise WorkVmError("workvm_sync_failed")
 
-    async def pack_into(self, session: LocalSession, root: str, out: Path) -> None:
+    async def pack_into(self, session: LocalSession, root: str, out: Path, *, of: str | None = None) -> str:
         """Write the pack tar of `/workspace/ROOT` of the session's running VM to `out` (`workvm-job pack`, the format
         of `workvm_sync from_vm`) for an operation that takes files from the VM (`cloudflare.pages_deploy`,
         ADR-524); nothing reaches the workspace. `WorkVmError` `workvm_not_running` without a running VM,
         `workvm_sync_too_large` (`sync.TOO_LARGE`, name `size_exceeded`) when the helper refuses the directory for its
         entries or bytes (exit code `jobs.PACK_TOO_LARGE`) or the pack is larger than `SYNC_LIMIT`,
         `workvm_sync_failed` when the helper fails otherwise. It is a use of the VM as a tool call is (`_using`): the
-        files may exist only there."""
-        found = await self._scoped_vm(session, self._own_scope(session))
-        if found is None or found.state != "running":
+        files may exist only there. The VM is the one the session works in, never another one in its place (`_located`):
+        the files of an older build would go out with it. Returns its ID; `of`: the VM an earlier directory of the same
+        operation came from, and another one is `workvm_not_running`."""
+        found, _scope = await self._located(session)
+        if found is None or found.state != "running" or of not in (None, found.id):
             raise WorkVmError("workvm_not_running")
         with self._using(found.id):
             try:
@@ -8587,6 +8621,7 @@ class WorkVms:
             raise WorkVmError(sync.TOO_LARGE, "size_exceeded")
         if result.returncode != 0:
             raise WorkVmError("workvm_sync_failed")
+        return vm.id
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
         """The job as its VM names it now. That settles a start whose answer was lost (`Run.unsure_until`): it ran, or
@@ -8639,12 +8674,12 @@ class WorkVms:
     async def _status(self, session: LocalSession) -> dict[str, Any]:
         """The session's VM and its jobs; an implicit start in flight is reported `starting` before its row exists,
         with `started_at` and `queue_position` for a guest from `START_ANSWER` (an older one refuses fields its
-        contracts do not know). It looks where the session's tool calls look (`_own_scope`). A task volume that does
+        contracts do not know). It looks where the session's tool calls look (`_located`). A task volume that does
         not open is answered as for every other tool (`_volume_for_call`), never as an empty list. The jobs of a VM on
         another device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest,
         and a VM that ended there ends here, as for every other tool (`_placed_call`)."""
         begun = time.monotonic()
-        vm = await self._scoped_vm(session, self._own_scope(session))
+        vm, _scope = await self._located(session)
         start = self._in_flight(session, vm)
         if vm is None:
             if start is None:

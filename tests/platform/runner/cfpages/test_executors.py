@@ -622,6 +622,11 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
             "The work VM answered with a pack that is not valid.",
         )
         monkeypatch.setattr(files, "plan", original)
+        # the VM of `dir` ended and the session has another one before `functions` is read: no mix of two builds
+        workvms.packed, workvms.vms = [], ["wvm-0000000a", "wvm-0000000b"]
+        mixed = await _fails(env, op_env)
+        assert (mixed.code, mixed.message) == ("workvm_unavailable", executors.NO_VM)
+        assert workvms.packed == [PARAMS["dir"], PARAMS["functions"]]
         workvms.error = "workvm_not_running"
         stopped = await _fails(env, op_env)
         assert (stopped.code, stopped.message) == ("workvm_unavailable", executors.NO_VM)
@@ -637,6 +642,7 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
             "params_invalid",
             "params_invalid",
             "upstream_error",
+            "workvm_unavailable",
             "workvm_unavailable",
             "workvm_unavailable",
             "workvm_unavailable",

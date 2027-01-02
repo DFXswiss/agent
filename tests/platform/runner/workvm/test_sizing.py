@@ -24,7 +24,7 @@ from agent_runner.workvm.manager import CallFailed, WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
 
-from .kit import VM_ID, World, session
+from .kit import VM_ID, World, before_the_last_look, session
 
 DECLARED = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
 LARGE_BODY: dict[str, Any] = {
@@ -856,25 +856,21 @@ def test_a_vm_in_use_is_never_marked_deleting(world: World, monkeypatch: pytest.
     assert [vm.state for vm in live(world)] == ["running"]
 
 
-def test_a_call_that_begins_while_the_vm_is_marked_keeps_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """As `stop`: a call counted while the state changed saw the VM running, so it is not deleted."""
-    update = records.update
-    holder: dict[str, WorkVms] = {}
-
-    async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
-        done = await update(db, workvm_id, **fields)
-        if fields.get("state") == "deleting":
-            holder["vms"].calls[workvm_id] += 1  # a call began meanwhile
-        return done
-
-    monkeypatch.setattr(records, "update", racing)
+def test_a_call_that_begins_after_the_look_at_the_jobs_keeps_the_smaller_vm(world: World) -> None:
+    """It saw the VM running, so the VM is not replaced, and its row was never marked `deleting`."""
 
     async def body(vms: WorkVms) -> CallFailed:
-        holder["vms"] = vms
         await guest(vms)
         await vms.call(None, session(), "workvm_exec", run("jest", cpus=4))
+        [small] = await records.live(vms.deps.db)
+
+        async def begins() -> None:
+            vms.calls[small.id] += 1
+
+        undo = before_the_last_look(vms, begins)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        undo()
         return caught.value
 
     failed = world.run(body)

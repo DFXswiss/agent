@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -282,29 +283,33 @@ def test_the_session_that_stays_is_locked_and_the_wait_for_one_holds_no_other(ds
     run(dsn, body)
 
 
-@pytest.mark.parametrize(("state", "reason"), [("idle", None), ("stopping", "session_ended")])
-def test_a_mark_taken_back_restores_the_reason_only_while_no_session_stays(
-    dsn: str, state: str, reason: str | None
-) -> None:
-    """`unmark` took the reason off right before the mark, because a session that stays may use the VM: the way back
-    does not bring it again. A VM that is not `deleting` any more is left alone."""
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
-            " VALUES (%s, %s, %s, %s, %s, 0, %s)",
-            (SESSION, TASK, ORG, WG, state, START),
-        )
+def test_the_newest_own_vm_that_was_used_says_whether_its_session_keeps_its_own_scope(dsn: str) -> None:
+    """Not one that only failed to start, and none the session gave back or left for the task VM."""
+    own = dataclasses.replace(ROW, scope="session", session_id=SESSION, last_used_at=START + timedelta(seconds=9))
 
     async def body(db: Any) -> None:
-        await records.insert(db, ROW)
-        await records.update(db, ROW.id, state="deleting", delete_reason="idle")
-        await records.restore(db, ROW, "session_ended")
-        assert await records.get(db, ROW.id) == ROW
-        assert await records.delete_reason(db, ROW.id) == reason
-        await records.update(db, ROW.id, state="deleted", delete_reason="idle")
-        await records.restore(db, ROW, "session_ended")
-        assert await records.delete_reason(db, ROW.id) == "idle"
-        assert await records.live(db) == []
+        async def kept() -> bool:
+            return await records.keeps_own_scope(db, SESSION)
+
+        await records.insert(db, dataclasses.replace(ROW, id="wvm-0000000b", lima_name="b", slot=1))
+        assert await kept() is False  # the task VM is none of its own
+        await records.insert(db, own)
+        assert await kept() is True
+        await records.leave_own_scope(db, SESSION)
+        assert await records.delete_reason(db, own.id) is None  # a live one is not changed
+        await records.update(db, own.id, state="deleted", delete_reason="idle")
+        assert await kept() is True
+        later = START + timedelta(minutes=1)
+        unused = dataclasses.replace(
+            own, id="wvm-0000000c", lima_name="c", state="deleted", created_at=later, last_used_at=later
+        )
+        await records.insert(db, unused)
+        await records.update(db, unused.id, delete_reason="released")
+        assert await kept() is True
+        await records.leave_own_scope(db, SESSION)
+        assert await records.delete_reason(db, own.id) == "released"
+        assert await kept() is False
+        assert await records.delete_reason(db, "wvm-0000000b") is None
 
     run(dsn, body)
 

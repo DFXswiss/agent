@@ -143,7 +143,7 @@ def test_a_call_in_progress_holds_the_task_vm(world: World) -> None:
 
 def test_a_call_that_begins_during_the_check_holds_the_task_vm(world: World) -> None:
     """A tool call does not take the VM's lock: one that begins while the holders are read (here: while the job list
-    is read) is caught by the second look at the calls after the VM is marked, which puts the VM back."""
+    is read) is caught by the second look at the calls right before the VM is marked."""
 
     async def body(vms: WorkVms) -> tuple[Any, Any]:
         task_vm = await vms.request(session(), {"cpus": 4})

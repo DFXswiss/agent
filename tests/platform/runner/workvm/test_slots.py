@@ -40,7 +40,21 @@ from agent_runner.workvm.manager import (
 )
 from agent_runner.workvm.records import WorkVm
 
-from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, pack_tar, session
+from .kit import (
+    CHILD,
+    ORG,
+    SESSION,
+    START,
+    TASK,
+    TASK_B,
+    WG,
+    FakeLima,
+    Job,
+    World,
+    before_the_last_look,
+    pack_tar,
+    session,
+)
 
 TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 TASK_D = "0193000a-0000-7000-8000-0000000000d1"
@@ -1053,14 +1067,11 @@ def test_a_task_vm_with_a_job_stays_after_an_end_for_a_move_until_the_job_ended(
     assert sum("cause=sessions_ended" in line for line in world.logs) == 1
 
 
-def test_a_call_that_begins_during_the_idle_end_leaves_the_hold_of_the_vm(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_call_that_begins_during_the_idle_end_leaves_the_hold_of_the_vm(world: World) -> None:
     """The VM is held for a job (`_held_for_jobs`): its live row says why it goes. The job ended and the VM stands idle,
-    and a call begins while its deletion is marked, so it stays - with that mark, or the next slot pass would delete it
-    with the job the call started."""
+    and a call begins before its deletion is marked, so it stays - with that reason, or the next slot pass would delete
+    it with the job the call started."""
     add_session(world, CHILD, TASK, "stopped")
-    update = records.update
 
     async def body(vms: WorkVms) -> None:
         ident, job = await task_vm_with_a_job(world, vms)
@@ -1070,14 +1081,12 @@ def test_a_call_that_begins_during_the_idle_end_leaves_the_hold_of_the_vm(
         world.helper.jobs[job].state, world.helper.jobs[job].exit_code = "exited", 0
         world.now += timedelta(seconds=world.settings.idle_seconds)
 
-        async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
-            if fields.get("state") == "deleting":
-                vms.calls[workvm_id] += 1  # the call begins right now
-            return await update(db, workvm_id, **fields)
+        async def begins() -> None:
+            vms.calls[ident] += 1
 
-        with monkeypatch.context() as patched:
-            patched.setattr(records, "update", racing)
-            assert await vms.idle_pass() == []
+        undo = before_the_last_look(vms, begins)
+        assert await vms.idle_pass() == []
+        undo()
         assert reasons_of(world) == [("running", "session_ended")]
         world.helper.jobs[job].state, world.helper.jobs[job].exit_code = "running", None  # the call starts a job
         vms.calls[ident] -= 1
@@ -1487,16 +1496,13 @@ def test_a_full_list_of_an_older_helper_keeps_the_vm_after_an_end_for_a_move(wor
 
 
 @pytest.mark.parametrize("scope", ["task", "session"])
-@pytest.mark.parametrize("when", ["before the mark", "after the mark"])
-def test_a_deletion_that_backs_off_leaves_the_hold_of_an_end_under_way(
-    world: World, monkeypatch: pytest.MonkeyPatch, when: str, scope: str
-) -> None:
+@pytest.mark.parametrize("when", ["before the deletion", "before its last look"])
+def test_a_deletion_that_backs_off_leaves_the_hold_of_an_end_under_way(world: World, when: str, scope: str) -> None:
     """An end for a move writes its hold before the session is stopped, so that session still seems to stay. A deletion
-    that backs off meanwhile leaves the hold, also one written while the row was `deleting`, which `end_marks` passes
-    over: a later daemon knows of the end by the row only. Once the end is withdrawn the slot pass takes it off."""
+    that backs off meanwhile leaves the hold, also one written while it looked at the VM: a later daemon knows of the
+    end by the row only. Once the end is withdrawn the slot pass takes it off."""
     add_session(world, SESSION, TASK, "idle")
     add_session(world, CHILD, TASK, "idle")
-    update = records.update
 
     async def body(vms: WorkVms) -> None:
         who = session(CHILD) if scope == "session" else session()
@@ -1508,20 +1514,16 @@ def test_a_deletion_that_backs_off_leaves_the_hold_of_an_end_under_way(
             vms.end_begins(TASK, {CHILD})
             await vms.end_marks(TASK, {CHILD})
 
-        async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
-            found = await update(db, workvm_id, **fields)
-            if fields.get("state") == "deleting":
-                if when == "after the mark":
-                    await end()
-                vms.calls[workvm_id] += 1  # a call began
-            return found
+        async def begins() -> None:
+            if when == "before its last look":
+                await end()
+            vms.calls[ident] += 1
 
-        if when == "before the mark":
+        if when == "before the deletion":
             await end()
-        with monkeypatch.context() as patched:
-            patched.setattr(records, "update", racing)
-            assert not await vms.retire(vm, reason="idle")
-        assert vms.calls[ident] == 1  # the race was met
+        undo = before_the_last_look(vms, begins)
+        assert not await vms.retire(vm, reason="idle")
+        undo()
         vms.calls.clear()
         assert reasons_of(world) == [("running", "session_ended")]
         vms.end_withdrawn({CHILD})
@@ -2180,29 +2182,29 @@ def test_a_call_that_ended_between_the_look_and_the_end_keeps_the_vm(world: Worl
 
 
 @pytest.mark.parametrize("end", ["retire", "stop"])
-def test_a_call_that_began_while_the_idle_end_changed_the_state_keeps_the_vm(
+def test_a_call_that_began_while_the_idle_end_looked_at_the_vm_keeps_it(
     world: World, monkeypatch: pytest.MonkeyPatch, end: str
 ) -> None:
-    """A call counts before it reads the VM's state (`call`): when it began while the end wrote `deleting` or
-    `stopping`, it saw `running`, so the end sets the VM back to `running` and backs off."""
+    """A call counts before it reads the VM's state (`call`): one that began before the last look of a deletion, or
+    while a stop wrote `stopping`, saw `running`, so the end backs off and the VM is `running` as before."""
     world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
-    update = records.update
 
     async def body(vms: WorkVms) -> list[Any]:
         await vms.request(of(TASK), {"cpus": 4})
         vm = await vm_of(vms, TASK)
         world.helper.jobs.clear()
 
-        async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
-            if fields.get("state") in ("deleting", "stopping"):
-                vms.calls[workvm_id] += 1  # the call begins right now
-            return await update(db, workvm_id, **fields)
+        async def begins() -> None:
+            vms.calls[vm.id] += 1
 
         found: list[Any] = []
         for busy in (True, False):
-            monkeypatch.setattr(records, "update", racing)
+            if end == "retire":
+                undo = before_the_last_look(vms, begins)
+            else:
+                undo = while_written(monkeypatch, begins, "stopping")
             found.append(await getattr(vms, end)(vm, reason="idle", unless_busy=busy))
-            monkeypatch.setattr(records, "update", update)
+            undo()
             found.append(reasons_of(world))
             assert vms.calls[vm.id] == 1  # the race was met
             vms.calls[vm.id] = 0
@@ -2235,14 +2237,14 @@ def before_the_lock(vms: WorkVms, event: Callable[[], Coroutine[Any, Any, None]]
     return undo
 
 
-def during_the_mark(
-    monkeypatch: pytest.MonkeyPatch, event: Callable[[], Coroutine[Any, Any, None]]
+def while_written(
+    monkeypatch: pytest.MonkeyPatch, event: Callable[[], Coroutine[Any, Any, None]], state: str = "deleting"
 ) -> Callable[[], None]:
-    """`event` happens after the look under the VM's lock, right before its row is marked `deleting`."""
+    """`event` happens while an end of the VM writes `state` to its row, before the store has it."""
     update = records.update
 
     async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
-        if fields.get("state") == "deleting":
+        if fields.get("state") == state:
             await event()
         return await update(db, workvm_id, **fields)
 
@@ -2250,10 +2252,8 @@ def during_the_mark(
     return lambda: monkeypatch.setattr(records, "update", update)
 
 
-@pytest.mark.parametrize("when", ["before the lock", "during the mark"])
-def test_a_call_that_starts_a_job_and_ends_during_the_idle_pass_keeps_the_vm(
-    world: World, monkeypatch: pytest.MonkeyPatch, when: str
-) -> None:
+@pytest.mark.parametrize("when", ["before the lock", "before the last look"])
+def test_a_call_that_starts_a_job_and_ends_during_the_idle_pass_keeps_the_vm(world: World, when: str) -> None:
     """Review 2 of #5782: the idle pass found no job, then a short call started one and returned. No call is in progress
     at the deletion, which asks for no jobs again: the call itself tells that the VM is used, and the job runs on."""
 
@@ -2265,7 +2265,7 @@ def test_a_call_that_starts_a_job_and_ends_during_the_idle_pass_keeps_the_vm(
         async def event() -> None:
             await starts_a_job(world, vms)
 
-        undo = before_the_lock(vms, event) if when == "before the lock" else during_the_mark(monkeypatch, event)
+        undo = before_the_lock(vms, event) if when == "before the lock" else before_the_last_look(vms, event)
         assert await vms.idle_pass() == []
         undo()
         assert reasons_of(world) == [("running", None)]
@@ -2279,10 +2279,10 @@ def test_a_call_that_starts_a_job_and_ends_during_the_idle_pass_keeps_the_vm(
     assert reasons_of(world) == [("deleted", "idle")]
 
 
-@pytest.mark.parametrize("when", ["before the lock", "during the mark"])
+@pytest.mark.parametrize("when", ["before the lock", "before the last look"])
 @pytest.mark.parametrize("use", ["pack", "request"])
 def test_a_pack_or_a_request_during_the_idle_pass_keeps_the_vm(
-    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use: str, when: str
+    world: World, tmp_path: Path, use: str, when: str
 ) -> None:
     """The files of a deployment may exist only in the VM (`pack_into`), and a request answers that the VM runs: both
     count as a tool call does, also when they began and ended between the first look of the pass and the deletion."""
@@ -2299,13 +2299,174 @@ def test_a_pack_or_a_request_during_the_idle_pass_keeps_the_vm(
             else:
                 assert (await vms.request(of(TASK), {"cpus": 4}))["created"] is False
 
-        undo = before_the_lock(vms, event) if when == "before the lock" else during_the_mark(monkeypatch, event)
+        undo = before_the_lock(vms, event) if when == "before the lock" else before_the_last_look(vms, event)
         assert await vms.idle_pass() == []
         undo()
         assert (reasons_of(world), vms.calls.total()) == ([("running", None)], 0)
         assert await vms.idle_pass() == []  # used just now
         world.now += timedelta(seconds=world.settings.idle_seconds)
         assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("use", ["call", "pack", "request"])
+def test_a_use_that_begins_while_a_confirmed_end_is_written_is_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use: str
+) -> None:
+    """Review 2 of #5782: after the last look nothing keeps the VM any more, so nothing may begin in it, although its
+    row still says `running` until the store has the mark."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        refused: list[str] = []
+
+        async def event() -> None:
+            assert reasons_of(world) == [("running", None)]
+            try:
+                if use == "call":
+                    await starts_a_job(world, vms)
+                elif use == "pack":
+                    await vms.pack_into(of(TASK), "build", tmp_path / "dir.tar")
+                else:
+                    await vms.request(of(TASK), {"cpus": 4})
+            except CallFailed as failed:
+                refused.append(failed.message)
+            except WorkVmError as error:
+                refused.append(error.code)
+
+        undo = while_written(monkeypatch, event)
+        assert await vms.idle_pass() == [vm.id]
+        undo()
+        expected = {"call": manager.NOT_RUNNING, "pack": "workvm_not_running", "request": "workvm_gone"}
+        assert refused == [expected[use]]
+        assert (world.helper.jobs, vms.refusing, vms.calls, vms.uses) == ({}, set(), Counter(), Counter())
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "idle")]
+
+
+@pytest.mark.parametrize("cut", ["before the last look", "at the mark"])
+@pytest.mark.parametrize("how", ["store", "crash"])
+@pytest.mark.parametrize("by", ["retire", "release"])
+def test_an_end_cut_off_before_it_was_confirmed_is_never_finished(
+    world: World, monkeypatch: pytest.MonkeyPatch, by: str, how: str, cut: str
+) -> None:
+    """Review 2 of #5782: the row was marked `deleting` before the last look, and the sweep, the reconcile step and a
+    restart delete such a row without a look of their own. Now a deletion the store or the end of the process cuts off
+    leaves the row `running`: a job started meanwhile runs on, in this daemon and in the next one."""
+    add_session(world, main_of(TASK), TASK, "working")
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(of(TASK), {"cpus": 4})
+        vm = await vm_of(vms, TASK)
+        error: type[BaseException] = psycopg.OperationalError if how == "store" else asyncio.CancelledError
+
+        async def cut_off() -> None:
+            if cut == "before the last look":
+                await starts_a_job(world, vms)
+            raise error
+
+        if cut == "before the last look":
+            undo = before_the_last_look(vms, cut_off)
+        else:
+            undo = while_written(monkeypatch, cut_off)
+        with pytest.raises(error):
+            if by == "retire":
+                await vms.retire(vm, reason="session_paused", unless_busy=True)
+            else:
+                await vms.delete(vm, reason="resized", unless_busy=True)
+        undo()
+        assert (reasons_of(world), vms.refusing) == ([("running", None)], set())
+        if cut == "at the mark":
+            await starts_a_job(world, vms)  # the VM is used again at once
+        [job] = world.helper.jobs.values()
+        assert not await vms.sweep()
+        fresh = WorkVms(vms.deps)
+        await fresh.reconcile()
+        assert not await fresh.sweep()
+        assert (reasons_of(world), job.state, len(world.instances)) == ([("running", None)], "running", 1)
+        assert (await fresh.ensure_running(vm)).id == vm.id
+
+    world.run(body)
+    assert not any(operation == "delete" for operation, _ in world.calls)
+
+
+async def both_vms(world: World, vms: WorkVms) -> tuple[WorkVm, WorkVm]:
+    """TASK's main session has the task VM and works in a VM of its own, which it used; a build lies in each."""
+    await vms.request(of(TASK), {"cpus": 4})
+    await vms.request(of(TASK), {"cpus": 4, "scope": "session"})
+    world.now += timedelta(seconds=1)
+    await starts_a_job(world, vms)
+    world.helper.jobs.clear()
+    world.helper.pack = pack_tar({"index.html": b"<html>"})
+    own = await records.for_scope(vms.deps.db, task_id=TASK, session_id=main_of(TASK))
+    assert own is not None
+    return await vm_of(vms, TASK), own
+
+
+@pytest.mark.parametrize("restarts", [False, True])
+@pytest.mark.parametrize("reason", ["idle", "session_paused"])
+def test_a_deployment_never_takes_the_task_vm_for_the_own_vm_that_ended(
+    world: World, tmp_path: Path, reason: str, restarts: bool
+) -> None:
+    """Review 2 of #5782: the own VM of a main session ended by itself while the task VM ran on, and the deployment
+    packed the files of the task VM, an older build. The session stays in its own scope, also in the next daemon: the
+    deployment is refused, and the next command gets a new VM of its own."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+
+    async def body(vms: WorkVms) -> None:
+        out = tmp_path / "dir.tar"
+        task_vm, own = await both_vms(world, vms)
+        assert await vms.pack_into(of(TASK), "build", out) == own.id
+        assert await vms.retire(own, reason=reason)
+        if restarts:
+            vms = WorkVms(vms.deps)
+        with pytest.raises(WorkVmError) as refused:
+            await vms.pack_into(of(TASK), "build", out)
+        assert refused.value.code == "workvm_not_running"
+        assert await vms.call(None, of(TASK), "workvm_status", {}) == {"workvm": None, "jobs": []}
+        await starts_a_job(world, vms)  # the build is made anew
+        again = await vms.pack_into(of(TASK), "build", out)
+        assert again not in (own.id, task_vm.id)
+        with pytest.raises(WorkVmError) as other:  # the second directory of a deployment whose first was in `own`
+            await vms.pack_into(of(TASK), "functions", out, of=own.id)
+        assert other.value.code == "workvm_not_running"
+        assert await vms.pack_into(of(TASK), "functions", out, of=again) == again
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("restarts", [False, True])
+@pytest.mark.parametrize("choice", ["request", "release", "release while it runs", "no own vm"])
+def test_a_session_that_chose_the_task_vm_deploys_from_it(
+    world: World, tmp_path: Path, choice: str, restarts: bool
+) -> None:
+    """The other scope: the task VM the session asked for, or went back to by giving up its own, is packed as before;
+    so is the only VM of a session that never had one of its own."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+
+    async def body(vms: WorkVms) -> None:
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        if choice == "no own vm":
+            await vms.request(of(TASK), {"cpus": 4})
+        else:
+            _, own = await both_vms(world, vms)
+            if choice != "release while it runs":
+                assert await vms.retire(own, reason="idle")
+            if choice == "request":
+                assert (await vms.request(of(TASK), {"cpus": 4}))["created"] is False
+            else:
+                released = await vms.release(of(TASK), {"scope": "session"})
+                assert released["released"] is (choice == "release while it runs")
+        if restarts:
+            vms = WorkVms(vms.deps)
+        task_vm = await vm_of(vms, TASK)
+        assert await vms.pack_into(of(TASK), "build", tmp_path / "dir.tar") == task_vm.id
+        status = await vms.call(None, of(TASK), "workvm_status", {})
+        assert status["workvm"]["workvm_id"] == task_vm.id
 
     world.run(body)
 
@@ -2404,11 +2565,9 @@ def test_a_use_that_outlives_its_vm_leaves_no_count(world: World) -> None:
     world.run(body)
 
 
-@pytest.mark.parametrize("when", ["during the look at the jobs", "during the mark"])
+@pytest.mark.parametrize("when", ["during the look at the jobs", "before the last look"])
 @pytest.mark.parametrize("by", ["give_way", "free_a_slot"])
-def test_a_session_resumed_while_its_vm_gives_way_keeps_it(
-    world: World, monkeypatch: pytest.MonkeyPatch, by: str, when: str
-) -> None:
+def test_a_session_resumed_while_its_vm_gives_way_keeps_it(world: World, by: str, when: str) -> None:
     """A VM used just now gives way only because its session is suspended. The session is resumed after that was looked
     at, without a call yet: the VM stays."""
     main = main_of(TASK)
@@ -2429,8 +2588,8 @@ def test_a_session_resumed_while_its_vm_gives_way_keeps_it(
             await resumed()
             return await in_use(vm, reason, listed=listed)
 
-        if when == "during the mark":
-            undo = during_the_mark(monkeypatch, resumed)
+        if when == "before the last look":
+            undo = before_the_last_look(vms, resumed)
             assert not await gives()
             undo()
         else:
@@ -2445,11 +2604,9 @@ def test_a_session_resumed_while_its_vm_gives_way_keeps_it(
     assert reasons_of(world) == [("deleted", "idle")]
 
 
-@pytest.mark.parametrize("when", ["before the lock", "during the mark"])
+@pytest.mark.parametrize("when", ["before the lock", "before the last look"])
 @pytest.mark.parametrize("event", ["call in progress", "short call", "resumed", "other session"])
-def test_a_vm_used_again_during_the_background_pause_stays(
-    world: World, monkeypatch: pytest.MonkeyPatch, event: str, when: str
-) -> None:
+def test_a_vm_used_again_during_the_background_pause_stays(world: World, event: str, when: str) -> None:
     """Review 2 of #5782: the background pause found no job and no working session. Before the VM goes a call begins, or
     one starts a job and returns, the session is resumed, or another session of the task begins: the VM stays."""
     main = main_of(TASK)
@@ -2469,7 +2626,7 @@ def test_a_vm_used_again_during_the_background_pause_stays(
             else:
                 add_session(world, CHILD, TASK, "working")
 
-        undo = before_the_lock(vms, happens) if when == "before the lock" else during_the_mark(monkeypatch, happens)
+        undo = before_the_lock(vms, happens) if when == "before the lock" else before_the_last_look(vms, happens)
         assert await vms.pause(of(TASK), reason="session_paused", when_idle=True) == []
         undo()
         assert reasons_of(world) == [("running", None)]

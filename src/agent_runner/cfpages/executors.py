@@ -239,13 +239,17 @@ async def _token(ctx: OperationContext) -> access.Token:
         ) from None
 
 
-async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: str) -> Path | None:
+async def _pack(
+    ctx: OperationContext, workvms: WorkVms, scratch: Path, name: str, *, of: str | None = None
+) -> tuple[Path | None, str | None]:
+    """The pack of the directory the parameter `name` names and the VM it came from, None for both without one. `of`:
+    the VM of the deployment's other directory; another VM is refused, since its files are another build."""
     path = ctx.params.get(name)
     if path is None:
-        return None
+        return None, None
     out = scratch / f"{name}.tar"
     try:
-        await workvms.pack_into(ctx.session, str(path), out)
+        packed = await workvms.pack_into(ctx.session, str(path), out, of=of)
     except WorkVmError as error:
         if error.code == "workvm_not_running":
             raise OperationFailed("workvm_unavailable", message=NO_VM) from None
@@ -256,13 +260,13 @@ async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: st
             raise OperationFailed("params_invalid", message=TOO_LARGE.format(**bounds)) from None
         # a helper of an older work image (`jobs.HELPER_VERSION` 2) answers a directory too large like a missing one
         raise OperationFailed("not_found", message=NO_DIR.format(**bounds)) from None
-    return out
+    return out, packed
 
 
 async def _plan(ctx: OperationContext, workvms: WorkVms, scratch: Path) -> files.Plan:
-    dir_tar = await _pack(ctx, workvms, scratch, "dir")
+    dir_tar, built_in = await _pack(ctx, workvms, scratch, "dir")
     assert dir_tar is not None  # `dir` is required
-    functions_tar = await _pack(ctx, workvms, scratch, "functions")
+    functions_tar, _ = await _pack(ctx, workvms, scratch, "functions", of=built_in)
     try:
         found = await bulkio.run(files.plan, dir_tar, functions_tar)
     except files.Refused as refused:
