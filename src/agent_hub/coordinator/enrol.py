@@ -13,20 +13,24 @@ pull request qualifies (`_WANTED`) when
   the machine to give, so its task keeps the rules of a task without the mode until its first push;
 - its responsible task (`hub.core_pull.responsible_task`, the one rule of ADR-1137 section 6) opened it or is named by
   its title, so the machine decides it (`store._TASK_LINK`), and is not closed;
-- the task has no row of the mode yet, or one that ended because its chooser lost the right to write (`chooser_left`):
-  a mode a person switched off stays off, which is how a person takes a task out of the hub's hands;
+- the task has no row of the mode yet, or one that ended because its chooser lost the right to write (`chooser_left`) or
+  because the workgroup's setting went off (`hub_leads_off`, `agent_hub.coordinator.withdraw`): a mode a person switched
+  off stays off, which is how a person takes a task out of the hub's hands;
 - the task does not have the mode `monitor` on, whose turns are its check's;
 - the task is no running review of a release (`agent_hub.release.review_runs`), which takes no working mode.
 
-An open pull request left out here has no job of the machine, but it does not rest: ADR-1517's guard orders its task's
-session every hour, or starts one, and reopens a closed task (ADR-3398 names each case). Only a pull request no task is
-responsible for has nobody.
+An open pull request left out here has no job of the machine, but it does not rest while the switch `open_pull_guard` is
+on: ADR-1517's guard orders its task's session every hour, or starts one, and reopens a closed task, whether the mode is
+still on its row or not (ADR-3398 names each case). It leaves alone a pull request that waits for a person, and one no
+task is responsible for has nobody.
 
 The mode is recorded with the way `hub` and the task's owner as its chooser, audited `task.mode_on` with the hub as its
 actor, and the task's devices are told as for every other change of a mode (`modes.choice.announce`). At most `LIMIT`
-tasks per pass, each in a transaction of its own that only tries the task's row (`FOR NO KEY UPDATE NOWAIT`) and reads
-the pull request again under it: no request waits for this job (ADR-1191 section 3). A task whose row another
-transaction holds, or whose switch fails, is left for the next pass; the failure is logged with the task's ID.
+tasks per pass, each in a transaction of its own that only tries the global audit lock and the task's row (`FOR NO KEY
+UPDATE NOWAIT`) and reads the pull request again under them: no request waits for this job (ADR-1191 section 3). While
+another transaction holds either lock, or when the switch fails, the task is left for the next pass; the failure is
+logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`). The
+mode's row is taken without waiting as well (`modes.store`), so whoever holds it leaves the task for the next pass too.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld
 from agent_hub.db.pool import transaction
 from agent_hub.modes import catalog, choice
 from agent_hub.modes import store as modes
@@ -58,7 +63,7 @@ _WANTED = (
     " AND NOT "
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"
-    " AND NOT (m.state = 'off' AND m.reason = %(left)s)) OR (m.mode = %(monitor)s AND m.state = 'on')))"
+    " AND NOT (m.state = 'off' AND m.reason = ANY(%(ended)s))) OR (m.mode = %(monitor)s AND m.state = 'on')))"
     " AND NOT EXISTS (SELECT 1 FROM hub.release_review_run v WHERE v.task_id = t.id"
     " AND (v.state = 'running' OR v.closing))"
     " ORDER BY t.id LIMIT %(limit)s"
@@ -69,7 +74,8 @@ _ONE = _WANTED.format(task=" AND t.id = %(task)s")
 
 
 def _params(limit: int, task: UUID | None = None) -> dict[str, Any]:
-    return {"mode": store.MODE, "left": modes.CHOOSER_LEFT, "monitor": MONITOR, "limit": limit, "task": task}
+    ended = list(modes.ENDED_BY_HUB)
+    return {"mode": store.MODE, "ended": ended, "monitor": MONITOR, "limit": limit, "task": task}
 
 
 def wanted(connection: store.Connection, limit: int = LIMIT) -> list[UUID]:
@@ -105,7 +111,7 @@ def enrol(context: Any) -> int:
         effects = Effects()
         try:
             changed += _switch_on(context, task_id, mode, effects)
-        except psycopg.errors.LockNotAvailable:  # another transaction holds the task: the next pass takes it
+        except (AuditHeld, psycopg.errors.LockNotAvailable):  # one of the three locks is held: the next pass
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others
             LOG.exception("coordinator.enrol task=%s failed", task_id)

@@ -24,7 +24,7 @@ from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, AppWriter, WriterError
-from agent_hub.merging.policy import Pinned, Written
+from agent_hub.merging.policy import Pinned
 from tests.platform.hub import installation
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -1194,16 +1194,6 @@ def test_a_late_delivery_of_an_earlier_push_ends_no_waiting_request(checkpoints:
     assert (len(writer.calls), writer.late) == (1, [])  # the enqueue alone
 
 
-@dataclass
-class Checked(Writer):
-    """A writer that asks the executor's check right before its send, as the hub's own one does (`Pinned.check`)."""
-
-    def merge(self, request: Pinned, method: str) -> Written:
-        assert request.check is not None
-        request.check()
-        return super().merge(request, method)
-
-
 @pytest.mark.parametrize("later", [False, True], ids=["before the write", "after the write"])
 def test_another_head_ends_a_doubt_only_where_it_came_after_the_write(checkpoints: Checkpoints, later: bool) -> None:
     """Follow-up of #5291: after the request was ordered, another head is pushed and the pinned one put back in the same
@@ -1211,7 +1201,7 @@ def test_another_head_ends_a_doubt_only_where_it_came_after_the_write(checkpoint
     GitHub may have merged the pinned head, so the request waits for the hub's facts and ends `merged` with them. Red
     before: that row ended it `refused` with `stale_head`, since it was later than the request. A head pushed after the
     write still ends it at once."""
-    engine, writer = Engine(), Checked(answer="unclear")
+    engine, writer = Engine(), Writer(answer="unclear")
     ident = queued(checkpoints, 104, engine)
     clock = checkpoints.outbox.hub.clock
     clock.advance(executor.LATER_SECONDS + 10)
@@ -1234,6 +1224,60 @@ def test_another_head_ends_a_doubt_only_where_it_came_after_the_write(checkpoint
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
     assert len(writer.calls) == 1
+
+
+def test_another_head_ends_no_doubt_of_a_write_that_kept_no_time(checkpoints: Checkpoints) -> None:
+    """Follow-up of #5402: a hub before `written_at` wrote the request and got an unclear answer, then the hub of this
+    code takes over. Another head in the reader's row, later than the request, may be one pushed before that write with
+    the pinned one put back, so the request waits for the hub's facts and ends `merged` with them. Red before: the
+    missing time counted as the request's creation, and it ended `refused` with `stale_head`."""
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 105, engine)
+    clock = checkpoints.outbox.hub.clock
+    clock.advance(executor.LATER_SECONDS + 10)
+    pushed = clock()
+    clock.advance(20)
+    run(checkpoints, engine, writer)
+    checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET written_at = NULL WHERE id = %s", ident)
+    set_pull(checkpoints, 105, head_sha="d" * 40, updated_at=pushed)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
+    set_pull(checkpoints, 105, head_sha=HEAD, updated_at=pushed)
+    merged_in_facts(checkpoints, 105)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert len(writer.calls) == 1
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["untouched", "changed before its claim"])
+def test_a_later_head_ends_a_request_the_hub_stopped_with_before_its_first_send(
+    checkpoints: Checkpoints, changed: bool
+) -> None:
+    """Follow-up of #5562: the executor stops after the claim and before any send, the lease runs out, and another head
+    is pushed. No write of the request can have merged the pinned head, so it ends `refused` with `stale_head` at once
+    and holds the new head back no more. Red before: it kept no time of a write, as one an older hub wrote, and waited
+    for the facts. One that changed before its first claim may be such a request and still waits."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 106, engine)
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    clock.advance(10)
+    if changed:
+        desk.execute("UPDATE hub.merge_request SET updated_at = %s WHERE id = %s", clock(), ident)
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        row = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s", (ident,)).fetchone()
+        executor._running(connection, cast(Any, row), clock())
+    [(created, written)] = desk.rows("SELECT created_at, written_at FROM hub.merge_request WHERE id = %s", ident)
+    assert written == (None if changed else created)
+    clock.advance(executor.LEASE_SECONDS + 1)
+    set_pull(checkpoints, 106, head_sha="d" * 40, updated_at=clock())
+    run(checkpoints, engine, writer)
+    if changed:
+        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
+    else:
+        assert state(checkpoints, ident) == ("refused", "stale_head", 1, None)
+    assert writer.calls == []
 
 
 def test_the_head_of_a_row_outside_the_core_repositories_ends_no_doubt() -> None:

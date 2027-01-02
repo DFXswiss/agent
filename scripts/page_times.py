@@ -41,8 +41,9 @@ within its maximum takes the row's `ignored_until` back, a slower one leaves it.
 `--pages` gives every held page exactly its row of each project (a page that enters `HELD` gets them with the default
 and without a measurement); `tests/platform/test_page_times.py` fails while the list and `HELD` differ. `--ignore` and
 `--unignore` work as those of the response times, at most `IGNORE_DAYS` ahead. `--check` judges every row: it passes
-only when each one has a maximum that passes (`maximum_problem`), ignored or not, and each one that is not ignored was
-measured within `MAX_AGE_HOURS` and lies within its maximum; it names every other row with what is wrong. Exit code: 0
+only when each one has a maximum that passes (`maximum_problem`), ignored or not and also a row of no held page, and
+each one of a held page that is not ignored was measured within `MAX_AGE_HOURS` and lies within its maximum; it names
+every other row with what is wrong. Exit code: 0
 done or passed, 1 not passed, 2 for a file of another shape or a refused option; nothing is written then. Standard
 library only.
 
@@ -262,13 +263,15 @@ def check(path: Path, text: str, now: datetime) -> tuple[bool, list[str]]:
     held = read(path)
     lines = [f"without row: {name}" for name in wanted if name not in held]
     passed = not lines
+    # the maximum of every row the list holds, whichever of them is due: a row of no held page is one as well
+    for name in (*(name for name in wanted if name in held), *sorted(held.keys() - set(wanted))):
+        if problem := maximum_problem(name, held):
+            passed = False
+            lines.append(f"{name}: {problem}")
     for name in wanted:
         row = held.get(name)
         if row is None:
             continue
-        if problem := maximum_problem(name, held):
-            passed = False
-            lines.append(f"{name}: {problem}")
         until, reason = times.ignored(row.ignored_until, now)
         if row.measured_at is None:
             verdict = "never measured"

@@ -1193,7 +1193,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It stands in the sub-page shell (`FullListPage`) with the way back "Home" to `/o/:org`.
   Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`, C15).
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
-  The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
+  The other situations (`paused`, `pull`, `todo`, `unknown`, `pending`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
   The other organizations with tasks of the shown situation stand behind one link with their number, "In other organizations ({n})" (`overview.elsewhere`), to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`), whose every row leads to the same sub-page there.
   That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
@@ -1247,6 +1247,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
     - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - Counter: `open_paused` also counts `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685); `open_stuck` does not.
+    - Counter: `open_paused` also counts `blocked/model_retry`, a refused turn the platform continues by itself at its time (ADR-4686).
   - Tile: `pull`
     - English: Pull request open
     - Deutsch: Pull Request offen
@@ -1282,7 +1283,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The head links the task
   dashboard (§5.1a).
 - **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
-  (`?show=answer|person|merge|decision|stuck|paused|pull|result|todo|working|done`; "Waiting for an answer" while the address names
+  (`?show=answer|person|merge|decision|stuck|paused|pull|result|todo|unknown|pending|working|done`; "Waiting for an answer" while the address names
   none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
   `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list).
   Every other organization with tasks in
@@ -1784,6 +1785,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - English: Waits and goes on by itself
     - Deutsch: Wartet und läuft von selbst weiter
     - When (the hub's record): every `pending` record except those of `starting` and `paused` below (ADR-4759); the reason beside the word names the cause
+    - When (the hub's record): so also `pending/device` of a resting task whose prompt its computer has not handed to the agent yet (ADR-4783 section 2)
+    - When (the hub's record): and `pending/repair_place` of a task that repairs an ignored row and gets its agent once one of the few places for such repairs is free (ADR-5456)
   - State: `unknown`
     - English: Unknown
     - Deutsch: Unbekannt
@@ -1792,7 +1795,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
-    - When (the hub's record): `done/idle`
+    - When (the hub's record): `done/idle`, never while a prompt of the task waits for its computer
   - State: `question`
     - English: Question for you
     - Deutsch: Frage an dich
@@ -1816,7 +1819,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and those of `unknown`
+    - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold`, `model_retry`, `wake_pending`, `wake_unknown` and those of `unknown`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert

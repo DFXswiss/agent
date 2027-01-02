@@ -20,7 +20,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs.runner import Job
-from agent_hub.models import access, choice, jobs, limits, moves, occasions, pending, quotas
+from agent_hub.models import access, candidate_rows, choice, jobs, limits, moves, occasions, pending, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
@@ -405,10 +405,12 @@ def test_a_subscription_that_does_not_cover_the_model_of_a_session(keys: Keys) -
 
 def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) -> list[str]:
     """The occasion of a stored (or removed) record of the owner, as the credential routes leave it, decided as the
-    worker decides it after the answer; the sessions decided."""
+    worker decides it after the answer; the sessions decided. The write of a further subscription's record of a model
+    access also names the stored model lists (`pending_support.left`)."""
     return left(
         keys,
         lambda connection, effects: pending.credential(connection, effects, UUID(owner), kind, _now(keys), **options),
+        lists=options.get("record") is not None and kind in occasions.KINDS,
     )
 
 
@@ -925,6 +927,48 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
     [job] = [job for job in jobs.JOBS if job.name == "models.access_review"]
     assert isinstance(job, Job)
     assert (job.interval_seconds, job.run) == (60.0, occasions.review)
+
+
+def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job looks at every live session on a subscription of the organization. Their looks share the organization's
+    prepared subscriptions (`occasions.Looks`); a decision reads them again under its locks."""
+    scene, hub = keys.bill.scene, keys.hub
+    _settings(keys, "subscription")
+    first, second = _further(keys, scene.reader.id, 20), _further(keys, scene.reader.id, 30)
+    sessions = [_placed(keys)[0] for _ in range(3)]
+    used = {session: _current(keys, session)[3] for session in sessions}
+    assert set(used.values()) <= {first, second}
+    reads: list[str] = []
+    read, decide_again = candidate_rows.read, access.decide_again
+
+    def counted(*args: Any, **options: Any) -> Any:
+        reads.append("read")
+        return read(*args, **options)
+
+    def decided(connection: Any, asked: Any, now: Any, **options: Any) -> Any:
+        assert options["verified"].shared is None  # nothing of a look reaches a decision
+        reads.append("decide")
+        return decide_again(connection, asked, now, **options)
+
+    monkeypatch.setattr(candidate_rows, "read", counted)
+    monkeypatch.setattr(access, "decide_again", decided)
+    # three looks, one read
+    assert occasions.review(hub) == 3
+    assert reads == ["read"]
+    # the next pass reads again and sees what ended since: each session of the ended release is decided again, with a
+    # read of its own under the locks, and the others keep their order
+    reads.clear()
+    gone = used[sessions[0]]
+    kept = second if gone == first else first
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", gone)
+    moved = [session for session in sessions if used[session] == gone]
+    assert occasions.review(hub) == 3
+    assert reads.count("decide") == len(moved)
+    assert reads.count("read") == 1 + len(moved)
+    assert {_current(keys, session)[3] for session in sessions} == {kept}
+    assert {session for session in sessions if _current(keys, session)[0] == 2} == set(moved)
 
 
 def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_order(

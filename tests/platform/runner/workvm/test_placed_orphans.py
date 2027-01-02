@@ -21,9 +21,10 @@ from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import InUse, WorkVms
+from agent_runner.workvm.placed_source import PlacedSource
 
 from .kit import SESSION, TASK, World, session
-from .test_placed_source import OTHER, HubSide, answer, live_session, recorded, rows, wire, world
+from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT
 
 __all__ = ["world"]
@@ -32,14 +33,17 @@ THIRD = "0193002d-0000-7000-8000-0000000000d3"
 
 
 class Listing(HubSide):
-    """`HubSide` that also takes the list of the held placements (`lists`), answers `forgotten` to it, and refuses it
-    with `list_refusal` while that is set."""
+    """`HubSide` that also takes the list of the held placements (`lists`), answers `forgotten` and `words` to it, and
+    refuses it with `list_refusal` while that is set. `on_list` runs before the answer."""
 
     def __init__(self, *answers: Any, standing: Any = None) -> None:
         super().__init__(*answers, standing=standing)
         self.lists: list[list[str]] = []
         self.forgotten: list[str] = []
         self.list_refusal: Exception | None = None
+        self.words: dict[str, tuple[str, str | None]] | None = None
+        """How the named placements stand; None for a hub from before `standing`."""
+        self.on_list: Callable[[], Coroutine[Any, Any, None]] | None = None
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         if "held" not in body:
@@ -48,7 +52,16 @@ class Listing(HubSide):
         self.lists.append(list(body["held"]))
         if self.list_refusal is not None:
             raise self.list_refusal
-        return {"ended": self.forgotten}
+        if self.on_list is not None:
+            await self.on_list()
+        if self.words is None:
+            return {"ended": self.forgotten}
+        named = {placement: word for placement, word in self.words.items() if placement in body["held"]}
+        standing = [
+            {"placement_id": placement, "placement_state": state, "reason": reason}
+            for placement, (state, reason) in named.items()
+        ]
+        return {"ended": self.forgotten, "standing": standing}
 
 
 async def _given_up_without_a_row(world: World, vms: WorkVms, hub: HubSide) -> None:
@@ -453,11 +466,82 @@ def test_the_device_lists_every_placement_it_holds_once_a_round(world: World) ->
         await placed.settle(vms)
         hub.refusal = None
         await placed.settle(vms)
+        await placed.settle(vms)
         return hub
 
-    first, second = world.run(body).lists
-    assert sorted(first) == sorted([PLACEMENT, OTHER, THIRD])
-    assert second == [PLACEMENT]
+    first, second, third = world.run(body).lists
+    assert sorted(first) == sorted(second) == sorted([PLACEMENT, OTHER, THIRD])  # the round lists before it ends them
+    assert third == [PLACEMENT]
+
+
+def _listing(world: World, vms: WorkVms, **words: Any) -> tuple[Listing, PlacedSource]:
+    hub = Listing(**words)
+    placed = wire(world, vms, hub)
+    placed.announced = lambda: True
+    return hub, placed
+
+
+@pytest.mark.parametrize(
+    ("word", "left"),
+    [
+        (("running", None), ("running", None, PLACEMENT, True)),
+        (("lost", "device_lost"), ("deleted", "failed", PLACEMENT, False)),
+    ],
+    ids=["runs", "lost"],
+)
+def test_the_answer_to_the_list_spares_the_polls(
+    world: World, word: tuple[str, str | None], left: tuple[Any, ...]
+) -> None:
+    """The hub's word on every listed placement comes with the one answer: nothing is polled, and a placement that
+    ended ends its VM."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> Listing:
+        hub, placed = _listing(world, vms)
+        hub.words = {PLACEMENT: word}
+        await recorded(vms)
+        assert await placed.settle(vms) == ([] if word[0] == "running" else [ID])
+        return hub
+
+    hub = world.run(body)
+    assert (hub.lists, hub.asked) == ([[PLACEMENT]], [])
+    assert rows(world) == [left]
+
+
+def test_only_a_placement_the_answer_left_out_is_polled(world: World) -> None:
+    live_session(world)
+
+    async def body(vms: WorkVms) -> Listing:
+        hub, placed = _listing(world, vms, standing=answer("lost", OTHER))
+        hub.words = {PLACEMENT: ("running", None)}
+        await recorded(vms)
+        await recorded(vms, id="wvm-0000000b", scope="session", session_id=SESSION, remote_placement=OTHER)
+        assert await placed.settle(vms) == ["wvm-0000000b"]
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll"]
+    assert sorted(hub.lists[0]) == sorted([PLACEMENT, OTHER])
+
+
+def test_a_vm_resumed_while_the_hub_answered_is_polled(world: World) -> None:
+    """The hub's word was given before the resume, so it says nothing about the VM that runs now."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> Listing:
+        hub, placed = _listing(world, vms)
+        hub.words = {PLACEMENT: ("stopped", None)}
+
+        async def resumed() -> None:
+            await records.update(vms.deps.db, ID, remote_resumed_at="2026-12-09T12:00:00.000Z")
+
+        hub.on_list = resumed
+        await recorded(vms)
+        assert await placed.settle(vms) == []
+        return hub
+
+    assert world.run(body).actions == ["poll"]
+    assert rows(world) == [("running", None, PLACEMENT, True)]
 
 
 def test_a_device_without_a_record_lists_none_and_logs_what_the_hub_ended(world: World) -> None:
