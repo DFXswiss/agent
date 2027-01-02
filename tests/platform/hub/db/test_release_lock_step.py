@@ -64,7 +64,7 @@ PENDING = frozenset(
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
 left out, and none is named by its number, which an open pull request can still change."""
-EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
+EARLIER = frozenset({"agent_proof", "core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
 WRITTEN = (
     ("pr_link", "pr_involvement"),
