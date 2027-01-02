@@ -2421,7 +2421,8 @@
   },
   "src/agent_runner/ci/github.py": {
    "ARCHIVE_MAX": "size",
-   "DESCRIPTION_MAX": "external"
+   "DESCRIPTION_MAX": "external",
+   "ROOMLESS_MAX": "answer"
   },
   "src/agent_runner/ci/install.py": {
    "MAX_ID": "integer"
