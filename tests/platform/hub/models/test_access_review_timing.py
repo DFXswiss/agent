@@ -82,7 +82,7 @@ def _sent(found: list[timing.StatementFigures], statement: str) -> int:
 def test_a_pass_of_the_review_keeps_every_statement_within_the_maximum_and_reads_in_sets(
     keys: Keys, due: review_estate.Estate
 ) -> None:
-    side = "base branch" if BEFORE else "this change"
+    side = "the base branch" if BEFORE else "this change"
     pieces = math.ceil(review_estate.DUE / (1 if BEFORE else access.PIECE))
     for number in range(PASSES):
         label, decided = f"access-review-pass-{number}", _decisions(keys)
@@ -94,7 +94,7 @@ def test_a_pass_of_the_review_keeps_every_statement_within_the_maximum_and_reads
         count, seconds = sum(item.count for item in found), sum(item.seconds for item in found)
         slowest = max(found, key=lambda item: item.largest)
         lines = [
-            f"\nF-PR5736 pass {number} of the {side}: {looked} sessions looked at, {_decisions(keys) - decided}"
+            f"\nF-PR5736 pass {number} of {side}: {looked} sessions looked at, {_decisions(keys) - decided}"
             f" decided, {wall * 1000:.0f} ms, {count} statements ({count / looked:.2f} per session) in"
             f" {seconds * 1000:.0f} ms, slowest {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:80]}"
         ]
