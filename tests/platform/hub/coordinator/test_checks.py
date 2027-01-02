@@ -143,7 +143,15 @@ def test_a_stale_failure_beside_a_newer_run_of_the_same_name() -> None:
 def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
     read = Answers({notes(1): [], notes(2): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(60, 2, 2), "x"]}})
     found = triage(read, [run_(1), run_(2, suite=2), run_(3, "success", suite=1)])
-    assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]], "going": False}
+    named = [[50, 1], [60, 2]]
+    assert found == {
+        "stale": 0,
+        "red": True,
+        "checks": "failure",
+        "rerun": named,
+        "going": False,
+        "attempts": named,
+    }
     read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, 3)]}
     assert triage(read, [run_(1)])["rerun"] == []  # the third attempt is left failed (ADR-692)
     read.answers[RUNS] = {"workflow_runs": [workflow(50, 1), {**workflow(60, 2), "check_suite_id": None}]}
@@ -216,6 +224,28 @@ def test_nothing_is_re_run_where_the_model_has_to_look(
 ) -> None:
     found = triage(Answers(answers), head_runs, **change)
     assert (found["red"], found["rerun"], found["going"]) == (True, [], False)
+
+
+@pytest.mark.parametrize(
+    ("annotations", "change"),
+    [
+        ([], {"statuses": [{"context": "agent/ci", "state": "failure"}]}),
+        ([], {"merge_runs": [run_(9, suite=None)]}),
+        ([{"title": "review 1", "message": "no Review 1 comment"}], {}),
+    ],
+    ids=["a red status", "a red run of the merge commit", "a gate"],
+)
+def test_the_attempts_are_named_where_nothing_is_re_run(
+    annotations: list[dict[str, Any]], change: dict[str, Any]
+) -> None:
+    """Red on the old state: the triage said nothing of an attempt 2 that failed beside another red check, so a job
+    `rerun` lost with its session came again for attempt 1 (ADR-4700)."""
+    odd = [{**workflow(70, 3), "id": "x"}, {**workflow(80, 4), "run_attempt": None}, "x"]
+    read = Answers({notes(1): annotations, RUNS: {"workflow_runs": [workflow(60, 2), workflow(50, 1, 2), *odd]}})
+    found = triage(read, [run_(1)], **change)
+    assert (found["rerun"], found["going"], found["attempts"]) == ([], False, [[50, 2], [60, 1]])
+    read.answers[RUNS] = GitHubAppError("unavailable", 502)
+    assert "attempts" not in triage(read, [run_(1)], **change)  # nobody knows them, which is not that there are none
 
 
 def test_the_verdicts_are_no_red_runs_and_are_not_read() -> None:

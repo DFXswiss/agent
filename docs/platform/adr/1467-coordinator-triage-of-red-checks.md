@@ -46,6 +46,8 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
   The job `fix_checks` that follows still names `github.rerun` for a failure the change did not cause, in every repository but DFXswiss/agent and DFXswiss/backend.
 - Amended on 2026-12-31 (#4835): the hub's own `ci_rerun` needs a `triage` that names runs to re-run.
   So while the switch `hub_pr_orchestration` is on, the build adds `triage` for every pull request, because the planner decides on every one: also on that of a measuring run (ADR-2852) and on one no task leads (ADR-1921).
+- Amended on 2027-01-02 (#5519): for a red head `triage` also holds `attempts`, the newest attempt of each workflow run, also where `rerun` is empty; it is missing while the workflow runs do not read.
+  By it the coordinator sees that a run was re-run already when its job `rerun` was lost with its session ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), point 10).
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
 
 ### 2. A red run is re-run once, then the model fixes it

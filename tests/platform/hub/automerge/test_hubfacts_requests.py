@@ -300,7 +300,8 @@ def test_the_planner_re_runs_a_red_run_of_a_pull_request_without_a_task_on_its_b
     without_a_task(stored, HEAD if whose == "measured" else OTHER)
     stored.context.config = SimpleNamespace(features=PLANNED)
     _spent, kept = stored.build(GitHub(red_world(conclusion, notes)))
-    assert kept["triage"] == {"stale": 0, "red": True, "checks": "failure", "rerun": rerun, "going": False}
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": rerun, "going": False}
+    assert kept["triage"] == {**triage, "attempts": [[900, 1]]}
     now = datetime.now(UTC)
     found = assessments.assessment_of(
         hubfacts.facts_of(hubfacts.Kept(stored.repo, NUMBER, HEAD, kept, True, ()), Conditions()), now, kept

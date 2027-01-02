@@ -2665,6 +2665,10 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of(found, False) == ((), 0)
     assert store.triage_of(None, True) == ((), 0)
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
+    beside = {**found, "triage": {"red": True, "rerun": [], "attempts": [[5, 2], [6, 1]]}}  # a red status as well
+    assert store.attempts_of(beside, True) == ((5, 2), (6, 1))
+    assert store.attempts_of(beside, False) == store.attempts_of(None, True) == ()
+    assert store.attempts_of({"checks": "success"}, True) == store.attempts_of(found, True) == ()
 
 
 @pytest.mark.parametrize("triage", [False, True])

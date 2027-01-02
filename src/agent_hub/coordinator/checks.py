@@ -33,6 +33,10 @@ the model for a failure that is no failure of the head nor before a red run was 
   end of the check run and the end of its workflow run. ADR-692 never re-runs a run still going, so `rerun` stays empty
   and the coordinator reads the head as pending (`store.checks_of`): it waits, at most `CHECKS_WAIT`, and orders the
   re-run once the run has finished.
+- **Attempts** (`attempts`): the newest attempt of every workflow run of a red head, in the form of `rerun`, also where
+  `rerun` is empty because something else is red as well: they say whether a run was re-run already, so a job lost with
+  its session never starts it a further time (ADR-4700, `machine._rerun_over`). Not there while nothing is red, and
+  while the workflow runs do not read.
 - **Stale** (`stale`): the number of `stale` runs left out, for the measurement of ADR-1467.
 
 A read that fails for any cause but the budget gives the fail-safe value (`unread`, no re-run): the coordinator then
@@ -221,18 +225,27 @@ def _number(value: object) -> int | None:
     return checks.github_id(value)
 
 
-async def rerun(
-    read: Any, repo: str, head: str, red_runs: Sequence[Mapping[str, Any]], kinds_found: Mapping[int, str]
+def attempts_of(workflow: Sequence[Mapping[str, Any]]) -> list[list[int]]:
+    """The newest attempt of each workflow run (module docstring, "Attempts"), without one out of form."""
+    named = ((_number(item.get("id")), _number(item.get("run_attempt"))) for item in workflow)
+    found = {ident: attempt for ident, attempt in named if ident is not None and attempt is not None}
+    return [[ident, attempt] for ident, attempt in sorted(found.items())]
+
+
+def rerun(
+    workflow: Sequence[Mapping[str, Any]] | None,
+    red_runs: Sequence[Mapping[str, Any]],
+    kinds_found: Mapping[int, str],
 ) -> tuple[list[list[int]], bool]:
     """The workflow runs to re-run and whether the re-run waits for a run still going (module docstring, "Re-run" and
-    "Going"); `red_runs` the red check runs of the head left after the `stale` ones, when nothing else is red."""
+    "Going"); `workflow` the workflow runs of the head (None: they did not read), `red_runs` its red check runs left
+    after the `stale` ones, when nothing else is red."""
     suites: set[int] = set()
     for run in red_runs:
         ident, suite = _number(run.get("id")), _number(run.get("suite"))
         if ident is None or kinds_found.get(ident) != PLAIN or suite is None:
             return [], False
         suites.add(suite)
-    workflow = await _workflow_runs(read, repo, head)
     if workflow is None:
         return [], False
     named = [item["check_suite_id"] for item in workflow if item.get("check_suite_id") is not None]
@@ -261,11 +274,11 @@ async def triage(
     statuses: Sequence[Mapping[str, Any]], verdicts: frozenset[str], ran: frozenset[str],
     ignored: frozenset[int] | None, lifecycle: str | None, names: tuple[str, ...],
 ) -> dict[str, Any]:  # fmt: skip
-    """`stale`, `red`, `checks`, `rerun` and `going` of the head (module docstring); `ran` the names `ran_state` leaves
-    out, `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the state of the
-    lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and `names` its
-    required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without the `stale`
-    ones."""
+    """`stale`, `red`, `checks`, `rerun`, `going` and, where they read, `attempts` of the head (module docstring); `ran`
+    the names `ran_state` leaves out, `ignored` the suites of the ignored workflows (None: they did not read),
+    `lifecycle` the state of the lifecycle's required workflows (None: it requires none; `failure` when their runs did
+    not read) and `names` its required checks, as auto-merge's `checks` fact takes them - the required checks over the
+    runs without the `stale` ones."""
     kinds_found = await kinds(read, repo, head, head_runs, verdicts)
     stale = {ident for ident, kind in kinds_found.items() if kind == STALE}
     kept = [run for run in head_runs if run.get("id") not in stale]
@@ -289,6 +302,8 @@ async def triage(
     red_statuses = [
         item for item in statuses if item.get("context") not in verdicts and item.get("state") in checks.BAD_STATUSES
     ]
+    workflow = await _workflow_runs(read, repo, head) if red else None
     if red and red_kept and not red_other and not red_statuses:
-        again, going = await rerun(read, repo, head, red_kept, kinds_found)
-    return {"stale": len(stale), "red": red, "checks": state, "rerun": again, "going": going}
+        again, going = rerun(workflow, red_kept, kinds_found)
+    found: dict[str, Any] = {"stale": len(stale), "red": red, "checks": state, "rerun": again, "going": going}
+    return found if workflow is None else {**found, "attempts": attempts_of(workflow)}
