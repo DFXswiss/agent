@@ -292,6 +292,9 @@
    "MAX_EPOCH": "integer",
    "MAX_TAGS": "answer"
   },
+  "src/agent_hub/agents/statement.py": {
+   "MAX_SUBJECTS": "answer"
+  },
   "src/agent_hub/agents/store.py": {
    "MAX_CLAIM_MISSES": "answer",
    "MAX_OPEN_PAIRINGS": "open",

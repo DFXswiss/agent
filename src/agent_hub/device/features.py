@@ -632,24 +632,27 @@ Since `hold.files` (ADR-4767) every runner announces one more, so the largest va
 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `run.relay` (ADR-4674), `log.agent_access` (ADR-4880) and `log.agent_chain` (ADR-5003) every runner announces one
-more for each, so the largest valid announcement is 79 tokens and 80 leaves room for one. The two of the log sort early
-and stay; a hub of 72 or less cuts one more token for each, only of a fully configured central executor.
-
 Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
-announcement is 80 tokens: the 65 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways, `login.program`, the two
-of the relay, the five of `CENTRAL_FEATURES`, the two attested programs and the two of the central builds. A hub of 80
-keeps them all and has no room for another one, so the bound rises to 88 (contracts/changes/AGENT-FEATURES-BOUND.md): at
-most 2,903 bytes of header value, and `devices[].features` takes 88. A hub of 72 or less cuts one more token for it,
-only of a fully configured central executor.
+announcement is 77 tokens and 80 leaves room for three. A hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
 
-Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 81
-tokens and 88 leaves room for seven. The token sorts early and stays; a hub of 80 or less cuts one more token for it,
-one of 56 `program.sessions` as well, only of a fully configured central executor.
+Since `browser.operate` (ADR-5285) every runner announces one more: counted as `test_features.py` does, the largest
+valid announcement is 79 tokens, so the next feature has to raise the bound. The token sorts early and stays; a hub of
+72 or less cuts one more token for it, only of a fully configured central executor.
 
-Since `browser.operate` (ADR-5285) every runner announces one more, so the largest valid announcement is 82 tokens and
-88 leaves room for six. The token sorts early and stays; a hub of 80 or less cuts one more token for it, only of a
-fully configured central executor."""
+Since `log.agent_access` (ADR-4880) every runner announces one more, so the largest valid announcement is 80 tokens. A
+hub of 80 keeps them all and has no room for another one, so the bound rises to 88
+(contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
+token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
+executor.
+
+Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 81 tokens and
+88 leaves room for seven. The token sorts early and stays; a hub of 80 cuts `work.placed`, the last sorted token, only
+of a fully configured central executor, and one of 72 or less cuts one more token for it.
+
+Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 82
+tokens and 88 leaves room for six. The token sorts early and stays; a hub of 80 cuts `wait.self_pull` beside
+`work.placed`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

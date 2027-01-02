@@ -102,9 +102,9 @@ change of a task's model and no parallel subscriptions there."""
 def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.MonkeyPatch, bound: int) -> None:
     """Mixed versions: a hub still on an earlier `MAX_FEATURES` (released after or rolled back behind the runners; 52
     since ADR-1776, 56 since ML-20, 60 since `mac.refusal`, 64 since `log.capacity`, 72 before `subscriptions.own`, 80
-    before `notice.checks_unread`, the two of the agents in the log and `github.person_act_agent`) refuses no longer
-    announcement. It keeps the first sorted tokens and cuts the others, which end with `LAST`; an announcement within
-    its bound stays whole."""
+    before `log.agent_access`, `log.agent_chain` and `github.person_act_agent`) refuses no longer announcement. It
+    keeps the first sorted tokens and cuts the others, which end with `LAST`; an announcement within its bound stays
+    whole."""
     ordered = tuple(sorted(FULL))
     monkeypatch.setattr(features, "MAX_FEATURES", bound)
     kept = features.parse_features(",".join(FULL))
