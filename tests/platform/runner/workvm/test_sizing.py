@@ -352,7 +352,7 @@ def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> 
     assert sorted((vm.scope, vm.cpus) for vm in live(world)) == [("session", 8), ("task", 4)]
 
 
-def test_a_repeated_call_joins_the_own_replacement_and_keeps_the_task_vm(
+def test_a_repeated_call_joins_the_own_replacement_and_the_idle_task_vm_is_deleted(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The own VM's larger replacement waits in the capacity queue, so it has no row yet: a repeated call joins it and
