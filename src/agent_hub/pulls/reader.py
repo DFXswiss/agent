@@ -1761,12 +1761,14 @@ class Reader:
     def _moved() -> None:
         """A read wrote an opening, an end or a task's title no delivery said: after the commit its links' states follow
         at once, and so do the holds outside the core repositories, since a title may tie a link set `off` to its pull
-        request, and it holds no other one any more."""
+        request, and it holds no other one any more. What the hub kept of a pull request it writes for the first time,
+        from before its repository was a core repository, is taken over (`records.takeover`)."""
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
         from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
 
         linkstates.wake_moved()
         outside_hold.wake()
+        outside_hold.wake_takeover()
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:
         """The reconciliation wrote a change no delivery had brought: a defect of the event path, logged as one

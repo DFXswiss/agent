@@ -34,7 +34,7 @@ from agent_hub.pulls import handoff, moves
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.graphql import Pull
-from agent_hub.records import contained, jobs, outside_light, outside_merge, outside_write, store
+from agent_hub.records import contained, jobs, outside_light, outside_merge, outside_write, store, takeover
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import FixedClock, uuid7
 from tests.platform.hub.lock_waits import LIMIT, until_waiting
@@ -378,13 +378,14 @@ def test_the_job_counts_the_oldest_requests_and_nothing_while_off(
 
 def test_the_job_is_registered() -> None:
     """Beside the four jobs of the pull requests outside the core list (`outside_write`, `outside_light`, and
-    `outside_merge` with the one that lets its holds follow their links)."""
+    `outside_merge` with the one that lets its holds follow their links) and the one that takes them over."""
     assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
         ("records.contained", contained.PASS_SECONDS, contained.count),
         ("records.outside_write", outside_write.INTERVAL_SECONDS, outside_write.sweep),
         ("records.outside_light", outside_light.INTERVAL_SECONDS, outside_light.sweep),
         ("records.outside_merge", outside_merge.INTERVAL_SECONDS, outside_merge.sweep),
         ("records.outside_follow", outside_merge.FOLLOW_SECONDS, outside_merge.follow),
+        ("records.takeover", takeover.INTERVAL_SECONDS, takeover.sweep),
     ]
 
 

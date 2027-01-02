@@ -18,12 +18,16 @@ runs; off, it reads and writes nothing.
 `records.outside_follow` ends the holds of those pull requests no link set `off` and no missing role holds any more and
 lets who can merge the others follow their links and persons (`agent_hub.records.outside_follow`), behind the same
 switches. Whoever changed a link or a role wakes it after the commit; its timed pass logs what nobody announced.
+
+`records.takeover` hands the open pull requests of a repository that became a coordinated core repository over to the
+core: their task links, a person's wait and their review records (`agent_hub.records.takeover`, ADR-5847), while the hub
+keeps records outside the core repositories and the records decide; off, it reads and writes nothing.
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.records import outside_light, outside_merge, outside_write
+from agent_hub.records import outside_light, outside_merge, outside_write, takeover
 from agent_hub.records.contained import PASS_SECONDS, count
 
 JOBS = (
@@ -31,4 +35,5 @@ JOBS = (
     *outside_write.JOBS,
     *outside_light.JOBS,
     *outside_merge.JOBS,
+    *takeover.JOBS,
 )

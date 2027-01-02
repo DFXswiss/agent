@@ -1183,6 +1183,25 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The runner names the switch in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES`, so the guest image and the runner with it are released before the switch is turned on.
 - Not built yet, a later pull request behind the same switch: the installations of further organizations of the same account.
 
+### A repository that becomes coordinated
+
+Once the organization lists a repository as a core repository, the rows of the core decide its pull requests, and the rows above decide nothing any more.
+The job `records.takeover` hands each open pull request over (`agent_hub.records.takeover`, [ADR-5847](adr/5847-the-hub-coordinates-the-repositories-of-dfxserver.md)), while `pull_records`, `pull_records_all_repositories` and `records_decide` are on.
+
+- When: right after the commit that wrote the pull request into `hub.core_pull` for the first time or changed the list (`outside_hold.wake_takeover`).
+  A pass every minute is the safety net; what it alone finds is logged as a defect of the event path.
+- The tasks: each involvement row of a link a device named becomes the task link it would have been in a core repository (`hub.core_pull_task`, under the ID of the involvement row).
+  Of a link a member named by hand only a creation is written, and only beside one a device named: it can speak against an admin's pull request and never for one.
+- A person's wait: an open one is written for the pull request of the core; one that ended is not opened again.
+- The review records: each review of every head is copied with its findings, and the copy names the repository.
+  Giver, task, time, run, counts and class stay the same.
+  The copy decides as a new record does (`store.decide_review`): a merge blocker holds, and a review counts only for the head it names.
+- A carried review is not copied: the reader compares the head again and carries the copied review over (ADR-2930).
+- The to-dos stay on their task and keep naming the earlier row; none is opened or counted a second time.
+- Not taken over: the local CI, visual, closing and notice records, which decide no Ready and no merge, and the notes.
+- Until the hand-over the pull request stays as it is, a draft stays a draft.
+  A repository listed only for the overview before kept no records, so its pull requests need their reviews as records.
+
 ### The one activation
 
 All switches of the coordinated repositories are turned on together in one pull request of DFXswiss/agent, on the owner's order and never by a task on its own.

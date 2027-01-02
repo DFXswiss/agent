@@ -348,6 +348,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
   - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - Since 2026-12-26 it also names `21gifts/app` and `21gifts/api` (addendum of 2026-12-26), with the same effect
+  - Since 2027-01-02 it also names the four core repositories of DFXServer (addendum of 2027-01-02), with the same effect; where a pull request there falls back to draft right after the hub's Ready, its guard workflow still runs and has to be removed
   - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect

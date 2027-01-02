@@ -1506,4 +1506,5 @@ def enqueue(
 
         linkstates.wake_moved()
         outside_hold.wake()  # a title may tie a link set `off` to its pull request: it holds no other one any more
+        outside_hold.wake_takeover()  # what the hub kept of it before its repository was a core repository
     return taken

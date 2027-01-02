@@ -1354,7 +1354,14 @@ def test_a_repository_that_waits_for_the_app_must_name_a_light_check(
     rules: Rules, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-2869: "no checks" is no pass in a repository of a second organization."""
-    assert {"21gifts/app", "21gifts/api"} == hubfacts.NAMED_LIGHT
+    assert {
+        "21gifts/app",
+        "21gifts/api",
+        "dfxserver/server",
+        "dfxserver/dfxcore",
+        "dfxserver/dfxstuff",
+        "dfxserver/cloudflare",
+    } == hubfacts.NAMED_LIGHT
     build(world())
     monkeypatch.setattr(hubfacts, "NAMED_LIGHT", frozenset({REPO.lower()}))
     build(world())

@@ -30,7 +30,9 @@ FOLLOW_JOB = "records.outside_follow"
 """The job that lets the holds follow what changed without a write of its own (`records.outside_merge.JOBS`)."""
 FOLLOW_SIGNAL = "records.outside_worked"
 """The signal of a change inside another transaction that wakes that job after the commit (`records.signals`)."""
-MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
+TAKEOVER_JOB = "records.takeover"
+"""The job that hands the open pull requests of a repository that became a core repository over (`records.takeover`)."""
+MOVED: LiteralString ="SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
 """The organizations of the rows whose hold this transaction changed (one range of `pull_record_pull_hold_moved`)."""
 WOKEN: list[float] = []
 """When the first `wake` came that the job has not seen yet (`monotonic`), nothing without one (`first_wake`)."""
@@ -55,6 +57,12 @@ def wake() -> None:
         if not WOKEN:
             WOKEN.append(monotonic())
     wake_job(FOLLOW_JOB)
+
+
+def wake_takeover() -> None:
+    """Let the core take over what the hub kept of a pull request outside it (`records.takeover`), after the commit that
+    wrote the pull request for the first time or changed the list of the core repositories."""
+    wake_job(TAKEOVER_JOB)
 
 
 def first_wake() -> float | None:

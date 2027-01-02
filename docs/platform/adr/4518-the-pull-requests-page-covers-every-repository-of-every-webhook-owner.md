@@ -282,6 +282,7 @@ The worst case has every covered repository in the fastest lane its installation
 - **d-EURO and DFXServer:** the reconciliation stays far below 5,000 points.
   Below 2,000 points left, their repositories go on in the steady lane.
 - **21gifts:** both repositories are entries of the core list as soon as the App reaches them ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)), so the covered reader never reads them.
+- **DFXServer since 2027-01-02:** four of its repositories are such entries as well ([ADR-5847](5847-the-hub-coordinates-the-repositories-of-dfxserver.md)), so the covered reader reads at most the other four; the table shows the count of 2026-12-30.
 - **Full reads** come on top: ten pull requests with constant deliveries add 900 points an hour.
 - **Without lanes**, a poll of all 89 covered repositories every 60 seconds would cost 89 × 180 = 16,020 points an hour.
 - **The chart over time** (job `pulls.lives`, [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 17): one point per 100 pull requests that changed within 31 days, once a day and under the same floor of 2,000 points.

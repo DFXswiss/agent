@@ -684,12 +684,15 @@ def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
 def _written(org_id: UUID | str, result: SyncResult) -> None:
     """After the commit of a pass: the log, and where a repository came to the core repositories or left them, what the
     pages show of its pull requests is stored anew (`agent_hub.automerge.asked`), and the held ones outside them follow:
-    which `off` counts for one depends on whether its repository is listed (`merging.requests.OUTSIDE_OFF`)."""
+    which `off` counts for one depends on whether its repository is listed (`merging.requests.OUTSIDE_OFF`). The open
+    pull requests the reader keeps already are taken over (`records.takeover`), as of a repository listed for the
+    overview until now."""
+    from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
     if result.listed or result.relisted or result.unlisted or result.turned:
         asked.org(org_id)
+        outside_hold.wake_takeover()
     if result.listed or result.relisted or result.unlisted:
-        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
-
         outside_hold.wake()
         LOG.info(
             "pulls.sync listed=%d relisted=%d unlisted=%d",

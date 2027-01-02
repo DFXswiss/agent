@@ -7,7 +7,15 @@
     "stg": false,
     "prd": false
   },
-  "repositories": ["DFXswiss/*", "21gifts/app", "21gifts/api"],
+  "repositories": [
+    "DFXswiss/*",
+    "21gifts/app",
+    "21gifts/api",
+    "DFXServer/server",
+    "DFXServer/dfxcore",
+    "DFXServer/dfxstuff",
+    "DFXServer/cloudflare"
+  ],
   "a38": {
     "inline": [
       "DFXswiss/agent",
@@ -21,7 +29,11 @@
       "DFXswiss/agent-core",
       "DFXswiss/tools",
       "21gifts/app",
-      "21gifts/api"
+      "21gifts/api",
+      "DFXServer/server",
+      "DFXServer/dfxcore",
+      "DFXServer/dfxstuff",
+      "DFXServer/cloudflare"
     ],
     "guard_removed": [
       "DFXswiss/agent",
@@ -35,7 +47,11 @@
       "DFXswiss/agent-core",
       "DFXswiss/tools",
       "21gifts/app",
-      "21gifts/api"
+      "21gifts/api",
+      "DFXServer/server",
+      "DFXServer/dfxcore",
+      "DFXServer/dfxstuff",
+      "DFXServer/cloudflare"
     ],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },

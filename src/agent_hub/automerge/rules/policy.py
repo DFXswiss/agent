@@ -119,16 +119,29 @@ GUARD_REMOVED = (
     "DFXswiss/tools",
     "21gifts/app",
     "21gifts/api",
+    "DFXServer/server",
+    "DFXServer/dfxcore",
+    "DFXServer/dfxstuff",
+    "DFXServer/cloudflare",
 )
 """The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18; the
 three after the first seven since their guard workflows were retired, ADR-871 addendum of 2026-12-24; those of
-21gifts since their guard workflow ends before its first job, ADR-871 addendum of 2026-12-26)."""
+21gifts since their guard workflow ends before its first job, ADR-871 addendum of 2026-12-26; those of DFXServer since
+the review records decide there, which their guard does not read, ADR-871 addendum of 2027-01-02)."""
 
 SHIPPED: Mapping[str, Any] = {
     "schema": "approval-policy/v1",
     "check_name": "agent/approval",
     "check_app_id": 6080269,
-    "repositories": ["DFXswiss/*", "21gifts/app", "21gifts/api"],
+    "repositories": [
+        "DFXswiss/*",
+        "21gifts/app",
+        "21gifts/api",
+        "DFXServer/server",
+        "DFXServer/dfxcore",
+        "DFXServer/dfxstuff",
+        "DFXServer/cloudflare",
+    ],
     "a38": {
         "inline": list(GUARD_REMOVED),
         "guard_removed": list(GUARD_REMOVED),
