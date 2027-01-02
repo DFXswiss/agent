@@ -1,8 +1,8 @@
 """U-HUB-outbox-timing (rule E-87, ADR-4525) for ADR-048, a start passes the backlog: `POST /v1/device/outbox` with
-`ahead`, the steps `vm_assigning` and `vm_ready` of a start, and the same steps with the queue beside it.
+`ahead`, all steps of a start before its first turn, and the same steps with the queue beside it.
 
 The audit chain is seeded with `AUDIT_ROWS` rows and `hub.session_transition` with `TRANSITIONS` rows of other sessions,
-both quieted. Each form runs `CALLS` pushes of both steps, each of a session set back to `requested`, measured at the
+both quieted. Each form runs `CALLS` pushes of these steps, each of a session set back to `requested`, measured at the
 hub from the request handed to the application to its last byte. The second copies are those of steps that came ahead,
 with the queue once the session works: each is looked up among the transitions (`transitions.TAKEN`). Every push is held
 to the maximum of the endpoint; the suite's guard judges the statements. The figures are printed (`pytest -s`)."""
@@ -13,6 +13,7 @@ import gc
 
 import pytest
 
+from agent_hub.outbox.ahead import STATES as KNOWN
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.events.support import Json
@@ -24,6 +25,8 @@ from tests.platform.hub.quiet import quiet
 __all__ = ["seeded"]
 
 CALLS = 50
+STATES = KNOWN[:-1]
+"""Without the failure, which ends the session."""
 TRANSITIONS = 200_000
 PER_SESSION = 20
 """Transitions of one seeded session: a start and some turns."""
@@ -61,15 +64,15 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
     def push(steps: list[Json], ahead: bool, expected: str) -> float:
         nonlocal position
         response = outbox.push(*steps, device=start.device, ahead=ahead)
-        assert [result["status"] for result in response.json()["results"]] == [expected, expected]
-        position += 0 if ahead else 2
+        assert [result["status"] for result in response.json()["results"]] == [expected] * len(STATES)
+        position += 0 if ahead else len(STATES)
         return timer.seen[-1]
 
     def steps() -> list[Json]:
+        outbox.hub.clock.advance(0.01)  # a start of its own each time: a step is known again by its device time
         outbox.desk.execute("UPDATE hub.session SET state = 'requested' WHERE id = %s", start.session)
         return [
-            outbox.transition(position + place, start.session, state)
-            for place, state in enumerate(("vm_assigning", "vm_ready"), start=1)
+            outbox.transition(position + place, start.session, state) for place, state in enumerate(STATES, start=1)
         ]
 
     def again() -> float:
