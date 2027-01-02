@@ -5,6 +5,10 @@ owner, repository and person is invented."""
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -27,6 +31,46 @@ HEAD = "a" * 40
 OTHER = "b" * 40
 
 Connection = psycopg.Connection[Any]
+
+BLOCKED = (
+    "SELECT count(*) FROM unnest(%s::integer[]) AS worker(pid) WHERE %s = ANY(pg_catalog.pg_blocking_pids(worker.pid))"
+)
+"""How many of these backends wait for a lock the backend of that PID holds, by the database's own word of who blocks
+whom. It reads the locks as they are now, also inside an open transaction of the asking connection."""
+
+
+class Workers:
+    """A pool as a job gets it, which keeps the backend of every connection it lends (`pids`)."""
+
+    def __init__(self, pool: Any) -> None:
+        self.pool = pool
+        self.pids: set[int] = set()
+
+    @contextmanager
+    def connection(self, *given: Any, **named: Any) -> Iterator[Connection]:
+        with self.pool.connection(*given, **named) as connection:
+            self.pids.add(connection.info.backend_pid)
+            yield connection
+
+
+def waits_for(asking: Connection, holder: int, workers: Collection[int]) -> bool:
+    """Whether a backend of `workers` waits for a lock the backend `holder` holds (`BLOCKED`), asked on `asking`. Not
+    whether anybody in the cluster waits for anything: a waiter of another test or of the server itself would answer
+    that before the work under test took a lock."""
+    row = asking.execute(BLOCKED, (list(workers), holder)).fetchone()
+    return row is not None and row[0] > 0
+
+
+def until_blocked(
+    asking: Connection, holder: int, workers: Collection[int], thread: threading.Thread, what: str
+) -> None:
+    """Return once the work on `thread`, whose backends `workers` names as it takes them, waits for a lock the
+    backend `holder` holds; fail when it ends without waiting or never does."""
+    ends = time.monotonic() + 30
+    while not waits_for(asking, holder, workers):
+        assert time.monotonic() < ends, f"{what} never waited for the held row"
+        assert thread.is_alive(), f"{what} ended without waiting for the held row"
+        time.sleep(0.005)
 
 
 class World:
@@ -111,6 +155,13 @@ class World:
                 self.clock(),
             ),
         )
+
+    def lend(self) -> set[int]:
+        """From now on the jobs of this world take their connections from a pool that keeps the backend of each
+        (`Workers`): the set of those backends, which grows as the jobs work."""
+        lent = Workers(self.pool)
+        self.context.pool = lent
+        return lent.pids
 
     def pass_(self, seconds: float = 0) -> int:
         """One pass of the job `pulls.covered_repos`."""
