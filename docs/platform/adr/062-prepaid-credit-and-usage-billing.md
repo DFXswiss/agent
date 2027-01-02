@@ -127,9 +127,9 @@ device can therefore neither cause nor avoid a charge.
   When all three are `replayed`, the receipt was deleted, and an item in conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   Its age proves nothing: a hub whose clock was set forward for a while deletes the receipt of an item it charged minutes ago, so an item never gets a new number because a receipt is missing.
   The same holds for the other items stored by then, as far as the hub's position reaches: the stop names all of them, and once the operator cleared it each one without a receipt counts as acknowledged and is named in the log.
-  An item written after the stop was never sent, so it gets a new number there and is charged.
+  An item written after the stop was never sent, so it gets a new number there and is charged, however far ahead the hub is.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.
-  The exception is an older item there, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
+  The exception is an older item there or one of any other form, which the log names, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
   So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.
   It also counts as acknowledged when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.

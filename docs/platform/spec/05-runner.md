@@ -695,11 +695,13 @@ Steps (each idempotent):
   So the stop names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`) and keeps the numbers in `runner.sync_state` (`outbox_unproven`).
   Once an operator cleared the marker, each of them that is answered `replayed` by a hub beyond it counts as acknowledged, whatever its age, and the log names it (`item_unproven origin_seq=… item_kind=…`); one that still meets a conflict is handled as above.
   An item written after the stop was never sent: when its number is not above that position, the hub has another item there, and this one moves behind the hub's position like the rest of a lost tail.
+  For such an item neither the limit of 500 items nor an earlier answered push makes the conflict fatal.
   The numbers are forgotten when the hub stores something again, was restored, or the items moved.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.
-  An older one counts as acknowledged, because its receipt may have gone long before the conflict.
+  An older one counts as acknowledged, because its receipt may have gone long before the conflict, and so does one that is not combined.
+  The log names each (`item_unproven`), because the range of a stop behind it begins later.
   So does every item answered `replayed` without a conflict the runner knows of, also when the answer with a conflict was lost and the receipt went before the next push: a missing receipt alone is no proof that the hub never took the item, because the hub's clock may have been wrong for a while.
   The number of the item, and whether it met a conflict, stand in `runner.sync_state` (`outbox_asked`), so a later process asks for it as well, from the beginning.
   When the write of `outbox_asked` or `outbox_narrowed` fails, it is repeated in the transaction of the next push, before anything is sent.

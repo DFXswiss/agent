@@ -794,14 +794,16 @@ def test_the_asking_ends_while_answers_keep_getting_lost(harness: Harness, every
 
 
 @pytest.mark.parametrize("age", [0, 4000], ids=["young", "old-when-cleared"])
-@pytest.mark.parametrize("second", ["stored", "after-the-stop"])
+@pytest.mark.parametrize("second", ["stored", "after-the-stop", "hub-far-ahead"])
 @pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
 def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
     harness: Harness, restarted: bool, second: str, age: int
 ) -> None:
     """The finding of Review 1 of #5531: the hub is at 5, the store gave the numbers from 2 on to new items, and the
     receipts are gone. The stop at item 2 names each item stored by then. Cleared, these are done and named one by one;
-    what was written after the stop was never sent and is charged."""
+    what was written after the stop was never sent and is charged, also when the store is from an old backup and the
+    hub is more than 500 items ahead."""
+    hub = 701 if second == "hub-far-ahead" else 5
 
     async def body() -> None:
         async with harness.env() as env:
@@ -809,6 +811,10 @@ def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
             for _ in range(5):
                 await env.enqueue("metrics", METRICS)
             await env.sync.pusher.drain()
+            for start in range(6, hub + 1, 100):
+                numbers = range(start, min(start + 100, hub + 1))
+                items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in numbers]
+                assert env.hub.outbox({"items": items})[0] == 200
             await power_cut(env, keep=1)
             restart(env)
             charged = book(env)
@@ -820,7 +826,7 @@ def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
                 await env.sync.pusher.drain()
             await stopped(env)
             last = 1 + len(stored)
-            named = f"runner.sync conflict_range from=2 to={last} hub=5 items=runtime:{len(stored)}\n"
+            named = f"runner.sync conflict_range from=2 to={last} hub={hub} items=runtime:{len(stored)}\n"
             assert named in env.log()
             await written_ago(env, age)
             later = [combined_runtime(session_id=uuid()) for _ in range(2)]
@@ -840,6 +846,112 @@ def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
             assert await state(env) == (env.hub.last, None)
             async with env.pool.connection() as conn:
                 assert await outbox.get_state(conn, outbox.UNPROVEN) is None
+
+    run(body)
+
+
+async def clear_and_drain(env: Env) -> Ticks:
+    """Two items are written after the stop, then an operator clears the marker: returns what these two measured."""
+    later = [combined_runtime(session_id=uuid()) for _ in range(2)]
+    for item in later:
+        await env.enqueue("runtime", item)
+    async with env.pool.connection() as conn:
+        await outbox.clear_fatal(conn)
+    await env.sync.pusher.drain()
+    assert await state(env) == (env.hub.last, None)
+    return expected(*later)
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+@pytest.mark.parametrize("front", ["one-tick", "metrics"])
+def test_an_item_in_front_of_an_unproven_stop_is_named_as_well(harness: Harness, front: str, restarted: bool) -> None:
+    """The finding of Review 1 of #5531: items 2 and 3 met one conflict and the receipts are gone. Item 2 is no
+    combined one and counts as acknowledged, item 3 stops the outbox: the log names both."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = 2")
+            one = resync.per_tick(combined_runtime(session_id=uuid()))[0]
+            await env.enqueue(*(("runtime", one) if front == "one-tick" else ("metrics", METRICS)))
+            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in (4, 5)]
+            assert env.hub.outbox({"items": items})[0] == 200
+            charged = book(env)
+            prune_at_a_conflict(env)
+            await env.sync.pusher.push_once()
+            if restarted:
+                restart(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            log = env.log()
+            kind = "runtime" if front == "one-tick" else "metrics"
+            assert log.count(f"runner.sync item_unproven origin_seq=2 item_kind={kind}\n") == 1
+            assert "runner.sync conflict_range from=3 to=3 hub=5 items=runtime:1\n" in log
+            assert await state(env) == (2, "origin_seq_conflict")
+            assert charged() == []
+            later = await clear_and_drain(env)
+            assert charged() == later
+
+    run(body)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["nothing-stored", "confirmation-lost"])
+def test_an_unproven_stop_whose_commit_fails_is_named_and_loses_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    """The finding of Review 1 of #5531: with the confirmation lost, the same process stopped twice, and the second
+    stop took in what was written after the first one."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in (4, 5)]
+            assert env.hub.outbox({"items": items})[0] == 200
+            charged = book(env)
+            prune_at_a_conflict(env)
+            fail_once(monkeypatch, "set_unproven", committed)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.drain()
+            named = "runner.sync conflict_range from=2 to=2 hub=5 items=runtime:1\n"
+            assert env.log().count(named) == 1
+            if not committed:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+            assert await state(env) == (1, "origin_seq_conflict")
+            later = await clear_and_drain(env)
+            assert charged() == later
+            assert env.log().count(named) == env.log().count("runner.sync conflict_range ") == (1 if committed else 2)
+
+    run(body)
+
+
+def test_an_item_written_after_a_stop_moves_also_in_a_process_that_was_answered(harness: Harness) -> None:
+    """The finding of Review 1 of #5531: the outbox stopped at an item that was divided before, in a process whose
+    pushes were answered. The item written later set the marker once more."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_ticks = True
+            items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in range(2, 6)]
+            assert env.hub.outbox({"items": items})[0] == 200
+            charged = book(env)
+            for _ in range(2):  # the first tick meets the conflict, then the combined item
+                await env.sync.pusher.push_once()
+            env.hub.prune()
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            await stopped(env)
+            later = await clear_and_drain(env)
+            assert charged() == later
+            assert env.log().count("runner.sync conflict_fatal ") == 1
 
     run(body)
 

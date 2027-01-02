@@ -114,8 +114,8 @@ Answer handling:
   (`conflict_range`), and the store keeps their numbers (`outbox.UNPROVEN`). Once an operator cleared the marker, each
   of them that is `replayed` without a receipt is done, whatever its age, and the log names it (`item_unproven`); one
   that still meets a conflict is repaired. An item written after the stop was never sent, so under such a number it
-  moves behind the hub's position, however far that is and whatever this process had answered before. When the item asked for met no conflict, only its receipt is gone, as after any hour
-  without a connection: it
+  moves behind the hub's position, however far that is, and also after an answered push of this process. When the item
+  asked for met no conflict, only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
 - The commit that divides an item after `replayed` for its first measurement also ends the question about it. When only
@@ -126,8 +126,8 @@ Answer handling:
   asks for a combined one younger than `RECEIPT_S` that is answered `replayed` by a hub beyond it. An older one may have
   lost its receipt long before and counts as acknowledged, and so does one of any other form; the log names each
   (`item_unproven`), since a stop behind it no longer does. An item `replayed` without a conflict that this runner saw
-  counts as acknowledged too: a missing receipt alone is no proof against it, since the hub's clock may have been set forward and
-  back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
+  counts as acknowledged too: a missing receipt alone is no proof against it, since the hub's clock may have been set
+  forward and back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
   asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
   with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one

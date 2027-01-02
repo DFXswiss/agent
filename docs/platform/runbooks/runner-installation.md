@@ -396,9 +396,10 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     A conflict left by a power cut repairs itself (below) and sets the marker only as `unproven` or `unsettled`; the daemon log names the reason, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
     two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item before the runner knew whose it was, so nothing tells whether the hub charged the item or a part of it),
     `unsettled` (48 answers about a `runtime` item gave no decision, because requests kept failing in between or the answers contradicted each other)
-    With `unproven`, the line `runner.sync conflict_range from=… to=… hub=… items=…` names every item nothing is proven about, also those of other kinds.
-    Compare the time spans of all of them with what the hub has before the marker is cleared: after that each one whose receipt is gone counts as acknowledged and the hub charges nothing of it.
-    The log then names each (`runner.sync item_unproven origin_seq=… item_kind=…`); items written after the stop are sent and charged as usual.
+    With `unproven`, the line `runner.sync conflict_range from=… to=… hub=… items=…` names the item that stopped the outbox and every one behind it, of any kind, nothing is proven about.
+    Items of the same conflict in front of it count as acknowledged already; a line `runner.sync item_unproven origin_seq=… item_kind=…` after the last `conflict_probe` names each one without a proof.
+    Compare the time spans of all of them with what the hub has before the marker is cleared: after that each one of the range whose receipt is gone counts as acknowledged as well and the hub charges nothing of it.
+    The log then names each with the same line; items written after the stop are sent and charged as usual.
     With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
     When the hub deleted its receipt meanwhile, the marker comes back as `unproven`; go on as named there.
     The exception is an item of which only the first measurement met a conflict: it then counts as acknowledged (`runner.sync runtime_taken … as=unproven`).
