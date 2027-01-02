@@ -635,7 +635,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
   The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   So do `rules_mixed` and `rules_release` ([Rules documents](#rules-documents)), whoever the pull request belongs to.
-  A merge the hub makes by itself also waits where the base has since changed a file the pull request changes too: the hub first merges the base into the head (ADR-1660 section 4, "The base is taken in") and merges the new head once its conditions hold.
+  In a core repository alone, and only for the pull requests ADR-1660 section 4, "The base is taken in", names (opened by a task of the platform, its own App or a merge owner), a merge the hub orders by itself also waits where the base has since changed a file the pull request changes too: the hub first merges the base into the head and merges the new head once its conditions hold.
+  A merge a person requests never waits for that, and outside the core repositories the hub takes no base in.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where Review 2 may follow the merge (**Merge** above), the hub then asks for no Review 2 before it.
