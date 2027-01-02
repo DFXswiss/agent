@@ -14,7 +14,6 @@ import pytest
 
 from agent_runner.contexts import archive
 from agent_runner.contexts.archive import (
-    LARGE_PIECE_BYTES,
     PIECE_BYTES,
     ArchiveInvalid,
     Inflater,
@@ -259,7 +258,7 @@ def test_data_just_over_one_piece_gives_two_pieces() -> None:
 
 
 def test_a_piece_is_within_the_limit_of_a_chunk() -> None:
-    assert 0 < PIECE_BYTES < LARGE_PIECE_BYTES <= CHUNK_BYTES
+    assert 0 < PIECE_BYTES <= CHUNK_BYTES
 
 
 def test_the_inflater_takes_the_large_pieces_of_older_runners() -> None:
