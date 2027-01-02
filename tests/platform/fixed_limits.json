@@ -4013,9 +4013,6 @@
   "src/agent_hub/redrepair/reruns.py": {
    "LIMIT 10": "answer"
   },
-  "src/agent_hub/redrepair/store.py": {
-   "LIMIT 500": "page"
-  },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
   },
