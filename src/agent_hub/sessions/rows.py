@@ -55,8 +55,9 @@ organization of its owner serves it: that organization, as the last access decis
 (ADR-371 section 1).
 `agent_program` is the agent program the task runs, sent for every task (contracts/changes/TASK-AGENT-PROGRAM.md): a
 client reads it and assumes no program for a task without a `combination`.
-`compaction` (ADR-5798) is the choice of the earlier compaction stored with the task (`chosen`) and what holds for its
-main session (`early`, `tokens`, `reason`), by the hub's one rule (`agent_hub.sessions.compaction.shown`), always sent.
+`compaction` (ADR-5798) is the choice of the earlier compaction made for the task (`chosen`) and what holds for its
+main session (`early`, `tokens`, `reason`), always sent, as the hub stored it with the last change of an input
+(`agent_hub.sessions.compaction_kept`): no read derives it.
 `waits` (ADR-4759) lists every part of the task that waits or is unknown, the oldest first, also while another part
 works: `{cause, since, until, session_id, operation_id}` as `agent_hub.sessions.work` derived it, stored with the state.
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
@@ -111,8 +112,6 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.models.names import label_sql
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler import settings
-from agent_hub.sessions import compaction
 from agent_hub.sessions.controls import INTERRUPTIBLE
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -264,7 +263,7 @@ _TASK_COLUMNS_REST = (
     " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END,"
     " t.agent_program,"
     " t.waits,"
-    " t.early_compaction"
+    " t.compaction"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -290,8 +289,8 @@ the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_
 combination, else what the hub runs a task without one with; the stored column `task.agent_program`, which the column's
 default and the trigger `task_combination_program` write when the task or its combination is written, so no read
 derives it - migration `20261231053644_task_agent_program`, KONZEPT E-101), the waits of the task (`waits`, always;
-ADR-4759), and last the stored choice of the earlier compaction (`compaction`, always; ADR-5798). The rank
-of a task
+ADR-4759), and last what applies to it of the earlier compaction (`compaction`, always; ADR-5798; the stored column
+`task.compaction`, `agent_hub.sessions.compaction_kept`). The rank of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""
 SESSION_FIELDS = (
@@ -454,7 +453,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due, sprint, points, serving, program, waits, early = row[base + 21 :]
+    start, due, sprint, points, serving, program, waits, compaction = row[base + 21 :]
     found["agent_program"] = program
     found["waits"] = waits
     if combination is not None:
@@ -465,9 +464,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
         found["modes"] = modes
-    known = settings.access()
-    window = compaction.window_of(None if known is None else known.catalog, found["model_id"])
-    found["compaction"] = compaction.shown(found, early, window)
+    found["compaction"] = compaction
     if completed_by is not None:
         found["completed_by"] = completed_by
     if first_change is not None:

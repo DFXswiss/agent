@@ -163,6 +163,15 @@ def _end_rows(task: TaskRow, name: str, state: str | None, now: datetime) -> lis
     return coordinator.end_rows(task, coordinator.stored_of(state), now)
 
 
+def _tell_compaction(connection: Connection, task: TaskRow, name: str) -> None:
+    """The main session of a task in the mode `coordinator` never compacts early: what the task shows of it follows the
+    mode in the same transaction (ADR-5798)."""
+    if name == COORDINATOR:
+        from agent_hub.sessions import compaction_kept  # noqa: PLC0415 - its model rule's modules read the modes
+
+        compaction_kept.keep(connection, [task.id])
+
+
 def switch_on(
     connection: Connection,
     task: TaskRow,
@@ -201,6 +210,7 @@ def switch_on(
             None if resumed is None else Jsonb(resumed),
         ),
     )
+    _tell_compaction(connection, task, mode.name)
     audit(
         connection,
         actor,
@@ -243,6 +253,7 @@ def switch_off(
         " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s RETURNING driver_state::text",
         (reason, now, actor.id, operation_id, task.id, name),
     ).fetchone()
+    _tell_compaction(connection, task, name)
     detail = {
         "mode": name,
         "reason": reason,

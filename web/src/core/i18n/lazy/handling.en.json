@@ -58,6 +58,8 @@
   "compaction.task.choice": "Only when the agent program does it by itself: switched off when the task was opened",
   "compaction.task.window": "Only when the agent program does it by itself: the window of its model is not larger than the earlier limit",
   "compaction.task.program": "No effect: this agent program has no setting for it",
+  "compaction.task.chosen.on": "Chosen when the task was opened: earlier",
+  "compaction.task.chosen.off": "Chosen when the task was opened: not earlier",
   "compaction.task.orchestrator": "Only when the agent program does it by itself: always so for an orchestrator",
   "compaction.task.subagents.early": "Its subagents: earlier",
   "compaction.task.subagents.full": "Its subagents: only when the agent program does it by itself, switched off when the task was opened",

@@ -761,7 +761,7 @@ def _answer(
         if with_program and "child_elsewhere" not in body:
             body.update(_child_program(connection, child, with_model=with_access))
         if request is not None and request.child_compaction is not None and "child_elsewhere" not in body:
-            body.update(_child_compaction(connection, child))
+            body.update(_child_compaction(connection, child, body.get("child_model")))
     return body
 
 
@@ -793,22 +793,23 @@ def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> 
     return found
 
 
-CHILD_COMPACTION_SQL = (
-    f"SELECT {compaction.FACTS} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
-)
-"""What the one rule of the earlier compaction reads of a child (`compaction.decide`); probes of primary keys."""
+CHILD_COMPACTION_SQL = CHILD_PROGRAM_SQL.replace("SELECT ", f"SELECT {compaction.FACTS}, ", 1)
+"""What the one rule of the earlier compaction reads of a child (`compaction.decide`), then the columns of
+`CHILD_PROGRAM_SQL`; probes of primary keys."""
 
 
-def _child_compaction(connection: Connection, child: UUID) -> dict[str, int]:
+def _child_compaction(connection: Connection, child: UUID, model: dict[str, Any] | None) -> dict[str, int]:
     """`child_compact_tokens` of a child this device starts: what its entry of the next device state names as
-    `compact_tokens`, by the same rule and for the same model; empty for a child that does not compact early."""
-    program, family, models, kind = _one(connection, CHILD_PROGRAM_SQL, (child,))
-    model = access.model_of(connection, child)["model_id"]
+    `compact_tokens`, by the same rule and for the same model; empty for a child that does not compact early. `model`:
+    the `child_model` of the answer, None when it names none."""
+    facts, program, family, models, kind = _one(connection, CHILD_COMPACTION_SQL, (child,))
     if programs.PROGRAM_TOOLS.get(program) is not None:
-        model = programs.session_model(family, *models, kind=kind)
+        named = programs.session_model(family, *models, kind=kind)
+    else:
+        named = (access.model_of(connection, child) if model is None else model)["model_id"]
     known = settings.access()
-    window = compaction.window_of(None if known is None else known.catalog, model)
-    found = compaction.of_row(_one(connection, CHILD_COMPACTION_SQL, (child,))[0], window, program)
+    window = compaction.window_of(None if known is None else known.catalog, named)
+    found = compaction.of_row(facts, window, program)
     return {} if found.setting is None else {compaction.ANSWER: found.setting}
 
 

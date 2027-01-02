@@ -51,6 +51,7 @@ const row = (triple: typeof CLAUDE, held: string | null = null) => ({
   runtime_feature: FEATURES[triple.agent_program]!,
   relayed: triple.provider_family === 'openai' || triple.provider_family === 'google',
   held,
+  early_compaction: triple.agent_program !== 'antigravity-cli',
 });
 /** A default of a workgroup as the contract publishes it (`agent_default`). */
 const stored = (triple: typeof CLAUDE, model: string | null = null) => ({
@@ -333,6 +334,23 @@ describe('the field "Agent" of a new task', () => {
     // the choice is the user's all the same, for the subagents may run another program
     fireEvent.click(screen.getByTestId('composer.compaction.check'));
     expect(await send(t)).toMatchObject({ ...AGY, early_compaction: false });
+  });
+
+  it("says it where the hub's row does, whatever the program is called, and not for a row that says nothing", async () => {
+    const unsaid = { ...row(AGY), early_compaction: undefined };
+    await composer({
+      workgroup: () => ({
+        devices: [{}],
+        agent_default: stored(CLAUDE),
+        agent_combinations: [row(CLAUDE), { ...row(CODEX), early_compaction: false }, unsaid],
+      }),
+    });
+    const select = await screen.findByTestId('composer.agent');
+    const line = () => screen.queryByTestId('composer.compaction.program');
+    fireEvent.change(select, { target: { value: 'codex-app-server/openai/api_key' } });
+    expect(line()).toBeVisible();
+    fireEvent.change(select, { target: { value: 'antigravity-cli/google/api_key' } });
+    expect(line()).toBeNull();
   });
 
   it('sends the family default when the agent changes back and forth, and the default model on the default again', async () => {

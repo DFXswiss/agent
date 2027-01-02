@@ -130,7 +130,7 @@ from agent_hub.scheduler.core import (
     NoPlacement,
     after_answer,
 )
-from agent_hub.sessions import compaction, prompts, rechoice, recovery, rows
+from agent_hub.sessions import compaction, compaction_kept, prompts, rechoice, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -401,10 +401,12 @@ def _start_review_and_modes(
     modes: Sequence[str],
     now: datetime,
     effects: Effects,
+    starts: bool,
 ) -> None:
     """The review of a release the new task is (`review_page.start`, nothing for every other task), and the working
     modes chosen with it, which a review never has (`_check_review`): only what the person names, nothing by default
-    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107)."""
+    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107). Last, for a task that starts no
+    session now, what applies to it of the earlier compaction (ADR-5798); the others get that with their session."""
     review_page.start(
         connection,
         asked,
@@ -426,6 +428,8 @@ def _start_review_and_modes(
             names=modes,
             effects=effects,
         )
+    if not starts:
+        compaction_kept.keep(connection, [task.id])
 
 
 @dataclass(frozen=True)
@@ -932,6 +936,7 @@ def create_task(
             modes=modes,
             now=now,
             effects=outcome.effects,
+            starts=decision is not None,
         )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)

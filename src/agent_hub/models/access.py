@@ -1738,6 +1738,27 @@ def running(
     return next(left, None), False
 
 
+def main_model(
+    catalog: ModelCatalog | None,
+    chosen: str | None,
+    default: str | None,
+    *,
+    bound: tuple[str | None, str | None],
+    pinned: tuple[str | None, str | None, str | None],
+) -> str | None:
+    """The model the main session of a task runs, or would run now: what its entry of the device state names
+    (`agent_hub.sessions.device_state`), for what the hub stores with the task (`agent_hub.sessions.compaction_kept`).
+    `chosen`: the task's model, `default`: its owner's; `bound`: the family and the model the session or the one it
+    continues is bound to; `pinned`: the program, family and access kind of the task's combination."""
+    program, family, kind = pinned
+    if family is not None and program in programs.PROGRAM_TOOLS:
+        return programs.session_model(family, chosen, kind=kind)
+    held, model = bound
+    if held is not None:
+        return running(catalog, (model, True), (chosen,), held)[0]
+    return running(catalog, (default if chosen is None else chosen, False), (chosen,), None)[0]
+
+
 def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     """`child_model` of a registration answer (ADR-818 section 5): `{model_id, required}`, the model the hub decided
     the access of the session `session` for (`DECIDED_MODEL`, the columns `decide` reads) and whether it is required.
@@ -2660,13 +2681,17 @@ def bound_model(facts: Facts, kind: str, catalog: ModelCatalog) -> str | None:
     return catalog.platform_default if kind == "platform" else None
 
 
-def bind(connection: Connection, facts: Facts, order: Order, catalog: ModelCatalog) -> None:
+def bind(
+    connection: Connection, facts: Facts, order: Order, catalog: ModelCatalog, effects: Effects | None = None
+) -> None:
     """Bind the session with its order (ADR-791; ADR-818 section 11: the hub sets the binding with its decision,
     where the runner set it at its first resolution before): the first order with an access that the runner of the
     device carries out (`applies`) binds the session to the provider family of that access - the family of the
     binding it takes over, which the walk kept it in - and to its model (`bound_model`), for its whole lifetime. A
     bound session, an order without an access and an order for a runner that chooses itself bind nothing: such a
-    runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`)."""
+    runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`). What the task
+    shows of its main session follows in the same transaction (`agent_hub.sessions.compaction_kept`), with the task's
+    frame on `effects` when it changed."""
     if facts.bound or not applies(facts, order):
         return
     if facts.pinned is not None and facts.pinned.further:
@@ -2675,6 +2700,13 @@ def bind(connection: Connection, facts: Facts, order: Order, catalog: ModelCatal
         return
     assert order.kind is not None  # an order that applies names an access
     connection.execute(BIND, (FAMILIES[order.kind], bound_model(facts, order.kind, catalog), facts.session))
+    if facts.depth == 0 and facts.task is not None:
+        # the task shows what its main session runs with (ADR-5798)
+        from agent_hub.sessions import compaction_kept  # noqa: PLC0415 - it reads the model by this module's rule
+
+        if compaction_kept.keep(connection, [UUID(str(facts.task))]) and effects is not None:
+            row = session_rows.task_json(connection, facts.task) or {}
+            effects.org_frame(UUID(row["org_id"]), "task", row)
 
 
 def decide(
@@ -2748,7 +2780,7 @@ def decide(
             since=judged.since,
             pool=judged.pool,
         )
-        bind(connection, facts, order, catalog)
+        bind(connection, facts, order, catalog, effects)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)
         held = judged.verdict is not None and judged.verdict.differs

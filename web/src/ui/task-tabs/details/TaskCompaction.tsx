@@ -1,8 +1,9 @@
 // When the task's main session compacts its conversation, on the tab "Details" (ADR-5798, 06-web.md section 8.6): the
 // hub's answer on the row (`task_row.compaction`) in words - earlier, at the tokens the hub names, or only when its
-// agent program does it by itself, with the reason -, and where the main session is an orchestrator also the stored choice, which
-// its subagents follow. Nothing for a row of an older hub. The choice is made when the task is opened; the (i) says that
-// and when a later change of the task's handling or working modes takes effect.
+// agent program does it by itself, with the reason -, and where the stored choice does not show in it, the choice as well:
+// for an orchestrator as what its subagents follow, for an agent program without a setting as what was chosen. Nothing
+// for a row of an older hub. The choice is made when the task is opened; the (i) says that and when a later change of the
+// task's handling or working modes takes effect.
 import { type Compaction, orchestratorReason, taskCompaction } from '../../../core/tasks/compaction';
 import { formatNumber } from '../../../core/i18n';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -46,6 +47,11 @@ export function TaskCompaction({ row }: { readonly row: TaskRow }) {
             >
               {t(effect(found), { tokens })}
             </dd>
+            {found.reason === 'program' && (
+              <dd className={FACT_VALUE} data-testid="task.compaction.chosen">
+                {t(found.chosen ? 'handling.compaction.task.chosen.on' : 'handling.compaction.task.chosen.off')}
+              </dd>
+            )}
             {orchestratorReason(found.reason) && (
               <dd className={FACT_VALUE} data-testid="task.compaction.subagents">
                 {t(

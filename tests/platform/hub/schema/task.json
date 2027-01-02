@@ -47,7 +47,9 @@
     ["open_todos", "integer"],
     ["opener_id", "uuid"],
     ["agent_program", "text"],
-    ["waits", "jsonb"]
+    ["waits", "jsonb"],
+    ["early_compaction", "boolean"],
+    ["compaction", "jsonb"]
   ],
   "unique": [
     "org_id, number"
@@ -87,7 +89,9 @@
     ["urgency", "'normal'::text"],
     ["open_todos", "0"],
     ["agent_program", "'claude-code'::text"],
-    ["waits", "'[]'::jsonb"]
+    ["waits", "'[]'::jsonb"],
+    ["early_compaction", "true"],
+    ["compaction", "'{\"early\": true, \"chosen\": true, \"reason\": null, \"tokens\": 217000}'::jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
@@ -134,7 +138,9 @@
       "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
       "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)",
       "the agent program the task runs, kept by the default and the trigger `task_combination_program` (KONZEPT E-101,",
-      "migration 20261231053644_task_agent_program)"
+      "migration 20261231053644_task_agent_program)",
+      "ADR-5798, migration 20270102111204_early_compaction: the choice of the earlier compaction, and what applies to the",
+      "task's main session, as the task row shows it (KONZEPT E-101, `agent_hub.sessions.compaction_kept`)"
     ],
     "unique": [
       "KOR-52"
@@ -172,7 +178,9 @@
     "defaults": [
       "KOR-77: the previous hub code inserts agent tasks",
       "agent_program: the first program, which a task without a combination runs, also for an insert of the previous hub",
-      "code (migration 20261231053644_task_agent_program)"
+      "code (migration 20261231053644_task_agent_program)",
+      "early_compaction, compaction: the choice is on without one, and what the rule says of an ordinary task, also for an",
+      "insert of the previous hub code (migration 20270102111204_early_compaction)"
     ],
     "triggers": [
       "the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)",

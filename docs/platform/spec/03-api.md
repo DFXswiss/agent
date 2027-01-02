@@ -1382,6 +1382,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `true` for a task that opens with an orchestrator (`orchestrator: true`, the handling `orchestrator` named or preselected, the mode `coordinator`) is `403 forbidden` with `detail.reason` `orchestrator`; `false` is stored, for its subagents follow it.
     A repetition names the same choice (`409 id_conflict`); audit `task.create` with `early_compaction` when the request named it.
     The task row names the stored choice and what applies to the main session as `compaction {chosen, early, tokens, reason}`; `reason` is `hosted`, `handling` or `mode` for an orchestrator, `program` for the third agent program, which has no setting for it, `choice` or `window` else, null while it compacts early.
+    It is the stored `hub.task.compaction` (02-data-model.md section 2.4), written when an input changes; no read derives it.
     `release_request?` (ADR-1821 section 13): the ID of a release request of the workgroup (64 lower-case hex) whose canary the task is.
     Only a person whose stored approval of that request counts now, or their agent with full access (`403 forbidden` reason `release_approval_required`; a session `403 mode_needs_instruction`); `404 not_found` for an unknown request, `409 conflict` reason `request_void` or `exists` (one canary per request).
     Never with a captured task, `start`, `analysis` or `orchestrator` (`400 request_invalid` at `/release_request`), a device in `placement` (`/placement`) or the handling `orchestrator` (`/handling`); a repetition names the same (`409 id_conflict`).
@@ -3228,8 +3229,8 @@ names its own in `combination_detail` (below).
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
-    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own).
+  - Body / answer: also carries (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held, early_compaction}`;
+    `held` is `owner_decision_open` for a combination waiting for the owner, else null; `early_compaction` whether the program has a setting to compact earlier, ADR-5798 - the client shows both and keeps no list of its own).
     `agent_program_choice` true: this hub chooses the program of a task without a combination among the first and the second one, so a client may offer the models of both for it; absent from an older hub
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
   - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)

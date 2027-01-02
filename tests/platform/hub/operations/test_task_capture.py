@@ -16,6 +16,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.boards import rank
+from agent_hub.sessions import compaction
 from agent_hub.tasks import repairs, requests
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
@@ -152,6 +153,17 @@ def test_a_session_captures_the_task_of_an_entry(ops: Ops, repo: str, subagent: 
     ]
     assert _rows(ops) == [("test-results", RUN, task, None, asking)]
     assert ops.desk.rows("SELECT repo_id::text, org_id::text FROM hub.entry_repair") == [(repo, ops.desk.org)]
+
+
+def test_a_captured_task_keeps_what_applies_of_the_earlier_compaction(
+    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stored with the task (ADR-5798, `compaction_kept`), here for a model whose window is below the threshold."""
+    _asking, session = ops.session()
+    monkeypatch.setattr(compaction, "window_of", lambda _catalog, _model: 200_000)
+    _body_sent, task, _answer = _capture(ops, session)
+    kept = {"chosen": True, "early": False, "tokens": None, "reason": "window"}
+    assert ops.desk.rows("SELECT compaction FROM hub.task WHERE id = %s", task) == [(kept,)]
 
 
 def test_an_existing_task_or_pull_request_is_assigned(ops: Ops, repo: str) -> None:

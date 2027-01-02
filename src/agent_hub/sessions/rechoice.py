@@ -53,7 +53,7 @@ from agent_hub.handling import settings as handling_settings
 from agent_hub.models import access
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler import health, settings
-from agent_hub.sessions import model_kinds
+from agent_hub.sessions import compaction_kept, model_kinds
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -131,6 +131,8 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> bool:
         connection.execute(
             "UPDATE hub.task SET model_id = %s, model_by_role = %s WHERE id = %s", (role, role is not None, task.id)
         )
+    if changed or role != model:
+        compaction_kept.keep(connection, [task.id])  # the program or the model is another one (ADR-5798)
     return changed
 
 

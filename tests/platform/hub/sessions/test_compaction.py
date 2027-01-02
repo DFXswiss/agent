@@ -1,20 +1,23 @@
 """U-HUB-sessions (ADR-5798): whether a session compacts earlier than its agent program does by itself. The one rule
 (`agent_hub.sessions.compaction`), the choice of `POST /v1/tasks`, what the task row shows, and the number the device
 state names for a first start, a resume and a replacement, for a task with each choice and each kind of orchestrator.
-The orders of subagents are in `../operations/test_child_compaction.py`."""
+What is stored with the task, and by whom, is in `test_compaction_kept.py`; the orders of subagents are in
+`../operations/test_child_compaction.py`."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.agents import programs
+from agent_hub.handling.settings import DEFAULTS
 from agent_hub.modes import store as modes_store
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.sessions import compaction, recovery
+from agent_hub.sessions import compaction, compaction_kept, recovery
 from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS, EARLY_COMPACTION_WINDOW, Decision, Facts
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -214,11 +217,37 @@ def test_a_task_that_becomes_an_orchestrator_has_it_off_from_the_next_state_on(w
     assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (None, _late("mode"))
     assert desk.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
     assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (EARLY_COMPACTION_WINDOW, EARLY)
-    desk.execute("UPDATE hub.task SET handling = 'orchestrator' WHERE id = %s", task)
-    assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (None, _late("handling"))
+    # the handling changes only while no main session runs (ADR-1012): the next one has it from its start
+    desk.transition(session, "stopped")
+    changed = desk.scene.writer.browser.put(f"/v1/tasks/{task}/handling", json={"handling": "orchestrator"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["task"]["compaction"] == _late("handling")
+    desk.hub.clock.advance(1)
+    following = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert (_named(fleet, desk, following), desk.task(task)["compaction"]) == (None, _late("handling"))
 
 
-def test_the_hosted_orchestrator_never_compacts_early(world: World, fleet: Fleet) -> None:
+def test_an_organization_that_preselects_the_orchestrator_opens_one_without_a_named_handling(
+    world: World, fleet: Fleet
+) -> None:
+    """The request names no handling: the organization's applies (ADR-1012), before the choice is checked."""
+    desk = org_desk(world)
+    setting = {**DEFAULTS, "default_handling": "orchestrator", "default_modes": []}
+    stored = desk.scene.admin.browser.put(f"/v1/orgs/{desk.org}/task-handling", json=setting)
+    assert stored.status_code == 200, stored.text
+    refused, body = _create(desk, early_compaction=True)
+    assert (refused.status_code, refused.json()) == (
+        403,
+        {"error": "forbidden", "detail": {"reason": "orchestrator"}},
+    )
+    assert desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", body["task_id"]) == [(0,)]
+    response, _body = _create(desk)
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["compaction"] == _late("handling")
+    assert _named(fleet, desk, response.json()["session"]["session_id"]) is None
+
+
+def test_the_hosted_orchestrator_never_compacts_early(world: World) -> None:
     desk = org_desk(world)
     task, session = desk.started()
     desk.execute(
@@ -263,6 +292,8 @@ def test_a_task_of_a_further_program_gets_that_programs_number(
         program,
         family,
     )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        compaction_kept.keep(connection, [UUID(task)])  # as the hub does with each combination it stores
     assert (_named(fleet, desk, session), desk.task(task)["compaction"]) == (given, shown)
 
 

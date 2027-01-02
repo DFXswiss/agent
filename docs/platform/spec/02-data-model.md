@@ -328,6 +328,9 @@ Size limits from `04-crypto.md` E8.
   - Column `early_compaction` boolean NOT NULL default true (hub migration `20270102111204_early_compaction`, [ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md)): whether the sessions of the task compact their conversation earlier than their agent program does by itself.
     Written with the task and never changed.
     The main session of an orchestrator does not follow it (`agent_hub.sessions.compaction`); the subagents do.
+  - Column `compaction` jsonb NOT NULL (the same migration, KONZEPT E-101): what the task row of the API shows, `{chosen, early, tokens, reason}`, for the newest main session of the task.
+    `agent_hub.sessions.compaction_kept` writes it in the transaction that changes an input of the rule, and the job `tasks.compaction` where no transaction does; no read derives it.
+    Its default is the answer for an ordinary task, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`.
     The same migration adds `hub.session.early_compaction` boolean NULL: what the `subagent.request` of a child named itself, NULL to follow the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)

@@ -79,9 +79,11 @@ export interface Combination extends AgentTriple {
 }
 
 /** One row of `agent_combinations` (`api/objects.json#/$defs/agent_combination_row`): the triple and `held` - why the
- *  hub does not let it be chosen now (`owner_decision_open`), null when it can be chosen. */
+ *  hub does not let it be chosen now (`owner_decision_open`), null when it can be chosen. `early_compaction` is kept
+ *  only as false: the hub says that the program has no setting to compact a conversation earlier (ADR-5798). */
 export interface AgentRow extends AgentTriple {
   readonly held: string | null;
+  readonly early_compaction?: false;
 }
 
 /** What `GET /v1/workgroups/{wg}` says about agents: the default (a full combination, null from a hub without one or
@@ -131,7 +133,8 @@ export function rowOf(value: unknown): AgentRow | null {
   if (triple === null) return null;
   const held = (value as Record<string, unknown>).held ?? null;
   if (held !== null && !isText(held)) return null;
-  return { ...triple, held };
+  const settable = (value as Record<string, unknown>).early_compaction !== false;
+  return { ...triple, held, ...(!settable && { early_compaction: false as const }) };
 }
 
 /** The row may be chosen now: the hub holds it back for no reason (`held` null). */

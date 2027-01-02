@@ -35,7 +35,7 @@ from agent_hub.consumption.totals import usage_totals
 from agent_hub.models import access
 from agent_hub.scheduler import sessionvms
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, LOAD_UNKNOWN, Decision, Placement
-from agent_hub.sessions import rows
+from agent_hub.sessions import compaction_kept, rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
 
@@ -149,6 +149,9 @@ def create_main_session(
         " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
         (session_id, reason, now, now),
     )
+    # what the task shows of the earlier compaction is the new session's from now on (ADR-5798); the decision of its
+    # model access in `place` stores it again once it binds the session to a model
+    compaction_kept.keep(connection, [task.id])
     # the new session may be a start of the routing: its predecessor ended and hands it nothing (ADR-1191)
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing creates main sessions with this function
 

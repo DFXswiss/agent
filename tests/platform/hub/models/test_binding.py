@@ -9,10 +9,13 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.models import access, moves
 from agent_hub.models.access import MISSING, OPERATOR, SHARED, USED_UP, Order, Settings, Step
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler.core import Placement
+from agent_hub.sessions import compaction, compaction_kept
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, lock_task
@@ -264,6 +267,32 @@ def test_the_hub_sets_the_binding_with_its_first_order_a_runner_carries_out(keys
     _settings(keys, "auto", DEEPSEEK)
     assert _decide(keys, plain, T0, applied=True) == Order("subscription", SHARED, pooled)
     assert _bound(keys, plain) == (CLAUDE, None)
+
+
+def test_the_order_that_binds_the_main_session_says_what_its_task_shows(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5798: the task keeps whether its main session compacts early for the model that session runs. The binding
+    fixes the model, so a later default of the owner changes nothing of it, and a child's binding never does."""
+    monkeypatch.setattr(compaction, "window_of", lambda _catalog, model: 200_000 if model == FABLE else 1_000_000)
+    _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+
+    def kept() -> Any:
+        query = "SELECT t.compaction->>'reason' FROM hub.task t JOIN hub.session s ON s.task_id = t.id WHERE s.id = %s"
+        return keys.rows(query, session)[0][0]
+
+    assert kept() is None
+    child = _child(keys, session, requested_model=FABLE)
+    _decide(keys, child, T0, applied=True, trigger=access.CHILD)
+    assert (_bound(keys, child), kept()) == ((CLAUDE, FABLE), None)
+    _settings(keys, "auto", FABLE)
+    _decide(keys, session, T0, applied=True)
+    assert (_bound(keys, session), kept()) == ((CLAUDE, FABLE), "window")
+    _settings(keys, "auto", DEEPSEEK)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        [(task,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchall()
+        assert compaction_kept.keep(connection, [task]) == []
 
 
 def _placed(keys: Keys, first: str, continues: Continues = NOTHING) -> str:

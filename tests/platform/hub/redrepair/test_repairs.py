@@ -24,6 +24,7 @@ from agent_hub.measuring.rules import MOVED
 from agent_hub.pulls.redbranch import rules
 from agent_hub.redrepair import jobs, orders, store
 from agent_hub.redrepair import signals as repair_signals
+from agent_hub.sessions import compaction
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
 from agent_hub.workflowruns import store as runs
@@ -59,6 +60,17 @@ def test_two_pull_requests_that_break_the_branch_together_lead_to_one_new_task(r
     assert (sha("c") in text, sha("a") in text) == (True, True)
     assert red.orders() == [("order", 1, new, True, None)]
     assert red.steps() == [("ordered", "failed_check"), ("delivered", "order")]
+
+
+def test_the_new_task_keeps_what_applies_of_the_earlier_compaction(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stored with the task (ADR-5798, `compaction_kept`), here for a model whose window is below the threshold."""
+    monkeypatch.setattr(compaction, "window_of", lambda _catalog, _model: 200_000)
+    closed, _ = red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    [new] = set(red.tasks()) - {closed}
+    kept = {"chosen": True, "early": False, "tokens": None, "reason": "window"}
+    assert red.rows("SELECT compaction FROM hub.task WHERE id = %s", new) == [(kept,)]
 
 
 @pytest.mark.parametrize("state", ["working", "idle"])

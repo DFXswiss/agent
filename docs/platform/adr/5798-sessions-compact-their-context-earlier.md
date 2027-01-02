@@ -3,7 +3,7 @@
 Status: Accepted (2027-01-02).
 It amends decision 13 of [CLI-355](../decisions/CLI-355.md), which left the setting unset, and corrects the threshold named there.
 
-- [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [E-82](../KONZEPT.md#e-82)
+- [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [E-82](../KONZEPT.md#e-82), [E-101](../KONZEPT.md#e-101)
 - Deviates from DESIGN.md: no
 - Summary: A session of the platform compacts its conversation at about 217,000 tokens instead of 367,000 or more.
   Whoever opens the task can switch that off, and the main session of an orchestrator never does it.
@@ -26,7 +26,7 @@ Each figure below carries its kind: [M] measured on 2027-01-02, [R] read, [E] es
    It answers at how many tokens a session compacts early, or why it does not.
    - The device state names the tokens for each session it lists: a first start, a resume, a replacement or recovery attempt, a subagent on another device and the hosted orchestrator.
    - The registration answer of `subagent.request` names them for a child its parent's device starts before a device state lists it.
-   - The task row shows the answer of the same rule.
+   - The task row shows the answer of the same rule, which the hub keeps with the task ("What the task shows").
 2. **On by default, with a choice at the opening of the task.**
    `POST /v1/tasks` takes `early_compaction`, the forms of the web client have a tick, and `agent-platform task create` and `task capture` have `--no-early-compaction`.
    The choice is kept in `hub.task.early_compaction`, so a resumed and a replacement main session follow it.
@@ -36,7 +36,7 @@ Each figure below carries its kind: [M] measured on 2027-01-02, [R] read, [E] es
    - A request that names `early_compaction: true` for a task that opens with one is refused with `403 forbidden` and the reason `orchestrator`, as the handling of a fixed task is (ADR-1012).
    - `false`, or no field, is stored for such a task too, because its subagents follow the stored choice.
    - The task row therefore always names both: the stored choice (`chosen`) and what applies to the main session (`early`, `tokens`, `reason`).
-   - Existing orchestrators are off by the rule; the migration writes no value for them.
+   - Existing orchestrators are off by the rule; the migration leaves their choice on and enters the reason they show.
 4. **Subagents are ordinary sessions**, also those of an orchestrator.
    A subagent follows the choice of its task, unless its `subagent.request` names `early_compaction` itself; that order is kept in `hub.session.early_compaction` and holds for its further attempts.
 5. **Off means the behaviour of before.**
@@ -141,9 +141,31 @@ Off means that nothing is sent, and the program does what it does by itself:
 - **Third program, 1.5.30:** no setting that works, so nothing is set and the choice has no effect.
   - Its only control is the variable `AGY_CLI_AUTO_COMPACT_OVERRIDE`, and no key of its settings exists [R].
   - Its list of changes says that `agy acp`, the mode the guest starts, ignores the variable until 1.5.32 [R].
-  - The task row says so with the reason `program`, and the forms and the tab "Details" of the web client say it in words.
+  - The task row says so with the reason `program`, and the forms and the tab "Details" of the web client say it in words, the tab with the stored choice beside it.
+  - Before a task exists, a form reads it from the row of the agent it offers: `early_compaction` of `agent_combinations`.
+    That table is the hub's own fixed list (`agent_hub.agents.combinations.ALLOWED`), and the field is served with its other fixed facts from `SETTINGS`.
+    So no database row is derived on asking, and the client names no program.
 
 The hub compares the window of the model with the threshold first: at or below 250,000 it sends nothing (reason `window`).
+
+### What the task shows
+
+`hub.task.compaction` holds the object the task row answers, `{chosen, early, tokens, reason}`, as `hub.task.waits` does for the waits ([E-101](../KONZEPT.md#e-101)).
+A read selects the column and derives nothing.
+
+- It says what applies to the newest main session of the task, for the model that session runs: the one it is bound to, else the one of the session it continues, else the task's, else its owner's default.
+  Before the first one it says what that one would get.
+- `agent_hub.sessions.compaction_kept.keep` writes it by the rule of decision 1, in the transaction that changes an input, and only where it differs:
+  - the creation of a task and of every main session;
+  - the binding of a main session to its model, by the hub's access order or by the runner's first transition;
+  - a change of the handling, of the working mode `coordinator`, of the task's model or of its agent program.
+- The job `tasks.compaction` writes what no such transaction can.
+  A new default model of a person wakes it, for their open tasks without a model of their own.
+  Its first pass in a process goes through all tasks, each later one through the next 200, so a write of the hub before this change is corrected too.
+  For each task it writes it takes the audit lock first, briefly, and only tries the row; what another transaction holds is left to the next pass.
+- The migration enters the reason of the open tasks the rule keeps off, and every other task gets the column's default without a rewrite.
+  The job's first pass writes the closed ones, each in a transaction of its own.
+- A profile of a task never makes or unmakes the hosted orchestrator after its creation, so no profile route writes it.
 
 ### When a change takes effect
 
@@ -206,6 +228,8 @@ Nothing was built for them here:
 
 ## Alternatives considered
 
+- **Derive what the task shows while it is read**: refused, a page shows only what the database holds ([E-101](../KONZEPT.md#e-101)).
+- **One column each for the tokens and the reason**: refused, three columns would have to agree, and the one object is what the row answers.
 - **Set 1,000,000 where the choice is off**: refused, it would move today's 367,000 up and make off something new.
 - **Write a window into the second program's catalog entry**: refused, it would also change the sessions with the choice off.
 - **A percentage of the window**: refused, the same work would be compacted at other sizes on other models.

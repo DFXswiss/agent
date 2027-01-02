@@ -15,6 +15,9 @@ their IDs, from where the pass before stopped (the cursor lives in the process; 
 and runs `record_starts` for each in a transaction of its own. A task already done costs a routing of its sessions
 from its newest start on, so a repeated pass changes nothing and costs little. Several hub processes may run passes at
 the same time: a start found twice is stored once.
+
+`tasks.compaction` keeps what the tasks show of the earlier compaction current where no transaction does
+(`agent_hub.sessions.compaction_kept`, ADR-5798); `PUT /v1/me/settings` wakes it for a new default model.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.jobs import Job
-from agent_hub.sessions import first_start, prompts
+from agent_hub.sessions import compaction_kept, first_start, prompts
 
 BATCH = 20
 """Tasks per pass."""
@@ -63,4 +66,11 @@ JOBS = [
         at_start=True,
     ),
     Job("prompts.route_starts", INTERVAL_SECONDS, route_starts_pass, initial_delay_seconds=INTERVAL_SECONDS),
+    Job(
+        compaction_kept.JOB,
+        compaction_kept.INTERVAL_SECONDS,
+        compaction_kept.run,
+        wakeable=True,
+        spacing_seconds=compaction_kept.SPACING_SECONDS,
+    ),
 ]

@@ -165,6 +165,33 @@ def test_the_hosted_orchestrator_is_created_in_the_private_organization(world: W
     assert me(user)["orchestrators"] == [found]
 
 
+@pytest.mark.parametrize("named", [{}, {"early_compaction": False}], ids=["unnamed", "off"])
+def test_the_hosted_orchestrator_never_compacts_early(world: World, fleet: Fleet, named: dict[str, Any]) -> None:
+    """ADR-5798: switching the earlier compaction on for it is refused; the choice is stored for its subagents, and its
+    own session's entry of the device state names no number."""
+    user = world.user()
+    draft = world.private_org(user)
+    device = world.device("platform")
+    on = body(draft, user, early_compaction=True)
+    refused(create(user, on), 403, "forbidden", "orchestrator")
+    assert rows(world.hub, "SELECT count(*) FROM hub.task WHERE id = %s", on["task_id"]) == [(0,)]
+    response = create(user, body(draft, user, **named))
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["compaction"] == {
+        "chosen": not named,
+        "early": False,
+        "tokens": None,
+        "reason": "hosted",
+    }
+    session = response.json()["session"]["session_id"]
+    world.join(draft, device, wgs={draft.default_wg: "device"})
+    execute(world.hub, "UPDATE hub.session SET device_id = %s WHERE id = %s", device.id, session)
+    state = fleet.client(device).get("/v1/device/state")
+    assert state.status_code == 200, state.text
+    [entry] = [item for item in state.json()["sessions"] if item["session_id"] == session]
+    assert "compact_tokens" not in entry
+
+
 def test_a_second_hosted_orchestrator_is_refused(world: World) -> None:
     """ADR-763: exactly one per user. A second creation is `409 orchestrator_unavailable` (`exists`) and stores
     nothing; `GET /v1/me/orchestrator` names the same one every time; another user has their own."""

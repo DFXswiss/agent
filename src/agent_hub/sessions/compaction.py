@@ -3,9 +3,10 @@
 `decide` is the one rule. Every way a session starts takes its answer: the device state names the tokens of each session
 placed on a device (`agent_hub.sessions.device_state`, read for a first start, a resume, a replacement or recovery
 attempt, a child on another device and the hosted orchestrator alike), and the registration answer names them for a
-child its parent's device starts before a device state lists it (`agent_hub.operations.register`). The task row shows
-the same answer for the task's main session (`shown`). No device decides anything: runner and guest carry the number
-over.
+child its parent's device starts before a device state lists it (`agent_hub.operations.register`). What applies to the
+main session of a task is stored with the task by the same rule whenever an input changes
+(`agent_hub.sessions.compaction_kept`), and the task row shows what is stored. No device decides anything: runner and
+guest carry the number over.
 
 - A main session that is an orchestrator never compacts early, whatever was chosen: the hosted orchestrator
   (`HOSTED`), the main session of a task with the handling `orchestrator` (`HANDLING`) and that of a task in the
@@ -23,7 +24,6 @@ model (ADR-5798, "What off means").
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,7 +50,7 @@ it; the third one has no setting that works (module docstring). Every other sess
 given the window."""
 
 COORDINATOR = "coordinator"
-"""The working mode of `agent_hub.modes.store`, named here as that module imports the task rows, which read this one."""
+"""The working mode of `agent_hub.modes.store`, named here as that module stores the decision of this one."""
 FIELD = "early_compaction"
 """The choice in `POST /v1/tasks`, and the column of `hub.task` and `hub.session` that keeps it."""
 STATE_FIELD = "compact_tokens"
@@ -103,6 +103,12 @@ def orchestrating(facts: Facts) -> str | None:
     return MODE if facts.coordinator else None
 
 
+def setting_of(program: str | None) -> int | None:
+    """What `program` is given to compact early, None for one that has no setting for it; None and every program that is
+    not among `SETTINGS` is the first one."""
+    return EARLY_COMPACTION_WINDOW if program is None else SETTINGS.get(program, EARLY_COMPACTION_WINDOW)
+
+
 def decide(facts: Facts, window: int | None = None, program: str | None = None) -> Decision:
     """The one rule (module docstring). `window`: the context window of the session's model, None when the hub knows
     none for it - the first program then caps its setting at its model's window by itself. `program`: the agent program
@@ -110,7 +116,7 @@ def decide(facts: Facts, window: int | None = None, program: str | None = None) 
     kind = orchestrating(facts) if facts.main else None
     if kind is not None:
         return Decision(None, kind)
-    setting = EARLY_COMPACTION_WINDOW if program is None else SETTINGS.get(program, EARLY_COMPACTION_WINDOW)
+    setting = setting_of(program)
     if setting is None:
         return Decision(None, PROGRAM)
     chosen = facts.chosen if facts.main or facts.ordered is None else facts.ordered
@@ -129,17 +135,16 @@ def ordered(named: str | None) -> bool | None:
 MODE_ON = (
     f"EXISTS (SELECT 1 FROM hub.task_mode cm WHERE cm.task_id = t.id AND cm.mode = '{COORDINATOR}' AND cm.state = 'on')"
 )
-FACTS = (
-    "jsonb_build_array(s.depth = 0,"
-    f" COALESCE(t.agent_profile->>'name' = '{HOSTED_PROFILE}', false), t.handling, {MODE_ON},"
-    " t.early_compaction, s.early_compaction)"
-)
+_OF_TASK = f"COALESCE(t.agent_profile->>'name' = '{HOSTED_PROFILE}', false), t.handling, {MODE_ON}, t.early_compaction"
+FACTS = f"jsonb_build_array(s.depth = 0, {_OF_TASK}, s.early_compaction)"
 """SQL over a session `s` and its task `t`: the values of `Facts` in their order, one column of a row that is read
 anyway."""
+MAIN_FACTS = f"jsonb_build_array(true, {_OF_TASK})"
+"""The same over a task `t` for its main session, also before it has one."""
 
 
 def of_row(value: list[Any], window: int | None, program: str | None) -> Decision:
-    """`decide` for the column `FACTS`."""
+    """`decide` for the column `FACTS` or `MAIN_FACTS`."""
     return decide(Facts(*value), window, program)
 
 
@@ -156,20 +161,13 @@ def window_of(catalog: Any, model: str | None) -> int | None:
     return dict(zip(named, found, strict=True)).get(model)
 
 
-def shown(task: Mapping[str, Any], chosen: bool, window: int | None) -> dict[str, Any]:
-    """`compaction` of a task row: the stored choice (`chosen`), and for the task's main session whether it compacts
-    early (`early`), at how many tokens (`tokens`) and why not (`reason`). `task`: the row, whose handling, working
-    modes, profile and agent program are read already."""
-    profile = task.get("agent_profile")
-    facts = Facts(
-        main=True,
-        hosted=isinstance(profile, Mapping) and profile.get("name") == HOSTED_PROFILE,
-        handling=str(task["handling"]),
-        coordinator=any(mode["mode"] == COORDINATOR for mode in task.get("modes") or ()),
-        chosen=chosen,
-    )
-    found = decide(facts, window, task.get("agent_program"))
-    return {"chosen": chosen, "early": found.tokens is not None, "tokens": found.tokens, "reason": found.reason}
+def stored(value: list[Any], window: int | None, program: str | None) -> dict[str, Any]:
+    """`hub.task.compaction` for the column `MAIN_FACTS`, as the task row shows it: the choice of the task (`chosen`),
+    and for its main session whether it compacts early (`early`), at how many tokens (`tokens`) and why not
+    (`reason`)."""
+    facts = Facts(*value)
+    found = decide(facts, window, program)
+    return {"chosen": facts.chosen, "early": found.tokens is not None, "tokens": found.tokens, "reason": found.reason}
 
 
 def check_new_task(named: bool | None, *, hosted: bool, handling: str, modes: list[str] | tuple[str, ...]) -> bool:

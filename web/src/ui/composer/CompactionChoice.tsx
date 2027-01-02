@@ -19,7 +19,7 @@ export function CompactionChoice({
   readonly disabled: boolean;
   /** The task opens with an orchestrator (its handling, or the working mode `coordinator`). */
   readonly orchestrator: boolean;
-  /** The chosen agent's program has no setting for it (`withoutSetting`). */
+  /** The chosen agent's program has no setting for it, as the hub's row of that agent says. */
   readonly ineffective?: boolean;
   readonly testId: string;
 }) {

@@ -2,7 +2,8 @@
 // (ADR-5798, 06-web.md section 8.6). The choice is made when the task is opened and stays with it: on, unless the person
 // switches it off (`compactionField`, the field `early_compaction` of `POST /v1/tasks`, sent only as `false`). The hub
 // alone decides what applies: `taskCompaction` reads its answer on the task row - the stored choice, and for the main
-// session whether it compacts earlier, at how many tokens, or why not.
+// session whether it compacts earlier, at how many tokens, or why not. Whether the program of an agent a form offers has
+// a setting for it is a field of that agent's row (`combination.ts`, `early_compaction`); the client knows no such program.
 import { isRecord } from '../registry';
 import type { TaskRow } from '../store/slices/tasks';
 
@@ -19,10 +20,6 @@ export interface Compaction {
   /** Why it does not compact earlier; null while it does, and for a reason this client does not know. */
   readonly reason: CompactionReason | null;
 }
-
-/** The agent program has no setting for an earlier compaction (the hub's `compaction.SETTINGS`), so the choice has no
- *  effect; the form says so before the task exists, the task row says it with the reason `program`. */
-export const withoutSetting = (program: string | undefined): boolean => program === 'antigravity-cli';
 
 /** The field of a new task's request: only a switched-off choice is named, on is the hub's default. */
 export const compactionField = (early: boolean): { readonly early_compaction?: false } =>

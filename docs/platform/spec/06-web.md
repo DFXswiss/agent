@@ -6300,7 +6300,8 @@ the client shows nothing of this section and sends no `handling`.
   While the task would open with an orchestrator (its option chosen, or the working mode `coordinator` ticked) the tick is named for the subagents, and a line says that it is always off for the orchestrator itself.
   A request repeated after a lost answer keeps its choice until the person changes it.
   The card "Agent" of the task page shows the hub's `compaction`: earlier with the tokens the hub names, or only when the agent program does it by itself, with the reason.
-  Where the agent program has no setting for it, the form says below the tick, and the card as the reason, that the choice has no effect.
+  Where the agent program has no setting for it, the form says below the tick, and the card as the reason, that the choice has no effect; the card then shows the stored choice as well.
+  The form reads that from the hub's row of the chosen agent (`early_compaction` of `agent_combinations`); the client knows no such program.
   For an orchestrator it says that this is always so and shows the stored choice for its subagents.
   The i symbol says that a change of the handling or the working mode takes effect with the next start of the session.
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):

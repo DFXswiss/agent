@@ -195,6 +195,15 @@ describe('the tab "Details"', () => {
     expect(explained('task.compaction.info')).toContain('this applies from the next start of its session');
   });
 
+  it.each([
+    [late('program'), 'Chosen when the task was opened: earlier'],
+    [late('program', false), 'Chosen when the task was opened: not earlier'],
+  ])('shows the stored choice beside a program without a setting: %o', async (compaction, chosen) => {
+    await details(compaction);
+    expect(screen.getByTestId('task.compaction.effect')).toHaveTextContent(/^No effect: this agent program/);
+    expect(screen.getByTestId('task.compaction.chosen')).toHaveTextContent(new RegExp(`^${chosen}$`));
+  });
+
   it('shows nothing of it for a row of an older hub', async () => {
     await details(undefined);
     expect(screen.queryByTestId('task.compaction')).toBeNull();

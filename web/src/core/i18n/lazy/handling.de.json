@@ -58,6 +58,8 @@
   "compaction.task.choice": "Erst, wenn das Agentenprogramm es von sich aus tut: beim Eröffnen des Tasks ausgeschaltet",
   "compaction.task.window": "Erst, wenn das Agentenprogramm es von sich aus tut: Das Fenster des Modells ist nicht grösser als die frühere Grenze",
   "compaction.task.program": "Ohne Wirkung: Dieses Agentenprogramm hat keine Einstellung dafür",
+  "compaction.task.chosen.on": "Beim Eröffnen des Tasks gewählt: früher",
+  "compaction.task.chosen.off": "Beim Eröffnen des Tasks gewählt: nicht früher",
   "compaction.task.orchestrator": "Erst, wenn das Agentenprogramm es von sich aus tut: bei einem Orchestrator immer so",
   "compaction.task.subagents.early": "Seine Subagents: früher",
   "compaction.task.subagents.full": "Seine Subagents: erst, wenn das Agentenprogramm es von sich aus tut, beim Eröffnen des Tasks ausgeschaltet",
