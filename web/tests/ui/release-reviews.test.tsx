@@ -3,6 +3,7 @@
 // answer, the refresh, several organizations and a failed read. What the page of a pull request shows of them, linked by
 // a task or not, is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
@@ -10,6 +11,7 @@ import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/rel
 import { frames } from '../../src/core/store/slices/repos';
 import { type Granted, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
+import { useRelease } from '../../src/ui/release/useRelease';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   AT,
@@ -233,6 +235,24 @@ describe('the reviews of a release', () => {
     );
     expect(screen.getByTestId('release.reviews.failed').textContent).not.toContain('something_new');
     expect(JSON.stringify(posts()[1]!.body)).toBe(JSON.stringify(posts()[0]!.body));
+  });
+
+  it('says why a start was refused also when the read after it fails', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    t.client.on('POST /v1/tasks', () => {
+      given.now = () => {
+        throw new HubError('unavailable', 503);
+      };
+      throw new HubError('conflict', 409, { reason: 'stale_head' });
+    });
+    const [row] = await rows();
+    fireEvent.click(within(row!).getByTestId('release.reviews.start'));
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    await settled(t, 2);
+    // the reason stands at the review, so it is there as soon as the reviews are
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent('The release has a new head.');
   });
 
   it('forgets a lost answer for good once a read shows what became of the start', async () => {
@@ -603,6 +623,62 @@ describe('the reviews of a release', () => {
     expect(shown()).toHaveLength(12);
     await answered(() => refresh.go());
     expect(shown()).toHaveLength(12);
+  });
+
+  it('says the failure when a refresh cannot read as far as a page that came meanwhile, and reads all of it again', async () => {
+    const { t, given, refresh, page, shown } = await racing();
+    await answered(() => page.go());
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    await answered(() => refresh.go());
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    // states nobody knows now are not shown
+    expect(shown()).toEqual([]);
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+  });
+
+  it('asks for one further page at a time, and reads as far again as is shown or asked for', async () => {
+    type Read = ReturnType<typeof useRelease>;
+    function Probe({ report }: { readonly report: (read: Read) => void }) {
+      const read = useRelease(PULL, 'reviews');
+      useEffect(() => report(read));
+      return null;
+    }
+    const t = await taskWorld();
+    const others = Array.from({ length: 11 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    profile(t, [t.org, ...others]);
+    let go: (() => void) | null = null;
+    const given: Given = {
+      now: (query) =>
+        query.get('part') === null || go !== null
+          ? answer(t.wg)
+          : new Promise((resolve) => (go = () => resolve(answer(t.wg)))),
+      others: others.map((org) => [org, answer(t.wg)] as const),
+    };
+    serve(t, given);
+    const seen: Read[] = [];
+    mount(t, [{ path: '/', element: <Probe report={(read) => void seen.push(read)} /> }], '/');
+    const now = () => seen.at(-1)!;
+    const count = () => now().last?.reviews.rows.length;
+    act(() => now().more.loadMore()); // nothing is read yet
+    await waitFor(() => expect(count()).toBe(10));
+    expect(t.client.of(MINE)).toHaveLength(1);
+    act(() => {
+      now().more.loadMore();
+      now().more.loadMore();
+    });
+    await settled(t, 2);
+    // the page on its way belongs to what a new read covers
+    await act(async () => void (await now().reload()));
+    expect(count()).toBe(12);
+    await act(async () => go!());
+    const asked = t.client.of(MINE).length;
+    act(() => now().more.loadMore()); // the last page is read
+    expect(count()).toBe(12);
+    expect(t.client.of(MINE)).toHaveLength(asked);
   });
 
   it.each([false, true])('reads on behind a refresh that answers before the page (fails: %s)', async (fails) => {

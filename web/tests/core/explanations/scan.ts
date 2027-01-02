@@ -47,11 +47,12 @@ export interface Source {
   readonly text: string;
 }
 
+/** A source as a tree, without the structure of its JSDoc comments: no scan reads them, and parsing them takes time. */
 export const parse = ({ path, text }: Source): ts.SourceFile =>
   ts.createSourceFile(
     path,
     text,
-    ts.ScriptTarget.Latest,
+    { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone },
     true,
     path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );

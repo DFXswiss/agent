@@ -4,6 +4,7 @@
 // release or that the hub does not keep, a failed read with "Try again", another person's change shown by the live
 // frame `pulls` and after a reconnect, never hidden by a late answer of the own change; the core reads refuse an answer outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { loadPullRelease, loadTaskRelease } from '../../src/core/merges/mergeAfter';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -270,6 +271,46 @@ describe('the release of a pull request', () => {
     await reversed(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
+  it('takes no late answer of a change for another pull request', async () => {
+    const t = await taskWorld();
+    const path = (number: number) => `/v1/orgs/${t.org}/pulls/example-org/agent/${number}/merge-release`;
+    const save = later();
+    t.client.on(`GET ${path(7)}`, () => ANSWER);
+    t.client.on(`PUT ${path(7)}`, () => save.answer);
+    t.client.on(`GET ${path(8)}`, () => ({ ...ANSWER, number: 8 }));
+    const found = { hits: [{ org: t.org }], tasks: [] } as unknown as DeepLinkFound;
+    function Page() {
+      const [number, setNumber] = useState(7);
+      return (
+        <>
+          <button type="button" data-testid="next" onClick={() => setNumber(8)} />
+          <PullMergeAfter pull={{ ...PULL, number }} found={found} />
+        </>
+      );
+    }
+    mount(t, [{ path: '/', element: <Page /> }], '/');
+    fireEvent.click(await screen.findByTestId('merge.after.release'));
+    fireEvent.click(screen.getByTestId('next'));
+    await waitFor(() => expect(t.client.of(`GET ${path(8)}`)).toHaveLength(1));
+    await save.give({ ...ANSWER, ...GIVEN, level: 'pull' });
+    expect(part('line')).toHaveTextContent('The hub waits for both reviews');
+    expect(t.client.of(`GET ${path(8)}`)).toHaveLength(1);
+  });
+
+  it('names the organization of each card when several keep the pull request, in words while its name is not read', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000ff';
+    const orgs = [t.org, other];
+    for (const org of orgs) {
+      t.client.on(`GET /v1/orgs/${org}/pulls/example-org/agent/7/merge-release`, () => ANSWER);
+      t.client.on(`GET /v1/scopes/${org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    }
+    const found = { hits: orgs.map((org) => ({ org })), tasks: [] } as unknown as DeepLinkFound;
+    mount(t, [{ path: '/', element: <PullMergeAfter pull={PULL} found={found} /> }], '/');
+    await waitFor(() => expect(screen.getAllByTestId('merge.after.org')).toHaveLength(2));
+    expect(screen.getAllByTestId('merge.after.org')[1]).toHaveTextContent('Unnamed organization');
+  });
+
   it('stays hidden once a newer read found none, whatever a late answer of a change says', async () => {
     await gone(pullCard, ANSWER, { ...ANSWER, ...GIVEN, level: 'pull' });
   });
@@ -323,6 +364,21 @@ describe('the release of a pull request', () => {
 });
 
 describe('the release of a task', () => {
+  it('says a failed first read without a word on what holds, and reads again', async () => {
+    let fail = true;
+    await taskCard({
+      read: () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return { task_id: TASK, ...NONE };
+      },
+    });
+    expect(await screen.findByTestId('merge.after.unread')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('merge.after.line')).toBeNull();
+    fail = false;
+    fireEvent.click(part('retry'));
+    expect(await screen.findByTestId('merge.after.line')).toBeInTheDocument();
+  });
+
   it('is set and taken back by an admin', async () => {
     const { sent } = await taskCard();
     expect(await screen.findByTestId('merge.after.line')).toHaveTextContent('Not released');
