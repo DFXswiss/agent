@@ -11,6 +11,7 @@ operation and whose session is being woken."""
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_all
@@ -29,6 +30,7 @@ from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import derive
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions import signals as session_signals
+from agent_hub.sessions import taskstate
 from agent_hub.sessions import transitions as session_transitions
 from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.sessions.effects import Effects
@@ -133,7 +135,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
-    seen = _batches(monkeypatch, session_signals)
+    seen = _batches(monkeypatch, taskstate)
     announced = _announcements(monkeypatch)
     device = situation.scene.device
     key = device_key(hub.keys, device, situation.desk.org)
@@ -146,7 +148,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         first.close()
         assert wait_for(lambda: _states(situation, tasks) == [SILENT] * TASKS)  # not idle: the hub cannot know
         notification_signals.wait()
-        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+        assert seen == [[task] for task in tasks]
         assert situation.desk.rows("SELECT offline_since IS NOT NULL FROM hub.device WHERE id = %s", device.id) == [
             (True,)
         ]
@@ -157,7 +159,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         assert second.hint()["type"] == "hello"
         assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
         notification_signals.wait()
-        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+        assert seen == [[task] for task in tasks]
         assert {situation.kind(task) for task in tasks} == {("working", "operation")}
         # an offline time left on the device row while its connection lives (a connect through a hub process of an
         # older release): the heartbeat clears it and announces the device, and its tasks follow at once by that event
@@ -170,7 +172,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
         notification_signals.wait()
         assert announced == [(UUID(device.id), True)]
-        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+        assert seen == [[task] for task in tasks]
         assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device.id) == [(None,)]
         assert {situation.kind(task) for task in tasks} == {("working", "operation")}
         # no pass of the job was needed: the comparison finds nothing to correct and logs no loss of the event path
@@ -209,7 +211,7 @@ def test_a_task_that_is_only_being_woken_follows_the_heartbeat_that_clears_an_of
     assert situation.desk.rows(running, task) == [(0,)]
     context = hub.app.state.hub
     device = situation.scene.device
-    seen = _batches(monkeypatch, session_signals)
+    seen = _batches(monkeypatch, taskstate)
     announced = _announcements(monkeypatch)
     key = device_key(hub.keys, device, situation.desk.org)
     with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
@@ -276,7 +278,7 @@ def test_a_resting_task_whose_accepted_test_waits_for_its_vm_is_never_working_wh
     hub: HubHarness = situation.hub
     context = hub.app.state.hub
     device = situation.scene.device
-    seen = _batches(monkeypatch, session_signals)
+    seen = _batches(monkeypatch, taskstate)
     announced = _announcements(monkeypatch)
     key = device_key(hub.keys, device, situation.desk.org)
 
@@ -327,7 +329,7 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
     task, _operation = _resting_with_operation(situation)
     context = situation.hub.app.state.hub
     device = UUID(situation.scene.device.id)
-    seen = _batches(monkeypatch, session_signals)
+    seen = _batches(monkeypatch, taskstate)
     gate = threading.Event()
 
     def busy(_context: Any) -> None:
@@ -450,7 +452,8 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     unbound()  # the sweep of the scheduler's subscriber would end the sessions: the states follow the device alone here
     situation.desk.offline(device)  # its connection ended; the device row carries no offline time yet
     assert _states(situation, tasks) == [WORKING] * TASKS
-    seen = _batches(monkeypatch, session_signals, failing=1)
+    monkeypatch.setattr(taskstate, "HOLD_SECONDS", math.inf)  # a batch is one transaction, however slow
+    seen = _batches(monkeypatch, taskstate, failing=3)  # the second task of the second batch
     user = operator(world, fleet, situation.desk)
     with caplog.at_level(logging.WARNING):
         answer = retire(user, device)
@@ -459,7 +462,7 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     assert situation.desk.rows("SELECT retired_at IS NOT NULL, state FROM hub.device WHERE id = %s", device.id) == [
         (True, "removed")
     ]
-    assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+    assert seen == [[task] for task in tasks]
     assert _states(situation, tasks) == [IDLE, IDLE, WORKING, WORKING, IDLE]
     failed = [record for record in caplog.records if "sessions.follow_device_failed" in record.getMessage()]
     assert [record.name for record in failed] == ["agent_hub.sessions"]

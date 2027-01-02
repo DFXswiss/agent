@@ -15,10 +15,11 @@
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are
-settled `BATCH` per transaction under the global audit lock, taken before the task rows as every writer of an
-operation's state takes it. A batch that fails is logged and leaves the batches after it their turn: the job of the
-operations compares the stored states beside this path, logs what it still had to correct and derives it again
-(`agent_hub.operations.jobs.settle_lagging`).
+settled in batches of `BATCH`, each in transactions that hold the global audit lock for a short time only
+(`agent_hub.sessions.taskstate.settle_part`) and take it before the task rows as every writer of an operation's state
+takes it. What a transaction stored is announced after its commit. A batch that fails is logged with the tasks it had
+not settled yet and leaves the batches after it their turn: the job of the operations compares the stored states beside
+this path, logs what it still had to correct and derives it again (`agent_hub.operations.jobs.settle_lagging`).
 
 The worker's queue is bounded by the devices and tasks it names, not by how often they are named (as the entries of
 `agent_hub.scheduler.signals`): a signal adds its device or task to `_pending` under `_lock`, and only one that was not
@@ -43,12 +44,12 @@ from agent_hub import signals
 from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
-from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import settle_part
 
 LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
-"""Tasks per transaction: every audited writer waits while their states follow under the audit lock."""
+"""The tasks a failure leaves to the comparison at most, and the most of one transaction, whose hold of the audit lock
+`agent_hub.sessions.taskstate.HOLD_SECONDS` bounds."""
 DEVICE_TASKS = (
     "WITH waited AS MATERIALIZED (SELECT o.session_id FROM hub.operation o"
     " WHERE o.state IN ('accepted', 'executing')"
@@ -75,19 +76,17 @@ _pending: set[UUID] = set()
 
 
 def follow_tasks(context: Any, tasks: Sequence[UUID], failed: str) -> None:
-    """Derive the tasks again, `BATCH` per transaction. A batch that fails is logged with its tasks as `failed` and
-    does not end the batches after it (module docstring)."""
+    """Derive the tasks again, `BATCH` after `BATCH`, each in parts that hold the audit lock for a short time only
+    (`settle_part`). Each part waits for the lock in its queue, so a writer that waits already gets it before the next
+    part. A batch of which a part fails is logged as `failed` with the tasks it had not settled yet, and does not end
+    the batches after it (module docstring)."""
     for start in range(0, len(tasks), BATCH):
-        batch = tasks[start : start + BATCH]
-        effects = Effects()
+        rest = list(tasks[start : start + BATCH])
         try:
-            with context.pool.connection() as connection, connection.transaction():
-                wait_audit_lock(connection)
-                settle_all(connection, batch, context.clock(), HUB, effects)
+            while rest:
+                rest, _corrected = settle_part(context, rest, wait_audit_lock)
         except Exception:
-            LOG.error("sessions.%s tasks=%s", failed, ",".join(str(task) for task in batch), exc_info=True)
-            continue
-        effects.flush()
+            LOG.error("sessions.%s tasks=%s", failed, ",".join(str(task) for task in rest), exc_info=True)
 
 
 def follow_device(context: Any, device_id: UUID) -> int:

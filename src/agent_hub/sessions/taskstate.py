@@ -42,6 +42,7 @@ lock serialises these writers, so the order adds no deadlock.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -95,6 +96,9 @@ class Actor:
 
 
 HUB = Actor("hub")
+HOLD_SECONDS = 0.05
+"""How long a part of many tasks holds the audit lock at most, but for its first task and its commit (`settle_part`):
+less than a job's brief step waits for that lock (`agent_hub.audit.chain.BRIEF_WAIT_MS`)."""
 COMPLETED_BY = {"user": "user", "operator": "user", "session": "agent", "main_agent": "agent", "subagent": "agent"}
 """Who booked a closed task as completed (`task.completed_by`, HOT-53) by the kind of the closing actor; the hub and a
 device are the system."""
@@ -564,6 +568,33 @@ def settle_all(
     if rest:
         attention.refresh_all(connection, rest, now, effects)
     return corrected
+
+
+def settle_part(
+    context: Any, task_ids: Sequence[UUID], lock: Callable[[Connection], None]
+) -> tuple[list[UUID], list[UUID]]:
+    """`settle_all` of the first of `task_ids` in one transaction of its own, which holds the global audit lock for a
+    short time however many tasks there are: it settles one after the other, in the order of their IDs, and begins no
+    further one once that would probably end after `HOLD_SECONDS`. The first one is always settled, so the caller, which
+    calls again with the rest, gets on, and a single slow task and the commit are all that can hold the lock longer.
+
+    `lock` takes the audit lock: `wait_audit_lock`, or a try that raises `AuditHeld`. Every error rolls the whole part
+    back; the effects are flushed after the commit. The tasks not reached yet, and those that were corrected."""
+    rest = sorted(set(task_ids))
+    corrected: list[UUID] = []
+    effects = Effects()
+    with context.pool.connection() as connection, connection.transaction():
+        lock(connection)
+        began = time.monotonic()
+        reached = 0
+        while rest:
+            corrected += settle_all(connection, [rest.pop(0)], context.clock(), HUB, effects)
+            reached += 1
+            held = time.monotonic() - began
+            if held + held / reached > HOLD_SECONDS:
+                break
+    effects.flush()
+    return rest, corrected
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:
