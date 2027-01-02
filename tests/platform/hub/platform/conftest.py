@@ -254,8 +254,8 @@ def released(hub: HubHarness, orgs: Sequence[str]) -> None:
 
 
 def orchestrators(hub: HubHarness, orgs: Sequence[str], devices: Sequence[str]) -> None:
-    """A main session of the organization at each place works on the device there, and an agent of its owner, another one
-    in each, runs in it as an orchestrator (ADR-082 section 9.6)."""
+    """A main session of the organization at each place works on the device there, and an agent of its owner, another
+    person in each, runs in it as an orchestrator (ADR-082 section 9.6)."""
     now = hub.clock()
     names = [(str(uuid7()), str(uuid7()), str(uuid7()), str(uuid7()), str(uuid7())) for _ in orgs]
     users, wgs, tasks, sessions, agents = ([row[place] for row in names] for place in range(5))

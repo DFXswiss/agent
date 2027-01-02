@@ -11,8 +11,8 @@ of `MAX_LOG_ENTRIES` entries of each kind, which makes the log longer with every
   end owes a rotation;
 - platform access given to as many organizations and taken again, so that each of them owes a rotation;
 - the switch `open_platform_access` turned on and off in turn;
-- certifications of users, and the role `support` for each of them and taken again, while each of the organizations has a
-  release to support;
+- certifications of users, and the role `support` for each of them and taken again, while each of the organizations has
+  a release to support;
 - at the end, on a log of more than ten thousand entries, the longest batch: as many certifications as it may hold, of
   devices whose enrollment the hub did not store, and ends of such devices up to `MAX_LOG_ENTRIES`.
 

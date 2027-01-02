@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.jobs import runner
@@ -333,7 +334,6 @@ def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
         ((due, _orgs),) = people.waiting(other)
         assert people.tell(other, root, due, gone) == []
         assert tell_people(desk) == 0
-    real = people.append_audits
 
     def broken(*_args: Any) -> None:
         raise RuntimeError("the process ended before its commit")
@@ -344,7 +344,7 @@ def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
     assert kinds(desk, scene.admin, "support.people") == []
     assert desk.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", desk.org) == [([],)]
     assert desk.rows("SELECT org_ids FROM hub.support_people_due") == [([uuid.UUID(desk.org)],)]
-    monkeypatch.setattr(people, "append_audits", real)
+    monkeypatch.setattr(people, "append_audits", append_audits)
     assert (tell_people(desk), tell_people(desk)) == (1, 0)
     assert kinds(desk, scene.admin, "support.people") == [(f"left:{person.id}", None)]
 

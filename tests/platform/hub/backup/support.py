@@ -38,6 +38,7 @@ from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
+from agent_hub.support import people
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
@@ -145,6 +146,9 @@ class Estate:
         scene.draft.add("support_grant", scene.admin, wg=scene.wg, access="read")
         scene.draft.append(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 1, [person]))
         assert person.browser.get(f"/v1/workgroups/{scene.wg}/tasks").status_code == 200
+        with hub.pool.connection() as connection, connection.transaction():
+            # a change of the roster the organization is still to be told of
+            assert people.note(connection, [person.id], [], hub.clock())
         task, session = scene.start_session()
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()

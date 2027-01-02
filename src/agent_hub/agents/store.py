@@ -900,9 +900,7 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     return True
 
 
-def revoke_locked(
-    connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str
-) -> None:
+def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
     """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
     (`REVOKED_REASONS`), with one audit row each in their order: one statement and one append however many they are
     (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted."""

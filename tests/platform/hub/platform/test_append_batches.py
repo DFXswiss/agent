@@ -111,8 +111,8 @@ def orchestrated(plat: Platform, count: int) -> list[Body]:
 def test_the_statements_of_a_batch_do_not_grow_with_its_entries(
     plat: Platform, caplog: pytest.LogCaptureFixture, batch: Callable[[Platform, int], list[Body]]
 ) -> None:
-    """Counted by the hub itself for the request (`agent_hub.http.timing`), so nothing that runs after the answer. Nor do
-    they grow with the support releases or with the orchestrators the batch ends."""
+    """Counted by the hub itself for the request (`agent_hub.http.timing`), so nothing that runs after the answer.
+    Nor do they grow with the support releases or with the orchestrators the batch ends."""
     plat.init()
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     took = []
