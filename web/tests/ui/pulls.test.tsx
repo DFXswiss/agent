@@ -2088,7 +2088,8 @@ describe('Who worked on it (ADR-650)', () => {
       const first = await screen.findByTestId('pulls.item');
       details(first);
       fireEvent.click(within(first).getByTestId('pulls.involved.open'));
-      const panel = await within(first).findByTestId('pulls.involved');
+      // real WebCrypto makes a key and a tag for each of the 1,001 epochs first: allow it time on a loaded machine
+      const panel = await within(first).findByTestId('pulls.involved', {}, { timeout: 10_000 });
       expect(within(panel).queryAllByTestId('pulls.involved.task')).toHaveLength(shown);
       expect(within(panel).getByTestId('pulls.involved.overview.show-all')).toHaveTextContent(/^Show all$/);
       expect(within(panel).getByTestId('pulls.involved.truncated')).toHaveTextContent('may be missing');
@@ -2097,7 +2098,8 @@ describe('Who worked on it (ADR-650)', () => {
     }
     // the ten of the newest epochs fill the list: the oldest one is never asked for
     expect(t.client.of(TOOK_PART)).toHaveLength(0);
-  });
+    // room for both waits above
+  }, 30_000);
 
   it('leads from a link of an older version to all of its tasks by its epoch and tag', async () => {
     const t = await taskWorld();

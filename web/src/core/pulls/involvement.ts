@@ -352,7 +352,8 @@ export async function readFirstPart(context: TasksContext, held: readonly Place[
 }
 
 /** The tags to read: every held epoch of the pull request, the newest first, or the link's own tag when its body did
- *  not open or only its place is known. */
+ *  not open or only its place is known. The tags are computed together: one after the other, each would wait for the two
+ *  steps of the one before, and a workgroup may hold a thousand epochs. */
 export async function placesOf(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
   const keys = orgEntry(context.store.getState().orgs, org).keys;
   const ref = 'ref' in target ? target.ref : 'link' in target ? target.link.pull : null;
@@ -361,12 +362,12 @@ export async function placesOf(context: TasksContext, org: string, wg: string, t
     const key = keys.get(epochKey(WG, wg, epoch));
     return key === undefined ? [] : [{ wg, epoch, tag, key }];
   }
-  const found: Place[] = [];
-  for (const epoch of heldEpochs(context.store, org, wg)) {
-    const key = keys.get(epochKey(WG, wg, epoch))!;
-    found.push({ wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) });
-  }
-  return found;
+  return Promise.all(
+    heldEpochs(context.store, org, wg).map(async (epoch): Promise<Place> => {
+      const key = keys.get(epochKey(WG, wg, epoch))!;
+      return { wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) };
+    }),
+  );
 }
 
 function sessionsOf(row: Record<string, unknown> | undefined, mine: readonly Entry[]): InvolvedSession[] {
