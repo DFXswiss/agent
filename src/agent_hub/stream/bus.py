@@ -19,7 +19,8 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   (`agent_hub.jobs.wake`). A command, a process of its own without a bus, sends it inside its transaction (`wake_job`).
   A channel of its own, so a hub process of a release before it does not listen to it and receives nothing. The
   triggers that mark the totals of a release send `TOTALS_JOB` the same way, with the commit of the rare change that
-  moves one (migration `20270101203000_release_total`). A gap wakes that job as well.
+  moves one (migration `20270101203000_release_total`), and those of a membership or an access `ORGANIZATIONS_JOB`
+  (migration `20270102011540_attention_org_total`). A gap wakes both jobs as well.
 - `hub_deliveries` (`DELIVERY_CHANNEL`): the content-free message `DELIVERY` for a committed webhook delivery of GitHub
   (`agent_hub.webhooks.store.announce`), sent like an event notification: by the bus of the process that stored it
   right after the commit, kept and sent again until it is out. Every process, the storing one included, calls
@@ -79,6 +80,8 @@ RELAY_JOB = "webhooks.relay"
 """The job a message of `DELIVERY_CHANNEL` wakes in every hub process (`agent_hub.webhooks.jobs`)."""
 TOTALS_JOB = "release.totals"
 """The job the database wakes itself, by a trigger (`agent_hub.release.totals`): it looks again after every gap."""
+ORGANIZATIONS_JOB = "attention.organizations"
+"""The other job the database wakes itself (`agent_hub.attention.organizations`), and after every gap."""
 NO_INSTANCE = ""
 """The sender of a frame a transaction sends (`tell`): no process delivered it itself, so none skips it."""
 NOTIFY_LIMIT = 7900
@@ -367,12 +370,13 @@ class Bus:
             self._on_delivery()
 
     def _gap(self) -> None:
-        """Notifications were lost: the receivers resync (`on_gap`), the relay looks for deliveries and the job
-        `TOTALS_JOB` for marks."""
+        """Notifications were lost: the receivers resync (`on_gap`), the relay looks for deliveries and the jobs
+        `TOTALS_JOB` and `ORGANIZATIONS_JOB` for marks."""
         try:
             self._on_gap()
         finally:
             wake(TOTALS_JOB)
+            wake(ORGANIZATIONS_JOB)
             self._delivered()
 
     def _listen(self) -> None:

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-attention-organizations.response.json",
+  "title": "GET /v1/me/attention/organizations response",
+  "description": "One page of the caller's organizations other than the one left out in which tasks of the kind asked for are readable to the caller, the newest organization first as in GET /v1/me (contracts/changes/LISTS-ELSEWHERE.md; 03-api.md section 4.6).",
+  "type": "object",
+  "properties": {
+    "rows": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tasks": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "the tasks of the kind asked for that the caller reads in this organization"
+          }
+        },
+        "required": [
+          "org_id",
+          "tasks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of these organizations, the same on every page; null while the hub has not counted them yet, and for an organization the caller is no member of"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    }
+  },
+  "required": [
+    "rows",
+    "total",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

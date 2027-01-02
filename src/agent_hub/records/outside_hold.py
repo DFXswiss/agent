@@ -15,8 +15,10 @@ changed a shown hold, since a hidden one does not follow (`announced`).
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from time import monotonic
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -30,6 +32,9 @@ FOLLOW_SIGNAL = "records.outside_worked"
 """The signal of a change inside another transaction that wakes that job after the commit (`records.signals`)."""
 MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
 """The organizations of the rows whose hold this transaction changed (one range of `pull_record_pull_hold_moved`)."""
+WOKEN: list[float] = []
+"""When the first `wake` came that the job has not seen yet (`monotonic`), nothing without one (`first_wake`)."""
+_WOKEN_LOCK = threading.Lock()
 
 
 def moved(connection: Any) -> list[UUID]:
@@ -46,7 +51,17 @@ def tell(connection: Any, effects: Any) -> None:
 def wake() -> None:
     """Let the holds follow now (`outside_follow.settle`), after the commit of a change of a link, a role or a task that
     may end one or change who can merge."""
+    with _WOKEN_LOCK:
+        if not WOKEN:
+            WOKEN.append(monotonic())
     wake_job(FOLLOW_JOB)
+
+
+def first_wake() -> float | None:
+    """When the first wake came since the last call, None without one: what a pass of the job asks as it begins. A wake
+    that is noted afterwards has a later time and counts for the next pass."""
+    with _WOKEN_LOCK:
+        return WOKEN.pop() if WOKEN else None
 
 
 @contextmanager
