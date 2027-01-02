@@ -735,8 +735,81 @@
         },
         {
           "$ref": "#/$defs/frame_org_models"
+        },
+        {
+          "$ref": "#/$defs/frame_contents_removed"
         }
       ]
+    },
+    "data_contents_removed": {
+      "type": "object",
+      "description": "what the retention just removed in the workgroup, as the hub stored it with the removal (contracts/changes/ADR-3022-expired-contents.md): per operation its removed contents and when, per task and session `tool` and the time of its newest removed tool record; the same values as `expired_contents` and `contents_expired_before`",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../../common.json#/$defs/uuid"
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "params",
+                    "result",
+                    "tool"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 2,
+                "uniqueItems": true
+              },
+              "at": {
+                "$ref": "../../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "id",
+              "parts",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id",
+        "removed"
+      ],
+      "additionalProperties": false
+    },
+    "frame_contents_removed": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "contents_removed"
+        },
+        "data": {
+          "$ref": "#/$defs/data_contents_removed"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_org_models": {
       "type": "object",

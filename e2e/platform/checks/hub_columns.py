@@ -287,6 +287,7 @@ event: events | scope_id:uuid scope_seq:number id:uuid scope:code org_id:uuid wg
   ct:bytes@ciphertext sig:bytes size:number origin_device_id:uuid origin_seq:number received_at:time
 event_audit_cover: audit | scope_id:uuid covered_seq:number
 event_expiry_cursor: events | id:number received_at:time scope_id:uuid scope_seq:number
+contents_removed: events | id:uuid org_id:uuid wg_id:uuid parts:codes at:time
 event_pruned: events | scope_id:uuid events:number seq_xor:number bytes:number updated_at:time
 agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operations:codes reads:code updated_by:uuid
   updated_at:time

@@ -1255,14 +1255,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": (
             "E-46",
-            "the counts of the removed terminal and browser events and of the stored event contents of before"
-            " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
+            "the counts of the removed terminal and browser events, of the stored event contents of before"
+            " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15) and of the events the retention"
+            " of ADR-3022 removes; only grows",
         ),
         "event_expiry_cursor": (
             "cursor",
             "one row, how far the retention of the events looked (storage.expired,"
             " 20270101210000_event_retention_rules), seeded by its migration and moved by its function; not exported,"
             " so a restored hub looks from the start again",
+        ),
+        "contents_removed": (
+            "additive",
+            "what the retention of the events removed of an operation, a task or a session (storage.expired,"
+            " 20270101210000_event_retention_rules): its function adds a part or moves the time forward, nothing else"
+            " writes it",
         ),
         "renewal_claim": (
             "3c",

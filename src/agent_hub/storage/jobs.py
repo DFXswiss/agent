@@ -8,7 +8,7 @@
   than 72 hours (`agent_hub.storage.archive`, ADR-3022).
 - `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` stored more than 14 days
   ago and the contents `expired.CONTENTS` names of operations that ended more than 14 days ago
-  (`agent_hub.storage.expired`, ADR-3022).
+  (`agent_hub.storage.expired`, ADR-3022), and tells the open pages after each commit (frame `contents_removed`).
 - `storage.audit_wait_retention` (every minute): removes the waiting read rows that have had their place in the audit
   chain for a day (`agent_hub.storage.auditwait`, ADR-3022). These three work in short transactions, a bounded number
   per pass, and log what they removed.

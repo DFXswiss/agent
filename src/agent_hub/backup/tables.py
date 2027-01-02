@@ -482,6 +482,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
+    # what the retention removed of the org's operations, tasks and sessions (ADR-3022, migration
+    # 20270101210000_event_retention_rules): without it a restored hub could not say why a content is missing
+    TableRule("contents_removed", ORG_ROWS),
     # the CI checks of the org's sessions handed to a device with room (ADR-631 section 8): after session and device,
     # kept after they ended (KONZEPT E-66); source and target are devices of the org's workgroups
     TableRule("ci_handover", ORG_ROWS),

@@ -8,8 +8,8 @@
   `operation.params` and `operation.result` events (`params_event_id`, `result_event_id`); parameters, results and
   pull-request data exist only inside those encrypted events.
 
-Each row says with `expired_contents` which of its two events the retention removed (ADR-3022 point 7,
-`agent_hub.storage.expired`), so a reader that finds none can say why.
+Each row says with `expired_contents` which of its two events the retention removed and when, as the removal stored it
+(ADR-3022 point 7, `agent_hub.storage.expired`), so a reader that finds none can say why.
 
 The caller checked `task:read` on the operation's workgroup.
 """
@@ -37,10 +37,15 @@ TRANSITION_FIELDS = ("seq", "state", "error_code", "at", "by_id")
 
 
 def _rows(connection: Connection, found: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
-    raw = [dict(zip(ROW_FIELDS, row, strict=True)) for row in found]
+    gone = expired.expired_contents(connection, [row[0] for row in found])
     return [
-        {**{name: as_json(value) for name, value in row.items()}, "expired_contents": gone}
-        for row, gone in zip(raw, expired.expired_contents(connection, raw), strict=True)
+        {
+            **{name: as_json(value) for name, value in zip(ROW_FIELDS, row, strict=True)},
+            "expired_contents": {name: as_json(value) for name, value in gone[row[0]].items()}
+            if row[0] in gone
+            else None,
+        }
+        for row in found
     ]
 
 

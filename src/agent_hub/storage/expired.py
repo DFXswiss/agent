@@ -6,14 +6,17 @@ Two lists name what goes; every other event stays, also every operation type add
   platform tool) and `session.tool` (the facts of a tool call, shown in the chat of its task and session). What must
   stay of them stays elsewhere: a tool call refused before it ran has its audit row `hook.denied` (tool and rule
   number, not the reason text), a platform read its audit row `read.session.<tool>`.
-- `CONTENTS`, per operation type the sealed events that go 14 days after the operation ended, both together. A type
-  comes on the list only after every reader of its parameters and results in the hub, the runner, the web client and
-  the scripts was read and does without them after 14 days. Type, state, times and error
-  code of every operation stay (`hub.operation`, `hub.operation_transition`).
+- `CONTENTS`, per operation type the sealed events that go 14 days after the operation ended, both together or not at
+  all. An operation that ended more than an hour after its last event was stored - its result, or its parameters when it
+  has none - keeps them for good. A type comes on the list only after every reader of its parameters and results in the
+  hub, the runner, the web client and the scripts was read and does without them after 14 days. Type, state, times and
+  error code of every operation stay (`hub.operation`, `hub.operation_transition`).
 
-What the answers of the hub say of it is stored, never computed from the time of the request: an operation names the
-events of it that are no longer there (`expired_contents`), a task and a session the place up to which the events were
-looked at, when they began before it (`expired_before`). So both are true as well while a backlog is being removed.
+What the answers of the hub say of it is stored with the removal in `hub.contents_removed` and read from there alone,
+never derived from what is missing or from the time of the request: an operation names its removed contents
+(`expired_contents`), a task and a session the time of their newest removed tool record (`expired_before`). So both are
+true as well while a backlog is being removed, and say nothing of what another cleanup took. The open pages learn of it
+from the live frame `contents_removed` after each commit (`tell`, KONZEPT E-105).
 
 The rules stand in the database (`hub.event_expired`, `hub.operation_event_deletable` and
 `hub.operation_event_expired`, migrations `20261226200100_bounded_retention` and
@@ -33,6 +36,7 @@ maximum).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
@@ -42,9 +46,12 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.storage.counts import Pruned
+from agent_hub.stream.publish import Audience, publish
 
+LOG = logging.getLogger("agent_hub.storage")
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 KINDS = frozenset({"session.hook", "platform.read", "session.tool"})
@@ -84,6 +91,9 @@ ONWARD_EVENTS = 100
 """Events looked at per statement of `prune_onward`: 4,000 a pass, several times what the hub stores in a minute."""
 STATEMENTS = 40
 """Statements per pass and function."""
+FRAME = "contents_removed"
+FRAME_ROWS = 50
+"""Rows per live frame: with about 120 bytes each a frame stays below the bus limit (`agent_hub.stream.bus`)."""
 
 
 def prune(pool: Pool, now: datetime, events: int = EVENTS, statements: int = STATEMENTS) -> Pruned:
@@ -105,53 +115,53 @@ def prune(pool: Pool, now: datetime, events: int = EVENTS, statements: int = STA
 
 def prune_onward(pool: Pool, now: datetime, events: int = ONWARD_EVENTS, statements: int = STATEMENTS) -> Pruned:
     """Remove what the lists name among the next events, until a statement looked at fewer events than it asked for or
-    the pass is full."""
+    the pass is full. What each statement removed is told to the open pages right after its commit (`tell`)."""
     total = Pruned()
     for _ in range(statements):
         with transaction(pool) as connection:
             row = connection.execute(
-                "SELECT seen_events, pruned_events, pruned_bytes FROM hub.prune_events_onward(%s, %s)", (events, now)
+                "SELECT seen_events, pruned_events, pruned_bytes, told FROM hub.prune_events_onward(%s, %s)",
+                (events, now),
             ).fetchone()
         assert row is not None  # the function always returns one row
+        tell(row[3])
         total += Pruned(int(row[1]), int(row[2]))
         if int(row[0]) < events:
             break
     return total
 
 
-def expired_before(connection: psycopg.Connection[Any], began_at: datetime | str) -> datetime | None:
-    """The time before which the records of `KINDS` are no longer stored, for a task or a session that began before it;
-    None for one that began later: nothing of it is gone. It is the stored place of `prune_onward`."""
-    found = connection.execute(
-        "SELECT received_at FROM hub.event_expiry_cursor WHERE id = 1 AND received_at > %s", (began_at,)
-    ).fetchone()
+def tell(written: Sequence[Mapping[str, Any]]) -> None:
+    """The live frame `contents_removed` (03-api.md section 5) of the rows a statement wrote, per workgroup at most
+    `FRAME_ROWS` in one. A failure is logged and never fails what was committed: a page reads the same rows again after
+    each reconnect."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in written:
+        if row["wg_id"] is not None:  # every operation, task and session belongs to a workgroup
+            entry = {"id": row["id"], "parts": row["parts"], "at": format_time(datetime.fromisoformat(row["at"]))}
+            groups.setdefault((row["org_id"], row["wg_id"]), []).append(entry)
+    try:
+        for (org, wg), rows in groups.items():
+            for start in range(0, len(rows), FRAME_ROWS):
+                body = {"org_id": org, "wg_id": wg, "removed": rows[start : start + FRAME_ROWS]}
+                publish(Audience("org", UUID(org)), FRAME, body, wg_id=UUID(wg))
+    except Exception:
+        LOG.exception("storage.event_retention not told")
+
+
+def expired_before(connection: psycopg.Connection[Any], of: UUID | str) -> datetime | None:
+    """The time up to which the tool records of the task or session `of` are no longer stored, as the removal stored it;
+    None while none of them was removed."""
+    found = connection.execute("SELECT at FROM hub.contents_removed WHERE id = %s", (of,)).fetchone()
     return None if found is None else found[0]
 
 
-_PARTS: tuple[tuple[str, str, str], ...] = (
-    ("params", "operation.params", "params_event_id"),
-    ("result", "operation.result", "result_event_id"),
-)
-
-
 def expired_contents(
-    connection: psycopg.Connection[Any], operations: Sequence[Mapping[str, Any]]
-) -> list[dict[str, Any] | None]:
-    """Per operation row (`type`, `params_event_id`, `result_event_id`) which of its contents are gone by `CONTENTS`
-    (`parts`) and how many days they are kept; None when nothing is. An event the row names was stored with it, so one
-    that is not there was removed; only the types of the list are looked up, by the ID of the event."""
-    named: list[list[tuple[str, UUID]]] = [
-        [
-            (part, row[column])
-            for part, kind, column in _PARTS
-            if kind in CONTENTS.get(row["type"], frozenset()) and row[column] is not None
-        ]
-        for row in operations
-    ]
-    asked = [event for parts in named for _part, event in parts]
-    if not asked:
-        return [None] * len(operations)
-    found = connection.execute("SELECT id FROM hub.event WHERE id = ANY(%s)", (asked,)).fetchall()
-    stored = {row[0] for row in found}
-    gone = [[part for part, event in parts if event not in stored] for parts in named]
-    return [{"kept_days": KEEP_DAYS, "parts": parts} if parts else None for parts in gone]
+    connection: psycopg.Connection[Any], operations: Sequence[UUID]
+) -> dict[UUID, dict[str, datetime | list[str]]]:
+    """Of the operations with these IDs, those the retention removed contents of: which (`parts`) and when
+    (`removed_at`), as the removal stored it."""
+    found = connection.execute(
+        "SELECT id, at, parts FROM hub.contents_removed WHERE id = ANY(%s)", (list(operations),)
+    ).fetchall()
+    return {row[0]: {"removed_at": row[1], "parts": row[2]} for row in found}

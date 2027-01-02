@@ -92,6 +92,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
         "event_expiry_cursor": ("latest", "one row: how far the retention of the events looked"),
+        "contents_removed": (
+            "entity",
+            "one small row per operation, task and session the retention of the events removed contents of: what is no"
+            " longer stored and since when",
+        ),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"

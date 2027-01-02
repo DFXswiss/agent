@@ -135,6 +135,13 @@ def test_a_step_of_an_earlier_session_on_another_device_is_read_from_the_hub(rig
             _at_hub(k, op_id, "succeeded", event=event)
             assert await k.error(sid, "get_operation", {"operation_id": op_id}) == "unavailable"
 
+        # a failure whose named event is not there, as after its 14 days (ADR-3022): the code and that details miss
+        op_id = uuid7()
+        _at_hub(k, op_id, "failed", code="upstream_error", event=uuid7())
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        error = {"code": "upstream_error", "message": elsewhere.NO_DETAILS}
+        assert found == {"operation_id": op_id, "status": "failed", "error": error}
+
     run(rig, body)
 
 

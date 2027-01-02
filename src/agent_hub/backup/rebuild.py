@@ -103,6 +103,7 @@ NOT_PROJECTED = frozenset(
         "audit_piece_window",
         "audit_prefix_count",
         "audit_read_wait",
+        "contents_removed",
         "event_expiry_cursor",
         "gh_delivery_gap",
         "github_held_total",
@@ -182,9 +183,9 @@ writes the two.
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.
-Nor is the place of the retention of the events `event_expiry_cursor`, which only the owner's function
-`hub.prune_events_onward` moves (the job `storage.event_retention`, migration
-`20270101210000_event_retention_rules`): the writer may only read it, so it may not lock it.
+Nor are the place of the retention of the events `event_expiry_cursor` and what it removed, `contents_removed`, which
+only the owner's function `hub.prune_events_onward` writes (the job `storage.event_retention`, migration
+`20270101210000_event_retention_rules`): the writer may only read them, so it may not lock them.
 The same holds for the numbers of the operations `operation_count` and `operation_count_delta` (the triggers of
 `hub.operation` and the fold of the job `analysis.operation_counts`, migration
 `20261226160742_operation_counts`), and for the held requests and the newest hour of the GitHub identities

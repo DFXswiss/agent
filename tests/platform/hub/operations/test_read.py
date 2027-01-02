@@ -91,10 +91,17 @@ def test_the_answers_name_the_contents_that_were_removed(ops: Ops, migrated_db: 
         owner.execute("ALTER TABLE hub.event DISABLE TRIGGER event_no_change")
         owner.execute("DELETE FROM hub.event WHERE kind IN ('operation.params', 'operation.result')")
         owner.execute("ALTER TABLE hub.event ENABLE TRIGGER event_no_change")
+        # what is missing says nothing: another cleanup may have taken it. Only the record of the removal counts
+        body = reader.get(f"/v1/tasks/{task}/operations").json()
+        assert [row["expired_contents"] for row in body["operations"]] == [None, None]
+        owner.execute(
+            "INSERT INTO hub.contents_removed (id, org_id, wg_id, parts, at) SELECT id, org_id, wg_id,"
+            " ARRAY['params', 'result'], '2026-11-07T12:00:00Z' FROM hub.operation WHERE type <> 'github.comment'"
+        )
     body = reader.get(f"/v1/tasks/{task}/operations").json()
     assert {row["type"]: row["expired_contents"] for row in body["operations"]} == {
         "github.comment": None,
-        "github.get_pull_request": {"kept_days": 14, "parts": ["params", "result"]},
+        "github.get_pull_request": {"removed_at": "2026-11-07T12:00:00.000Z", "parts": ["params", "result"]},
     }
     for row in body["operations"]:
         one = reader.get(f"/v1/operations/{row['operation_id']}").json()["operation"]
@@ -102,15 +109,17 @@ def test_the_answers_name_the_contents_that_were_removed(ops: Ops, migrated_db: 
 
 
 def test_a_task_and_a_session_name_how_far_their_records_were_removed(ops: Ops, migrated_db: HubDatabase) -> None:
-    """ADR-3022: the chat of a task without any operation says it too; one that began later says nothing."""
+    """ADR-3022: the chat of a task without any operation says it too; one that lost nothing says nothing."""
     task, session = ops.session()
     reader = ops.scene.reader.browser
     paths = (f"/v1/tasks/{task}", f"/v1/sessions/{session}")
     assert [reader.get(path).json()["contents_expired_before"] for path in paths] == [None, None]
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        owner.execute("UPDATE hub.event_expiry_cursor SET received_at = '2026-11-07T12:00:00Z'")
-    ops.desk.execute("UPDATE hub.task SET created_at = '2026-11-01T00:00:00Z'")
-    ops.desk.execute("UPDATE hub.session SET created_at = '2026-11-08T00:00:00Z'")
+        owner.execute(
+            "INSERT INTO hub.contents_removed (id, org_id, wg_id, parts, at)"
+            " SELECT id, org_id, wg_id, ARRAY['tool'], '2026-11-07T12:00:00Z' FROM hub.task WHERE id = %s",
+            (task,),
+        )
     assert [reader.get(path).json()["contents_expired_before"] for path in paths] == ["2026-11-07T12:00:00.000Z", None]
 
 

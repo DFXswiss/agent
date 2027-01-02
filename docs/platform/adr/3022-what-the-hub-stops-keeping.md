@@ -77,14 +77,16 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    - A type comes on the list only after every reader of its parameters and results in the hub, the runner, the web client and the scripts was read and does without them after 14 days.
      The list stands in `hub.operation_event_deletable` and `agent_hub.storage.expired.CONTENTS`; a test names the types a third time and fails when a type beside them loses an event.
    - The stored `workvm.run` events stay: the consumption of a task reads its figures from them, and they lead to the log of a job.
-   - A page says what is gone, by what was removed and never by the clock of the request.
-     An operation names its events that are no longer stored (`expired_contents`).
-     A task and a session name the time up to which the events were looked at (`contents_expired_before`), null when they began later; the chat, the page of a session, the support page, `agent-platform` and its window of a cloud task show it.
-     After a restore from an export that place starts again, so the line is missing until the job has caught up.
+   - A page says what is gone, by the record the removal stores in the same statement (`hub.contents_removed`), never by what is missing or by the clock of the request.
+     An operation names its contents that were removed and when (`expired_contents`).
+     A task and a session name the time of their newest removed tool record (`contents_expired_before`), null while none was removed; the chat, the page of a session, the support page, `agent-platform` and its window of a cloud task show it.
+     After each commit of a removal the job sends the live frame `contents_removed`, so an open page says it at once ([E-105](../KONZEPT.md#e-105)).
+     The export of an organization carries the record.
    - The job `storage.event_retention` removes them like those of point 3, through `hub.prune_events_onward`.
      It looks at the events in the order they were stored, an hour after their 14 days, and keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once.
-     With the result of an operation it removes the parameters as well, which lie further back when the operation ran for long.
-     An operation that ends without a result more than an hour after its start keeps its parameters.
+     With the result of an operation it removes the parameters as well, which lie further back when the operation ran for long, in one statement or neither of them.
+     An operation that ended more than an hour after its last event was stored keeps its contents for good: one without a result that ran longer than an hour its parameters, one whose end was stored more than an hour after its result both.
+     The rule in the database says so, so it holds for the backlog as well as for every later day.
      It reads the index `event_received`, which exists since the first migration: no index is built for the rule.
 8. **A read row leaves the waiting table a day after it has its place in the audit chain** (amendment of 2027-01-01).
    `hub.audit_read_wait` held a second copy of each such row for ever; `hub.audit` is the record.

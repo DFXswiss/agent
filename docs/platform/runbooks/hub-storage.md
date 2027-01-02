@@ -10,7 +10,7 @@ below bound the **live** tables, what readers load.
 What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
 `hub.row_history` (migration `20261210092540_row_history`).
-Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples are deleted without a copy (raw samples no rollup took in since `20270101210200_metric_sample_archive_ends`).
 Since the owner's decision of 2026-12-15 the class `event-contents-2026-12` (section 3) deletes, by hand, the stored
 tool, operation result, run and file events of before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder in
 `hub.event_removed`.
@@ -43,9 +43,9 @@ The database therefore grows; section 6 says how to size the disk.
   - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
 - Data: Parameters and results of operations (`operation.params`, `operation.result`)
   - Bound of the live table: 14 days after their operation ended, both together, for the types `hub.operation_event_deletable` names: reads of GitHub, to-dos and notes, and the results of `dfx.debug` and `loki.query` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
-    Every other type has no bound, also every type added later
+    Every other type has no bound, also every type added later; neither has an operation that ended more than an hour after its last event was stored
   - Where: job `storage.event_retention` (every minute, looks at the next 4,000 events a pass), `hub.prune_events_onward`; its place is `hub.event_expiry_cursor`
-  - What is kept: the operation with its steps and times, the counts in `event_pruned`, and every content the list does not name
+  - What is kept: the operation with its steps and times, the counts in `event_pruned`, what was removed when in `contents_removed`, and every content the list does not name
 - Data: Read rows that waited for the audit chain (`audit_read_wait`)
   - Bound of the live table: a chained row goes once a row read a day later is chained; a waiting row has no bound
   - Where: job `storage.audit_wait_retention` (every minute, at most 5,000 rows a pass), `hub.prune_audit_read_wait`

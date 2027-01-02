@@ -121,6 +121,10 @@
         {
           "type": "org_models",
           "data": "ws/sse/org_models.json"
+        },
+        {
+          "type": "contents_removed",
+          "data": "ws/sse/contents_removed.json"
         }
       ],
       "from_client": []

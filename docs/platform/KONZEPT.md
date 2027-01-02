@@ -2885,11 +2885,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **What goes,** of the software's own accord and only this:
     - events of the kind `session.tool` 14 days after the hub stored them;
     - the events `operation.params` and `operation.result` of the operation types a list names, 14 days after their operation ended: reads of GitHub, to-dos and notes, and of `dfx.debug` and `loki.query` only the result;
-    - rows of `hub.audit_read_wait` that have had their place in the audit chain for a day;
+      an operation that ended more than an hour after its last event was stored, such as one without a result that ran longer than an hour, keeps them;
+    - rows of `hub.audit_read_wait` that have their place in the audit chain, once a row read a day after them has its place too;
     - the copies of raw samples in `hub.metric_sample_removed`: a migration empties them once, and a removed sample leaves no copy any more.
   - **Why:** these rows made most of the database's growth; what the reads returned stands at its source, a chained row stands in `hub.audit`, and nothing but the export read the copies of the samples.
   - **Stays:** the conversation and the files of every session, the stored `workvm.run`, every audit row, every rollup, every operation with its type, state, times and error code, and the contents of every operation type the list does not name, also of every later one.
-  - **How it is seen:** the pages and the agent tool say what is no longer stored.
+  - **How it is seen:** the hub stores with each removal what it took (`hub.contents_removed`) and tells the open pages at once; the pages and the agent tool say what is no longer stored.
   - **Where:** [ADR-3022](adr/3022-what-the-hub-stops-keeping.md) points 7 to 9, the lists in `hub.operation_event_deletable` and `agent_hub.storage.expired.CONTENTS`, the migrations `20270101210000_event_retention_rules`, `20270101210100_audit_read_wait_retention` and `20270101210200_metric_sample_archive_ends`.
   - **Back** after these periods only from a backup.
 

@@ -33,8 +33,8 @@
   refused by the model provider (`stop_facts`, each null without one), and `usage`, the task totals of the chat's usage
   strip
   (`agent_hub.consumption.totals.usage_totals`, over every session of the task), and `contents_expired_before`, the
-  time before which the tool, hook and read records of its sessions are no longer stored
-  (`agent_hub.storage.expired.expired_before`, null while it began later). `urgency_hold(task)` is the open hold
+  time up to which the tool, hook and read records of its sessions are no longer stored
+  (`agent_hub.storage.expired.expired_before`, null while no tool record of it was removed). `urgency_hold(task)` is the open hold
   of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds while the switch
   `urgency_quota_pause` is on.
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
@@ -805,7 +805,7 @@ def get_task(connection: Connection, task: UUID, now: datetime) -> dict[str, Any
         "model_switch": model_switch(connection, task),
         **stop_facts(connection, task, now),
         "usage": usage_totals(connection, task),
-        "contents_expired_before": rows.as_json(expired.expired_before(connection, row["created_at"])),
+        "contents_expired_before": rows.as_json(expired.expired_before(connection, task)),
     }
 
 
@@ -837,7 +837,7 @@ def get_session(
         "usage": usage,
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
-        "contents_expired_before": rows.as_json(expired.expired_before(connection, session["created_at"])),
+        "contents_expired_before": rows.as_json(expired.expired_before(connection, session_id)),
         "undelivered_control": controls.undelivered(connection, session, now, window),
         "device_online": None if device is None else presence.is_online(connection, device, now, window),
         "subscriptions": {

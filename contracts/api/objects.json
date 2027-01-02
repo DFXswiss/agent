@@ -2777,11 +2777,9 @@
             {
               "type": "object",
               "properties": {
-                "kept_days": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 3650,
-                  "description": "how many days after its end the contents of such an operation are kept"
+                "removed_at": {
+                  "$ref": "../common.json#/$defs/time",
+                  "description": "when the hub removed them"
                 },
                 "parts": {
                   "type": "array",
@@ -2797,7 +2795,7 @@
                 }
               },
               "required": [
-                "kept_days",
+                "removed_at",
                 "parts"
               ],
               "additionalProperties": false

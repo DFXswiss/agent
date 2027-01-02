@@ -96,6 +96,21 @@ def test_wait_returns_once_the_task_is_done(
     assert tool.run("task", "follow", "--task", task, "--after", str(last[0]), "--wait", "0")[1]["events"] == []
 
 
+@pytest.mark.parametrize("before", [None, "2026-11-07T12:00:00.000Z"])
+def test_wait_says_up_to_when_the_tool_records_are_gone(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, before: str | None
+) -> None:
+    """ADR-3022: an address only a removed tool record named is missing in `pull_requests`, and the answer says so."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", {"message_id": "m1", "role": "assistant", "text": f"Done: {PR_7}", "turn": 1})
+    hub.tasks[task]["task"]["state"] = "failed"
+    hub.tasks[task]["contents_expired_before"] = before
+    clocked(monkeypatch, [])
+    code, waited = tool.run("task", "wait", "--task", task)
+    assert code == 0, waited
+    assert (waited["pull_requests"], waited["contents_expired_before"]) == ([PR_7], before)
+
+
 @pytest.mark.parametrize("used_up", [False, True])
 def test_wait_says_beside_a_failure_that_the_wakes_are_used_up(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, used_up: bool

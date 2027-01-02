@@ -30,7 +30,8 @@ the names in code; renaming requires an ADR.
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
    A fourth is a retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md), migration `20261226200100_bounded_retention`): `session.hook` and `platform.read` go 14 days after the hub stored them through `hub.prune_expired_events`, once the audit counted them, accounted for in `event_pruned` as well.
-   Its migration `20270101210000_event_retention_rules` extends it to `session.tool` and, 14 days after their operation ended, to those `operation.params` and `operation.result` whose type `hub.operation_event_deletable` names, through `hub.prune_events_onward`.
+   Its migration `20270101210000_event_retention_rules` extends it to `session.tool` and, 14 days after their operation ended, to those `operation.params` and `operation.result` whose type `hub.operation_event_deletable` names, through `hub.prune_events_onward`, which writes what it removed into `contents_removed` in the same statement.
+   An operation that ended more than an hour after its last event was stored keeps both.
    The archive `context_chunk_removed` has one too: a chunk goes 72 hours after its removal through `hub.prune_context_archive`.
    The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
@@ -288,6 +289,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `event_expiry_cursor` **(new, ADR-3022)**
   - Columns: `id` smallint PK (always 1), `received_at`, `scope_id` uuid, `scope_seq` bigint
   - Notes: how far the retention looked at the events, in the order they were stored; the migration `20270101210000_event_retention_rules` seeds the row, only `hub.prune_events_onward` moves it; writer `SELECT`; not exported
+- Table: `contents_removed` **(new, ADR-3022)**
+  - Columns: `id` uuid PK (an operation, a task or a session), `org_id`, `wg_id` NULL, `parts` text[], `at`
+  - Notes: what the retention removed, written in the statement of the removal: per operation which of its contents (`params`, `result`) and when, per task and per session `tool` and the time of the newest removed `session.tool` event; only `hub.prune_events_onward` writes it (same migration); writer `SELECT`; exported.
+    It is what `expired_contents` and `contents_expired_before` read and the frame `contents_removed` carries (03-api.md)
 - Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)**
   - Columns: (`scope_id`,`scope_seq`) PK; `id`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `kind`, `ts`, `size` int, `received_at`, `reason` (`cleanup-2026-12`), `removed_at`
   - Notes: the placeholder of every event the class `event-contents-2026-12` removed: its place and the header facts the hub stored beside the content, no content and no signature;
@@ -296,7 +301,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `device_id` PK, `last_origin_seq` bigint
   - Notes: gapless device outbox (§5)
 
-Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46,
+Retention: events are kept for the lifetime of the organization, except those principle 2 names as removed by a retention or a cleanup, and `session.terminal`: none is kept (rule E-46,
 the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --apply --class terminal`, the owner's apply (ADR-111 §2;
 under E-66 a recorded exception until the owner decides between E-46 and E-66, §2.10).
 Size limits from `04-crypto.md` E8.
@@ -4592,9 +4597,9 @@ The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
 Since decision B (migration `20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and
 `NOT_ARCHIVED`) the trigger of `context_chunk` is a deferred constraint trigger that skips the chunks of a checkpoint a
-newer complete checkpoint of its session supersedes, the trigger of `metric_sample` skips a sample the rollup of its
-bucket took in (it counts and its `received_at` is at most the rollup's `received_through`), `metric_rollup_removed`
+newer complete checkpoint of its session supersedes, `metric_rollup_removed`
 has the column `received_through` too, and `outbox_receipt` and `request_nonce` have no copy trigger any more.
+`metric_sample` has none since `20270101210200_metric_sample_archive_ends` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 9), which also emptied its archive; until then its trigger skipped only a sample the rollup of its bucket took in.
 `20261215011719_empty_six_archives` emptied the six archives once (DFXswiss/agent#1256, the owner's decision of
 2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
 removes them.
@@ -4630,7 +4635,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `E-46`
   - Meaning: screen content
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
-    `event_pruned` also counts the events the class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents), which are no screen content.
+    `event_pruned` also counts the events the class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents) and those the retention of ADR-3022 removes, which are no screen content.
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `renewal_claim` and `quota_unopened` (short-lived state of the renewal and of the election; a renewal is a version of `credential`), `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
@@ -4705,6 +4710,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`),
     `github_held_total` (held requests add up, `20261227150750_github_quota_shares`)
+  - Tables (ADR-3022): `contents_removed` (a part is only added and the time only moved forward, `20270101210000_event_retention_rules`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
   - Tables (ADR-2939): `core_pull_build_hour` (builds and requests add up, `20261227154315_core_pull_build_hour`)
   - Tables (ADR-1191): `audit_piece_window` (positions are only added until its audit row is written, `20261225101500_audit_piece_window`)

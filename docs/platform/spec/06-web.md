@@ -3913,9 +3913,10 @@ The detail's params and result are pretty-printed JSON,
 clipped to 20 000 characters with "Show more" and "Download" (`operation-params.json`, `operation-result.json`), built
 only while the detail is open.
 
-An operation whose parameters or result the retention removed says so on its card, in its details and on the page of its result (`operation.expired`), with the days the hub names (`expired_contents`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7); what is still stored is shown.
+An operation whose parameters or result the retention removed says so on its card, in its details and on the page of its result (`operation.expired`), with the time the hub removed them (`expired_contents`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7); what is still stored is shown.
 A conversation that reaches back further than the tool, hook and read records has one quiet line at its old end (`chat.expired`) with the time up to which the hub removed them: in the tab "Chat", in "Claude Code", on the page of a session and on the support page.
-The time is `contents_expired_before` of `GET /v1/tasks/{task}` or `GET /v1/sessions/{session}`; the client compares no times.
+The time is `contents_expired_before` of `GET /v1/tasks/{task}` or `GET /v1/sessions/{session}`.
+The live frame `contents_removed` brings both values to the open pages right after a removal (03-api.md section 5); what it says never goes back, so an answer the hub gave before it does not undo it.
 
 ### 5.4a Test runs and logs (KOR-43, ADR-080)
 
