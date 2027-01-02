@@ -796,11 +796,28 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The analysis has no output yet: wait for it with `agent-platform task wait --task <task_id>`, then run the "
         "command again."
     ),
-    ("invalid_argument", "human_only"): (
-        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
-        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
-        'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
-        "up."
+    ("device_request_failed", "provider_asks_human"): (
+        "Nothing was clicked: the provider's check asks for a human, so the platform lets no agent's click into it, "
+        "and the login waits as the answer says. The closest ways: `agent-platform subscriptions check --request "
+        "<request_id> --relay` gives the automation up, `agent-platform subscriptions login --id <subscription_id> "
+        "--automatic` signs in through the mailbox, a login that exists already or an API key needs no check; a person "
+        "answers this one with the person's own identity (`agent-platform subscriptions check --request <request_id> "
+        "--out frame.jpg`, then `--click X,Y`), or on its screen where the login has one (`agent-platform vnc --login "
+        '<request_id>`). The web cannot show this login\'s picture (it is sealed to this tool): there, "Log in now" '
+        "starts a new login instead."
+    ),
+    ("invalid_argument", "page"): (
+        "Ask for the page of a sign-in in one form: `--show-page` answers its address and code as fields, `--out FILE` "
+        "writes them to a file only you read (a path that can be written; in a session a staged output). Nothing was "
+        "sent."
+    ),
+    ("invalid_argument", "page_not_written"): (
+        "The sign-in was sent and runs (`request_id`), but the file of `--out` could not be written when its page "
+        "came, so nothing of the page was given out. Start no second sign-in: the command that follows this one "
+        "answers its page with `--show-page`, or with `--out FILE` and a path that can be written - `agent-platform "
+        "subscriptions login --request <request_id> --show-page` for a subscription (also one `subscriptions add` or "
+        "`login --id` started), and `agent-platform github connect`, `claude login` or `program login` with `--request "
+        "<request_id> --show-page` for the sign-in that command started."
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
@@ -1855,7 +1872,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     # only from the person's browser (ADR-082 §6.4, ADR-706 §10)
     ("no_device", "no_orchestrator"): (
         "Linking a Telegram account needs the hosted orchestrator, running, connecting or paused, on an execution "
-        "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
+        "device: start it on the page Orchestrator (`agent-platform orchestrator show` shows its status), "
         "then link again."
     ),
     ("invalid_argument", "invalid_token"): (

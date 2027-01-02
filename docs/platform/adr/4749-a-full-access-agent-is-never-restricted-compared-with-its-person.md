@@ -281,17 +281,22 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.
   Blocks today: nothing; before, a rule took the change of an agent for the change of nobody.
   Set by: [ADR-906](906-work-management.md), "The actor of a trigger", in its text before 2026-12-31.
-- **D15, sign-in pages the tool opens and waits for.**
-  Place: `src/agent_platform/creds.py`, `devicereq.py`, `mailboxes.py` and `telegrambot.py`.
-  Blocks: the agent gets no address and code it could finish the sign-in with.
-  In the session of the hosted orchestrator the tool refuses `claude`, `program login`, `vault telegram` and `mailbox signin` altogether (`src/agent_platform/relay.py`).
-  A click an agent sends with `subscriptions check --click` is refused by the tool, or dropped by the device with only a line in its log (`src/agent_runner/login/requests.py:372`).
-  The silence is the platform's own defect; that the provider asks for a human is section 6.
-  Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
-- **Without a number, actions the tool reaches only with the raw signed call.**
-  Place: the rows `hosted-orchestrator-open`, `task-sessions-all`, `task-ci-runs`, `open-pulls`, `github-owner`, `pull-overview-setting` and `pr-records` of the parity matrix.
-  Blocks: nothing at the hub; the agent gets none of the checks, names and paging the person's page has.
-  Set by: no decision; group D gives each a command of its own.
+- **D15, the two sign-ins that run on the computer of the tool: not opened yet.**
+  Both are not opened yet and are opened by a following pull request; until then they stay named here as open.
+  `mailbox signin` is opened when the listener runs where the platform reaches it and its page is answered to the agent as the other sign-in pages are (`src/agent_platform/signinpage.py`).
+  `vault telegram` is opened when the agent gives phone, code and password without a terminal prompt, no plain value in a log, a text or an argument, and the session's image carries the client library.
+  Place: `src/agent_platform/mailsignin.py` with `mailboxes.py`, and `telegramlogin.py` with `vault.py`.
+  Blocks: `mailbox signin` needs a listener on the computer of the tool and names its page only on the terminal; `vault telegram` reads phone, code and password from the terminal while it runs.
+  In the session of the hosted orchestrator the tool refuses both altogether (`src/agent_platform/relay.py`): the guest has neither the listener's browser nor the client library of the Telegram sign-in.
+  Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), and `claude login` and `program login` run in a session.
+  The click into a provider's check for humans stays with a human.
+  That is the provider's condition (section 6), not a limit of the platform: the platform sets no rule of its own against the agent here.
+  The agent learns at once what the login waits for: the tool answers `not_done` with `provider_asks_human`, the state of the login and the closest ways, without waiting for the device.
+  The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
+  The device answers that request itself `needs_human`, never the login, and does not click: the login's responses and the picture the owner clicks into stay as they are.
+  `subscriptions check` and `subscriptions add-many` take no option that asks for a page, so in a session their answers carry its address and code in no field and no text and name the command that answers them.
+  A file of `--out` that cannot be written is refused before the sign-in is sent; one that cannot be written once the page is there is answered with the `request_id` of the running sign-in.
+  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
 ### 5. Superseded decisions
 

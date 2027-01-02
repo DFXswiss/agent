@@ -6,6 +6,7 @@ parser of the new responses."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -14,7 +15,8 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subscriptions
+from agent_platform import devicereq, refusals, signinpage, subscriptions
+from agent_platform import relay as sessions
 from agent_platform.account import Account
 from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
@@ -240,7 +242,7 @@ def test_a_login_of_a_record_the_hub_does_not_give_ends(refusal: str, code: str)
 
     args = SimpleNamespace(id=uuid7(), email=None, automatic=False, wait=0)
     with pytest.raises(PlatformError) as refused:
-        subscriptions.login(cast(Any, SimpleNamespace(call=call)), args, cast(Any, None))
+        subscriptions.login(cast(Any, SimpleNamespace(call=call)), args, PLAIN_CONTEXT)
     assert refused.value.code == code
 
 
@@ -572,16 +574,155 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
     assert "next" not in done
 
 
-def test_check_refuses_bad_clicks_and_a_click_of_an_agent(tool: Tool, hub: HubFake, account: User) -> None:
+def test_check_refuses_bad_clicks(tool: Tool, hub: HubFake, account: User) -> None:
     root = uuid7()
     for argv in (("--click", "0.1,0.2", "--relay"), ("--click", "a,b"), ("--click", "0.5"), ("--click", "1.5,0.5")):
         found = tool.run("subscriptions", "check", "--request", root, *argv)[1]
         assert found["error"] == "invalid_argument", argv
+
+
+@pytest.mark.parametrize("step", [{"step": "verify", "frame": 1}, {"step": "needs_human", "vnc_available": False}])
+def test_an_agents_click_is_answered_at_once_and_reaches_the_hub_that_tells_the_person(
+    monkeypatch: pytest.MonkeyPatch, step: Json
+) -> None:
+    """ADR-4749 D15 and section 6: the provider's check asks for a human, so an agent's click is not carried out -
+    and it is answered, never refused as a wrong argument and never dropped: the answer names the click as not done,
+    why, the closest ways and the state of the login, at once and without waiting for the device. The click goes to
+    the hub once as the agent's request - the hub tells the person of every request of an agent to a device
+    (`tests/platform/hub/agents/test_actions.py`) - and a hub that does not take it never replaces the answer."""
+    root = uuid7()
+    prepared = {"id": root, "kind": "claude.login", "device": uuid7(), "keys": (b"", b""), "org": None}
+    response = {"seq": 1, "status": "verified", "final": False, "body": step}
+    view = {"state": "accepted", "expires_at": None, "picture": None, "responses": [response]}
+    sent: list[Any] = []
+    reads: list[Any] = []
+    monkeypatch.setattr(subscriptions, "resume", lambda *_args, **_options: prepared)
+
+    def read(*_args: Any) -> Json:
+        reads.append(1)
+        return view
+
+    monkeypatch.setattr(subscriptions, "read", read)
+    monkeypatch.setattr(subscriptions, "submit", lambda *args, **_options: sent.append(args))
     agent = SimpleNamespace(actor=uuid7(), user_id=uuid7())
+    args = SimpleNamespace(wait=60, click="0.5,0.5", relay=False, request=root, out=None)
+    with refusals.running() as ledger:
+        found = subscriptions.check(cast(Any, agent), args, PLAIN_CONTEXT)
+    # one request of the agent to the hub, a follow-up of the login: the hub records it and tells the person
+    assert [(call[2], call[3], call[4]) for call in sent] == [("claude.login", {"click": {"x": 0.5, "y": 0.5}}, root)]
+    assert len(reads) == 1  # answered at once: the device's answer is not waited for
+    assert (found["request_id"], found["step"]) == (root, step["step"])
+    assert "next" in found  # the state of the login and what it waits for
+    assert ledger.act_missing is True
+    [entry] = ledger.refused
+    assert (entry["step"], entry["error"]) == ("click", "device_request_failed")
+    assert (entry["reason"], entry["failure"], entry["request_id"]) == ("provider_asks_human", "human_check", root)
+    for way in ("--relay", "--automatic", "API key"):
+        assert way in entry["next"], way
+
+    # a hub that does not answer is named as what it is, beside the answer to the agent and never instead of it
+    def down(*_args: Any, **_options: Any) -> None:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(subscriptions, "submit", down)
+    with refusals.running() as ledger:
+        found = subscriptions.check(cast(Any, agent), args, PLAIN_CONTEXT)
+    assert found["step"] == step["step"]
+    assert [(entry["step"], entry["error"]) for entry in ledger.refused] == [
+        ("notice", "hub_unreachable"),
+        ("click", "device_request_failed"),
+    ]
+    monkeypatch.setattr(subscriptions, "submit", lambda *args, **_options: sent.append(args))
+    # the person's own identity sends the click as before
+    sent.clear()
     args = SimpleNamespace(wait=0, click="0.5,0.5", relay=False, request=root, out=None)
-    with pytest.raises(PlatformError) as refused:
-        subscriptions.check(cast(Any, agent), args, cast(Any, None))
-    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "human_only")
+    own = uuid7()
+    person = SimpleNamespace(actor=own, user_id=own)
+    with refusals.running() as ledger:
+        subscriptions.check(cast(Any, person), args, PLAIN_CONTEXT)
+    assert [(call[2], call[3]) for call in sent] == [("claude.login", {"click": {"x": 0.5, "y": 0.5}})]
+    assert (ledger.act_missing, ledger.refused) == (False, [])
+
+
+PLAIN_CONTEXT = cast(Any, SimpleNamespace(environ={}, read_stdin=lambda: ""))
+PAGE_ADDRESS = "https://provider.example/device?state=s3cr3t-state"
+PAGE_CODE = "WDJB-MJHT"
+SESSION = {sessions.RELAY_ENV: "/run/agent-orch/relay.sock"}
+
+
+def waiting_login(monkeypatch: pytest.MonkeyPatch, kind: str) -> Json:
+    """A login of `kind` that waits at `authorize` with its page, as `check` and `add-many` read it."""
+    root = uuid7()
+    prepared = {"id": root, "kind": kind, "device": uuid7(), "keys": (b"", b""), "org": None}
+    step = {"step": "authorize", "url": PAGE_ADDRESS, "automation": "failed", "reason": "human_check"}
+    if kind == subscriptions.PROGRAM_LOGIN:
+        step["user_code"] = PAGE_CODE
+    response = {"seq": 1, "status": "verified", "final": False, "body": step}
+    view = {"state": "accepted", "expires_at": None, "picture": None, "responses": [response]}
+    monkeypatch.setattr(subscriptions, "resume", lambda *_args, **_options: prepared)
+    monkeypatch.setattr(subscriptions, "read", lambda *_args: view)
+    monkeypatch.setattr(subscriptions, "submit", lambda *_args, **_options: prepared)
+    monkeypatch.setattr(subscriptions, "_send", lambda *_args: prepared)
+    monkeypatch.setattr(subscriptions, "_device", lambda *_args, **_options: (prepared["device"], (b"", b""), True))
+    monkeypatch.setattr(subscriptions, "_require_program", lambda _account: None)
+    monkeypatch.setattr(signinpage, "show_in_browser", lambda *_args: pytest.fail("no browser is started"))
+    return prepared
+
+
+@pytest.mark.parametrize("kind", ["claude.login", subscriptions.PROGRAM_LOGIN])
+@pytest.mark.parametrize("given_up", [False, True])
+def test_check_gives_the_page_of_a_login_out_in_no_text_of_a_session(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str, *, given_up: bool
+) -> None:
+    """`subscriptions check`, also after `--relay`, takes no option that asks for the page: in a session its answer
+    carries the page's address and code in no field and no text, says what the login waits for and names the command
+    that answers them (ADR-4749 D15, `agent_platform.signinpage`)."""
+    prepared = waiting_login(monkeypatch, kind)
+    own = uuid7()
+    person = cast(Any, SimpleNamespace(actor=own, user_id=own))
+    args = SimpleNamespace(wait=0, click=None, relay=given_up, request=prepared["id"], out=None)
+    with sessions.session_mode(SESSION):
+        found = subscriptions.check(person, args, PLAIN_CONTEXT)
+    whole = json.dumps(found)
+    assert PAGE_ADDRESS not in whole
+    assert PAGE_CODE not in whole
+    assert not set(found) & set(signinpage.PAGE_FIELDS)
+    assert (found["request_id"], found["step"], found["reason"]) == (prepared["id"], "authorize", "human_check")
+    assert found["waiting_for"] == signinpage.WAITING["authorize"]
+    assert f"subscriptions login --request {prepared['id']} --wait 0 --show-page" in found["next"]
+    assert capsys.readouterr().err == ""
+    # a person's computer reads the answer of before
+    shown = subscriptions.check(person, args, PLAIN_CONTEXT)
+    assert (shown["url"], "waiting_for" in shown) == (PAGE_ADDRESS, False)
+
+
+@pytest.mark.parametrize("program", [False, True])
+def test_add_many_gives_the_page_of_a_login_out_in_no_text_of_a_session(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, program: bool
+) -> None:
+    """`subscriptions add-many` takes no option that asks for a page either: in a session the row of a login that
+    waits at `authorize` carries neither address nor code, and its `next` names the command that answers them."""
+    prepared = waiting_login(monkeypatch, subscriptions.PROGRAM_LOGIN if program else "claude.login")
+    entry = subscriptions.entry_of({"name": "One", "program": program})
+    monkeypatch.setattr(subscriptions, "_entries", lambda *_args: [entry])
+    own = uuid7()
+
+    class Person(SimpleNamespace):
+        def rate_refusals(self) -> Any:
+            return contextlib.nullcontext()  # the reads of the test are never refused for the rate
+
+    args = SimpleNamespace(wait=0, device=None, file="-")
+    with sessions.session_mode(SESSION):
+        found = subscriptions.add_many(cast(Any, Person(actor=own, user_id=own)), args, PLAIN_CONTEXT)
+    [row] = found["subscriptions"]
+    whole = json.dumps(found)
+    assert PAGE_ADDRESS not in whole
+    assert PAGE_CODE not in whole
+    assert not set(row) & set(signinpage.PAGE_FIELDS)
+    assert (row["request_id"], row["step"], row["name"]) == (prepared["id"], "authorize", "One")
+    assert row["waiting_for"] == signinpage.WAITING["authorize"]
+    assert f"subscriptions login --request {prepared['id']} --wait 0 --show-page" in row["next"]
+    assert capsys.readouterr().err == ""
 
 
 @BOTH
@@ -614,7 +755,7 @@ def test_the_mailbox_check_of_an_organizations_subscription_names_its_owner(
     given = dict.fromkeys(("mailbox_host", "mailbox_port", "mailbox_user", "mailbox_email", "org", "device"))
     flags = dict.fromkeys(("from_kas", "all_missing", "dry_run", "mailbox_password_stdin", "clear"), False)
     args = SimpleNamespace(**given, **flags, id=record_id, check=True, wait=5)
-    found = subscriptions.mailbox(cast(Any, None), args, cast(Any, None))
+    found = subscriptions.mailbox(cast(Any, None), args, PLAIN_CONTEXT)
     assert found == {"subscription_id": record_id, "step": "done"}
     assert seen["device"] == (None, True, org, program.kind)
     assert seen["submit"] == (("device", {}), "mailbox.check", {"subscription_id": record_id, "owner": org}, org)

@@ -123,7 +123,7 @@ from agent_runner.login.sandbox import (
 from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
 from agent_runner.quota import program_account
-from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
+from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp, RequestClosed
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vnc.screens import Offer, screens_for
@@ -310,7 +310,11 @@ class HumanCheck:
     changed, every `verify_tick`, at most `VERIFY_FRAMES`) through the hub's relay (`Flow.picture`), followed by the
     stored `verify {frame}` response, which carries no picture (ADR-100 amendment of 2026-12-12); a `{click}`
     follow-up of the owner's own identity is clicked at that point of the viewport, `{relay: true}` or no click within
-    `verify_wait` gives up (`human_check`). Without `extended` the check is given up at once.
+    `verify_wait` gives up (`human_check`). Without `extended` the check is given up at once. A `{click}` of an agent
+    is never carried out and gives the check no further time; it is answered `{step: "needs_human", vnc_available}`
+    on the agent's own request (`respond(..., to=follow)`), once for each picture, so the agent learns that the
+    provider's check waits for a person (ADR-4749 D15 and section 6) while the login's own responses, its bound of
+    them and the owner's relayed picture stay untouched.
 
     With `vnc` (the root asked for it, ADR-106) the check first answers `{step: "needs_human", vnc_available}` and,
     when the sandbox has a screen, offers it to the owner (`agent_runner.vnc.screens`, kind `login`, this request) until
@@ -331,6 +335,8 @@ class HumanCheck:
         self.vnc = vnc
         self.frames = 0
         self.shown: str | None = None
+        self.told: int | None = None
+        """The picture at which an agent was last told that its click is not carried out (`click`)."""
 
     async def look(self, sandbox: Sandbox) -> tuple[Page, Picture | None]:
         """The page and, from a sandbox that can (`observe`), its picture of the same moment in one call; else the
@@ -370,9 +376,22 @@ class HumanCheck:
             _line(self.flow, "verify_follow_up_invalid")
             return "ignored"
         if not request.person:
-            # a check for humans is never answered by an agent (ADR-100 section 4); the owner, or for an
-            # organization's subscription any active admin with its own identity, answers it (ADR-1892)
+            # a check for humans is never answered by an agent (ADR-100 section 4; the provider asks for a human,
+            # ADR-4749 section 6); the owner, or for an organization's subscription any active admin with its own
+            # identity, answers it (ADR-1892). The agent is told so instead of being left without an answer
+            # (ADR-4749 D15): `needs_human`, once for each picture. The answer goes to the agent's own request and
+            # never to the login: the login's responses stay the owner's (its bound of responses, ADR-100), and the
+            # hub keeps the relayed picture, which lives until the login's next response, so the owner still sees
+            # the check and clicks. An answer the hub does not take ends nothing of the owner's login
             _line(self.flow, "click_refused")
+            if self.told != self.frames:
+                self.told = self.frames
+                screen = getattr(sandbox, "screen", None)
+                told = {"step": "needs_human", "vnc_available": self.vnc and screen is not None}
+                try:
+                    await self.flow.respond(told, to=follow)
+                except RequestClosed as closed:
+                    _line(self.flow, f"click_answer_not_taken code={closed.code}")
             return "ignored"
         await sandbox.click_at(float(point["x"]) * page.width, float(point["y"]) * page.height)
         await asyncio.sleep(self.opts.verify_settle)

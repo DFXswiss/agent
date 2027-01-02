@@ -806,7 +806,11 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub.may_have_taken_effect`) names the login's `request_id` and `resume` `subscriptions check --request` (`not_found` when it was not sent);
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
-    `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
+    `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user) or `relay`;
+    an agent's click is never carried out, which is the provider's condition (ADR-4749 section 6), and never dropped without a word (D15): the answer is at once `not_done` with the entry `click` (`device_request_failed`, `reason` `provider_asks_human`), the state of the login and the closest ways;
+    that click goes to the hub as the agent's request, so the hub records it and tells the person at once (`agent.account_change`, `device_request`), the device answers it `needs_human` on that request alone, and a hub that does not take it is the second entry `notice` with its own error;
+    `add`, `login`, `github connect`, `claude login` and `program login` answer the page of the sign-in to an agent that asks for it (`agent_platform.signinpage`): `--show-page` as the fields `address` and `code` (`secret_fields`), `--out FILE` in a file of mode 0600, both without a browser or a text that carries them;
+    a session's answer carries neither unless asked for, and `waiting_for` names what an open step waits for;
     while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
@@ -1548,6 +1552,15 @@ reaches a route of the feature.
 While the hub says on, every answer means what it says: a `404 not_found` is an object
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
+
+The pages that had only the generic signed call have commands of their own (ADR-4749 section 4, `agent_platform.pageviews`).
+Of a task: `orchestrator show`, `task sessions --task [--parent] [--before] [--page-size] [--all]` and `task ci-runs --task [--before] [--page-size] [--events] [--sort newest|oldest] [--waiting-run --waiting-before] [--all]`.
+Of the pull requests: `pulls counts|list|history|all|states --org` with the filters of the page (`--wg`, `--person <user_id>|none|hidden`, `--age`), `pulls overview show --org` and `pulls overview set --org <owner/name>...|--clear`.
+Of GitHub and the reviews: `github owner show --org --owner`, `github owner entries --org --owner [--list] [--repo] [--branch] [--state] [--after] [--all]`, `pr records <owner>/<name>#<n> --org [--blockers]` and `pr findings --org --record [--after] [--page-size] [--order] [--all]`.
+Each asks the route of its row of the [parity matrix](../agent-parity.md) and gives the hub's answer unchanged.
+An option outside the hub's contract is `invalid_argument` before anything is sent, and an answer without its list is `hub_refused` `response_invalid`, never an empty list.
+`--all` follows the hub's cursor for at most 50 pages: the rows of every page in one list, the other fields of the first page, the cursor of the last one and `pages`.
+No command gives an agent a right: the hub judges each request by the key that signed it, so an agent with full access reads what its person reads, and a session, another person's agent and a revoked agent get the hub's refusal as for the generic call.
 
 Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
 `milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible

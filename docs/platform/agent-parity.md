@@ -180,11 +180,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-claude-relay
   - Screen: settings/credentials
-  - Command: `claude login --device --mode --email --request --code --wait`
+  - Command: `claude login --device --mode --email --request --code --wait --show-page --out`
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --email --mode --request --wait`
+  - Command: `program login --device --email --mode --request --wait --show-page --out`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
@@ -339,7 +339,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-login
   - Screen: screens/subscriptions ("Log in now") and settings/subscription-logins (log a subscription in again)
-  - Command: `subscriptions login --id`
+  - Command: `subscriptions login --id --show-page --out`
   - State: done
 - Action: subscriptions-edit
   - Screen: settings/subscription-logins (label and note)
@@ -484,7 +484,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: github-connect
   - Screen: settings/github
-  - Command: `github connect --device --request --wait`
+  - Command: `github connect --device --request --wait --show-page --out`
   - State: done
 - Action: github-token
   - Screen: settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65)
@@ -1286,7 +1286,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
-  - Command: `api GET /v1/me/orchestrator` (the same `status`)
+  - Command: `orchestrator show` (the same `status`)
   - State: done
 - Action: hosted-orchestrator-start
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
@@ -1534,11 +1534,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: task-sessions-all
   - Screen: screens/task (the tab "Sessions" with the ten newest and its list page), screens/session (the number in the card "Sessions", the tab "Children" with those one session started): every session of a task page by page, newest first, with the total of the list (#2892)
-  - Command: `api GET /v1/tasks/{task}/sessions`
+  - Command: `task sessions --task --parent --before --page-size --all`
   - State: done
 - Action: task-ci-runs
   - Screen: screens/task (the tab "CI" with the ten newest runs of the platform's own checks and its list page, page by page, newest first, with the total of the list)
-  - Command: `api GET /v1/tasks/{task}/ci-runs`
+  - Command: `task ci-runs --task --before --page-size --events --sort --waiting-run --waiting-before --all`
   - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
@@ -1546,15 +1546,15 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
+  - Command: `pulls counts --org --wg --person --age --page-size --uncounted`, `pulls list --org --repo --after --wg --person --age --all`, `pulls history --org --days --wg --person --age`, `pulls all --org --kind --repo --state --next --wg --person --age --sort --after --page-size --all`, `pulls states --org --after --all`
   - State: done
 - Action: github-owner
   - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over their maximum, and what each repository ignores; live; ADR-2895, ADR-3234)
-  - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
+  - Command: `github owner show --org --owner --page-size`, `github owner entries --org --owner --list --repo --branch --state --after --all`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
-  - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
+  - Command: `pulls overview show --org`, `pulls overview set --org --clear`
   - State: done
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
@@ -1612,7 +1612,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: pr-records
   - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
-  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
+  - Command: `pr records --org --blockers`, `pr findings --org --record --after --page-size --order --all`
   - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
@@ -2531,13 +2531,14 @@ Every request is audited with its agent for its user.
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
-- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
+- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
-  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
+  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5).
+    `subscriptions check --click` runs there like for every agent: the click into the provider's own check for humans is answered (`not_done`, `provider_asks_human`) and never carried out (ADR-4749 section 6)
 - Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
   - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
   - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1); superseded by E-107, to be opened by group D (ADR-4749 D5 and D6)
-- Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
+- Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service of that computer (`claude connect`, `sync`, `watch`, `service`, `setup-token`), windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys
 
@@ -2608,6 +2609,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: outside
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) – a demand of the provider, ADR-4749 section 6
+  - Kind: outside
+- Step: next:provider_asks_human
+  - Way without a person: `subscriptions check --relay` (gives the automation up), `subscriptions login --id --automatic` (signs in through the mailbox); an agent's click into the provider's check for humans is answered with this step and the state of the login instead of being dropped, and is never carried out – a demand of the provider, ADR-4749 section 6
   - Kind: outside
 - Step: next:owner_only
   - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D5
