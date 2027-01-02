@@ -84,10 +84,12 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
      A view nobody told the process of is not measured.
    After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
    The first read of the ages is repeated in the same way, and a pass that ends with an error still asks for its next one.
+   Before it raises that error it tells the pages what it stored and did not tell yet, since no later pass does (#5758).
    No event brings either forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
    A pass that ends before that begins the next one for it, also when the repeated look ran before a decision of its own (`decide._Snapshot.rests_until`).
    Only the batch looks all the same, once in 60 s, and uses up what was kept.
-   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
+   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of such events costs no walk over the live decisions each.
+   An event that names a pull request and outdates facts, such as a change of its checks, begins a pass with that step at once: the 0.25 s hold only between passes that outdated facts alone begin.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
    When a repository can be read again, the step back (`decide._readable`) stores each view of the very same facts as before its mark, 100 per transaction, so all its pages follow within a second; the decisions follow one after the other.

@@ -97,9 +97,10 @@ pull requests whether their facts decide names none and calls `outdated`.
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: at once after `again`, when the
 next stored view reaches `hubfacts.MAX_AGE_S` (`_expires_in`, handed to the job's loop with `jobs.next_pass`, so there
-is no second timer), and after `outdated`, at most one per `SPACING_SECONDS`; a pass `again` begins sooner after the
-last look of the ageing step leaves that step out, unless a view is due. Facts that age by time have no event but that
-time.
+is no second timer), and after `outdated`, which begins at most one per `SPACING_SECONDS`. A pass `again` begins sooner
+after the last look of the ageing step leaves that step out, unless a view is due or `outdated` was called as well: then
+it looks at every view at once, so events that do both cost such a look with each pass they begin. Facts that age by
+time have no event but that time.
 
 **The job knows when each stored view reaches its age** (`_AGES`): it reads the times of all of them in one statement
 (`_read_ages`), at its start before its first look and after a pass, and whoever stores a view says its time after the
@@ -118,9 +119,10 @@ hand-over of the worker - one function decides from one snapshot of the times, t
 in one hold of the lock together with what the answer uses up (`_take`), so nothing said meanwhile is lost. Before each
 step the job looks when a time has passed, and at the end of a pass it does not hand its worker back while a view is
 due. So only a view that ages while nothing of the job runs waits for the runner to admit the pass
-(`agent_hub.jobs.runner`), and never for a step as well. Two looks begin at least `EXPIRY_SECONDS` apart in a pass and
-`SPACING_SECONDS` apart across a wait, unless an event begins a pass while a view is due: that looks at once. So the
-time is at most
+(`agent_hub.jobs.runner`), and never for a step as well. Two looks for views that aged begin at least `EXPIRY_SECONDS`
+apart in a pass and `SPACING_SECONDS` apart across a wait. Two events bring one sooner: one that begins a pass while a
+view is due, and `outdated` during a look of a pass that began `SPACING_SECONDS` ago, after which every view is looked
+at once more without a pause. So the time is at most
 
     the greater of `EXPIRY_SECONDS` + the longest step and `SPACING_SECONDS` + the admission, + the look that marks it
 
@@ -151,8 +153,10 @@ is owed whatever is known, `SPACING_SECONDS` after the failed one began and then
 `RETRY_SECONDS` (`_retry`). The first read of the times is repeated in the same way. Whatever wakes the job, neither
 runs before its time (`_Snapshot.held`, `_Snapshot.read_at`), so a database that fails is not asked with every event;
 only the batch looks all the same, once per `INTERVAL_SECONDS`. Another statement that fails is a step like any other:
-the pass goes on with the look while a view is due, keeps the bound and raises the error at its end (`run`). What the
-looks found and the pass did not decide before the error counts as named from then on (`_take`).
+the pass goes on with the look while a view is due, keeps the bound, and at its end tells the pages what it stored and
+did not tell yet and raises the error (`run`). What the looks found and the pass did not decide before the error counts
+as named from then on (`_take`). Names it took and did not come to, and what a look that failed had marked before, wait
+for their next event, an open one for the cycle at the latest.
 
 The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what it finds changed in a
 view that called its facts current is logged.
@@ -161,7 +165,9 @@ view that called its facts current is logged.
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
 the merge executor), a view the ageing step marked or restored, an ended decision and the reviews of an ended pull
 request. A decision that says the same again sends nothing. While a pass decides many, one frame names the changes of
-at most `TELL_SECONDS`.
+many pull requests: the first decision that ends `TELL_SECONDS` after the last time the pass told them sends it, and so
+do the end of a sweep, that of its names and that of what events brought meanwhile. So a change waits for these seconds,
+and besides for the looks, the statements and the decision that run until then.
 
 Every statement stays within the maximum on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
@@ -234,7 +240,8 @@ AGED_BATCH = 100
 SPACING_SECONDS = 0.25
 """The least time between two passes `outdated` begins, and from the last look at every view to the pass an ageing view
 begins (`run`): short enough that the decisions after it still reach the pages within a second (KONZEPT E-105), long
-enough that a stream of events costs four looks a second at the live decisions at most."""
+enough that a stream of either alone costs four looks a second at the live decisions at most. A pass that `again` begins
+after `outdated` does not wait for it."""
 RETRY_SECONDS = 5.0
 """The longest wait before a failed look, or the failed first read of the ages, is repeated (`_retry`)."""
 LATE_SECONDS = 1.0
@@ -244,10 +251,12 @@ LOOK_SECONDS = 0.5
 whatever it knows of their times."""
 EXPIRY_SECONDS = 0.05
 """The least time from the begin of a look to the next one in a running pass when a view reached its age meanwhile
-(`_next`): so many views that age one after the other bring no look each between short decisions."""
+(`_next`): so many views that age one after the other bring no look each between short decisions. What `outdated` brings
+does not wait for it (`_Snapshot.walks`)."""
 TELL_SECONDS = 0.25
-"""The longest a pass keeps a stored change from its pages while it decides on (`_Pass.tell`): one frame then names the
-changes of many pull requests of an organization, and a frame per pull request never floods its pages."""
+"""The time since a pass last told the pages after which a decision that ends tells them again (`_Pass.tell`): one frame
+then names the changes of many pull requests of an organization, and a frame per pull request never floods its pages.
+Between two decisions nothing asks for it, so the looks and statements that run there come on top."""
 ASKED_MAX = 4096
 """The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`): a process without the
 job's loop never takes them. One more stands for all of them (`_EVERY`), so none is lost."""
@@ -1083,29 +1092,43 @@ def _marked(what: str, repo_id: UUID, number: int, view: Mapping[str, Any]) -> J
     return None if marked is None else Jsonb(marked)
 
 
+class Unfinished(Exception):
+    """`age` failed (the cause) after it marked `count` views, the last of them at `ended_at` by `_monotonic`."""
+
+    def __init__(self, count: int, ended_at: float) -> None:
+        super().__init__(f"failed after {count} marked views")
+        self.count, self.ended_at = count, ended_at
+
+
 def age(pool: Any, now: datetime) -> tuple[int, list[tuple[UUID, int]]]:
     """The ageing step (module docstring): the number of views it stored as being read again, and the pull requests
     among them whose newer facts the hub already keeps. `AGED_BATCH` views per transaction, which reads them, marks them
     in one statement and ends; after it the frame `pulls` tells their pages. Each batch begins after the key of the one
-    before, so the step always ends."""
+    before, so the step always ends. An error after the first mark is raised as `Unfinished`."""
     oldest, after, count = now - timedelta(seconds=hubfacts.MAX_AGE_S), FIRST, 0
     renewed: list[tuple[UUID, int]] = []
-    while True:
-        keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
-        marked = 0
-        with transaction(pool) as connection:
-            rows = connection.execute(_AGED, keys).fetchall()
-            if rows:
-                views = [_marked("aged view", row[0], row[1], row[3]) for row in rows]
-                params = ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows], views)
-                marked = connection.execute(_MARK_AGED, params).rowcount
-        if marked:
-            frames.send({row[5] for row in rows})
-        count += marked
-        renewed += [(row[0], row[1]) for row in rows if row[4]]
-        if len(rows) < AGED_BATCH:
-            return count, renewed
-        after = (rows[-1][0], rows[-1][1])
+    ended_at = 0.0
+    try:
+        while True:
+            keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
+            marked = 0
+            with transaction(pool) as connection:
+                rows = connection.execute(_AGED, keys).fetchall()
+                if rows:
+                    views = [_marked("aged view", row[0], row[1], row[3]) for row in rows]
+                    params = ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows], views)
+                    marked = connection.execute(_MARK_AGED, params).rowcount
+            if marked:
+                count, ended_at = count + marked, _monotonic()
+                frames.send({row[5] for row in rows})
+            renewed += [(row[0], row[1]) for row in rows if row[4]]
+            if len(rows) < AGED_BATCH:
+                return count, renewed
+            after = (rows[-1][0], rows[-1][1])
+    except Exception as error:
+        if count:
+            raise Unfinished(count, ended_at) from error
+        raise
 
 
 def _restored(row: Sequence[Any], now: datetime, *, records: bool) -> Jsonb | None:
@@ -1239,9 +1262,10 @@ class _Snapshot:
 
     @property
     def walks(self) -> bool:
-        """Whether every view is to be looked at again after `outdated`: in a running pass `SPACING_SECONDS` after the
-        last such look at the earliest, so a stream of events costs no look each, and not while it is `held`, except
-        with the batch, which looks at every view anyway."""
+        """Whether every view is to be looked at again after `outdated`: at once when a sweep begins, in a running pass
+        `SPACING_SECONDS` after that or the last such look at the earliest, so a stream of events costs no look each
+        there, but without a space to a look for a view that aged; and not while it is `held`, except with the batch,
+        which looks at every view anyway."""
         spaced = self.at is _At.SWEEP or self.now >= self.began + SPACING_SECONDS
         return self.outdated and (self.batch or (spaced and not self.held))
 
@@ -1449,9 +1473,9 @@ def _overrun() -> bool:
 def outdated() -> None:
     """After the commit of what changes whether kept facts can decide: a pass begins at once, or `SPACING_SECONDS` after
     the last one began, marks the views that rest on facts that cannot any more (`age`) and decides those again whose
-    facts can once more (`_readable`). It takes no names, since the step looks at every view, and until that pass begins
-    any further call only finds that it is coming. Memory only, no statement, so neither a request nor the reader waits
-    for it."""
+    facts can once more (`_readable`). A pass that `again` begins meanwhile does so as well, without that wait. It takes
+    no names, since the step looks at every view, and until that pass begins any further call only finds that it is
+    coming. Memory only, no statement, so neither a request nor the reader waits for it."""
     with _ASKED_LOCK:
         if _OUTDATED[0]:
             return
@@ -1464,12 +1488,13 @@ def outdated() -> None:
 
 def run(context: Any) -> dict[str, int]:
     """The pass of the job (module docstring, "When a pass begins"): sweeps (`_Pass.sweep`), each with its batch when
-    that is due, until no view is due at the end of one, and the wait until the next pass (`_Pass.rests`), so the time
-    the decisions or a statement took is no wait on top. The times are read before the first sweep of the process and
-    after every other one. A view stored meanwhile (`stored`) begins the next pass sooner. A failed look or first read
-    is repeated after `_retry`. After a sweep that raises the pass goes on like after any other while a view is due and
-    asks for its next one all the same, without a read of the ages; it raises the last error at its end, so the runner
-    counts it, and logs each one before it."""
+    that is due, until at the end of one neither a view is due nor a walk owed (`_next`), and the wait until the next
+    pass (`_Pass.rests`), so the time the decisions or a statement took is no wait on top. The times are read before the
+    first sweep of the process, until that succeeded, and at the end of a pass, unless an error ended it or its last
+    sweep began without knowing them. A view stored meanwhile (`stored`) begins the next pass sooner. A failed look or
+    first read is repeated after `_retry`. After a sweep that raised a further one follows only while a view is due, and
+    the pass asks for its next one all the same. Last of all it tells the pages what it stored and did not tell yet, and
+    raises the last error, so the runner counts it, whether that frame fails or not; each error before is logged."""
     on, work = context.config.features.enabled(E93_AGENT_DB_AUTHORITY), _Pass(context)
     first, seen = _take(_At.START)
     if on and first is _Next.AGES:
@@ -1490,6 +1515,10 @@ def run(context: Any) -> dict[str, int]:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
         if not on or work.rests(at):
             if error is not None:
+                try:
+                    work.tell()  # no later pass does: nothing of it changes again
+                except Exception:
+                    LOG.exception("evaluation.decide telling the pages before an error is raised failed")
                 raise error
             return work.counted
         knew = _KNOWN[0]
@@ -1523,10 +1552,12 @@ class _Look:
         """The statements, on any thread; nothing of the pass is touched here."""
         try:
             self.aged, self.renewed = age(self.pool, self.now)
-        except Exception:
+            self.ended_at = _monotonic()
+        except Exception as error:
             self.failed = True
+            if isinstance(error, Unfinished):
+                self.aged, self.ended_at = error.count, error.ended_at
             LOG.exception("evaluation.decide ageing of the stored views failed")
-        self.ended_at = _monotonic()
 
 
 class _Pass:
@@ -1557,8 +1588,11 @@ class _Pass:
         self.looked = True
 
     def seen(self, look: _Look) -> None:
-        """What a look that ended found; one that failed took nothing out and is owed (`_first_age`)."""
+        """What a look that ended found; one that failed took nothing out and is owed (`_first_age`). How late the marks
+        were that it set before is logged all the same, since the repeat finds none of these views."""
         if look.failed:
+            if look.aged:
+                self._late(look)
             with _ASKED_LOCK:
                 _FAILED[0] += 1
             return
@@ -1581,8 +1615,9 @@ class _Pass:
     def _late(look: _Look) -> None:
         """After a look that marked views: the time from the first of the known ages it answers (`passed`), or from the
         commit of a view that was older then, to its end, logged when it is longer than `LATE_SECONDS`. It is the
-        longest of them, since the look ends after each of its marks. Without a known age nothing is measured: the views
-        changed otherwise, or aged before this process began."""
+        longest of them, since the look ends after each of its marks; one that failed counts to the end of the last
+        batch it marked, and the age may be that of a view it did not reach. Without a known age nothing is measured:
+        the views changed otherwise, or aged before this process began."""
         late = look.ended_at - min(look.passed, default=float("inf"))
         if late > LATE_SECONDS:
             said = "evaluation.decide late: %d stored views marked %.2f s after the first one aged"

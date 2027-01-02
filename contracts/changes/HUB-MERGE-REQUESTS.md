@@ -42,7 +42,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
   The hub knows when the facts of each view reach 600 s: it reads these times before the first step of its process, and every later view adds its own when it is stored.
   After each single step, a look, a decision or a statement, it compares them with the clock, and when a view reached its time meanwhile, the look that marks it begins before the next step, or together with that step when a look ran right before it, at the earliest 0.05 s after the last look began.
-  These 0.05 s hold within a pass alone: a pass that an event begins while a view is past its time looks at once.
+  These 0.05 s hold within a pass alone and only for views that reached their time: a pass that an event begins while a view is past its time looks at once, and so does a running one when an event outdated facts during its last look and the pass began at least 0.25 s ago.
   So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
   The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
   What an event names while a pass runs waits for the step or look that runs and one look more, and for what other events named before it, however many views reach their time.
@@ -58,7 +58,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The entry `fresh_facts` is `running` while the flag is set.
   Every event that changes what the view would say names its pull request to the job after its commit, and the job decides it at once: a build of its facts that was kept or failed, a change of it or its checks, a review record, its end and its reopening.
   When what is shown changed, the hub sends the live frame `pulls` of the organization after the commit, so an open page reads the change in under one second after the event (KONZEPT E-105); a decision that says the same sends nothing.
-  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, each told within 0.25 s of its own.
+  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, and the first one that ends 0.25 s after the pages were last told tells them of all before it, or the end of the sweep does.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
   For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
   The view names every excused check, without a bound.

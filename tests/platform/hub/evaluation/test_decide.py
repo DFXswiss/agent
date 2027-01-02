@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
+from functools import partial
 from itertools import combinations, pairwise, product
 from types import SimpleNamespace
 from typing import Any
@@ -24,6 +25,7 @@ import pytest
 from agent_hub.automerge import check_details, holds, hubfacts, mergereleases, mergerules, review_columns, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide, hold
 from agent_hub.evaluation.jobs import JOBS
 from agent_hub.features import (
@@ -374,6 +376,84 @@ def test_an_overrun_whose_pages_cannot_be_read_is_left_to_the_next_pass(monkeypa
     pool.ended_views = ended
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
     assert decided == [41, 99, 42, 43, 44, 45, 1, 2, 3]
+
+
+def test_a_look_that_failed_reports_how_late_its_marks_were(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #5758. The first batch marks a view 1.1 s after its age, the second one fails 5 s later: what it took
+    to fail is not counted. Red before: nothing was logged, and the repeat finds no view to mark."""
+    at, begun = [1001.1], list[float]()
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "AGED_BATCH", 1)
+
+    @contextmanager
+    def opened(pool: Any) -> Iterator[Any]:
+        begun.append(at[0])
+        if len(begun) == 2:
+            at[0] += 5.0
+            raise RuntimeError("the transaction failed")
+        with transaction(pool) as connection:
+            yield connection
+
+    monkeypatch.setattr(decide, "transaction", opened)
+    pool = FakePool([], {})
+    pool.aged, decide._AGES[:] = [(REPO_ID, 99, NOW, VIEW, False, ORG_ID)], [1000.0]
+    work = decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY))
+    for _look in range(2):
+        work.look()
+    late = [record.getMessage() for record in caplog.records if "evaluation.decide late" in record.getMessage()]
+    assert late == ["evaluation.decide late: 1 stored views marked 1.10 s after the first one aged"]
+    assert (len(begun), decide._FAILED) == (3, [0])
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["the frame is sent", "it fails too"])
+def test_a_pass_that_raises_tells_the_pages_what_it_stored(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, *, fails: bool
+) -> None:
+    """Review 2 of #5592. The batch stores a change and the end of the ended ones fails right after it. Red before: the
+    organization was dropped with the pass, and no later one tells it, since nothing changes again. The next pass is
+    asked for before that frame, and the error of the pass is the one raised, also when the frame fails."""
+    monkeypatch.setattr(decide, "_monotonic", lambda: 1000.0)
+    monkeypatch.setattr(decide, "end", _broken)
+    done = list[Any]()
+    monkeypatch.setattr(decide, "next_pass", lambda name, _seconds: done.append(name))
+
+    def send(orgs: Any) -> None:
+        done.append(set(orgs))
+        if fails:
+            raise RuntimeError("the frame failed")
+
+    def one(*_args: Any, told: Any) -> str:
+        told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID))
+        return "wait"
+
+    monkeypatch.setattr("agent_hub.pulls.frames.send", send)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    with pytest.raises(ValueError, match="not for the log"):
+        decide.run(context(FakePool([(REPO_ID, 42)], {}), E93_AGENT_DB_AUTHORITY))
+    assert done == [decide.JOB, {ORG_ID}]
+    assert ("the frame failed" in caplog.text) == fails
+
+
+def test_facts_outdated_during_a_look_bring_the_next_one_without_a_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5722, the order `EXPIRY_SECONDS` does not space: an event outdates facts during a look of 10 ms in a
+    pass that began half a second ago. It may have missed that view, so every view is looked at once more at once."""
+    job, looks = Simulated(monkeypatch), list[float]()
+    job.read, job.takes = 0.0, (0.0, 0.5, 0.5)
+
+    def look(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        looks.append(job.at)
+        job.spend(0.01)
+        if len(looks) == 2:
+            decide.outdated()
+        return 0, []
+
+    monkeypatch.setattr(decide, "age", look)
+    job.pool.opened = [(REPO_ID, 1), (REPO_ID, 2)]
+    job.run()
+    assert looks == [pytest.approx(at, abs=0.001) for at in (0.0, 0.51, 0.52)]
+    assert looks[2] - looks[1] < decide.EXPIRY_SECONDS
 
 
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1445,6 +1525,416 @@ def test_no_order_of_finds_and_an_error_loses_one(monkeypatch: pytest.MonkeyPatc
         count += 1
     print(f"found before an error: longest of {count} cases {longest * 1000:.0f} ms until the decision")
     assert longest <= 10 * LONGEST
+
+
+code: Any = decide
+"""The module for the methods of `Before`, where `decide` is a method and no type is asked for."""
+
+
+class Before(decide._Pass):
+    """The methods that order a pass and `run` (`run_before`) as they stand at 734c5c0f, before #5758."""
+
+    def look(self) -> None:
+        look = code._Look(self.context)
+        look.run()
+        self.seen(look)
+        self.looked = True
+
+    def next(self, at: Any, *, batch: bool = False) -> Any:
+        left: dict[tuple[UUID, int], None] = {}
+        if at is code._At.RAISED:
+            left, self.undecided, self.renewed = (self.undecided, {}, [])
+        return code._take(at, batch=batch, looked=self.looked, renewed=bool(self.renewed), left=left)
+
+    def step(self, work: Callable[[], Any], at: Any = At.STATEMENT) -> Any:
+        found, seen = self.next(at)
+        if found is code._Next.LOOK:
+            self.look()
+            found, seen = self.next(at)
+        if found is code._Next.EVENTS:
+            self.events(seen)
+            self.looked = True
+            found, seen = self.next(code._At.DECISION)
+        self.looked = False
+        if found is not code._Next.BESIDE:
+            return work()
+        look = code._Look(self.context)
+        try:
+            return code._beside(look.run, work)
+        finally:
+            self.seen(look)
+
+    def rests(self, at: Any) -> bool:
+        found, seen = self.next(at)
+        if found is code._Next.AGES:
+            code._read_ages(self.context, seen)
+            found, seen = self.next(code._At.READ)
+        if found is code._Next.AGAIN:
+            code._sleep(max(0.0, seen.looked_at + code.EXPIRY_SECONDS - code._monotonic()))
+            return False
+        code.next_pass(code.JOB, max(0.0, seen.rests_until - code._monotonic()))
+        return True
+
+    def decide(self, key: tuple[UUID, int], *, named: bool = False, at: Any = At.DECISION) -> None:
+        self.step(partial(self._decide, key, named=named), at)
+
+    def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
+        changed: list[Any] = []
+        reviewed: UUID | None = None
+        repo_id, number = key
+        try:
+            with code.transaction(self.context.pool) as connection:
+                connection.execute(code._DERIVED)
+                now = self.context.clock()
+                outcome = code.decide_switched(connection, repo_id, number, now, self.switches, told=changed.append)
+            if outcome == "not_open" and named:
+                self.over = True
+                if self.switches.enabled(code.RECORDS_DECIDE):
+                    with code.transaction(self.context.pool) as connection:
+                        reviewed = code.review_after_end(connection, repo_id, number, now)
+        except Exception:
+            code.LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
+            outcome, changed, reviewed = ("failed", [], None)
+        if own or outcome != "failed":
+            self.undecided.pop(key, None)
+        self.counted[outcome] = self.counted.get(outcome, 0) + 1
+        for decision in changed:
+            code.stored(decision, self.context.clock)
+        self.orgs |= {org for org in (reviewed, *(decision.tell for decision in changed)) if org is not None}
+        if not named and any(decision.found for decision in changed):
+            code.LOG.warning(
+                "evaluation.decide repo=%s number=%d changed without an event that named it", repo_id, number
+            )
+        if code._monotonic() - self.told_at >= code.TELL_SECONDS:
+            self.tell()
+
+    def events(self, seen: Any) -> None:
+        if seen.walks:
+            self.renewed = self.age(look=True)
+        for key in sorted(seen.named):
+            self.decide(key, named=True)
+        self.renewed = [key for key in self.renewed if key in self.undecided]
+        if seen.at is code._At.TURN:
+            self.late(one=True)
+        self.tell()
+
+    def everything(self) -> None:
+        if not code._overrun():
+            return
+        try:
+            for statement in (code._OPEN, code._ENDED_VIEWS):
+                after = code.FIRST
+                while True:
+                    found = self.page(statement, after)
+                    for key in found:
+                        self.decide(key, named=True, at=code._At.TURN)
+                    if len(found) < code.BATCH:
+                        break
+                    after = found[-1]
+        except Exception:
+            with code._ASKED_LOCK:
+                code._EVERY[0] = True
+            raise
+
+    def tell(self) -> None:
+        orgs, self.orgs = (self.orgs, set())
+        self.told_at = code._monotonic()
+        if orgs:
+            code.frames.send(orgs)
+            code.wake(code.HOLD_JOB)
+
+    def sweep(self, *, batch: bool) -> None:
+        first, seen = self.next(code._At.SWEEP, batch=batch)
+        named = sorted(seen.named)
+        if not self.switches.enabled(code.E93_AGENT_DB_AUTHORITY):
+            return
+        left, self.renewed = (self.renewed, [])
+        rest = self.age(look=batch or seen.walks) if first is code._Next.LOOK else []
+        self.renewed[:0] = left
+        for key in named:
+            self.decide(key, named=True)
+        self.tell()
+        found_old = frozenset(rest)
+        if batch:
+            found = self.page(code._OPEN, code._after[0])
+            code._after[0] = found[-1] if len(found) == code.BATCH else code.FIRST
+            rest += found
+        for key in dict.fromkeys(rest):
+            if key in found_old:
+                self.found(key, code._At.TURN)
+            elif key not in named:
+                self.decide(key, at=code._At.TURN)
+        self.everything()
+        if batch:
+            code._BATCH_AT[0] = code._monotonic() + code.INTERVAL_SECONDS
+        ends = batch
+        while self.renewed or ends or self.over:
+            self.late()
+            if ends or self.over:
+                ends = self.over = False
+                self.step(self.end)
+            if self.next(code._At.TAIL)[0] is code._Next.AGAIN:
+                break
+        self.tell()
+
+
+def run_before(context: Any) -> dict[str, int]:
+    on, work = (context.config.features.enabled(code.E93_AGENT_DB_AUTHORITY), Before(context))
+    first, seen = code._take(code._At.START)
+    if on and first is code._Next.AGES:
+        code._read_ages(context, seen)
+    knew = seen.known
+    error: Exception | None = None
+    while True:
+        batch_at = code._BATCH_AT[0]
+        batch = code._monotonic() >= batch_at - code._EARLY
+        at = code._At.END if knew else code._At.READ
+        try:
+            work.sweep(batch=batch)
+        except Exception as raised:
+            if error is not None:
+                code.LOG.error("evaluation.decide a sweep failed before another one", exc_info=error)
+            at, error = (code._At.RAISED, raised)
+        if batch and code._BATCH_AT[0] == batch_at:
+            code._BATCH_AT[0] = code._monotonic() + code.INTERVAL_SECONDS
+        if not on or work.rests(at):
+            if error is not None:
+                raise error
+            return work.counted
+        knew = code._KNOWN[0]
+
+
+Order = tuple[str, str, bool, tuple[float, float]]
+"""What is owed first, what happens during the first decision of 2 (`LATER`: after it, when the job waits), whether that
+decision finds it ended, and the seconds of a decision and of a look."""
+LATER = "ages later"
+QUICK, SLOW = (0.06, 0.0), (0.3, 0.1)
+Event = tuple[Any, ...]
+"""What the job wrote or told and when: a decision with the facts it read, the reviews of an ended pull request, the end
+of the ended decisions with whether it ended one, a frame with its organizations, or the error a pass raised."""
+
+
+class Faults(Simulated):
+    """The simulated job with one fault at a time. Wherever a look, the step back, a transaction at its begin or its
+    commit, `stored`, a frame or the wake after it can fail, the job asks `point`, and the one numbered `fault` fails.
+    A decision reads the facts of its pull request as they stand: `facts` counts their changes."""
+
+    OPENED, ENDED = range(1, 6), (11, 12)
+    brings: str
+    gone: bool
+    fault: int
+    points: list[tuple[str, float]]
+    trace: list[Event]
+    pending: list[Event]
+    facts: dict[int, int]
+    newer: list[tuple[UUID, int]]
+    readable: list[tuple[UUID, int]]
+    closed: bool
+    takes_one: float
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(monkeypatch)
+        monkeypatch.setattr(decide.LOG, "disabled", True)
+        monkeypatch.setattr(decide, "BATCH", 3)
+        monkeypatch.setattr(decide, "stored", lambda *_args: self.point("after a commit"))
+        monkeypatch.setattr(decide, "review_after_end", self.reviews)
+        monkeypatch.setattr(decide, "transaction", self.transaction)
+        monkeypatch.setattr("agent_hub.pulls.frames.send", self.send)
+        self.read = 0.0
+        self.pool.opened, self.pool.paged = [(REPO_ID, number) for number in self.OPENED], True
+        self.pool.ended_views = [(REPO_ID, number) for number in self.ENDED]
+        self.context = context(self.pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE)
+        self.context.clock = lambda: NOW + timedelta(seconds=self.at)
+
+    def point(self, what: str) -> None:
+        self.points.append((what, self.at))
+        if len(self.points) == self.fault:
+            raise RuntimeError(what)
+
+    def says(self, *event: Any) -> None:
+        self.trace.append((*event, round(self.at, 4)))
+
+    @contextmanager
+    def transaction(self, pool: Any) -> Iterator[Any]:
+        self.point("a transaction begins")
+        self.pending = []
+        with transaction(pool) as connection:
+            yield connection
+        self.point("a commit")
+        for event in self.pending:
+            self.closed = self.closed and event[0] != "ended"
+            self.says(*event)
+
+    def wake(self, _name: str, after: float = 0.0) -> bool:
+        if _name == decide.JOB:
+            return super().wake(_name, after)
+        self.point("the wake after a frame")
+        return True
+
+    def send(self, orgs: Any) -> None:
+        self.point("a frame")
+        self.says("told", sorted(org.int for org in orgs))
+
+    def partly(self, found: list[tuple[UUID, int]]) -> None:
+        """A later batch, after the one that committed `found`."""
+        if found:
+            self.point("a later batch of a look or the step back")
+
+    def age(self, _pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        self.point("a look")
+        self.spend(self.looks[0])
+        found, self.newer = self.newer, []
+        try:
+            self.partly(found)
+        except RuntimeError as error:
+            raise decide.Unfinished(len(found), self.at) from error
+        return len(found), found
+
+    def back(self, *_args: Any, **_named: Any) -> list[Any]:
+        self.point("the step back")
+        found, self.readable = self.readable, []
+        self.partly(found)
+        return found
+
+    def end(self, _connection: Any, _now: Any, orgs: Any) -> int:
+        self.pending.append(("ended", self.closed))
+        orgs |= {UUID(int=99)} if self.closed else set()
+        return int(self.closed)
+
+    def reviews(self, _connection: Any, _repo: UUID, number: int, _now: Any) -> UUID:
+        self.pending.append(("reviews", number))
+        return UUID(int=number)
+
+    def one(self, _connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **told: Any) -> str:
+        first = number == 2 and not any(event[:2] == ("decided", 2) for event in self.trace)
+        self.pending.append(("decided", number, self.facts.get(number, 0)))
+        self.spend(self.takes_one)
+        if first and self.brings:
+            kind, self.brings = self.brings, ""
+            self.happens(*kind.split(" "))
+        told["told"](decide.Decision("wait", HEAD, ("checks",), tell=UUID(int=number)))
+        return "not_open" if number in self.ENDED or (first and self.gone) else "wait"
+
+    def commit(self) -> None:
+        self.at, self.stores_at = max(self.at, self.stores_at), float("inf")
+        self.happens("ages")
+
+    def happens(self, kind: str, number: str = "0") -> None:
+        """Each changes the facts of the pull requests it names, and facts that age or are outdated change them all."""
+        key, everyone = (REPO_ID, int(number)), (*self.OPENED, *self.ENDED)
+        aged = kind in ("ages", "named-and-ages", "outdated")
+        self.facts = {one: self.facts.get(one, 0) + int(aged or one == key[1]) for one in everyone}
+        if kind in ("named", "named-and-ages"):
+            decide.again(*key)
+        if kind in ("ages", "named-and-ages", "found"):
+            self.newer = [key] if kind == "found" else []
+            decide._keep_age(NOW + timedelta(seconds=self.at - 0.01 - hubfacts.MAX_AGE_S), self.context.clock)
+        if kind == "outdated":
+            self.readable = [key]
+            decide.outdated()
+
+    def order(self, case: Order, run: Callable[[Any], Any], fault: int = 0) -> list[Event]:
+        """What the job writes and tells within 130 s, where its point `fault` fails (0: none)."""
+        owed, self.brings, self.gone, (self.takes_one, look) = case
+        forget()
+        decide._ASKED.clear()
+        decide._after[0], decide._BEGAN[0], decide._OUTDATED[0] = decide.FIRST, float("-inf"), False
+        decide._KNOWN[0], decide._LOOKED[0], decide._BEGINS[0] = True, (-1.0, NOW), float("-inf")
+        decide._EVERY[0] = "every" in owed
+        decide._BATCH_AT[0] = 0.0 if "the batch" in owed else 0.1 if "soon" in owed else decide.INTERVAL_SECONDS
+        self.at, self.woken, self.looks, self.fault, self.closed = 0.0, float("inf"), (look,), fault, True
+        self.stores_at, self.brings = (30.0, "") if self.brings == LATER else (float("inf"), self.brings)
+        self.points, self.trace, self.pending, self.facts, self.newer, self.readable = [], [], [], {}, [], []
+        if "find" in owed:
+            self.newer = [(REPO_ID, 3)]
+        for number in (1, 3) if "names" in owed else ():
+            decide.again(REPO_ID, number)
+        for _pass in range(60):
+            try:
+                run(self.context)
+            except RuntimeError as error:
+                self.says("raised", str(error))
+            self.wait()
+            if self.at > 130.0:
+                return self.trace
+        raise AssertionError("the job keeps running")
+
+
+def orders() -> Iterator[Order]:
+    """What is owed, happens meanwhile and becomes of a decision, in each combination."""
+    walks = ("every one", "names, every one and the batch")
+    owed = ("the batch", "the batch and a find", *walks, "names", "names and a batch soon")
+    named = ("named 1", "named 4", "named 11", "named-and-ages 4")
+    happens = ("", "ages", LATER, *named, "found 1", "found 4", "outdated 4")
+    yield from product(owed, happens, (False, True), (QUICK, SLOW))
+
+
+def frames_more(before: list[Event], now: list[Event]) -> int | None:
+    """How many frames `now` has more than `before`, each right before the error of its pass; None when anything else
+    differs: what was written or told, its facts, its order or its time."""
+    place, more = 0, 0
+    for at, event in enumerate(now):
+        if place < len(before) and before[place] == event:
+            place += 1
+        elif event[0] == "told" and now[at + 1 : at + 2] and now[at + 1][0] == "raised":
+            more += 1
+        else:
+            return None
+    return more if place == len(before) else None
+
+
+def test_one_fault_anywhere_changes_nothing_but_the_last_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reviews of #5758. In each order every point where something can fail does so once, with the code as it was before
+    and as it is: every decision with the facts it read, all reviews and ends and every frame come at the very same
+    time. The one difference is the frame of a pass that raises, right before its error."""
+    job, count, more, wrong = Faults(monkeypatch), 0, 0, list[Any]()
+    original, failed = decide._Pass, set[str]()
+    for case in orders():
+        job.order(case, decide.run)
+        names = [what for what, at in job.points if at < decide.INTERVAL_SECONDS / 2]
+        failed.update(names)
+        for fault in range(len(names) + 1):
+            monkeypatch.setattr(decide, "_Pass", original)
+            now = job.order(case, decide.run, fault)
+            before = job.order(case, run_before, fault)
+            found = frames_more(before, now)
+            count, more = count + 1, more + (found or 0)
+            if found is None:
+                wrong.append((case, fault, names[fault - 1] if fault else "", before, now))
+    print(f"one fault: {count} orders, {len(wrong)} differ, {more} frames more, each before an error")
+    assert not wrong, (len(wrong), wrong[:2])
+    assert more > 0
+    assert failed == {
+        "a look",
+        "a later batch of a look or the step back",
+        "the step back",
+        "a transaction begins",
+        "a commit",
+        "after a commit",
+        "a frame",
+        "the wake after a frame",
+    }
+
+
+def first_frame_fails(job: Faults, case: Order) -> list[Event]:
+    job.order(case, decide.run)
+    return job.order(case, decide.run, [what for what, _at in job.points].index("a frame") + 1)
+
+
+def test_a_failed_frame_keeps_no_closed_one_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758, its first order: a quick batch stores changes and the first frame fails. The ended decisions
+    have ended by then. Red when a frame goes before that statement: it waited for the next batch, 60 s."""
+    found = first_frame_fails(Faults(monkeypatch), ("the batch", "", False, QUICK))
+    kinds = [event[0] for event in found]
+    assert ("ended", True, 0.18) in found[: kinds.index("raised")]
+
+
+def test_a_failed_frame_lets_no_stale_verdict_stay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758, its second order: a sweep without a batch took 1 and 3, the frame after 1 fails, the batch is
+    due and its page lists 3 behind 2, during whose decision all facts age. The turn of 3 reads them as they are then.
+    Red when 3 stays named for that sweep: its decision came before the page, and the batch left its turn out."""
+    found = first_frame_fails(Faults(monkeypatch), ("names and a batch soon", "ages", False, SLOW))
+    assert [event[2] for event in found if event[:2] == ("decided", 3) and event[3] < 5.0][-1] == 1
 
 
 def test_a_find_left_by_an_error_waits_for_what_outdated_facts(monkeypatch: pytest.MonkeyPatch) -> None:
