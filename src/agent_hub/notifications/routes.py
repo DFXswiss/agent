@@ -17,9 +17,9 @@ clock) on the caller's unread rows among `ids` (or on all of them); IDs that are
 user are ignored, so the answer never tells whether a foreign ID exists. The answer is the caller's unread count after
 the commit of the marking (`unread`), the number `GET /v1/me` (`unread_notifications`) and every `notification` frame
 carry as well, and when it was counted (`counted_at`, `agent_hub.push.store.counted`): the bell shows the one counted
-last, since a notice can commit and reach the browser while the marking is under way. When the hub cannot count after the
-commit, the marking stands and the answer is still a success: `unread` is then the count of the marking's transaction,
-without `counted_at`. The read log `read.notifications` is written by the pipeline.
+last, since a notice can commit and reach the browser while the marking is under way. When the hub cannot count after
+the commit, the marking stands and the answer is still a success: `unread` is then the count of the marking's
+transaction, without `counted_at`. The read log `read.notifications` is written by the pipeline.
 """
 
 from __future__ import annotations
