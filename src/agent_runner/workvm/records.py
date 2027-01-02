@@ -310,15 +310,16 @@ async def unmark(db: Any, vm: WorkVm) -> bool:
     return changed > 0
 
 
-async def restore(db: Any, vm: WorkVm, reason: str | None) -> None:
+async def restore(db: Any, vm: WorkVm, reason: str | None, *, held: bool = False) -> None:
     """Take the mark `deleting` off a VM that stays after all: it gets back its state of `vm` and the teardown `reason`
     its row had before the mark. `unmark` may have taken that reason off just before the mark, or found the row
     `deleting` and left it, so by its rule the reason comes back only while no session that stays may use the VM, read
-    under the session's lock in the same transaction."""
+    under the session's lock in the same transaction. `held`: an end for a move holds the VM (`WorkVms.end_marks`), so
+    the reason comes back whoever stays."""
     async with staying(db, vm.task_id, session_id=vm.session_id) as (conn, found):
         await conn.execute(
             "UPDATE runner.workvm SET state = %s, delete_reason = %s WHERE id = %s AND state = 'deleting'",
-            (vm.state, None if found else reason, vm.id),
+            (vm.state, reason if held or not found else None, vm.id),
         )
 
 

@@ -1485,6 +1485,51 @@ def test_a_full_list_of_an_older_helper_keeps_the_vm_after_an_end_for_a_move(wor
     assert reasons_of(world) == [("deleted", "session_ended")]
 
 
+@pytest.mark.parametrize("scope", ["task", "session"])
+@pytest.mark.parametrize("when", ["before the mark", "after the mark"])
+def test_a_deletion_that_backs_off_leaves_the_hold_of_an_end_under_way(
+    world: World, monkeypatch: pytest.MonkeyPatch, when: str, scope: str
+) -> None:
+    """An end for a move writes its hold before the session is stopped, so that session still seems to stay. A deletion
+    that backs off meanwhile leaves the hold, also one written while the row was `deleting`, which `end_marks` passes
+    over: a later daemon knows of the end by the row only. Once the end is withdrawn the slot pass takes it off."""
+    add_session(world, SESSION, TASK, "idle")
+    add_session(world, CHILD, TASK, "idle")
+    update = records.update
+
+    async def body(vms: WorkVms) -> None:
+        who = session(CHILD) if scope == "session" else session()
+        ident = (await vms.request(who, {"cpus": 4, "scope": scope}))["workvm_id"]
+        vm = await records.get(vms.deps.db, ident)
+        assert vm is not None
+
+        async def end() -> None:
+            vms.end_begins(TASK, {CHILD})
+            await vms.end_marks(TASK, {CHILD})
+
+        async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
+            found = await update(db, workvm_id, **fields)
+            if fields.get("state") == "deleting":
+                if when == "after the mark":
+                    await end()
+                vms.calls[workvm_id] += 1  # a call began
+            return found
+
+        if when == "before the mark":
+            await end()
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "update", racing)
+            assert not await vms.retire(vm, reason="idle")
+        assert vms.calls[ident] == 1  # the race was met
+        vms.calls.clear()
+        assert reasons_of(world) == [("running", "session_ended")]
+        vms.end_withdrawn({CHILD})
+        assert await vms.slot_pass() == []
+
+    world.run(body)
+    assert reasons_of(world) == [("running", None)]
+
+
 def test_a_full_list_of_an_older_helper_gives_no_room_and_the_idle_pass_ends_the_vm(world: World) -> None:
     """A VM of this device whose list may leave a running job out does not give way, also when the list became full
     after the look. The idle pass goes by the jobs the list names: else the VM would never end."""

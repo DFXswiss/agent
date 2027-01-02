@@ -1879,7 +1879,8 @@ class WorkVms:
         self.unsure: dict[str, str] = {}
         """Those of `ending` whose end may not have begun, each with the child whose row says it (`end_unsure`)."""
         self.marking = asyncio.Lock()
-        """One writer at a time for the mark of `ending` on the rows of the VMs (`end_marks`, `_release_unneeded`)."""
+        """One writer at a time for the mark of `ending` on the rows of the VMs (`end_marks`, `_release_unneeded`,
+        `_restore`)."""
         self.older: dict[str, Older] | None = None
         """The VMs that may still run a job from before this daemon, by ID (`older_job`); None before the first look."""
         self.older_looked = -math.inf
@@ -4575,7 +4576,7 @@ class WorkVms:
         still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing session). `keep_for` (a
         release, `release`): what holds the VM for another session (`_held_by`) is looked at under the VM's lock before
         the VM is marked, and the calls again after; whatever holds it goes into `holders`, the VM stays as it was and
-        the answer is False. A VM that stays keeps the reason its row had (`records.restore`, `_held_for_jobs`).
+        the answer is False. A VM that stays keeps the reason its row had (`_restore`, `_held_for_jobs`).
         With `saved_for` (`give_back_pass`: the suspended
         sessions, `records.suspended_users`, whose checkpoints hold what is in it) only a VM goes that is still stopped
         since the same stop with nothing unsaved and without a call, while exactly these sessions could still use it and
@@ -4671,7 +4672,7 @@ class WorkVms:
                 return marked is False and await self._delete_parked(current, reason=reason, by=by)
             if (guarded and await self._used_since(current, seen)) or (keep_for is not None and self.calls[vm.id]):
                 # a call began while the state changed: it saw the VM as it was, so the VM stays
-                await records.restore(self.deps.db, current, before)
+                await self._restore(current, before)
                 if keep_for is not None:
                     found.add("call")
                     return False
@@ -4683,6 +4684,16 @@ class WorkVms:
             if not await self._remove(current, reason=reason, by=by):
                 return False
         return True
+
+    async def _restore(self, vm: WorkVm, before: str | None) -> None:
+        """The VM stays after its mark `deleting` (`records.restore`), with the reason `before` its row had. While an
+        end for a move is under way that holds it (`ending`), it keeps or gets the mark of that end, although the
+        session that ends still seems to stay: `end_marks` passes over a row that is `deleting`. One step at a time
+        with `end_marks` and with the slot pass, which takes the mark off later (`marking`)."""
+        async with self.marking:
+            held = vm.session_id in self.ending if vm.session_id else vm.task_id in self.ending.values()
+            reason = before or "session_ended" if held else before
+            await records.restore(self.deps.db, vm, reason, held=held)
 
     async def _used_since(self, vm: WorkVm, look: Look) -> bool:
         """Whether the VM is used again since `look`, looked at under the VM's lock before the row is marked and after:
