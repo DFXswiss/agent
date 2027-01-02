@@ -19,6 +19,7 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
+from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 
 Answer = dict[str, Any]
@@ -51,6 +52,7 @@ async def answered(device: UUID, operation: str, work: asyncio.Task[Answer]) -> 
     """The answer of a registration with `later` whose `work` runs now."""
     answer = await _within(work, operation, HOLD_SECONDS)
     if "queued" in answer:
+        unchanged()  # this request decided nothing: the registration writes its own row when it ends (ADR-063)
         key = (device, operation)
         if _ACCEPTED.get(key) is not work:
             _ACCEPTED[key] = work

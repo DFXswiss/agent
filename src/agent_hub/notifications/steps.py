@@ -420,7 +420,8 @@ def operation_ended(
     """Tell the task that the operation ended (module docstring, "Who is told"); whether a wake was written. `told`:
     the runner of the requesting session reported the end (at `at` of its clock), so it tells that session itself while
     it works. `asking`: `asker_sent`, sent after the operation's end was written. `late`: it reported the real end of an
-    operation the hub had ended `expired`. Called in the transaction that ends the operation, under the audit lock and before the task's attention record is refreshed."""
+    operation the hub had ended `expired`. Called in the transaction that ends the operation, under the audit lock and
+    before the task's attention record is refreshed."""
     row = (asking or asker_sent(connection, operation_id))()
     if row is None or row[0] in QUIET:
         return False

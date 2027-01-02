@@ -2377,7 +2377,7 @@
       "response": "api/device-operations-answer.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "CTR-03"
+      "owner": "ADR-5802"
     },
     {
       "method": "GET",

@@ -40,7 +40,6 @@ from agent_hub.operations.steps import FINISHED_STATES
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import OperationTransitionBody, RuntimeBody
 
-
 MAC_REQUEST = "mac.request"
 
 

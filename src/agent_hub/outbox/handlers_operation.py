@@ -178,6 +178,14 @@ def _expired_by_hub(connection: Connection, operation: UUID, kind: str) -> bool:
     return newest is not None and tuple(newest) == ("expired", "timeout", None)
 
 
+def _person(item: ItemContext, org: UUID, triggered_by: UUID | None) -> UUID | None:
+    """On whose behalf the operation runs (`on_behalf_of`), read once per push (`PushContext.members`)."""
+    members = item.push.members
+    if (org, triggered_by) not in members:
+        members[org, triggered_by] = on_behalf_of(item.connection, org, triggered_by)
+    return members[org, triggered_by]
+
+
 def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
@@ -225,9 +233,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         _check_result_event(item, body.result_event_id, operation)
     at = moment(body.at)
     final = body.state != "executing"
-    if (org, triggered_by) not in item.push.members:
-        item.push.members[org, triggered_by] = on_behalf_of(connection, org, triggered_by)
-    person = item.push.members[org, triggered_by]
+    person = _person(item, org, triggered_by)
     asking: steps.Asking | None = None
     # behind the audit lock the hub waits once for all of it (ADR-1191, ADR-5802)
     with connection.pipeline():

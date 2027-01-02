@@ -25,13 +25,13 @@ without waiting, and while another transaction holds it the push gives its threa
 in its turn (`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
 
 **The line** (ADR-5802). The turns bound how many connections wait, not how long: with all of them taken ten writers
-stood in the database for the one lock, and the statement of the last waited for the nine transactions ahead of it. So every
-work of the three kinds also takes a place in `LINE` before it has a thread and a connection, of which there are
+stood in the database for the one lock, and the statement of the last waited for the nine transactions ahead of it. So
+every work of the three kinds also takes a place in `LINE` before it has a thread and a connection, of which there are
 `IN_LINE` in the whole process. The second of them does what comes before the lock and then waits in the process until
-the first has committed (`next_writer`), so the statement for the lock waits for no other writer of the line. The jobs that wait
-for the lock in short rounds take their last rounds in the same line (`agent_hub.jobs.turns.in_line`), so they come to
-their turn without a long wait in the database. A writer outside the line - a browser's request, the other container of
-a hub that is being replaced - still stands in the database's own queue.
+the first has committed (`next_writer`), so the statement for the lock waits for no other writer of the line. The jobs
+that wait for the lock in short rounds take their last rounds in the same line (`agent_hub.jobs.turns.in_line`), so they
+come to their turn without a long wait in the database. A writer outside the line - a browser's request, the other
+container of a hub that is being replaced - still stands in the database's own queue.
 
 `kept` holds a call together that a cancelled request must not end half way: the transaction runs on, and what follows
 its commit - frames, signals, notifications - goes out with it.

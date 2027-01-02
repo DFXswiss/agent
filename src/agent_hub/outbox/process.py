@@ -1217,6 +1217,25 @@ def _stored_events(
     return kept, first_events(ready, len(kept))
 
 
+def _run_in_place(push: PushContext, handled: Handled, raw: RawItem, item: ItemContext, body: object) -> Refusal | None:
+    """The handlers of an item in its place among the part's items, behind the locks and the appends it needs first."""
+    if audits(raw):
+        push.before_report()
+        push.behind_shared_row()
+    if raw.item_kind in STEPS:
+        push.before_step()
+    settles = _settles_first(push, raw)
+    if settles or not _reads_no_chain(raw):
+        append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
+    if settles:
+        handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
+    shared = push.shared
+    refusal = run_item(item, raw, body)
+    if refusal is not None:
+        push.shared = shared  # the end of its savepoint gave back the rows it wrote
+    return refusal
+
+
 def _run_items(
     push: PushContext,
     planned: Sequence[Planned],
@@ -1252,20 +1271,7 @@ def _run_items(
             ran = measured.get(seq)
             item = ran or ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if ran is None and not (checked and entry.item.item_kind == "event"):
-                if audits(entry.item):
-                    push.before_report()
-                    push.behind_shared_row()
-                if entry.item.item_kind in STEPS:
-                    push.before_step()
-                settles = _settles_first(push, entry.item)
-                if settles or not _reads_no_chain(entry.item):
-                    append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
-                if settles:
-                    handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
-                shared = push.shared
-                refusal = run_item(item, entry.item, parsed[seq])
-                if refusal is not None:
-                    push.shared = shared  # the end of its savepoint gave back the rows it wrote
+                refusal = _run_in_place(push, handled, entry.item, item, parsed[seq])
             if refusal is None:
                 _leave_rows(item)
                 _leave_task(item)
@@ -1396,6 +1402,16 @@ def _prepare(push: PushContext, new: Sequence[Planned], parsed: dict[int, object
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
+
+
+def _keep_all(handled: Handled, parsed: dict[int, object], phase: EventPhase, *, checked: bool) -> None:
+    """What the applied items send after the commit, in their order; with `checked` (rule 2a) the handlers of the events
+    run here, behind their storing."""
+    for entry, item in handled.kept:
+        if checked and entry.item.item_kind == "event":
+            item.stored = phase.stored[entry.origin_seq]
+            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
+        keep(handled.outcome, item)
 
 
 def _told(push: PushContext, handled: Handled, settled: Effects, *, quiet: bool) -> None:
@@ -1531,11 +1547,7 @@ def process(
         columns = (list(column) for column in zip(*handled.receipts, strict=True))
         stored = _book(push, (*columns, outcome.acked_through, device), handled.rejected, ready)
         phase.stored.update(zip(seqs, stored, strict=True))
-    for entry, item in handled.kept:
-        if checked is not None and entry.item.item_kind == "event":
-            item.stored = phase.stored[entry.origin_seq]
-            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
-        keep(outcome, item)
+    _keep_all(handled, parsed, phase, checked=checked is not None)
     _told(push, handled, settled, quiet=quiet)
     size = size if handled.cut is None else handled.cut
     if handled.cut is not None or (phase.reseal is None and len(planned) == size < len(rest)):

@@ -2,9 +2,9 @@
 # agent-resources: cpus=8 memory=16GiB
 """How long the devices' calls and their statements wait for the audit lock while many devices work off a backlog.
 
-The load is the one of #5783: `DEVICES` devices each bring a backlog of `BACKLOG` items at once, push it as a runner does
-(start to start 100 ms, 500 items, after a push stored in part four times what it stored) and go on reporting, for
-`--seconds` a phase. Beside it every device registers an operation every `REGISTER_S` seconds and reads its state every
+The load is the one of #5783: `DEVICES` devices each bring a backlog of `BACKLOG` items at once, push it as a runner
+does (start to start 100 ms, 500 items, after a push stored in part four times what it stored) and go on reporting,
+for `--seconds` a phase. Beside it every device registers an operation every `REGISTER_S` seconds and reads its state every
 `STATE_S` seconds. A phase is the number of threads of the hub's process that each want a whole core: the other work of
 production's process, which this scene does not have. Every phase gets a database and a hub process of its own
 (`agent_hub.cli.serve`, with the hub's own switch interval).
@@ -17,7 +17,8 @@ Measured in the hub's process, never at the client (ADR-1191 section 2):
 - how long the audit lock was held, by owner: from the answer of the statement that took it to the end of its
   transaction. A writer whose lock statement goes out in a pipeline is left out, its statements are not timed singly.
 
-A client that is answered `queued` asks for the answer, as a runner of that hub does; the share of such answers is named.
+A client that is answered `queued` asks for the answer, as a runner of that hub does; how many such answers there
+were is named.
 
 Usage, as root in the root of a checkout in a fresh VM (`run.sh` of `../device-load` installs what it needs):
 
@@ -177,7 +178,9 @@ class Figures:
                 seen.add((thread, ended))
                 frame = sys._current_frames().get(thread)
                 if frame is not None:
-                    found = [f"{Path(one.filename).name}:{one.lineno} {one.name}" for one in traceback.extract_stack(frame)]
+                    found = [
+                        f"{Path(one.filename).name}:{one.lineno} {one.name}" for one in traceback.extract_stack(frame)
+                    ]
                     self.stops.append([(now - ended) * 1000, f"{name}: " + " < ".join(reversed(found[-14:]))])
 
     @staticmethod
@@ -299,7 +302,10 @@ def build(database: Any, seconds: float) -> list[Reporter]:
 
                 def turn(session: str = session, put: Any = add) -> None:
                     for state in ("idle", "working"):
-                        put("session_transition", {"session_id": session, "state": state, "reason": None, "at": outbox.now()})
+                        put(
+                            "session_transition",
+                            {"session_id": session, "state": state, "reason": None, "at": outbox.now()},
+                        )
 
                 while len(found.items) < BACKLOG:
                     body = ops.request(session, device=actor)
@@ -430,7 +436,8 @@ def percentile(values: list[float], share: float) -> float:
 def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> None:
     print(
         f"\n### {title}, {busy} computing threads: {found['seconds']:.0f} s, hub CPU"
-        f" {100 * found['cpu_s'] / found['seconds']:.0f} % of a core, switch interval {found['switch_interval_ms']:g} ms"
+        f" {100 * found['cpu_s'] / found['seconds']:.0f} % of a core,"
+        f" switch interval {found['switch_interval_ms']:g} ms"
     )
     calls: dict[str, list[float]] = defaultdict(list)
     for name, ms in found["requests"]:
@@ -456,7 +463,7 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
             print(f"| `{shape}` | {number / times:.1f} | {ms / times:.1f} |")
         if name in found["longest"]:
             held, modules, line = found["longest"][name]
-            print(f"\nLongest hold of `{name}`: {held:.0f} ms, modules loaded meanwhile: {modules}; what took most of it:\n")
+            print(f"\nLongest hold of `{name}`: {held:.0f} ms, modules loaded meanwhile: {modules}; most of it:\n")
             ends = [0.0, *(end for end, _ms, _text in line)]
             waits = [(end - before, ms, text) for before, (end, ms, text) in zip(ends, line, strict=False)]
             for gap, ms, text in sorted(waits, key=lambda one: -one[0])[:6]:
