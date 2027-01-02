@@ -139,9 +139,17 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
 - Since 2027-01-02 the hub's rule below holds for a `suspended` session too, of either agent program.
   A session may be paused 300 s after its turn while others wait for room (`agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`), before the 600 s below have passed, and would otherwise never be ended.
   A session paused for a reason (credit, budget, model quota, model switch) stays apart, because its device continues it.
-  A suspended session is ended only where the hub can know that a new conversation would have been reported to it: its runner sends `renewal_watched` with each overflow of a guest that sets the mark (guest change `CONVERSATION-RENEWED`) and with the same `at`, and the hub looks for the audit row of the newest overflow's time.
-  An older runner, or a runner for an older guest, sends no such fact and an older hub stores none, so a session suspended after such an overflow is left alone as before, also once the device and the hub are newer.
-  That holds while neither goes back to an older version between the overflow and the new conversation.
+  A suspended session is ended only with the proof that the hub knows of every new conversation begun before this suspension.
+  The report of the suspension is no such proof: the runner commits its pause once the guest has answered it, and reads what the guest wrote until then only afterwards, so the two may reach the hub in separate pushes.
+  The proof has three parts, which the hub reads from the session's audit rows; their order is the order of the device's outbox.
+  First, the runner sends `renewal_watched` with each overflow of a guest that sets the mark (guest change `CONVERSATION-RENEWED`) and with the same `at`, and the hub looks for the one of the newest overflow.
+  Second, no `resuming` followed that overflow: a resume may go to another VM, and what the former one still held is never read.
+  Third, `suspension_read` came after the newest `suspended`: the runner sends it when it reads the guest's own `suspended` record, the last one the guest writes of a session it suspends, so the facts before it are in the outbox already.
+  The runner sends neither fact for a record it reads while the session is `resuming`, because that record may be of an earlier suspension.
+  Where a part is missing the session is left alone: a journal that is still unread or was lost with its VM, a VM or device that stopped before the guest suspended the session, a fact of an earlier suspension.
+  The same holds for an older guest, which sets no mark, for an older runner, which sends none of the facts, and for an older hub, which stores none, also once the three are newer.
+  A session left alone this way is not stuck: its next turn on the conversation that is too long brings a new overflow.
+  The proof does not cover a hub or runner that goes back to an older version and forward again between the overflow and the suspension.
 - The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle` (or rests `suspended`), had an overflow and whose
   newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
   client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new

@@ -1654,7 +1654,8 @@ class ContextFact(Strict):
     (answered) the provider accepted a request of the agent's own loop again (a usage with context_answered), or a
     person began a new conversation in the terminal - and the time of the guest's record, by which the hub orders
     them; never the message or the conversation. `renewal_watched` goes with an overflow and has its time: the runner
-    that carried it reports new conversations too."""
+    that carried it reports new conversations too. `suspension_read`: the runner has read what the guest wrote of the
+    session up to its suspension, and the facts in it came before."""
 
     fact: Literal[
         "overflow",
@@ -1665,6 +1666,7 @@ class ContextFact(Strict):
         "answered",
         "conversation_renewed",
         "renewal_watched",
+        "suspension_read",
     ]
     at: Time
 

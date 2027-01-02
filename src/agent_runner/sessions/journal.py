@@ -62,9 +62,12 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
   With each overflow of a guest that marks a new conversation (`RENEWALS`) goes a second item of the same time,
-  `renewal_watched`: a new conversation would be reported too. The hub ends a suspended session only for an overflow
-  that came with it, because after one of an older runner or guest it cannot know whether the person has begun a new
-  conversation since.
+  `renewal_watched`: a new conversation would be reported too. When the guest's own `suspended` record of such a
+  session is read, `suspension_read` follows: everything the guest wrote of it up to that suspension is read, and the
+  facts in it lie before this item in the outbox. The runner itself commits `suspended` earlier, without having read
+  the journal. The hub ends a suspended session only with both, because otherwise a new conversation the person has
+  begun may still be unread. Neither is sent while the session is `resuming`: then the record is one from before the
+  resume, or the guest ended a resume that the runner has not seen come up (`SUSPENSION_READ`).
 - The moved-target check (ADR-497, ADR-1316 P9b decision D-5): a `session.state idle` of a main session's normal turn
   end that names `moved_target` - the version of the hub's rule the final text matched in the guest - also becomes the
   outbox audit `session.target_moved {rule, at}` (`target_moved`); the runner only carries it, never the text, and
@@ -128,6 +131,10 @@ RENEWED = "conversation_renewed"
 RENEWAL_WATCHED = "renewal_watched"
 """Goes with every `OVERFLOW` of a guest with `RENEWALS`: a new conversation would be reported too (module
 docstring)."""
+SUSPENSION_READ = "suspension_read"
+"""The guest's `suspended` record of a session was read, so everything it wrote of the session before is as well (module
+docstring). Any state but `resuming` was read from the journal behind an earlier suspension, or is the runner's own
+commit of this one; a session that is `resuming` may have an earlier suspension still unread."""
 RENEWALS = guest_features.Change("CONVERSATION-RENEWED")
 """The guest change that marks the record of a conversation a person began (`conversation_renewed`, `renewal`)."""
 RENEWABLE = ("idle", "working")
@@ -414,8 +421,17 @@ async def _state_reported(
         await target_moved(journal, conn, session, record)
         await stopped_early(journal, conn, session, record, at)
         await turn_checked(journal, conn, session, record)
+    elif record.body.get("state") == "suspended":
+        if await _vouches(conn, session):  # behind the transition, when this record makes it
+            await context_fact(journal, conn, session, SUSPENSION_READ, record)
     elif renewed(session, record) and not await guest_features.current_guest(conn, session.vm_id, RENEWALS):
         await context_fact(journal, conn, session, RENEWED, record)
+
+
+async def _vouches(conn: AsyncConnection[Any], session: LocalSession) -> bool:
+    """Whether the runner may send `RENEWAL_WATCHED` and `SUSPENSION_READ` for the session as it was before the record:
+    its guest marks new conversations, and the record is not one a resume has overtaken."""
+    return session.state != "resuming" and await guest_features.current_guest(conn, session.vm_id, RENEWALS)
 
 
 PLATFORM_TURN = "platform_prompt"
@@ -639,7 +655,7 @@ async def guest_error(journal: Any, conn: AsyncConnection[Any], record: JournalR
     await session_event(conn, journal.env.outbox, session, kind="session.error", body=body, ts=_ts(record, journal))
     if code == "context_overflow":
         await context_fact(journal, conn, session, OVERFLOW, record)
-        if await guest_features.current_guest(conn, session.vm_id, RENEWALS):
+        if await _vouches(conn, session):
             await context_fact(journal, conn, session, RENEWAL_WATCHED, record)
     if code == "credential_missing":
         gateways.credential_missing(journal.env, session)

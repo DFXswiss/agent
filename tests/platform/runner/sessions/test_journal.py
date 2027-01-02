@@ -879,7 +879,9 @@ def test_a_marked_new_conversation_is_a_fact_whatever_the_runner_committed_meanw
 ) -> None:
     """The runner commits `suspended` (an idle pause, a golden switch, a credit or quota pause) or the next
     `resuming` before it reads the record of the new conversation: it still reports it, once, with the new ID and
-    without a transition or a turn's end, also in one read with the overflow and by a reader of a restarted daemon."""
+    without a transition or a turn's end, also in one read with the overflow and by a reader of a restarted daemon. An
+    overflow a resume has overtaken carries no `renewal_watched`: the session may be on another VM before the rest is
+    read."""
 
     async def body(env: Any) -> None:
         found, reader = await started(env)
@@ -905,10 +907,50 @@ def test_a_marked_new_conversation_is_a_fact_whatever_the_runner_committed_meanw
         found.guest.emit(sid, "session.state", marked)
         await consume(found, reader)
         assert reader.skipped == 0, found.lines
-        assert await context_facts(found) == ["turn_failed", "overflow", "renewal_watched", "conversation_renewed"]
+        mark = [] if ahead == "resuming" else ["renewal_watched"]
+        assert await context_facts(found) == ["turn_failed", "overflow", *mark, "conversation_renewed"]
         local = await found.stored(sid)
         assert (local.state, local.claude_session_id) == (ahead, OTHER_CLAUDE_ID)
         assert await found.transitions(sid) == before
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
+@pytest.mark.parametrize("ahead", ["idle", "working", "suspended", "resuming"])
+@pytest.mark.parametrize("marks", [True, False])
+def test_the_guests_own_suspension_proves_that_its_journal_was_read(
+    rig: Rig, program: str, ahead: str, marks: bool
+) -> None:
+    """`suspension_read` follows every fact before the guest's `suspended` record and the transition to it, whether that
+    record or the runner's pause made it. A session that is `resuming` gets none, because the record may be of the
+    suspension before the resume, and neither does one of a guest that marks no new conversation. Without the record -
+    a VM that stopped or was lost - there is none either."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        if marks:
+            await marks_renewals(env)
+        sid = session_id()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
+            await records_module.update(conn, sid, state=ahead, claude_session_id=CLAUDE_ID)
+        if marks:
+            renewed = state("idle", claude_session_id=OTHER_CLAUDE_ID, conversation_renewed=True)
+            found.guest.emit(sid, "session.state", renewed)
+            await consume(found, reader)
+            assert await context_facts(found) == ["conversation_renewed"]
+        before = len(await found.outbox())
+        found.guest.emit(sid, "session.state", state("suspended"))
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        assert (await found.stored(sid)).state == "suspended"
+        proven = marks and ahead != "resuming"
+        told = [(kind, sent.get("state") or sent["detail"]) for kind, sent in (await found.outbox())[before:]]
+        expected: list[tuple[str, Any]] = [] if ahead == "suspended" else [("session_transition", "suspended")]
+        if proven:
+            expected.append(("audit", {"fact": "suspension_read", "at": found.guest.records[-1].ts}))
+        assert told == expected
 
     run(rig, body)
 

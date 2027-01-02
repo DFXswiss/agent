@@ -39,8 +39,9 @@ one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
 `agent_hub.sessions.overflow`. The action needs `session_id` too. `renewal_watched`, which a runner that reports new
-conversations sends with each overflow and with its `at`, sets nothing on the session row: its audit row alone is the
-proof that decision reads (`RENEWAL_WATCHED`).
+conversations sends with each overflow and with its `at`, and `suspension_read`, which it sends once it has read the
+guest's own record of a suspension, set nothing on the session row: their audit rows and the place of these among the
+session's `session.suspended` and `session.resuming` rows are the proof that decision reads (`PROOFS`).
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
 {workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
@@ -90,8 +91,11 @@ FACT_COLUMNS = {
 conversation leaves the former one's overflow behind as a finished compaction does, so both share a column; the audit
 row tells them apart."""
 RENEWAL_WATCHED = "renewal_watched"
-"""The one fact without a column: this overflow came from a runner that reports a new conversation, to a hub that
-takes the report (`agent_hub.sessions.overflow`)."""
+"""This overflow came from a runner that reports a new conversation, to a hub that takes the report."""
+SUSPENSION_READ = "suspension_read"
+"""The runner has read what the guest wrote of the session up to its suspension; the facts in it came before."""
+PROOFS = frozenset({RENEWAL_WATCHED, SUSPENSION_READ})
+"""The facts without a column (`agent_hub.sessions.overflow`)."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {
     "partial": "workspace_partial",
@@ -173,7 +177,7 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
         return
     if body.session_id is None:
         raise HubError("request_invalid")
-    if body.detail["fact"] == RENEWAL_WATCHED:
+    if body.detail["fact"] in PROOFS:
         return  # the audit row of the base handler is all of it
     column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
     item.connection.execute(

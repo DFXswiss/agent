@@ -45,8 +45,12 @@ Producer: the runner; consumer: the hub.
   The hub stores its time like the one of `compaction_finished`, so the former conversation's overflow ends nothing.
   An older hub rejects that one item and decides as before; an older runner never sends it.
   Added 2027-01-02: `fact` `renewal_watched` - sent with each `overflow` of a guest with the change `CONVERSATION-RENEWED` and with its `at`: the runner that carried this overflow reports `conversation_renewed` too.
-  The hub keeps it in the audit row only and ends a `suspended` session only for an overflow that came with it; an `idle` one it ends as before.
-  An older hub rejects that item as well, and a runner never sends it for an older guest nor an older runner at all, so after such an overflow the suspended session is left alone, also once both are newer.
+  Added 2027-01-02: `fact` `suspension_read` - the runner has read the guest's own `session.state suspended` of the session, `at` its time.
+  The journal and the outbox keep their order, so every fact the guest wrote before that suspension lies before this item; the `session_transition` to `suspended` alone does not say so, because the runner commits its own pause before it reads the journal.
+  Neither of the two is sent for a record that is read while the session is `resuming`.
+  The hub keeps both in their audit rows only.
+  It ends a `suspended` session only when its newest overflow came with `renewal_watched`, no `resuming` followed that overflow and `suspension_read` came after the newest `suspended`; an `idle` one it ends as before.
+  An older hub rejects these items as well, and a runner never sends them for an older guest nor an older runner at all, so the suspended session is then left alone, also once both are newer.
   So the runner version rises by the raise file `runner_raises/PR-5501.json` of both packages (kind `rule`); the minimum runner version stays.
   Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.

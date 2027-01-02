@@ -15,12 +15,22 @@ restart of the guest's API process) - and the hub's receive time of the newest o
 - is `idle`, or `suspended` only because it rests, on an online device and not marked interrupted. While sessions wait
   for room a device pauses a resting session after `agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`, before the grace
   below has passed. One paused for a reason of its own (a credit, budget, model-quota or model-switch pause, not in
-  `recovery.REST_PAUSES`) is left: its device continues it. A suspended one is ended only when its newest overflow came
-  with the fact `renewal_watched` of the same time (`_WATCHED_SQL`, read from the audit rows): then its guest and its
-  runner report a new conversation the person begins, and this hub takes the report. Without it - an overflow of an
-  older runner or guest, also when the device was upgraded since, or one an older hub received - the person may have
-  left that conversation unnoticed, and the session could be resumed: it is left alone. The proof holds as long as
-  neither the hub nor the runner goes back to an older version between the overflow and the new conversation,
+  `recovery.REST_PAUSES`) is left: its device continues it. A suspended one could be resumed, and the person may have
+  begun a new conversation before the pause, so it is ended only with the proof that the hub knows of none
+  (`_PROVEN_SQL`, read from the audit rows, whose order is the order of the device's outbox):
+  * its newest overflow came with the fact `renewal_watched` of the same time: its guest marks a new conversation, its
+    runner reports one, and this hub takes the report;
+  * the session was not resumed since that overflow: a resume may go to another VM, and what the former one still
+    held is never read;
+  * the fact `suspension_read` came after the newest `suspended`: the runner has read the guest's journal up to this
+    suspension, and the facts it found there came before. The `suspended` alone does not say so, because the runner
+    reports its own pause before it has read what the guest wrote until then.
+
+  Without one of them - an older guest, runner or hub at the time of the overflow or of the suspension, a journal still
+  unread or lost with its VM, a VM or device that stopped before the guest suspended the session, a fact of an earlier
+  suspension - it is left alone, for as long as the proof is missing. The next turn on that conversation brings a new
+  overflow. The proof does not cover a hub or a runner that goes back to an older version and forward again between the
+  overflow and the suspension: a new conversation reported in between is lost,
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
@@ -59,12 +69,12 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.contexts.outbox import CONTEXT_FACT, RENEWAL_WATCHED
+from agent_hub.contexts.outbox import CONTEXT_FACT, RENEWAL_WATCHED, SUSPENSION_READ
 from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
 from agent_hub.sessions import prompts, recovery
-from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, SUSPENDED, WORKING
+from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, RESUMING, SUSPENDED, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
@@ -102,12 +112,19 @@ _CANDIDATES = (
     " AND p.last_heartbeat_at > %s)"
     " ORDER BY s.created_at, s.id"
 )
-_WATCHED_SQL = (
-    "SELECT s.id FROM hub.session s WHERE s.id = ANY(%s) AND EXISTS (SELECT 1 FROM hub.audit a"
-    f" WHERE a.session_id = s.id AND a.action = '{CONTEXT_FACT}' AND a.detail ->> 'fact' = '{RENEWAL_WATCHED}'"
+_SUSPENDED_ROW, _RESUMING_ROW = f"session.{SUSPENDED}", f"session.{RESUMING}"
+_PROVEN_SQL = (
+    "SELECT s.id FROM hub.session s JOIN hub.audit a ON a.session_id = s.id WHERE s.id = ANY(%s)"
+    f" AND a.action IN ('{CONTEXT_FACT}', '{_SUSPENDED_ROW}', '{_RESUMING_ROW}') GROUP BY s.id"
+    f" HAVING COALESCE(max(a.seq) FILTER (WHERE a.action = '{_RESUMING_ROW}'), 0)"
+    f" < min(a.seq) FILTER (WHERE a.action = '{CONTEXT_FACT}' AND a.detail ->> 'fact' = '{RENEWAL_WATCHED}'"
     " AND a.detail ->> 'at' = to_char(s.overflow_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))"
+    f" AND max(a.seq) FILTER (WHERE a.action = '{_SUSPENDED_ROW}')"
+    f" < max(a.seq) FILTER (WHERE a.action = '{CONTEXT_FACT}' AND a.detail ->> 'fact' = '{SUSPENSION_READ}')"
 )
-"""Of the given sessions those whose newest overflow came with `renewal_watched` (module docstring)."""
+"""Of the given suspended sessions those with the proof that the hub knows of every new conversation begun before this
+suspension (module docstring): `renewal_watched` of the newest overflow, no resume behind it, and `suspension_read`
+behind the newest `suspended`. A row that is missing compares as NULL, which is no proof."""
 
 
 @dataclass(frozen=True)
@@ -120,18 +137,18 @@ class Overflowed:
     state: str
 
 
-def _watched(connection: Connection, session_ids: list[UUID]) -> set[UUID]:
-    """`_WATCHED_SQL` of the sessions."""
+def _proven(connection: Connection, session_ids: list[UUID]) -> set[UUID]:
+    """`_PROVEN_SQL` of the sessions."""
     if not session_ids:
         return set()
-    return {found for (found,) in connection.execute(_WATCHED_SQL, (session_ids,)).fetchall()}
+    return {found for (found,) in connection.execute(_PROVEN_SQL, (session_ids,)).fetchall()}
 
 
 def _locked(
     connection: Connection, task_id: UUID, session_id: UUID, now: datetime
 ) -> tuple[TaskRow, Overflowed] | None:
     """The task and the session, both locked `SKIP LOCKED`, when the session is still due, a suspended one only with
-    the proof of `_watched`; None otherwise."""
+    the proof of `_proven`; None otherwise."""
     task = connection.execute(
         "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
         " FOR NO KEY UPDATE SKIP LOCKED",
@@ -147,7 +164,7 @@ def _locked(
     if found is None:
         return None
     session = Overflowed(*cast(tuple[UUID, UUID, int, str], found))
-    if session.state == SUSPENDED and not _watched(connection, [session.id]):
+    if session.state == SUSPENDED and not _proven(connection, [session.id]):
         return None
     return TaskRow(*task), session
 
@@ -196,10 +213,10 @@ def run(context: Any) -> int:
             ),
         ).fetchall()
         # asked here too, so a session that is left alone takes no audit lock in every pass
-        watched = _watched(connection, [session_id for session_id, _task, state in found if state == SUSPENDED])
+        proven = _proven(connection, [session_id for session_id, _task, state in found if state == SUSPENDED])
     ended = 0
     for session_id, task_id, state in found:
-        if state == SUSPENDED and session_id not in watched:
+        if state == SUSPENDED and session_id not in proven:
             continue
         effects = Effects()
         with transaction(context.pool) as connection:
