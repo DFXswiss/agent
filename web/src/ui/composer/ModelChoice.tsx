@@ -78,9 +78,7 @@ export function modelsFailed(read: ModelsRead & { readonly retry: () => void }):
  *  A list the hub has not stored yet (`computedAt` null) promises that frame, and the hub sends none for a list that
  *  says the same as before: when the read after it fails, no further frame may come, so the answer names the failure
  *  (`failed`) and `retry` reads again without a frame, keeping what is shown meanwhile. */
-export function useOrgModels(
-  org: string,
-): ModelsRead & { readonly reload: () => void; readonly retry: () => void } {
+export function useOrgModels(org: string): ModelsRead & { readonly reload: () => void; readonly retry: () => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<{ readonly org: string; readonly value: ModelsRead } | null>(null);
   const [round, setRound] = useState(0);

@@ -1264,7 +1264,12 @@ def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_th
     the next pass of either job, up to 60 s late). A time that is not earlier wakes nobody."""
     woken: list[str] = []
     asked: list[tuple[str, float]] = []
-    monkeypatch.setattr(lists, "wake", lambda name: woken.append(name) or True)
+
+    def wake(name: str) -> bool:
+        woken.append(name)
+        return True
+
+    monkeypatch.setattr(lists, "wake", wake)
     monkeypatch.setattr(lists, "next_pass", lambda name, seconds: asked.append((name, seconds)))
     writer = keys.bill.scene.writer
     sweep = _settled(keys)
@@ -1376,8 +1381,8 @@ def test_names_that_arrive_while_a_batch_is_in_flight_wait_as_the_next_batch(
     # the pass that finds no more of the batch in flight begins the next one at once
     assert _pass(keys, job) == 0
     assert sorted(computed) == mine
-    assert (job.names, job.asked, job.waiting) == (Names(users=strangers), keys.hub.clock(), Names())
-    assert job.waiting_asked is None
+    assert (job.names, job.asked) == (Names(users=strangers), keys.hub.clock())
+    assert (job.waiting, [job.waiting_asked]) == (Names(), [None])
     assert asked == [(lists.NAMED_NAME, 0.0)] * (len(mine) + 1)
     # and that batch ends with the pass that finds none of it
     assert _pass(keys, job) == 0
