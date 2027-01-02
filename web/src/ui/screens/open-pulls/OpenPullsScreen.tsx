@@ -32,7 +32,7 @@
 // The rows are those repositories (the setting is edited at `/o/:org/settings/pull-overview`) as the hub answers
 // them (`GET /v1/orgs/{org}/pulls/open-counts`, read with every visit and again on every live frame `pulls` of the org);
 // a count the hub does not hold shows a dash, never a zero. The count is GitHub's open pull requests of the repository -
-// drafts, every author and base, release pull requests and ignored ones -, a figure of its own beside the count "Open"
+// drafts, every author and base and ignored ones, no release pull request -, a figure of its own beside the count "Open"
 // of the repositories page, which counts only feature branches into the counting base; neither page shows the other's.
 // The page computes nothing and keeps nothing across loads (owner rule 2026-12-10). Before the first answer it says
 // that it reads; after a failed read it shows the failure with "Reload" and no row, never a stale or false figure.

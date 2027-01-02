@@ -158,6 +158,32 @@ def test_a_reopening_asks_github_at_once(story: Story, monkeypatch: pytest.Monke
     assert woken == [lives.JOB]
 
 
+def test_a_release_an_older_hub_stored_without_the_word_is_read_again_at_once(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub from before ADR-1516 section 18 stores the times of a pull request GitHub alone names without saying
+    whether it is a release: the next pass asks GitHub again, and then no past point counts one. One GitHub names no
+    more is asked for once and never again."""
+    story.complete()
+    story.seed.run("UPDATE hub.pull_life SET release = NULL", {})
+    gone = next(past for past in story.pasts if past.flow is None and not past.kept and past.repo == CORE)
+    del story.github.repos[CORE].pulls[gone.number]
+    woken: list[str] = []
+    monkeypatch.setattr(course, "wake", woken.append)
+    story.later(60)
+    story.count()
+    assert woken == [lives.JOB]
+    assert story.read() == 2
+    story.count()
+    check_all(story, story.desk.scene.writer)
+    unsaid = "SELECT number FROM hub.pull_life WHERE release IS NULL AND ended_at IS NOT NULL"
+    assert story.desk.fleet.rows(unsaid) == []
+    woken.clear()
+    story.later(60)
+    story.count()
+    assert (woken, story.read()) == ([], 0)
+
+
 def ended_of(story: Story, repo: str) -> Past:
     """An ended pull request the hub keeps itself."""
     return next(past for past in story.pasts if past.kept and not past.is_open and past.repo == repo)

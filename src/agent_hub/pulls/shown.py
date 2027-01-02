@@ -30,11 +30,12 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
   `settled_at` of each entry is when a pass last checked the figures, also while a repository is behind (`SETTLED`).
   The first save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
-  repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
-  that writes its rows, one such transaction at a time (`held`), so a list and its total are the same fact in every
-  state of the database. A figure without a row is 0. The state `REVIEW` of a client from before the split of
-  `REVIEWS` has its own figure. The same transaction writes `hub.core_pull_person_figure`, the figures per responsible
-  person over every workgroup a reader reads (`agent_hub.pulls.persons`).
+  repository and without a responsible task (`figures`). A release pull request of the flow stands in the kind
+  `RELEASE` alone and in no figure of all (`KINDS`, ADR-1516 section 18). The figures of an organization are
+  written in the transaction that writes its rows, one such transaction at a time (`held`), so a list and its total are
+  the same fact in every state of the database. A figure without a row is 0. The state `REVIEW` of a client from before
+  the split of `REVIEWS` has its own figure. The same transaction writes `hub.core_pull_person_figure`, the figures per
+  responsible person over every workgroup a reader reads (`agent_hub.pulls.persons`).
 
 A repository becomes counted, or is no longer, in one step for all of its rows (`settle`), so no reader meets a sum of
 some of them.
@@ -47,7 +48,8 @@ completely yet. The pull
 requests of the last ones lie in tables of their own (`COVERED` beside `CORE`), because no rule of a core repository
 holds for them: their rows are `hub.covered_pull_shown`, their next step is `not_core` or why GitHub did not answer
 for one (`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the
-repositories and one set of figures, so a total is the number of the rows of both tables. A repository counts once:
+repositories and one set of figures, so a total is the number of the rows of both tables that are no release. A
+repository counts once:
 one that becomes a core repository leaves the covered ones, and its old rows count no longer.
 
 A pull request the platform created counts by itself, whatever the hub can read of its repository (ADR-4675,
@@ -125,7 +127,10 @@ decision holds is no word of this list, it is named with its own condition (`Fac
 NEXT = ("session", "person", "author", "merge", "ci", "hub", "release")
 """Who acts next (`agent_hub.coordinator.nextstep.actor`)."""
 ALL = "all"
-KINDS = ("feature", "release")
+RELEASE = "release"
+KINDS = ("feature", RELEASE)
+"""The kinds of the figures beside `ALL`, every open pull request: a release pull request of the flow is none of these
+(ADR-1516 section 18), so it stands in the figures of `RELEASE` alone."""
 AGES = (ALL, *age.AGES)
 OPEN, STATE, ACTOR, REPO, NO_TASK = "open", "state", "next", "repo", "no_task"
 WRITE = 1000
@@ -138,8 +143,9 @@ PERSON: LiteralString = (
 )
 """The responsible person of the task `tt`: `agent_hub.tasks.people.PERSON_SQL` over `tt` (a test keeps both equal)."""
 FACTS: LiteralString = (
-    "SELECT p.id, p.org_id, p.repo_id, p.number, p.created_at, coalesce(p.changed_at, p.read_at), p.release, tt.id,"
-    " tt.wg_id, "
+    "SELECT p.id, p.org_id, p.repo_id, p.number, p.created_at, coalesce(p.changed_at, p.read_at), "
+    + derive.flow_release_sql("p")
+    + ", tt.id, tt.wg_id, "
     + PERSON
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
     " 'ci', p.ci, 'release', p.release, 'base', p.base, 'title', p.title, 'labels', p.labels, 'merge_ready', "
@@ -169,7 +175,8 @@ FACTS: LiteralString = (
 """The open ones among the pull requests with what the central synchronizer stored of them (ADR-1137), a review as the
 pages show it (`review_source.SHOWN`), whether Review 2 follows the merge (`mergerules.FACT`), and their responsible
 task. The merge rule is read only where it decides something (`_due`): not for a release and not for a head that has a
-Review 2, so a pass every few seconds looks it up only for the pull requests that lack one."""
+Review 2, so a pass every few seconds looks it up only for the pull requests that lack one. Whether it counts is the
+rule of the flow (`derive.flow_release_sql`); the facts of its reviews and its merge keep the stored `release`."""
 
 
 def _due(item: Mapping[str, Any], run: int) -> bool:
@@ -246,6 +253,7 @@ class Facts:
     created_at: datetime
     changed_at: datetime
     release: bool
+    """It is a release pull request of the flow (`derive.flow_release`), which no count of the open ones holds."""
     task: UUID | None
     wg: UUID | None
     person: UUID | None
@@ -514,14 +522,14 @@ FIGURES: LiteralString = (
 )
 
 
-def places(row: Sequence[Any]) -> tuple[list[str], tuple[str, str], list[tuple[str, str]]]:
+def places(row: Sequence[Any]) -> tuple[list[str], tuple[str, ...], list[tuple[str, str]]]:
     """The ages, the kinds and the figures (name and key) a row of `_cells` counts in, from its columns after the person
-    and before the count: every age it is older than, all and its own kind."""
+    and before the count: every age it is older than, and its kinds (`KINDS`)."""
     hours, release, state, actor, repo, no_task = row
     ages = [ALL, *(choice for choice, least in age.AGES.items() if hours >= least)]
     names = [(OPEN, ""), (STATE, state), (ACTOR, actor), (REPO, str(repo)), *([(NO_TASK, "")] if no_task else [])]
     names += [(STATE, REVIEW)] if state in REVIEWS else []
-    return ages, (ALL, KINDS[release]), names
+    return ages, (RELEASE,) if release else (ALL, KINDS[0]), names
 
 
 def figures(cells: Iterable[Sequence[Any]]) -> Counter[Key]:
@@ -575,8 +583,9 @@ def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
             for wg, person, older, kind, name, key in changed[start : start + WRITE]
         ]
         connection.execute(FIGURES, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    whole = (None, ALL, ALL, OPEN, "")  # the total of a workgroup: which ones had a counted pull request before
-    before = [key[0] for key in kept if key[0] is not None and key[1:] == whole]
+    # the totals of a workgroup, its releases included: which ones had a counted row before
+    whole = [(None, ALL, kind, OPEN, "") for kind in (ALL, RELEASE)]
+    before = {key[0] for key in kept if key[0] is not None and key[1:] in whole}
     return len(changed) + persons.keep(connection, org_id, cells, now, before)
 
 

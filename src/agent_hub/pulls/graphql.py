@@ -19,7 +19,7 @@ Four queries, each asking `rateLimit { remaining resetAt }` (the guard of `githu
   one (`withComments`, `withContexts`): GitHub leaves the other list out of that answer, and `parse_pull` is told
   which lists were asked;
 - `LIVES_QUERY`: one page of 100 pull requests of a repository in every state, the one changed last first, each with the
-  times GitHub opened, closed, merged and reopened it, for the course of the open ones over time
+  branches and the times GitHub opened, closed, merged and reopened it, for the course of the open ones over time
   (`agent_hub.pulls.lives`).
 
 The parsers take GitHub's `data` and answer frozen dataclasses; a field missing or of another type than GitHub
@@ -991,7 +991,7 @@ LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
     pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title state createdAt updatedAt closedAt
+        number title state createdAt updatedAt closedAt baseRefName headRefName
         timelineItems(last: 100, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
           pageInfo { hasPreviousPage startCursor }
           nodes {
@@ -1040,6 +1040,8 @@ class Life:
     updated_at: datetime
     ended_at: datetime | None
     """`closedAt` of one that is not open."""
+    base: str
+    head: str
     events: Events
     older: str | None
     """The cursor of the events before these (`LIFE_QUERY`), None when there are none."""
@@ -1082,6 +1084,8 @@ def _life(node: Any) -> Life:
         created_at=_time(node, "createdAt"),
         updated_at=_time(node, "updatedAt"),
         ended_at=None if _text(node, "state") == "OPEN" else _time(node, "closedAt"),
+        base=_text(node, "baseRefName"),
+        head=_text(node, "headRefName"),
         events=events,
         older=older,
     )

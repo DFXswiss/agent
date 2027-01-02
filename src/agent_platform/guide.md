@@ -1817,7 +1817,8 @@ Of every other repository the hub keeps the open pull requests the platform crea
 Where the hub cannot read such a repository, the pull request stays in every list with the state the hub last knew and the reason, and never as ready.
 The state of a covered repository or of such a pull request is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
-It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
+It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone or because it is a release pull request.
+A release pull request takes `develop` into `staging`, `main` or `master`, or `staging` into `main` or `master`; the hub counts none as open, so the open `links` name none.
 Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
@@ -1836,7 +1837,7 @@ A link the platform already knows as merged or closed is not read: its `outcome`
 `merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
-`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
+`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours, no release pull request among them) and `people`: each
 responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
 first, as the platform counts them in one read; the counts add up to `stale`.
 The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner

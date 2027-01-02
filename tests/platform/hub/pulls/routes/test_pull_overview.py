@@ -37,6 +37,8 @@ from tests.platform.hub.test_volume_cache import Director, script
 
 Json = dict[str, Any]
 SETTING = ["Example-Org/App", "example-org/backend", "example-org/agent", "example-org/docs"]
+KINDS = (pulls_shown.ALL, pulls_shown.RELEASE)
+"""The figures of every open pull request, and the ones of the release pull requests, which are none of them."""
 
 
 def setting_path(desk: Desk) -> str:
@@ -246,8 +248,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
     assert plain(found) == {
         "repos": [
             {"repo": "example-org/docs", "open": 0},
-            # drafts, another author, another base, a release pull request and an ignored one: GitHub's open ones
-            {"repo": "Example-Org/App", "open": 5},
+            # drafts, another author, another base and an ignored one, and no release pull request (ADR-1516 section 18)
+            {"repo": "Example-Org/App", "open": 4},
             {"repo": "example-org/never", "open": None},
             {"repo": "example-org/failed", "open": None},
             {"repo": "example-org/unread", "open": None},
@@ -261,27 +263,28 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         ],
         # the summary of the page (owner decision of 2026-12-18): the sum of the counts the hub holds and how many it
         # does not hold
-        "total": 6,
+        "total": 5,
         "uncounted": 8,
     }
-    # the split of the total by kind, state, next actor and task, checked by the pass just now
+    # the split of the total by state, next actor and task, checked by the pass just now; the release pull request has
+    # figures of its own beside it
     assert found["counted_at"] == format_time(desk.hub.clock())
     assert {kind: (split["open"], split["no_task"]) for kind, split in found["figures"].items()} == {
-        "all": (6, 6),
+        "all": (5, 5),
         "feature": (5, 5),
         "release": (1, 1),
     }
-    whole = found["figures"]["all"]
-    states = {state: value for state, value in whole["states"].items() if value}
-    assert states == {"draft": 1, "review_missing": 4, "waiting": 1}  # no review is due for the release
-    assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
+    split = {kind: {name: value for name, value in found["figures"][kind]["states"].items() if value} for kind in KINDS}
+    assert split == {"all": {"draft": 1, "review_missing": 4}, "release": {"waiting": 1}}  # no review is due for it
+    acts = {kind: {name: value for name, value in found["figures"][kind]["next"].items() if value} for kind in KINDS}
+    assert acts == {"all": {"author": 5}, "release": {"release": 1}}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
     desk.fleet.rows("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s RETURNING id", done, recovering)
     count(desk)
     after = get(desk, counts_path(desk))
     assert {"repo": "example-org/recovering", "open": 2} in after["repos"]
-    assert (after["total"], after["uncounted"]) == (8, 7)
+    assert (after["total"], after["uncounted"]) == (7, 7)
     # every member reads the same counts; the ignore list of a person changes nothing
     assert get(desk, counts_path(desk), actor=desk.scene.writer) == get(desk, counts_path(desk))
 
@@ -457,7 +460,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     seeder.pull_overview(org, SimpleNamespace(id=str(desk.scene.admin.id)), 1)
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
-    assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
     # stored as the hub stores a release pull request (`agent_hub.pulls.derive`): class `release`, never counted, so
     # the repositories page of ADR-1137 counts the four feature pull requests open and the two release ones apart
     summary = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/summary")
@@ -483,11 +486,11 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     seeder.read_core()
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
-    assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
     # its past counts as read, so the chart over time has its line without a reader of GitHub (ADR-1516 section 17)
     assert course.run_job(desk.hub.app.state.hub) == 1
     chart = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/open-history?days=1&form=3")
-    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 6)
+    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 4)
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
@@ -513,8 +516,8 @@ def open_list(desk: Desk, status: int = 200, actor: Any = None, **params: str) -
 
 def test_the_open_list_of_a_repository_holds_exactly_the_pull_requests_its_count_counts(desk: Desk, seed: Seed) -> None:
     """The owner's decision of 2026-12-19: the page of a selected repository lists exactly what its count counts -
-    drafts, another author and base, a release pull request, an ignored one and a repository read only for the
-    overview -, newest number first, in bounded pages, with GitHub's facts only."""
+    drafts, another author and base, an ignored one and a repository read only for the overview, and no release pull
+    request (ADR-1516 section 18) -, newest number first, in bounded pages, with GitHub's facts only."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now, coordinated=False)
     seed.pull(app, 1)
     seed.pull(app, 2, draft=True, **{"class": "draft"})
@@ -541,8 +544,8 @@ def test_the_open_list_of_a_repository_holds_exactly_the_pull_requests_its_count
     counted = {row["repo"]: row["open"] for row in get(desk, counts_path(desk))["repos"]}
     answer = open_list(desk, repo="example-org/APP")
     assert answer["repo"] == "Example-Org/App"
-    assert answer["open"] == counted["Example-Org/App"] == 5
-    assert [item["number"] for item in answer["pulls"]] == [7, 4, 3, 2, 1]
+    assert answer["open"] == counted["Example-Org/App"] == 4
+    assert [item["number"] for item in answer["pulls"]] == [7, 3, 2, 1]
     assert (answer["more"], answer["next"]) == (False, None)
     by_number = {item["number"]: item for item in answer["pulls"]}
     assert set(by_number[7]) == {
@@ -556,11 +559,12 @@ def test_the_open_list_of_a_repository_holds_exactly_the_pull_requests_its_count
         "updated_at",
         "ignored",
     }
-    assert (by_number[7]["ignored"], by_number[4]["release"], by_number[2]["draft"]) == (True, True, True)
+    assert (by_number[7]["ignored"], by_number[2]["draft"]) == (True, True)
+    assert not any(item["release"] for item in answer["pulls"])
     assert by_number[3]["author"] == "another"
     # the ignore list is the caller's: another member sees the same rows, none of them ignored
     other = open_list(desk, actor=desk.scene.writer, repo="example-org/app")
-    assert [item["number"] for item in other["pulls"]] == [7, 4, 3, 2, 1]
+    assert [item["number"] for item in other["pulls"]] == [7, 3, 2, 1]
     assert not any(item["ignored"] for item in other["pulls"])
     # no current read: no count and no row, never a row that looks current
     checked = format_time(desk.hub.clock())

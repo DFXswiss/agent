@@ -18,6 +18,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
 Amended 2026-12-31 by the owner's order of one filter for the whole page (section 16): a bar per responsible person takes the place of the chart over time and of the figures by age, and a person counts over every workgroup the reader reads.
 Amended 2026-12-31 (section 17): the chart over time comes back below the bars, with a past rebuilt from the times GitHub names, so that every point counts what the set filter and the total count.
+Amended 2027-01-02 (section 18): a release pull request is never counted as an open pull request; it stays in the list of the releases.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -25,7 +26,7 @@ Amended 2026-12-31 (section 17): the chart over time comes back below the bars, 
   The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`; with the one page they stand at `/o/:org/pulls/open?orepo=<owner>/<name>` (section 15).
   A filter by responsible person narrows the counts, the chart and the lists to one person's pull requests (sections 6 and 8).
   Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
-  A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
+  A count is every pull request GitHub lists as open without the release pull requests (section 18), and a dash where the hub holds no current read.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -90,6 +91,7 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 - `GET /v1/orgs/{org}/pulls/open-counts` (`org:member`) answers, per repository of the organization's setting in its order, the number of rows of `hub.core_pull` in the state `open` of that organization's listed repository of that name.
 - That number holds drafts, every author, every base, pull requests with or without a task and the ones a person ignores: it is GitHub's count of open pull requests.
+  Amended 2027-01-02: without the release pull requests (section 18).
 - It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
 - So a repository read for the first time, or first read after a read error before any reconciliation of it completed (a private repository refused `forbidden` from its first read), shows a dash until its first reconciliation wrote every open pull request, never the zero or the part written so far.
 - A repository that completed a reconciliation before its read error keeps that mark (`reconciled_at` only moves forward), so after the error it counts its stored open pull requests again from the first page on, as a repository between two reconciliations does.
@@ -122,6 +124,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
   Amended 2026-12-26: that sentence stands behind the i symbol of each page.
+  Amended 2027-01-02: neither figure holds a release pull request (section 18); they still differ in the bases, the ignored ones and the repositories.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
 ### 5. One entry "Pull Requests"
@@ -243,6 +246,7 @@ Amended 2026-12-26: on the page each of the two lists has at most ten entries, a
 - The one page shows "Every open pull request" (`#open`) right after the table of the repositories: every open pull request GitHub lists of a repository of the setting whose read is current, exactly the rows the counts of section 3 count, also those linked to no task and those of other authors.
 - The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, [KONZEPT E-93](../KONZEPT.md#e-93)); the page reads only that answer.
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
+  Amended 2027-01-02: the list and the counts take the releases of section 18, by head and base.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
   Since [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) it also names the next step, who has it, since when and until when, or that nothing works on it.
 - The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head, GitHub's merge state or a condition of the hub's merge are not through yet) and ready (`merge_ready` of ADR-1137 section 5).
@@ -527,6 +531,7 @@ The list pages:
   The list of the persons has the hub's order only, because an order by name would be made in the client.
 - With the one page off, the pages of sections 4 to 6 still filter, order and count in the client; they stand in [part D of the KONZEPT](../KONZEPT.md#d-offen) as an open deviation from E-101.
 - `/o/:org/pulls/open` holds every kind; `?kind=feature` and `?kind=release` are its filter "Kind", and "Who acts next" (`?onext=`) is a filter beside the state.
+  Amended 2027-01-02: without the filter "Kind" it holds no release pull request (section 18).
 - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, as the hub counts them; the page names that workgroup and leads to the others.
 - A linked pull request whose state the hub does not know is not open: it stands on `…/pulls/all?held=unknown` with its reason and in no list and no figure of open pull requests.
   It is a filter of the existing list page rather than an address of its own, as `?kind=release` is.
@@ -584,7 +589,7 @@ A person's line counted one workgroup, an age had no figure before its migration
 
 The rules:
 
-- Every point counts the repositories the page counts now, for the person and the age of the filter, feature and release pull requests alike.
+- Every point counts the repositories the page counts now, for the person and the age of the filter, and since section 18 no release pull request.
 - A pull request counts at a time from its opening up to, and not at, its end; it is older than an age when GitHub opened it longer before that time.
 - The last point is the stored total of the page for the same filter at the time it was counted, read in one snapshot of the database with the points, so both are one number.
   No point is newer than that total: the job counts a slot only once the total is of that slot or later.
@@ -667,6 +672,52 @@ The page:
 
 There is no feature switch.
 
+### 18. A release pull request is never counted as an open pull request
+
+Amendment of 2027-01-02: a release pull request only carries on what was counted while it was open itself, so it made every total, bar and age figure larger than the work that is open.
+No count of open pull requests holds one, in any repository, with or without a task; the interface is `contracts/changes/PULLS-RELEASES-NOT-COUNTED.md`.
+
+What a release pull request is:
+
+- Its head is a branch of the release flow and its base a later one: `develop` into `staging`, `main` or `master`, and `staging` into `main` or `master`.
+- The branches decide because the hub stores them for every pull request of a core and of a covered repository; a title is free text, and the author is a person's account as often as the automation's.
+- One function decides it, `agent_hub.pulls.derive.flow_release`, with `flow_release_sql` as the same rule for a statement; a test holds both to one answer.
+- The stored fact `release` of ADR-1137 section 5 (the head alone) stays as it is, because the rules of reviews and merges read it.
+  A merge back from `staging` into `develop` and a pull request from `develop` into a work branch have that fact and are no release here: they count.
+
+What each place does:
+
+- `open-counts`: the total, the count of each repository, the bars and the figures of `all` and `feature` hold no release; `figures.release` holds them alone.
+- `open-list`, and `open-all` with `kind=feature` or `kind=all`, hold exactly the counted ones; `open-all` with `kind=release` is the list of the releases with its own total.
+- The card and the filter "Who acts next" have no entry for the actor `release`, because only a release has it and no counted figure holds one; the key stays in the answer with 0.
+- The page of one repository shows no badge "Release", because none of its rows is one.
+- The chart over time counts no release at any point, also none of the past: the hub counts every point anew, and of a pull request GitHub alone names it stores whether it is a release (`hub.pull_life.release`, migration `20270102023500_pull_life_release`).
+  Such a row of a hub from before says nothing about it: it counts until GitHub is asked again, which the next pass begins at once.
+- The snapshots of section 8 hold no release from the deployment on.
+  The ones before stay as they are (E-66), because each holds only how many pull requests were open, not which.
+  No present page draws them, so none needs to say since when.
+- The figures, the open list and the bars of a workgroup's links hold no link of a release, and neither does `agent-platform pr list --by-person`, which prints them.
+  The list of a task's own links still names it with its state.
+- The repositories page of ADR-1137 and the release overview are unchanged: they already keep the releases apart.
+
+Limits:
+
+- The rule does not read whether the repository has `staging`, because the hub stores no such fact for every core and covered repository.
+  So `develop` straight into `main` or `master` is a release in every repository; it carries one also where `staging` exists.
+- The hub stores no repository of the head, so a pull request from a branch `develop` of a fork into `main` is taken for a release.
+- A link whose pull request the hub knows from the read of its name alone counts, because that read holds no branches.
+- A pull request the platform created in a repository the hub cannot read counts, because its branches are not known there.
+- A merge back from `staging` into `develop` names who has its work as the next actor, like every counted pull request.
+  Its blocker `release` stays, because the hub does not merge it by itself.
+  With the actor `release` it would be in a total and in no entry of "Who acts next".
+- The guard of the open pull requests (ADR-1517 section 10) reads that actor and orders no wake while it is `person`.
+  So it no longer wakes the task's session for a merge back that only a person can move on: one a person is to decide on, or whose merge is held only by a condition a person ends, such as a closed gate of the hub's merges.
+  Before, the actor `release` hid that, and the session was woken for a step it cannot do.
+  No merge back gets a wake it did not get before, and every other wake of it stays.
+  The same holds for a pull request from `develop` into a work branch.
+
+There is no feature switch.
+
 ## Rejected alternatives
 
 - The first ten entries of each list on the overview (sections 9 to 12 until 2026-12-29): the same pull request stood in up to three lists of the page, each with a count of its own beside the figures.
@@ -690,6 +741,8 @@ There is no feature switch.
 - The old line while the past of a changed set is counted (section 17): it would end at another number than the total beside it.
 - Matching the line and the total by the time the hub counted them (section 17): that time moves with every pass, so two answers of the same numbers would seldom match.
 - One request for the figures and the line (section 17): each change of the period would read every figure of the page again, and a page opened before the deployment would ask for what its hub does not know.
+- The stored fact `release` as the rule of the counts (section 18): it looks at the head alone, so a merge back into `develop` would be in no count, and a changed meaning would change the rules of reviews and merges that read it.
+- Release pull requests recognized by their title or author (section 18): both change without the pull request becoming another one.
 - A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 - Figures per set of workgroups a caller reads (section 13): there are as many sets as members, and a sum over them in the request is what E-101 forbids.
   Superseded 2026-12-31 by section 16: only the workgroups with an open pull request make a set, members who read the same ones share it, and the job adds it up.

@@ -43,8 +43,9 @@ LIVES = f"""
 INSERT INTO hub.pull_life_repo (repo_id, org_id, read_at, due_at, counted_at)
 SELECT r.id, %(org)s, %(now)s, %(now)s::timestamptz + interval '1 day', %(now)s
 FROM hub.core_repo r WHERE r.org_id = %(org)s;
-INSERT INTO hub.pull_life (repo_id, number, org_id, created_at, opened, closed, ended_at, stored_at)
-SELECT r.id, 100000 + n, %(org)s, x.at, ARRAY[x.at], ARRAY[x.at + interval '2 days'], x.at + interval '2 days', %(now)s
+INSERT INTO hub.pull_life (repo_id, number, org_id, created_at, opened, closed, ended_at, release, stored_at)
+SELECT r.id, 100000 + n, %(org)s, x.at, ARRAY[x.at], ARRAY[x.at + interval '2 days'], x.at + interval '2 days', false,
+  %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, {LONG_ENDED}) n CROSS JOIN LATERAL {LONG}
 WHERE r.org_id = %(org)s AND r.full_name = 'example-org/repo-1';
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
@@ -57,8 +58,8 @@ WHERE r.org_id = %(org)s AND r.full_name = 'example-org/repo-1';
 INSERT INTO hub.pull_course_line (org_id, reach, who, age, points, stored_at)
 SELECT %(org)s, gen_random_uuid(), 'none', a.age, array_fill(1, ARRAY[{course.SLOTS}]), %(now)s
 FROM generate_series(1, {FORMER}) CROSS JOIN (VALUES ('all'), ('24h'), ('3d'), ('7d')) a(age);
-INSERT INTO hub.pull_life (repo_id, number, org_id, created_at, opened, closed, ended_at, task_id, stored_at)
-SELECT r.id, {PULLS} + n, %(org)s, x.at, ARRAY[x.at], ARRAY[x.at + interval '2 days'], x.at + interval '2 days',
+INSERT INTO hub.pull_life (repo_id, number, org_id, created_at, opened, closed, ended_at, release, task_id, stored_at)
+SELECT r.id, {PULLS} + n, %(org)s, x.at, ARRAY[x.at], ARRAY[x.at + interval '2 days'], x.at + interval '2 days', false,
   (SELECT t.id FROM hub.task t WHERE t.org_id = %(org)s ORDER BY t.id OFFSET (n %% {PEOPLE}) LIMIT 1), %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, {ENDED}) n
 CROSS JOIN LATERAL (SELECT %(now)s::timestamptz - (3 + n %% 26) * interval '1 day' AS at) x WHERE r.org_id = %(org)s;

@@ -58,20 +58,23 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
     path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
   });
-  // figures only, no pull request; the seed's two open release pull requests are the core repository's. The figure is the
-  // one of the kinds: "release" is a next step as well
+  // figures only, no pull request; the seed's two open release pull requests are the core repository's, and they are in
+  // no other figure (ADR-1516 section 18), so the card "Who acts next" has no entry for them
   const page = volume.page;
+  const next = page.getByTestId('pulls.one.next').locator('[data-testid="pulls.count"]');
+  await expect(next).toHaveCount(6);
+  await expect(page.getByTestId('pulls.one.next').locator('[data-id="release"]')).toHaveCount(0);
   const releases = page.getByTestId('pulls.one.kinds').locator('[data-testid="pulls.count"][data-id="release"]');
   await expect(releases).toHaveAttribute('data-count', '2');
   await expect(page.getByTestId('pulls.every.row')).toHaveCount(0);
   await expect(page.getByTestId('pulls.item')).toHaveCount(0);
-  // the bars add up to the one total: those linked to the big task, and the two release pull requests without a task
+  // the bars add up to the one total: those linked to the big task alone, since the two release pull requests without a
+  // task do not count
   const bars = page.getByTestId('pulls.one.bar');
-  await expect(bars).toHaveCount(2);
-  await expect(bars.last()).toHaveAttribute('data-person', 'none');
-  const counts = await bars.evaluateAll((all) => all.map((bar) => Number((bar as HTMLElement).dataset.count)));
-  expect(counts[1]).toBe(2);
-  await expect(page.getByTestId('pulls.one.total')).toHaveAttribute('data-count', String(counts[0]! + counts[1]!));
+  await expect(bars).toHaveCount(1);
+  await expect(bars.first()).not.toHaveAttribute('data-person', 'none');
+  const count = (await bars.first().getAttribute('data-count'))!;
+  await expect(page.getByTestId('pulls.one.total')).toHaveAttribute('data-count', count);
   // the chart over time stands below the bars once the hub counted the past (section 17)
   const history = page.getByTestId('open-pulls.history');
   await expect(history).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
@@ -146,16 +149,15 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
     // its open pull requests: the list must show rows (the seed keeps the repository's read current)
     ready: (page) => page.getByTestId('pulls.every.row').first(),
   });
-  // the hub's count and the newest open pull request first: of the seed's `core_pulls` every third one is merged, and
-  // the seed's two open release pull requests after them (`develop` -> `staging` and `staging` -> `main`, numbered
-  // `core_pulls + 1` and `+ 2`) count as open too, the second one the newest
+  // the hub's count: of the seed's `core_pulls` every third one is merged, and the seed's two open release pull requests
+  // (`develop` -> `staging` and `staging` -> `main`, the newest of all) are not counted and not in this list
   const page = volume.page;
   const pulls = volume.data.counts.core_pulls ?? 0;
-  const open = pulls - Math.floor(pulls / 3) + 2;
+  const open = pulls - Math.floor(pulls / 3);
   await expect(page).toHaveURL(/\/pulls\/open\?.*orepo=DFXswiss%2Fagent/);
   await expect(page.getByTestId('pulls.open.total')).toHaveAttribute('data-total', String(open));
-  await expect(page.getByTestId('pulls.every.row').first().getByTestId('pulls.every.pull-title')).toHaveText(
-    'Release: staging -> main',
+  await expect(page.getByTestId('pulls.every.row').first().getByTestId('pulls.every.pull-title')).not.toHaveText(
+    /^Release: /,
   );
   await expect(page.getByTestId('pulls.open.empty')).toHaveCount(0);
 });

@@ -129,8 +129,9 @@ def named(connection: Any, full_name: str, github_id: int | None = None) -> list
 # --------------------------------------------------------------------------------------------------------- the facts
 
 FACTS: LiteralString = (
-    "SELECT p.id, p.org_id, p.repo_id, p.number, p.created_at, coalesce(p.changed_at, p.read_at), p.release, tt.id,"
-    " tt.wg_id, "
+    "SELECT p.id, p.org_id, p.repo_id, p.number, p.created_at, coalesce(p.changed_at, p.read_at), "
+    + derive.flow_release_sql("p")
+    + ", tt.id, tt.wg_id, "
     + shown.PERSON
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
     " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', p.merge_ready,"

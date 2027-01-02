@@ -3330,6 +3330,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as `core_pull_counted`, `core_pull_figure` and the three `core_pull_open_*` tables below), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
     `merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`) is the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean (ADR-1869 section 7), null for every other.
+    `release`: a release pull request by its head and base (`agent_hub.pulls.derive.flow_release`, ADR-1516 section 18), which is not the wider `core_pull.release`; the same column of `covered_pull_shown` says the same.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
     This table and those five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
@@ -3357,6 +3358,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)
   - Notes: how many counted rows of `core_pull_shown` a scope holds; `wg_id` null is the whole setting, and `key` the state (also `review`, both states of a review), the next actor or the repository's ID.
     A figure without a row is 0.
+    A release pull request is in the figures of the kind `release` alone; `all` holds every other one (ADR-1516 section 18), as in the next table, whose bars hold no release either.
 - Table: `core_pull_person_figure` **(new, ADR-1516 section 16)**
   - Columns: `id` PK, `org_id`, `reach` uuid, `who`, `age`, `kind`, `name` (those of `core_pull_figure`, `person`, `known`), `key`, `value` (above 0), `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
   - Keys: UNIQUE (`org_id`, `reach`, `who`, `age`, `kind`, `name`, `key`) (`core_pull_person_figure_once`)
@@ -3369,11 +3371,12 @@ The backup exports none of them: a restored hub projects its audit again.
     After a change of access the job `coordinator.readers`, woken by the signal `log.appended`, counts the table at once.
     Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
 - Table: `pull_life` **(new, ADR-1516 section 17)**
-  - Columns: PK (`repo_id`, `number`), `org_id`, `created_at`, `opened` timestamptz[], `closed` timestamptz[], `ended_at` NULL, `task_id` NULL, `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
+  - Columns: PK (`repo_id`, `number`), `org_id`, `created_at`, `opened` timestamptz[], `closed` timestamptz[], `ended_at` NULL, `task_id` NULL, `release` boolean NULL, `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
   - Keys: index (`repo_id`, `ended_at`) (`pull_life_ended`)
   - Notes: when a pull request of a counted repository was open (hub migration `20261231104300_pull_course`, as the next three tables): `opened` holds its creation and each reopening, `closed` the end of each of these times, one fewer while it is open.
     Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`), each only while it holds the organization's advisory lock `pull_course:<org>`, for which no statement waits.
     `repo_id` is a row of `core_repo` or `covered_repo`; `task_id` counts only where the hub keeps no row of the pull request itself.
+    So does `release` (hub migration `20270102023500_pull_life_release`, ADR-1516 section 18): a release pull request, which the chart counts at no time; null in a row of a hub from before, until GitHub is asked again.
     The four tables are derived (§2.10, class `3c`) and in no export: a restored hub reads and counts them again.
 - Table: `pull_life_repo` **(new, ADR-1516 section 17)**
   - Columns: `repo_id` PK, `org_id`, `read_at` NULL, `due_at`, `counted_at`, `failure` NULL (a code), `failed_at` NULL (only with `failure`), `github_id` NULL, `held_since` NULL; writer grants SELECT, INSERT, UPDATE

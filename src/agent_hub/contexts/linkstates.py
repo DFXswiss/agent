@@ -62,7 +62,10 @@ group in every case: the device read the pull request of the link's own body.
 
 **The counted link** (`_counted`) of a pull request keeps the rule of PR-LINK-SAME: a link that has not ended before one
 that has, a watched one before another, then the newest. It alone is in a list and in a figure; an open obligation
-(ADR-1153) belongs to its own link and is counted there.
+(ADR-1153) belongs to its own link and is counted there. No link of a release pull request of the flow
+(`derive.flow_release`, ADR-1516 section 18) is counted: it is in no list and no figure of the open ones, while the
+list of its own task still holds it. The branches are those of the hub's row of the pull request (`hub.core_pull` or
+`hub.covered_pull`); one only the own read of its name knows has none, and it counts.
 
 **The age** counts from GitHub's opening (`hub.core_pull.created_at`), else from the oldest link that has not ended. The
 class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than. `opened_known` says
@@ -242,7 +245,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import next_pass
 from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
-from agent_hub.pulls import age
+from agent_hub.pulls import age, derive
 from agent_hub.pulls import frames as pull_frames
 from agent_hub.pulls.held import MEMBERS, READER_HOLDS, TIE
 from agent_hub.sessions.effects import Effects
@@ -368,6 +371,8 @@ class Fact:
     """The state of the row the hub keeps of a pull request outside the core repositories (`hub.covered_pull`)."""
     covered_at: datetime | None = None
     """The hub's time of that state, null for one it never read."""
+    release: bool = False
+    """Whether the pull request is a release of the flow (`derive.flow_release`), by either of the hub's rows of it."""
     foreign: bool = False
     """Whether the link's own name says another pull request than its group is (`_as_of`)."""
 
@@ -506,7 +511,8 @@ def _facts_sql() -> str:
         " c.id IS NOT NULL AND r.unlisted_at IS NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
         " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false),"
         " r.coordinated IS TRUE AND EXISTS (SELECT 1 FROM hub.core_pull_facts h WHERE h.repo_id = r.id"
-        " AND h.number = coalesce(x.number, p.number) AND h.facts ->> 'fork' = 'true'), o.state, o.at"
+        " AND h.number = coalesce(x.number, p.number) AND h.facts ->> 'fork' = 'true'), o.state, o.at,"
+        f" coalesce({derive.flow_release_sql('c')}, {derive.flow_release_sql('o')}, false)"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -520,13 +526,13 @@ def _facts_sql() -> str:
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
         " LEFT JOIN LATERAL (SELECT p.repo, p.state, p.read_at, p.read_error, p.github_at WHERE x.repo_id IS NULL"
         " OR (p.org_id = r.org_id AND p.repo = r.full_name AND p.number = x.number)) d ON true"
-        " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at FROM hub.core_pull z"
-        " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
+        " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at, z.base, z.head"
+        " FROM hub.core_pull z WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
         # outside the core repositories: an end counts from its write, an open state only from a read of GitHub; without
         # a webhook nobody reads a pull request the platform did not create, so its row says nothing
         " LEFT JOIN LATERAL (SELECT z.state, CASE WHEN z.state = 'open' THEN z.read_at"
-        " ELSE greatest(z.read_at, z.changed_at) END AS at FROM hub.covered_repo y JOIN hub.covered_pull z"
-        " ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
+        " ELSE greatest(z.read_at, z.changed_at) END AS at, z.base, z.head FROM hub.covered_repo y"
+        " JOIN hub.covered_pull z ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
         " AND (r.id IS NULL OR r.unlisted_at IS NOT NULL) AND y.org_id = p.org_id AND y.full_name = p.repo"
         " AND (y.state <> 'retired' OR z.state <> 'open') AND (z.platform OR NOT y.only_created) LIMIT 1) o ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
@@ -716,11 +722,16 @@ def _from_fork(link: Fact, pulls: Sequence[str | None], forks: set[str | None]) 
     return pull in forks or (len(pulls) == 1 and None in forks)
 
 
+def _release(links: Sequence[Fact], pulls: Sequence[str | None]) -> bool:
+    """Whether the pull request of `links` is a release of the flow: each one of `pulls` (`_pulls`) it can be is."""
+    return {*pulls} <= {link.pull for link in links if link.release}
+
+
 def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
     """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
     state, reason = _state_of(links)
     pulls = _pulls(links)
-    counted = _counted(links, pulls)
+    counted = None if _release(links, pulls) else _counted(links, pulls)
     opened, known = _opened(links)
     found = []
     hours = age_class(opened, now)

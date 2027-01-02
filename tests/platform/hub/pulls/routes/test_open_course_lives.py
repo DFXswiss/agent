@@ -757,6 +757,8 @@ def answer(*events: tuple[str, float], state: str = "OPEN", closed: float | None
         "createdAt": at(-50).isoformat(),
         "updatedAt": at(0).isoformat(),
         "closedAt": None if closed is None else at(closed).isoformat(),
+        "baseRefName": "staging",
+        "headRefName": "develop",
         "timelineItems": {
             "pageInfo": {"hasPreviousPage": False, "startCursor": None},
             "nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events],
@@ -790,6 +792,7 @@ def test_the_times_of_githubs_events(events: Any, present: str, closed: float | 
     [life], cursor = parse_lives(answer(*events, state=present, closed=closed))
     opened, ended = times
     assert life.spans == (tuple(map(at, opened)), tuple(map(at, ended)))
+    assert (life.base, life.head) == ("staging", "develop")
     assert (life.number, life.title, life.created_at, life.updated_at, cursor) == (
         *(7, "Add the export", at(-50), at(0)),
         None,

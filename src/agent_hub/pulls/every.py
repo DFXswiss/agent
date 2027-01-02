@@ -3,9 +3,10 @@ order of 2026-12-22; the feature `pulls_one_page`): `GET /v1/orgs/{org}/pulls/op
 "Pull Requests".
 
 The rows are exactly the pull requests `agent_hub.pulls.overview.counts` counts - every open pull request GitHub lists
-of a repository of the setting with a current count, drafts, every author and base, with or without a task. The list
-selects, sorts and answers what the job `coordinator.next_steps` stored (`agent_hub.pulls.shown`, ADR-1516 section 13,
-KONZEPT E-101) and works out nothing:
+of a repository of the setting with a current count, drafts, every author and base, with or without a task, and no
+release pull request of the flow (ADR-1516 section 18). Those are listed with `kind=release` alone, with a total of
+their own; `kind=all` and `kind=feature` hold the same rows. The list selects, sorts and answers what the job
+`coordinator.next_steps` stored (`agent_hub.pulls.shown`, ADR-1516 section 13, KONZEPT E-101) and works out nothing:
 
 - GitHub's facts: repository (as the setting names it), number, title, author, draft, base, created and updated time,
   and the time of the newest change the reader saw (`changed_at`: the pull request, a check of its head or one of its
@@ -182,8 +183,7 @@ class Filter:
 def _conditions(found: Filter, scope: persons.Scope) -> LiteralString:
     """The condition on the counted rows `s` of either table (`shown.SOURCES`) for the filters that are set."""
     conditions = scope.rows("s")
-    if found.kind != shown.ALL:
-        conditions += " AND s.release = %(release)s"
+    conditions += " AND s.release = %(release)s"
     if found.repo is not None:
         conditions += " AND s.repo_id = %(repo)s"
     if found.state is not None:
@@ -322,7 +322,7 @@ def open_all(
     size = OPEN_ALL_MAX if found.limit is None else found.limit
     params: dict[str, Any] = {
         "org": org_id,
-        "release": found.kind == "release",
+        "release": found.kind == shown.RELEASE,
         "repo": repo,
         "states": list(shown.REVIEWS) if found.state == shown.REVIEW else [found.state],
         "actor": found.actor,

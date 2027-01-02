@@ -31,7 +31,8 @@ HEAD = "a" * 40
 
 @dataclass(frozen=True)
 class Past:
-    """A pull request the test invents: when it was opened and closed, whose it is (None without a task) and whether the
+    """A pull request the test invents: when it was opened and closed, whose it is (None without a task), its branches
+    where it is a release pull request (`head`, `base`), which counts at no time (ADR-1516 section 18), and whether the
     hub keeps a row of it."""
 
     repo: str
@@ -40,7 +41,7 @@ class Past:
     closed: tuple[datetime, ...]
     wg: str | None
     person: str | None
-    release: bool
+    flow: tuple[str, str] | None
     kept: bool
 
     @property
@@ -68,9 +69,12 @@ class Past:
         ends = [("ClosedEvent", iso(at)) for at in self.closed]
         if not self.is_open and self.number % 2 == 0:  # GitHub answers a merge as both events
             ends.insert(-1, ("MergedEvent", ends[-1][1]))
+        head, base = self.flow or (f"feature-{self.number}", "develop")
         return FakePull(
             self.number,
             HEAD,
+            head=head,
+            base=base,
             title=f"Pull {self.number}",
             state="OPEN" if self.is_open else "CLOSED",
             created=iso(self.opened[0]),
@@ -119,13 +123,13 @@ class Story:
         closed: tuple[float, ...] = (),
         *,
         whose: tuple[str, str] | None = None,
-        release: bool = False,
+        flow: tuple[str, str] | None = None,
         kept: bool = True,
     ) -> Past:
         """A pull request opened and closed these hours before the start of the story."""
         wg, person = whose or (None, None)
         number = len(self.pasts) + 1
-        past = Past(repo, number, self._before(opened), self._before(closed), wg, person, release, kept)
+        past = Past(repo, number, self._before(opened), self._before(closed), wg, person, flow, kept)
         self.pasts.append(past)
         self.write(past)
         return past
@@ -139,7 +143,9 @@ class Story:
         self.github.repos[past.repo].pulls[past.number] = past.at_github()
         task = None if past.wg is None or past.person is None else self.task(past.wg, past.person)
         repo, covered = self.repos[past.repo], past.repo != CORE
-        values: dict[str, Any] = {"created_at": past.opened[0], "updated_at": past.updated, "release": past.release}
+        values: dict[str, Any] = {"created_at": past.opened[0], "updated_at": past.updated}
+        if past.flow is not None:
+            values |= {"release": True, "head": past.flow[0], "base": past.flow[1]}
         if not past.is_open:
             values |= {"state": "closed", "closed_at": past.closed[-1]}
         if covered:
@@ -150,8 +156,8 @@ class Story:
                 self._record(past, task)
             return
         if past.kept:
-            if past.release:
-                values |= {"counted": False, "class": "release", "head": "develop", "base": "staging"}
+            if past.flow is not None:
+                values |= {"counted": False, "class": "release"}
             self.seed.pull(repo, past.number, **values)
         if task is not None:
             link = {"id": self.seed.id(), "org_id": self.seed.org, "repo_id": repo, "number": past.number}
@@ -241,7 +247,8 @@ class Story:
     # --- what the answers have to be
 
     def expected(self, at: datetime, who: str | None, age: str | None, wgs: Iterable[str]) -> int:
-        return sum(past.was_open(at, age) and who in (None, past.bar(wgs)) for past in self.pasts)
+        counted = [past for past in self.pasts if past.flow is None]
+        return sum(past.was_open(at, age) and who in (None, past.bar(wgs)) for past in counted)
 
 
 TIMES = """
@@ -252,8 +259,10 @@ LEFT JOIN hub.core_pull c ON c.repo_id = l.repo_id AND c.number = l.number
 LEFT JOIN hub.covered_pull p ON p.repo_id = l.repo_id AND p.number = l.number
 LEFT JOIN hub.task t ON t.id = CASE WHEN c.id IS NOT NULL THEN c.responsible_task
   WHEN p.id IS NOT NULL THEN p.responsible_task ELSE l.task_id END
-WHERE l.org_id = %s
+WHERE l.org_id = %s AND NOT coalesce(c.release, p.release, l.release, false)
 """
+"""The stored times without the release pull requests; in the story every one with the stored fact `release` is one of
+the flow."""
 
 
 class Stored:
@@ -297,19 +306,24 @@ def tell(desk: Desk, seed: CoveredSeed, key: rsa.RSAPrivateKey) -> Story:
     story.add(COVERED, (500,), (100,), whose=(wg, writer), kept=False)
     story.add(CORE, (400, 200), (300, 50), whose=(wg, writer), kept=False)
     story.add(COVERED, (90,), whose=(wg, writer))
-    story.add(CORE, (10,), whose=(wg, writer), release=True)
+    story.add(CORE, (10,), whose=(wg, writer), flow=("develop", "staging"))
     story.add(CORE, (650,), (20,), whose=(default, writer))
     story.add(COVERED, (600, 30), (500,), whose=(default, writer))
     story.add(COVERED, (300,), (5,), whose=(secret, writer))
     story.add(CORE, (48,), whose=(secret, writer))
     story.add(COVERED, (700,), (60,), whose=(wg, admin), kept=False)
     story.add(CORE, (169,), whose=(wg, admin))
-    story.add(COVERED, (25,), whose=(wg, admin), release=True)
+    story.add(COVERED, (25,), whose=(wg, admin), flow=("develop", "main"))
     story.add(COVERED, (100,), whose=(secret, admin))
     story.add(CORE, (400,), (390,), kept=False)
     story.add(COVERED, (3,))
     story.add(CORE, (800,), (700,), kept=False)
     story.add(COVERED, (900,), (730,), kept=False)
+    # release pull requests that ended or are open for long, kept by the hub and known to GitHub alone
+    story.add(CORE, (500,), (200,), flow=("staging", "main"), kept=False)
+    story.add(COVERED, (450,), (250,), whose=(wg, writer), flow=("develop", "master"), kept=False)
+    story.add(COVERED, (350,), (40,), flow=("develop", "main"))
+    story.add(CORE, (200,), flow=("staging", "main"))
     put(desk, [CORE])
     return story
 

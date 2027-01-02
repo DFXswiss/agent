@@ -35,7 +35,7 @@ import { formatNumber } from '../../../core/i18n';
 import { AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
 import { ALL, isGroup, PERSON_KEY } from '../../../core/pulls/filters';
 import { LINK_SORTS, linkSort } from '../../../core/pulls/queries';
-import { NEXT, NO_TASK, STATES } from '../../../core/repos/openAll';
+import { COUNTED_NEXT, NO_TASK, STATES } from '../../../core/repos/openAll';
 import { UNKNOWN_REASONS } from '../../../core/store/slices/pulls';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import { Card } from '../../calm/Card';
@@ -545,7 +545,7 @@ function Figures({
           title={t('pulls.every.filter.next')}
           info={t('pulls.one.next.info')}
           age={age}
-          items={NEXT.map((next) => ({
+          items={COUNTED_NEXT.map((next) => ({
             id: next,
             label: t(`pulls.every.filter.next.${next}`),
             to: list({ [EVERY_KEYS.next]: next }),

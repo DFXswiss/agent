@@ -351,7 +351,7 @@ def competing(desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.Mo
         stored(desk)
         print(f"two passes at once, {name}: {counts} answers written, {len(waited)} pauses, {took:.0f} ms for both")
         rows, total, _took = pages_of(desk, {"kind": "all"})
-        assert len(rows) == total == REPOS * OPEN
+        assert len(rows) == total == REPOS * (OPEN - 2)  # two releases in each repository count in no list of open ones
         waited.clear()
 
 
@@ -434,7 +434,7 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
-    assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total + release_total
+    assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == {"draft", "conflict", "red", "review_missing"}

@@ -249,15 +249,8 @@ describe('the overview "Pull Requests" (switch on)', () => {
       waiting: '1',
       ready: '2',
     });
-    expect(card('next')).toEqual({
-      session: '8',
-      person: '0',
-      author: '0',
-      merge: '0',
-      ci: '0',
-      hub: '6',
-      release: '0',
-    });
+    // without an entry for the releases, which no counted figure holds (ADR-1516 section 18)
+    expect(card('next')).toEqual({ session: '8', person: '0', author: '0', merge: '0', ci: '0', hub: '6' });
     expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5' });
     // how many repositories are counted follows neither filter, so the way to them names no number
     const repos = screen.getByTestId('pulls.one.repos');
@@ -291,7 +284,10 @@ describe('the overview "Pull Requests" (switch on)', () => {
     expect(explained('open-pulls.info')).toContain('Open are the pull requests GitHub lists as open');
     expect(explained('open-pulls.person.info')).toContain('every figure of pull requests');
     expect(explained('open-pulls.person.info')).toContain('The lookup of who worked on a pull request is not filtered');
-    expect(explained('pulls.one.kinds.info')).toContain('one whose head branch is develop or staging');
+    expect(explained('pulls.one.kinds.info')).toContain('takes develop into staging or main, or staging into main');
+    // the hub counts no release pull request as an open one, and the page says so at both places
+    expect(explained('pulls.one.kinds.info')).toContain('It is not in the number of open pull requests above');
+    expect(explained('open-pulls.info')).toContain('Release pull requests are in no count of open ones.');
     // the parts from top to bottom
     const order = [
       'open-pulls.title',

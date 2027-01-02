@@ -8,7 +8,8 @@
     ["closed", "ARRAY"],
     ["ended_at", "timestamp with time zone"],
     ["task_id", "uuid"],
-    ["stored_at", "timestamp with time zone"]
+    ["stored_at", "timestamp with time zone"],
+    ["release", "boolean"]
   ],
   "primary_key": ["repo_id", "number"],
   "indexes": ["(repo_id, ended_at)"],
@@ -19,7 +20,8 @@
   "notes": {
     "columns": [
       "when a pull request of a counted repository was open (ADR-1516 section 17, migration",
-      "20261231104300_pull_course)"
+      "20261231104300_pull_course); release: whether it is a release pull request, which counts at no time, null from a",
+      "hub that does not say it (section 18, migration 20270102023500_pull_life_release)"
     ],
     "plaintext_allowed": [
       "the repository's row ID, never a name"

@@ -1,6 +1,6 @@
 // Every open pull request of the repositories of the organization's overview setting on a page of its own (ADR-1516
-// section 12): `/o/:org/pulls/open`, of one kind with `?kind=feature` or `?kind=release`, the list the page "Pull
-// Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
+// section 12): `/o/:org/pulls/open`, and with `?kind=release` the release pull requests, which are in the list only then
+// because no count of open ones holds them (section 18). It is the list the page "Pull Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
 // repository, the number, the title and the author, the filters and orders of the hub, and every row (`OpenRow`).
 //
 // - The filters come with the link of a figure of the one page: the person (`person`) and the age (`age`), and the

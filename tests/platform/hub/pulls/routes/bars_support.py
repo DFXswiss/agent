@@ -109,7 +109,8 @@ def write(seed: CoveredSeed, repo: str, pull: Made, task: str | None) -> None:
     """The row of `pull` as the hub's readers write it, and its link to the responsible task."""
     opened = seed.now - timedelta(hours=pull.hours)
     if pull.repo == COVERED:
-        seed.covered_pull(repo, pull.number, created_at=opened, release=pull.release, responsible_task=task)
+        flow: Json = {"release": True, "head": "develop", "base": "main"} if pull.release else {}
+        seed.covered_pull(repo, pull.number, created_at=opened, responsible_task=task, **flow)
         return
     release: Json = {"release": True, "counted": False, "class": "release", "head": "develop", "base": "staging"}
     seed.pull(repo, pull.number, created_at=opened, **(release if pull.release else {}))
@@ -157,10 +158,12 @@ def people(answer: Json) -> dict[str, int]:
 def check(desk: Desk, actor: Any, pulls: Collection[Made], wgs: Collection[str], others: Iterable[str]) -> None:
     """Every answer to `actor`, who reads `wgs`, for each age and each bar - `none`, `hidden` and each of `others`,
     also one without a pull request - against a count over `pulls`: the bars add up to the total, and each figure is the
-    number of the rows of its list."""
+    number of the rows of its list. No release pull request is in any of them but in the figures and the list of the
+    kind `release` (ADR-1516 section 18)."""
     whose = (persons.NOBODY, persons.HIDDEN, *others)
     for choice in AGES:
-        kept = older(pulls, choice)
+        every_kind = older(pulls, choice)
+        kept = [pull for pull in every_kind if not pull.release]
         expected = Counter(bar_of(pull, wgs) for pull in kept)
         whole = bar(desk, "open-counts", actor, age=choice)
         assert people(whole) == dict(expected), choice
@@ -176,8 +179,8 @@ def check(desk: Desk, actor: Any, pulls: Collection[Made], wgs: Collection[str],
             }, said
             for kind, of_kind in (
                 ("all", mine),
-                ("feature", [pull for pull in mine if not pull.release]),
-                ("release", [pull for pull in mine if pull.release]),
+                ("feature", mine),
+                ("release", [pull for pull in every_kind if pull.release and bar_of(pull, wgs) == who]),
             ):
                 split = one["figures"][kind]
                 assert split["open"] == len(of_kind), (*said, kind)

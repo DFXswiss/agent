@@ -1493,6 +1493,52 @@ def test_the_list_and_its_figures_agree_after_every_change_before_the_next_pass(
     assert agreed(checkpoints) == [third]
 
 
+def test_no_link_of_a_release_pull_request_counts(checkpoints: Checkpoints) -> None:
+    """ADR-1516 section 18: a release pull request of the flow, in a core and in a covered repository, is in no open
+    list, no figure and no bar of the workgroup, while its task's own list still names it with its state. One whose base
+    is changed counts from the next pass on. Red before: each of them counted."""
+    task, _session = checkpoints.outbox.session()
+    scene, desk, now = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    flow = (("develop", "staging"), ("staging", "main"), ("develop", "main"), ("develop", "master"))
+    releases = [linked(checkpoints, task, number) for number in range(1, 5)]
+    held = [
+        tied(checkpoints, link, opened=100 * HOUR, head=head, base=base, release=True, counted=False)[1]
+        for link, (head, base) in zip(releases, flow, strict=True)
+    ]
+    outside, work = linked(checkpoints, task, 5), linked(checkpoints, task, 6)
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        outside,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    seed.covered_pull(seed.covered("third-org/free"), 165, head="develop", base="main")
+    tied(checkpoints, work, opened=100 * HOUR)
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == [work]
+    first = page(checkpoints, state="open", people="50")
+    assert (first["counts"]["open"], first["counts"]["stale"]) == (1, 1)
+    assert [row["count"] for row in first["stale_people"]] == [1]
+    assert {state_of(checkpoints, link) for link in (*releases, outside)} == {("open", None)}
+    assert {*tags(page(checkpoints, task=task))} == {*releases, outside, work}
+    desk.execute("UPDATE hub.core_pull SET base = 'feature-2' WHERE id = %s", held[2])
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == sorted((releases[2], work))
+
+
+def test_a_release_counts_while_another_pull_request_of_its_links_is_none() -> None:
+    """A group of links the hub's records say two pull requests of counts unless each of them is a release."""
+    release = replace(CORE, pull="R#1", release=True)
+    assert [row.counted for row in rows_of([release], {}, NOW)] == [False]
+    assert [row.counted for row in rows_of([release, replace(FACT, tag="b")], {}, NOW)] == [False, False]
+    other = replace(CORE, tag="b", pull="R#2")
+    assert sorted(row.counted for row in rows_of([release, other], {}, NOW)) == [False, True]
+    assert [row.counted for row in rows_of([release, replace(other, release=True)], {}, NOW)] == [False, False]
+
+
 def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints: Checkpoints) -> None:
     """KONZEPT E-101: every state, age class, `stale`, figure, person, total and shown fact is the stored value, changed
     here behind the job's back to one no link gives - and no answer follows from the links or the clock."""

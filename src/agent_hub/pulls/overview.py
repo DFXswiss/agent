@@ -38,10 +38,11 @@ compares a time.
 
 - `counts(...)`: `GET /v1/orgs/{org}/pulls/open-counts` (a member of the organization): per repository of the setting,
   in its order, the number of pull requests GitHub lists as open (drafts, every author, every base, with or without a
-  task, also the ones a person ignores). The count is null - "not available", never a false zero - while the
-  repository has no current count (`shown.settle`). `total` counts all of them (null while no repository has one) and
-  `uncounted` the repositories whose count is null; `figures` splits the total by kind, state, next actor and task, and
-  `counted_at` says when the hub last checked all of it. With `limit` (1 to `MAX_REPOS`,
+  task, also the ones a person ignores), without the release pull requests of the flow, which are in no count of the
+  open ones and have their own figures (`figures.release`, ADR-1516 section 18). The count is null - "not available",
+  never a false zero - while the repository has no current count (`shown.settle`). `total` counts all of them (null
+  while no repository has one) and `uncounted` the repositories whose count is null; `figures` splits the total by
+  state, next actor and task, and `counted_at` says when the hub last checked all of it. With `limit` (1 to `MAX_REPOS`,
   contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of the setting, for the preview of
   a page, and adds `repos_total`; the figures stay those of the whole setting. With `show=uncounted`
   (contracts/changes/PULLS-UNCOUNTED-REPOS.md) `repos` holds only the repositories `uncounted` counts, in the setting's
@@ -317,8 +318,8 @@ def _open_list(scope: persons.Scope, source: shown.Source) -> LiteralString:
         + (IGNORED if source is shown.CORE else "false")
         + " FROM (SELECT s.pull_id, s.number, s.state, s.release, s.created_at FROM "
         + source.shown
-        + " s WHERE s.org_id = %(org)s AND s.counted AND s.repo_id = %(repo)s AND s.age_hours >= %(hours)s"
-        " AND s.number < %(after)s"
+        + " s WHERE s.org_id = %(org)s AND s.counted AND NOT s.release AND s.repo_id = %(repo)s"
+        " AND s.age_hours >= %(hours)s AND s.number < %(after)s"
         + scope.rows("s")
         + " ORDER BY s.number DESC LIMIT %(limit)s) s JOIN "
         + source.pull

@@ -11,6 +11,7 @@ import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import {
   BLOCKERS,
+  COUNTED_NEXT,
   KINDS,
   NEXT,
   REVIEW,
@@ -301,7 +302,8 @@ describe('the row of an open pull request', () => {
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
       ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),
-      ...NEXT.flatMap((next) => [`every.next.${next}`, `every.filter.next.${next}`]),
+      ...NEXT.map((next) => `every.next.${next}`),
+      ...COUNTED_NEXT.map((next) => `every.filter.next.${next}`),
       ...KINDS.map((kind) => `every.${kind}.title`),
     ];
     for (const texts of [en.default, de.default] as Record<string, string>[]) {
@@ -391,6 +393,8 @@ describe('the filters of the list', () => {
     // the bar shows its first filters, the others stand behind "More filters"
     fireEvent.click(screen.getByTestId('calm.filter.more'));
     const state = document.querySelector('select[data-key="ostate"]')!;
+    const actors = [...document.querySelectorAll<HTMLOptionElement>('select[data-key="onext"] option')];
+    expect(actors.map((option) => option.value)).toEqual(['', ...COUNTED_NEXT]);
     expect(state).toHaveValue('review');
     await act(() => router.navigate(`/o/${t.org}/pulls/open?ostate=red`));
     await waitFor(() => expect(state).toHaveValue('red'));
@@ -440,6 +444,9 @@ describe('the parts of the list', () => {
       state: '',
       next: '',
     });
+    // nor is the actor of a release, which no counted pull request has: the list would be empty (ADR-1516 section 18)
+    expect(queryOf({ onext: 'release' }, 'newest', null, 'all').next).toBe('');
+    expect(COUNTED_NEXT).toEqual(['session', 'person', 'author', 'merge', 'ci', 'hub']);
     expect(queryOf({ ostate: 'red' }, 'newest', null, 'all').state).toBe('red');
     // both states of a review in one, which the hub filters by and stores a figure for
     expect(queryOf({ ostate: 'review' }, 'newest', null, 'all').state).toBe('review');

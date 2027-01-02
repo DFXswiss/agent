@@ -51,6 +51,9 @@ export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
 export const NEXT = ['session', 'person', 'author', 'merge', 'ci', 'hub', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
+/** Who acts next on a counted pull request: only a release pull request has the actor `release`, and no count of the
+ *  open ones holds one, so its figure is always 0 (ADR-1516 section 18). */
+export const COUNTED_NEXT = NEXT.filter((next): next is Exclude<NextActor, 'release'> => next !== 'release');
 /** Which state of its next step holds (ADR-3368): `idle` says that nothing works on the pull request, `hidden` that its
  *  task lies in a workgroup the reader does not read. */
 export const WORK_KINDS = ['running', 'ordered', 'waiting', 'owner', 'idle', 'hidden'] as const;

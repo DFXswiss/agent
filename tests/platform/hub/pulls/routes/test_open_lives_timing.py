@@ -84,7 +84,8 @@ def answered(tasks: list[str], now: datetime) -> dict[int, Life]:
         opened = now - timedelta(minutes=5 * number)
         title = f"{tasks[number % TASKS][:8]} - Change {number}" if number % 3 == 2 else f"Change {number}"
         ended = None if number % 2 else opened + timedelta(minutes=4)
-        found[number] = Life(number, title, opened, now, ended_at=ended, events=(), older=None)
+        branches = {"base": "develop", "head": f"feature-{number}"}
+        found[number] = Life(number, title, opened, now, ended_at=ended, **branches, events=(), older=None)
     return found
 
 

@@ -4,8 +4,8 @@
 // number, title and author, the orders, the filter "Responsible person" of the shell's filter bar (C5) and the shared
 // windowed list.
 //
-// - Its rows are exactly the pull requests the count of the landing page counts (drafts, every author and base,
-//   release pull requests, with or without a task, also the ones the reader ignores; with a person only that person's),
+// - Its rows are exactly the pull requests the count of the landing page counts (drafts, every author and base, with or
+//   without a task, also the ones the reader ignores, no release pull request; with a person only that person's),
 //   newest number first, as the hub answers them in pages of 50 (`GET /v1/orgs/{org}/pulls/open-list`); the count
 //   stands in the intro, a dash while the hub holds no current read, and then there is no row.
 // - The end of the windowed list reads the next page, and only that one: its rows follow the ones on screen. How many
@@ -108,11 +108,6 @@ function OpenPullRow({ item }: RowProps<Row>) {
         {item.draft && (
           <span className={BADGE} data-testid="open-pulls.repo.draft">
             {t('repos.open.repo.draft')}
-          </span>
-        )}
-        {item.release && (
-          <span className={BADGE} data-testid="open-pulls.repo.release">
-            {t('repos.open.repo.release')}
           </span>
         )}
         {item.ignored && (

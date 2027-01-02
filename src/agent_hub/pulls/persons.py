@@ -1,8 +1,8 @@
 """The open pull requests per responsible person over every workgroup a reader reads (ADR-1516 section 16): the bars of
 the page "Pull Requests" and the figures and rows of one of them.
 
-Every counted pull request (`agent_hub.pulls.shown`) belongs to exactly one bar of a reader, so the bars add up to the
-total of the whole setting:
+Every counted pull request (`agent_hub.pulls.shown`) that is no release of the flow belongs to exactly one bar of a
+reader, so the bars add up to the total of the whole setting:
 
 - the responsible person, where the responsible task lies in a workgroup the reader reads;
 - `NOBODY`: no task is responsible, so no person is;
@@ -68,10 +68,12 @@ WRITE: LiteralString = (
 )
 DROP: LiteralString = "DELETE FROM hub.core_pull_person_figure WHERE id = ANY(%(ids)s)"
 ACTIVE: LiteralString = (
-    "SELECT f.wg_id FROM hub.core_pull_figure f WHERE f.org_id = %(org)s AND f.wg_id = ANY(%(wgs)s)"
-    " AND f.person_id IS NULL AND f.age = 'all' AND f.kind = 'all' AND f.name = 'open' AND f.key = '' AND f.value > 0"
+    "SELECT DISTINCT f.wg_id FROM hub.core_pull_figure f WHERE f.org_id = %(org)s AND f.wg_id = ANY(%(wgs)s)"
+    " AND f.person_id IS NULL AND f.age = 'all' AND f.kind IN ('all', 'release') AND f.name = 'open' AND f.key = ''"
+    " AND f.value > 0"
 )
-"""The workgroups of `wgs` with a counted pull request, by their stored figure."""
+"""The workgroups of `wgs` with a counted row, by their stored figures: also one whose only row is a release, as `keep`
+makes the reaches of every row."""
 FIGURES: LiteralString = (
     "SELECT f.who, f.kind, f.name, f.key, f.value FROM hub.core_pull_person_figure f WHERE f.org_id = %(org)s"
     " AND f.reach = %(reach)s AND f.who = ANY(%(who)s) AND f.age = %(age)s ORDER BY f.value DESC, f.key"
@@ -98,7 +100,8 @@ def figures(cells: Collection[Sequence[Any]], reaches: Iterable[Collection[UUID]
             who = NOBODY if wg is None else str(person) if wg in wgs else HIDDEN
             ages, kinds, names = shown.places(rest)
             for older in ages:
-                found[(reach, EVERYBODY, older, shown.ALL, PERSON, who)] += count
+                if shown.ALL in kinds:
+                    found[(reach, EVERYBODY, older, shown.ALL, PERSON, who)] += count
                 for kind in kinds:
                     for name, key in names:
                         found[(reach, who, older, kind, name, key)] += count
