@@ -313,6 +313,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
+        "sign_in_place": (
+            "latest",
+            "one row per automatic sign-in a device holds, replaced by its next report and gone 15 min after its last"
+            " one (requests.expire)",
+        ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
         "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),

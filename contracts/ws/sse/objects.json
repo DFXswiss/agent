@@ -81,6 +81,10 @@
         "task_usage": {
           "description": "the task totals of the chat's usage strip after a `usage` outbox item (computed by the hub once per item) and in the frame of a newly created main session (whose context share is not known yet); absent in frames of other state changes",
           "$ref": "../../api/objects.json#/$defs/task_usage"
+        },
+        "vm_corrected": {
+          "description": "the frame brings another `vm_id` for the newest transition, so it is newer than any other frame with this transition; absent otherwise",
+          "const": true
         }
       },
       "required": [
@@ -206,7 +210,11 @@
           "$ref": "../../common.json#/$defs/uuid"
         },
         "seq": {
-          "$ref": "../../common.json#/$defs/positive"
+          "$ref": "../../common.json#/$defs/count"
+        },
+        "place": {
+          "$ref": "../../common.json#/$defs/count",
+          "description": "the new place of a login that waits for memory on its device, 0 once it waits no more; seq is then the newest response, 0 before the first"
         }
       },
       "required": [
