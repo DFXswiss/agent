@@ -216,7 +216,8 @@ Consequences, from the log of production (all requests of the hub):
   In the four minutes after that the share rose again, to 9 to 19 %, with a median of 0.12 to 0.24 s.
 - Almost no request waits for a thread or a connection any more.
 - The registrations of operations wait longer: their median was 2 to 12 s before and 21 to 43 s in these minutes.
-  They wait for their turn at the audit lock, not for a connection. Fewer new ones arrived, about 75 a minute instead of about 95, and devices asked again for those that took longer than 30 s.
+  They wait for their turn at the audit lock, not for a connection.
+  Fewer new ones arrived, about 75 a minute instead of about 95, and devices asked again for those that took longer than 30 s.
   Two restarts of the hub fell into that time, so the log does not separate their backlog from the effect of this change.
 - The time a writer holds the audit lock is the limit that remains; this change does not shorten it.
 - The database had 40 of its 100 connections in use.
