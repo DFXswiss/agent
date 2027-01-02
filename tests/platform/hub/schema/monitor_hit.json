@@ -17,6 +17,12 @@
     ["told_at", "timestamp with time zone"],
     ["told_wake", "uuid"]
   ],
+  "sizes": [
+    ["digest", 43, "check: pattern of at most 43 characters"],
+    ["fingerprint", 43, "check: pattern of at most 43 characters"],
+    ["severity", 8, "check: one of 3 values"],
+    ["state", 7, "check: one of 2 values"]
+  ],
   "unique": [
     "task_id, digest) WHERE (state = 'open'::text"
   ],

@@ -8,6 +8,11 @@
     ["general", "ARRAY"],
     ["fable", "ARRAY"]
   ],
+  "unsized": [
+    "at",
+    "general",
+    "fable"
+  ],
   "primary_key": ["credential_id", "step", "owner_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

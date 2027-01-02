@@ -6,6 +6,9 @@
     ["since", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "invite_id"
+  ],
   "unique": [
     "invite_id"
   ],

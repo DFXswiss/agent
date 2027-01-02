@@ -17,6 +17,11 @@
     ["rule_id", "uuid"],
     ["run_id", "uuid"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 3 values"],
+    ["reason", 18, "check: one of 2 values"],
+    ["requested_kind", 4, "check: one of 2 values"]
+  ],
   "indexes": [
     "(next_at, task_id) WHERE (state = 'running'::text)"
   ],

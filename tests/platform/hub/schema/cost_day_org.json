@@ -8,6 +8,9 @@
     ["drifts", "integer"],
     ["drift_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 2 values"]
+  ],
   "primary_key": ["org_id"],
   "closed": [
     ["state", ["building", "ready"]]

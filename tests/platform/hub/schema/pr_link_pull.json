@@ -65,6 +65,13 @@
       "uuid"
     ]
   ],
+  "sizes": [
+    ["tag", 172, "check: length = 43 characters"],
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["source", 6, "check: one of 2 values"],
+    ["state", 6, "check: one of 3 values"],
+    ["read_error", 14, "check: one of 12 values"]
+  ],
   "primary_key": [
     "wg_id",
     "epoch",

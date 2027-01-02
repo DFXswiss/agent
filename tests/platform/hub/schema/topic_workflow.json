@@ -7,6 +7,9 @@
     ["updated_by", "uuid"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "mapping"
+  ],
   "primary_key": ["org_id", "topic_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -10,6 +10,9 @@
     ["thinking_tokens", "bigint"],
     ["cost_micro_usd", "bigint"]
   ],
+  "sizes": [
+    ["model_id", 800, "check: char_length <= 200 characters"]
+  ],
   "primary_key": ["session_id", "model_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

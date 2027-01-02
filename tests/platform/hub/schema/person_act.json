@@ -27,6 +27,22 @@
     ["failed_only", "boolean"],
     ["passed_over_total", "integer"]
   ],
+  "sizes": [
+    ["act", 8, "check: one of 8 values"],
+    ["repo", 201, "check: pattern of at most 201 characters"],
+    ["base", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["method", 6, "check: one of 3 values"],
+    ["node_id", 128, "check: pattern of at most 128 characters"],
+    ["workflow", 100, "check: pattern of at most 100 characters"],
+    ["branch", 255, "check: octet_length <= 255"],
+    ["role", 8, "check: one of 6 values"],
+    ["outcome", 17, "check: one of 8 values"],
+    ["state", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "passed_over"
+  ],
   "closed": [
     ["act", ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"]],
     ["method", ["merge", "squash", "rebase"]],

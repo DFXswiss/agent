@@ -12,6 +12,17 @@
     ["changed_at", "timestamp with time zone"],
     ["rank", "smallint"]
   ],
+  "sizes": [
+    ["key", 512, "check: char_length <= 128 characters"],
+    ["kind", 64, "check: pattern of at most 64 characters"],
+    ["ref", 512, "check: char_length <= 128 characters"],
+    ["name", 800, "check: char_length <= 200 characters"],
+    ["state", 64, "check: pattern of at most 64 characters"],
+    ["colour", 6, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "value"
+  ],
   "primary_key": ["key"],
   "closed": [
     ["colour", ["green", "yellow", "red", "grey"]]

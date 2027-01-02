@@ -13,6 +13,14 @@
     ["model", "text"],
     ["model_read", "boolean"]
   ],
+  "sizes": [
+    ["head", 256, "check: char_length <= 64 characters"],
+    ["run", 6, "check: one of 2 values"],
+    ["model", 128, "check: pattern of at most 128 characters"]
+  ],
+  "unsized": [
+    "tag"
+  ],
   "unique": [
     "wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL"
   ],

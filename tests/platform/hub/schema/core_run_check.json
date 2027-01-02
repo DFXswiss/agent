@@ -14,6 +14,13 @@
     ["next_at", "timestamp with time zone"],
     ["failure", "text"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["name", 1024, "check: octet_length <= 1024"],
+    ["state", 11, "check: one of 2 values"],
+    ["conclusion", 32, "check: pattern of at most 32 characters"],
+    ["failure", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["repo_id", "run_id"],
   "indexes": [
     "(posted_at) WHERE (state = 'in_progress'::text)",

@@ -9,6 +9,9 @@
     ["first_seq", "bigint"],
     ["last_seq", "bigint"]
   ],
+  "unsized": [
+    "prefix"
+  ],
   "primary_key": ["wg_id", "org_id", "prefix", "minutes", "start"],
   "plaintext_allowed": ["prefix"],
   "writer": ["SELECT"],

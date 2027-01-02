@@ -5,6 +5,12 @@
     ["events", "ARRAY"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["slug", 34, "check: pattern of at most 34 characters"]
+  ],
+  "unsized": [
+    "events"
+  ],
   "primary_key": ["slug", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

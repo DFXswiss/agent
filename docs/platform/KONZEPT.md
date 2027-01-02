@@ -5091,6 +5091,60 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
   The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
 
+<a id="e-111"></a>
+
+### E-111 – No large data in a database: content, history and series live outside it
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **Only what belongs in a database is in one.**
+     A database of the platform holds small structured state: references, hashes, counters, timestamps, states and short texts.
+  2. **Content lives outside.**
+     Large or unbounded content belongs in a store outside the database: binary pieces, archives, logs, transcripts, outputs, files, pictures and whole bodies.
+     The row keeps only the reference, the hash, the size and the state.
+  3. **The measure is the total of a column.**
+     What counts is the bytes a column holds in total: its largest value, times the rows that arise, times how long they stay.
+     A column of small values whose rows never go breaks the rule as much as a column of few large values; one large value in a handful of rows does not.
+  4. **History and series live outside.**
+     The database holds the live state the hub needs to answer and to decide.
+     Events and records of closed tasks, audit rows, deliveries, kept old rows, transitions, archives of removed rows and metric samples are appended to the store and read from there.
+  5. **Every database.**
+     The rule holds for the hub's PostgreSQL, the runner's device store, the guest journal, the record store and every other database the platform creates.
+  6. **The hub database stays within 2 GB.**
+     The bound counts tables, their indexes and their out-of-line data.
+  7. **The response-time rule stays as it is, with the same rank as the bound.**
+     Every endpoint of the Agent API and every database statement keeps its maximum ([E-87](#e-87)), and the endpoints run on the small database.
+- **How it is read:**
+  - **Live state is answered from the database alone.**
+    No request walks the store, lists a directory or scans files.
+  - **What a page of history needs in order to be found stays in the database** as small rows or is derived from a key.
+    The store is read by direct address only, a bounded number of bytes per request, and it is never searched.
+  - **Where that cannot hold for a read of history**, the endpoint gets its own written maximum with its reason, or the read becomes a background job whose status the Agent API serves.
+  - **A move is complete only when the endpoints it touches are measured within their maxima afterwards.**
+    A move that makes a call slower than its maximum is not merged.
+  - **The small database is itself the performance measure**: every move also leaves fewer and smaller indexes.
+  - Neither the rule nor any move has a feature switch.
+- **Not decided:**
+  - The sealed content of an event, which must reach its reader within one second ([E-105](#e-105)).
+  - The prepared answers of the fleet page, which [E-101](#e-101) stores so that a request stays within its maximum.
+  - A table that only passes the newest picture on.
+  - How [E-66](#e-66) is met once kept rows lie in the store, and how the audit chain stays verifiable there.
+  - Whether the payload of a transactional queue may stay in its row while it waits.
+  - Whether metric series go to the store or to the metrics system.
+  - The thresholds of the guard, which are a proposal: 8192 bytes per value, 1 MiB for a table with a fixed number of rows.
+- **Bezug:** Carries the bounded storage of the hub further: a bound per table is no longer enough, and whether a record kept by decision moves to the store needs the decision of each move.
+  Keeps [E-66](#e-66): the software still deletes nothing the hub received; where the received data lies changes, and that change needs its own decision.
+  Keeps [E-67](#e-67): the store holds what the database held and no copy of code.
+  Keeps [E-87](#e-87) unchanged and gives it the same rank as the bound.
+  Touches [E-101](#e-101) where a stored answer is large.
+- **Umsetzung:** offen – [ADR-5855](adr/5855-no-large-data-in-a-database.md) (pull request #5855) brings the rule texts, the measured state, the order of the moves and a static guard; it moves no data.
+  The guard makes every column that can hold large data declare its largest value or stand among those not examined yet, whose number it fixes.
+  It fails for a declared total that has no bound and is not on the list of deviations.
+  It does not judge a table whose columns all have a fixed width, also where its rows never go.
+  That a new column is not put among those not examined in exchange for an examined one is for the review.
+  Pull request #5846 puts the first content outside, the bytes of new context objects; the existing ones leave by their retention or a later move that is not yet ordered.
+  What the built state still holds is in [Offene Abweichungen](#d-offen).
+
 <a id="e-112"></a>
 
 ### E-112 – A VM leaves nothing on its device, and everything of an agent session lies centrally, stored once
@@ -5642,6 +5696,23 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The hub ends only a finished review subagent, and only where it leads the pull requests.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-111](#e-111) No large data in a database
+  - Gebauter Stand heute: The hub database measured 141 GB on 2027-01-02, against a bound of 2 GB; 52.8 GB of it are indexes.
+    Content lies in columns, and each of them grows in its own way.
+    `event.ct` has one row per event and is kept with the conversation; its table holds 44.6 GB.
+    `context_chunk.ct` and its archive have one row per piece of a checkpoint, archive or log and hold 23.5 GB.
+    `github_delivery_raw.body` has one row per delivery, about 85,000 a day, is never removed and took 17 GB of bodies in 13 days.
+    `row_history.old_values` has one row per deleted or overwritten row, is never removed and holds 4.2 GB.
+    `access_decision.candidates` (0.8 GB) and `job_memory.samples` (0.5 GB) have one row per decision and per job run and are never removed.
+    `attachment_chunk.ct` has one row per piece as long as the attachment exists and holds 95 MB.
+    History and series in tables whose rows never go: `audit` (one row per audited act; 44.3 GB, 32.9 GB of it indexes), the archives `<table>_removed`, the transitions, and the series (metric samples, rollups and hourly counts; together 8.0 GB).
+    Smaller content, replaced or per request: the sealed parts of monitor runs and checks, the envelopes of device requests and responses, the sealed answers of host requests, the pictures of `browser_live` and `request_picture`, and the prepared answers of `fleet_answer`.
+    In the runner store: the bodies of `outbox` and `outbox_held`, the local copies of sealed events, the parameters, results and answers of `operation`, the file lists of `git_tree`, `orchestrator_state.ct` and `central_kept_copy`; in the guest journal: `journal.body`.
+    What the guard finds is listed in `tests/platform/column_deviations.json`: 45 columns and 160 tables of the hub and 21 columns of the runner store.
+    Not listed are 22 more tables of the hub whose rows never go and whose columns all have a fixed width; they fall under the rule, and the guard does not judge them.
+    446 columns of the hub and 194 of the runner store are not examined yet, and the growth of the runner's tables is not verified.
+    Nothing measures the bytes of a column, and the guest journal, the record store and the local store of the agent tool have no guard.
+  - Schließt: #5846 for new context objects only; not yet ordered for the existing ones and every other column and table, in the order of [ADR-5855](adr/5855-no-large-data-in-a-database.md) section 11; the cases of its section 8 and the rules of its section 9 need the owner's decision first; the measurement per column and the alert at the bound are pull requests of their own (section 10)
 - Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
   - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.

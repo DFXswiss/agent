@@ -6,6 +6,13 @@
     ["owner_kind", "text"],
     ["owner_id", "uuid"]
   ],
+  "sizes": [
+    ["owner_kind", 7, "check: one of 5 values"]
+  ],
+  "unsized": [
+    "key_id",
+    "nonce"
+  ],
   "primary_key": ["key_id", "nonce"],
   "archive_indexes": [
     "(owner_kind, owner_id)"

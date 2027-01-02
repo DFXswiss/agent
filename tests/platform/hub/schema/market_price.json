@@ -12,6 +12,14 @@
     ["valid_from", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["resource", 6, "check: one of 5 values"],
+    ["unit", 9, "check: one of 5 values"],
+    ["provider", 800, "check: char_length <= 200 characters"],
+    ["product", 2000, "check: char_length <= 500 characters"],
+    ["region", 800, "check: char_length <= 200 characters"],
+    ["price_page", 8000, "check: char_length <= 2000 characters"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

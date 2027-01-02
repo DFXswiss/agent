@@ -13,6 +13,16 @@
     ["tokens_prepared", "boolean"],
     ["computed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["tenths", 64, "check: at most 10 elements of 4 bytes"]
+  ],
+  "unsized": [
+    "org_ids",
+    "releases",
+    "paused",
+    "zone",
+    "tokens"
+  ],
   "primary_key": ["user_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

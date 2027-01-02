@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["chat_id", "bigint"],
+    ["message_id", "bigint"],
+    ["session_id", "uuid"],
+    ["draft_id", "text"],
+    ["bot_id", "bigint"],
+    ["kind", "text"],
+    ["poll_id", "text"],
+    ["sent_date", "bigint"],
+    ["texts_ct", "bytea"],
+    ["answer_update", "bigint"],
+    ["closed", "boolean"],
+    ["close_attempts", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["kind", 7, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "draft_id",
+    "poll_id",
+    "texts_ct"
+  ]
+}

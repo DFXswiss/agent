@@ -10,6 +10,14 @@
     ["ended_at", "timestamp with time zone"],
     ["pairing_id", "uuid"]
   ],
+  "sizes": [
+    ["key_id", 40, "check: pattern of at most 40 characters"],
+    ["public_key", 65, "check: octet_length = 65"]
+  ],
+  "unsized": [
+    "credential_id",
+    "statement"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

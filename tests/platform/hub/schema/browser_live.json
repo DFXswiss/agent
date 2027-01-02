@@ -6,6 +6,10 @@
     ["frame", "jsonb"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["browser_id", 15, "check: pattern of at most 15 characters"],
+    ["frame", null, "none: the newest picture of a live browser; the schema has no CHECK on its size"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "unlogged": true
 }

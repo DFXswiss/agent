@@ -6,6 +6,9 @@
     ["last_hour", "integer"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["identity", 24, "check: pattern of at most 24 characters"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

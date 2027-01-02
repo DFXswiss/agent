@@ -12,6 +12,11 @@
     ["slot", "uuid"],
     ["credential_id", "uuid"]
   ],
+  "sizes": [
+    ["kind", 21, "check: one of 16 values"],
+    ["state", 9, "check: one of 5 values"],
+    ["envelope", null, "none: the sealed envelope of a device request; the schema has no CHECK on its size"]
+  ],
   "closed": [
     ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review", "github.person_act", "browser.operate"]],
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]

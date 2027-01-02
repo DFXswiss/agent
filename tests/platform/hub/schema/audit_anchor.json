@@ -13,6 +13,12 @@
     ["published_at", "timestamp with time zone"],
     ["signature", "bytea"]
   ],
+  "sizes": [
+    ["hash", 64, "check: pattern of at most 64 characters"],
+    ["kept_digest", 64, "check: pattern of at most 64 characters"],
+    ["hub_key_id", 64, "check: pattern of at most 64 characters"],
+    ["signature", 64, "check: octet_length = 64"]
+  ],
   "primary_key": ["seq"],
   "writer": ["SELECT"],
   "append_only": true,

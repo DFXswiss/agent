@@ -5,6 +5,10 @@
     ["counts", "jsonb"],
     ["entries", "jsonb"]
   ],
+  "unsized": [
+    "counts",
+    "entries"
+  ],
   "indexes": [
     "USING gin (entries jsonb_path_ops)"
   ],

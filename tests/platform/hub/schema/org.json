@@ -11,6 +11,10 @@
     ["rotation_pending", "jsonb"],
     ["platform_access_grant", "boolean"]
   ],
+  "unsized": [
+    "log_head_hash",
+    "rotation_pending"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["org_list_totals", "A", ["row", "update"], "list_total_mark"],

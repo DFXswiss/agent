@@ -1,0 +1,7 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["start_seq", "bigint"],
+    ["begun_at", "timestamp with time zone"]
+  ]
+}

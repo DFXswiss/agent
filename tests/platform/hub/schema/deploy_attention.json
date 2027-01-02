@@ -8,6 +8,9 @@
     ["not_after", "timestamp with time zone"],
     ["since", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["request", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["target_id", "user_id"],
   "indexes": [
     "(user_id, org_id, since, target_id)",

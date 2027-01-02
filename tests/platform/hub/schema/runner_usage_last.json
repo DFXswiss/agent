@@ -6,6 +6,9 @@
     ["entity_kind", "text"],
     ["entities", "integer"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 2 values"]
+  ],
   "primary_key": ["wg_id", "day", "owner_id", "entity_kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

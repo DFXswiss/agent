@@ -10,6 +10,13 @@
     ["last_used_at", "timestamp with time zone"],
     ["removed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["credential_id", 1023, "check: octet_length <= 1023"],
+    ["public_key", 65, "check: octet_length = 65"]
+  ],
+  "unsized": [
+    "transports"
+  ],
   "indexes": [
     "(user_id, last_used_at DESC, credential_id) WHERE (removed_at IS NULL)"
   ],

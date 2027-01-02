@@ -10,6 +10,11 @@
     ["published_at", "timestamp with time zone"],
     ["retired_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sha256", 64, "check: pattern of at most 64 characters"],
+    ["kind", 6, "check: one of 2 values"],
+    ["source_commit", 40, "check: pattern of at most 40 characters"]
+  ],
   "unique": ["build_id"],
   "indexes": [
     "(kind, ordinal DESC) WHERE (retired_at IS NULL)",

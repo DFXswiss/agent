@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["type", "text"],
+    ["items", "jsonb"],
+    ["kept_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["type", 512, "check: char_length <= 128 characters"]
+  ],
+  "unsized": [
+    "items"
+  ]
+}

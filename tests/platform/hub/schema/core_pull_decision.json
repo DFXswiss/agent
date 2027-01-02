@@ -19,6 +19,18 @@
     ["shown_rules", "jsonb"],
     ["shown_facts_built_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["assessed_sha", 64, "check: pattern of at most 64 characters"],
+    ["verdict", 7, "check: one of 6 values"],
+    ["rule_version", 128, "check: octet_length <= 128"],
+    ["ready_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "blockers",
+    "rules",
+    "shown_rules"
+  ],
   "primary_key": ["repo_id", "number"],
   "indexes": [
     "(repo_id, number) WHERE (verdict <> 'ended'::text)"

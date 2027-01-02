@@ -6,6 +6,9 @@
     ["set_by", "uuid"],
     ["set_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["setting", 3, "check: one of 2 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "text"],
+    ["lima_name", "text"],
+    ["golden_version", "text"],
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["state", "text"],
+    ["control_token_hash", "text"],
+    ["cpus", "integer"],
+    ["memory_mib", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["assigned_at", "timestamp with time zone"],
+    ["last_session_at", "timestamp with time zone"],
+    ["dedicated_task_id", "uuid"],
+    ["disk_gib", "integer"]
+  ],
+  "sizes": [
+    ["id", 11, "check: pattern of at most 11 characters"]
+  ],
+  "unsized": [
+    "lima_name",
+    "golden_version",
+    "state",
+    "control_token_hash"
+  ]
+}

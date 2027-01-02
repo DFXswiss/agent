@@ -10,6 +10,10 @@
     ["first_seq", "bigint"],
     ["last_seq", "bigint"]
   ],
+  "unsized": [
+    "action",
+    "result"
+  ],
   "primary_key": ["wg_id", "org_id", "minutes", "start", "action", "result"],
   "plaintext_allowed": ["result"],
   "writer": ["SELECT"],

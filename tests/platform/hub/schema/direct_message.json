@@ -14,6 +14,13 @@
     ["sig", "bytea"],
     ["read_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "header",
+    "ct"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["direct_message_kept", "A", ["row", "before", "delete", "update"], "direct_message_kept"],

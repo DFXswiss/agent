@@ -14,6 +14,12 @@
     ["cpu_seconds", "bigint"],
     ["cpu_core_seconds", "numeric"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "entity_id"
+  ],
   "primary_key": ["entity_kind", "entity_id", "ts"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

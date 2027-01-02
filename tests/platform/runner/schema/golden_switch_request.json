@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["requested_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["vm_id", 11, "check: pattern of at most 11 characters"]
+  ]
+}

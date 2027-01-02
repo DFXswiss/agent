@@ -16,6 +16,9 @@
     ["archived_at", "timestamp with time zone"],
     ["archived_by", "uuid"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 3 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

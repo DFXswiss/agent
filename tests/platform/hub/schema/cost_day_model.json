@@ -6,6 +6,9 @@
     ["tokens", "bigint"],
     ["value", "bigint"]
   ],
+  "unsized": [
+    "model_id"
+  ],
   "primary_key": ["org_id", "day", "model_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

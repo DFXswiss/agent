@@ -25,6 +25,17 @@
     ["ended_at", "timestamp with time zone"],
     ["red_cause_id", "uuid"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["action", 5, "check: one of 2 values"],
+    ["workflow", 100, "check: pattern of at most 100 characters"],
+    ["branch", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["lead_name", 32, "check: pattern of at most 32 characters"],
+    ["idempotency_key", 64, "check: pattern of at most 64 characters"],
+    ["state", 9, "check: one of 5 values"],
+    ["reason", 40, "check: pattern of at most 40 characters"]
+  ],
   "plaintext_allowed": [
     "repo",
     "branch"

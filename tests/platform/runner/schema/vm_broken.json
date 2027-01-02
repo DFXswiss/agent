@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["code", "text"],
+    ["marked_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["vm_id", 11, "check: pattern of at most 11 characters"]
+  ],
+  "unsized": [
+    "code"
+  ]
+}

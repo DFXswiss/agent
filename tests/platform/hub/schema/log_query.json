@@ -19,6 +19,11 @@
     ["started_at", "timestamp with time zone"],
     ["finished_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["logql", 8192, "check: char_length <= 2048 characters"],
+    ["direction", 8, "check: one of 2 values"],
+    ["outcome", 14, "check: one of 4 values"]
+  ],
   "primary_key": ["operation_id", "attempt"],
   "indexes": [
     "(wg_id, started_at DESC, operation_id DESC)",

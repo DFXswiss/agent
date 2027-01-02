@@ -85,6 +85,31 @@
     ["terminal_attaches", "integer"],
     ["rest_attaches", "integer"]
   ],
+  "sizes": [
+    ["vm_id", 11, "check: pattern of at most 11 characters"],
+    ["state", 17, "check: one of 13 values"],
+    ["model_access", 12, "check: one of 3 values"],
+    ["context_restore", 8, "check: one of 2 values"],
+    ["context_reason", 20, "check: one of 7 values"],
+    ["local_control", 9, "check: one of 2 values"],
+    ["bound_family", 10, "check: one of 2 values"],
+    ["bound_model_id", 128, "check: pattern of at most 128 characters"],
+    ["release_outcome", 9, "check: one of 3 values"],
+    ["requested_model", 512, "check: char_length <= 128 characters"],
+    ["subagent_setting_model", 512, "check: char_length <= 128 characters"]
+  ],
+  "unsized": [
+    "state_reason",
+    "model_id",
+    "agent_kind",
+    "agent_version",
+    "agent_profile",
+    "agent_path",
+    "recovery_cause",
+    "join_vm_id",
+    "meaning",
+    "rest_workspace"
+  ],
   "unique": [
     "task_id, agent_path",
     "moved_from) WHERE (moved_from IS NOT NULL"

@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["repo", "text"],
+    ["head", "text"],
+    ["base", "text"],
+    ["sent_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["pull_id", "bigint"]
+  ],
+  "sizes": [
+    ["outcome", 7, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "repo",
+    "head",
+    "base"
+  ]
+}

@@ -18,6 +18,10 @@
     ["share_min", "double precision"],
     ["hub_share_min", "double precision"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["identity", "resource", "hour"],
   "triggers": [
     ["github_budget_hour_kept", "A", ["insert"], "github_quota_kept"],

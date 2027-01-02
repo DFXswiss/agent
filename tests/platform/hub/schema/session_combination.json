@@ -7,6 +7,14 @@
     ["model_id", "text"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["model_id", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "agent_program",
+    "provider_family",
+    "access_kind"
+  ],
   "writer": ["SELECT", "INSERT"],
   "triggers": [
     ["session_combination_fixed", "O", ["row", "before", "update"], "session_combination_fixed"]

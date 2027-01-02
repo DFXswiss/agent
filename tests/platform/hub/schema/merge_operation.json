@@ -12,6 +12,14 @@
     ["answer", "jsonb"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["repo", 201, "check: pattern of at most 201 characters"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["tag", 172, "check: length = 43 characters"]
+  ],
+  "unsized": [
+    "answer"
+  ],
   "plaintext_allowed": [
     "repo",
     "answer"

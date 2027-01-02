@@ -7,6 +7,10 @@
     ["reset_at", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["identity", "resource"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -6,6 +6,9 @@
     ["figure", "text"],
     ["links", "integer"]
   ],
+  "unsized": [
+    "figure"
+  ],
   "primary_key": ["wg_id", "person_id", "age_hours", "figure"],
   "indexes": [
     "(wg_id, age_hours, links DESC, person_id) WHERE ((figure = 'open'::text) AND (links > 0) AND (person_id <> '00000000-0000-0000-0000-000000000000'::uuid))"

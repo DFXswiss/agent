@@ -11,6 +11,16 @@
     ["work_notifications", "jsonb"],
     ["subagent_model_id", "text"]
   ],
+  "sizes": [
+    ["model_access", 12, "check: one of 4 values"],
+    ["locale", 2, "check: one of 2 values"],
+    ["theme", 6, "check: one of 3 values"],
+    ["subagent_model_id", 512, "check: char_length <= 128 characters"]
+  ],
+  "unsized": [
+    "model_id",
+    "work_notifications"
+  ],
   "closed": [
     ["model_access", ["auto", "subscription", "api_key", "platform"]],
     ["locale", ["de", "en"]],

@@ -16,6 +16,10 @@
     ["newest_label", "text"],
     ["newest_done", "boolean"]
   ],
+  "unsized": [
+    "label",
+    "newest_label"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

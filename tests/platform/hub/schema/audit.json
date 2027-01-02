@@ -20,6 +20,16 @@
     ["agent_id", "uuid"],
     ["on_behalf_of", "uuid"]
   ],
+  "sizes": [
+    ["actor_kind", 10, "check: one of 8 values (NOT VALID: rows older than the check are not judged)"],
+    ["action", 384, "check: length <= 96 characters"],
+    ["result", 9, "check: one of 5 values"],
+    ["target_kind", 32, "check: pattern of at most 32 characters"],
+    ["target_id", 128, "check: pattern of at most 128 characters"],
+    ["detail", null, "none: the detail object of an audit row; the CHECK names only its JSON type"],
+    ["prev_hash", 64, "check: pattern of at most 64 characters"],
+    ["hash", 64, "check: pattern of at most 64 characters"]
+  ],
   "indexes": [
     "(org_id, on_behalf_of, seq DESC) INCLUDE (action, at) WHERE ((org_id IS NOT NULL) AND (on_behalf_of IS NOT NULL))",
     "(org_id, actor_id, seq DESC) INCLUDE (action, at, wg_id) WHERE ((org_id IS NOT NULL) AND (actor_id IS NOT NULL))",

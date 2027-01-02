@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["name", "text"],
+    ["task_id", "uuid"]
+  ],
+  "sizes": [
+    ["name", 64, "check: pattern of at most 64 characters"]
+  ]
+}

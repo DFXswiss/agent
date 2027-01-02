@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["attempt_id", "uuid"],
+    ["session_id", "uuid"],
+    ["reasons", "jsonb"],
+    ["ack_form", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["ack_form", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "reasons"
+  ]
+}

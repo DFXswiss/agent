@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["access_key", "text"],
+    ["kind", "text"],
+    ["until", "timestamp with time zone"],
+    ["readable", "boolean"],
+    ["limited_at", "timestamp with time zone"],
+    ["identity", "text"]
+  ],
+  "sizes": [
+    ["access_key", 73, "check: pattern of at most 73 characters"],
+    ["kind", 9, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "identity"
+  ]
+}

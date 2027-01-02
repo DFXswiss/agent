@@ -15,6 +15,9 @@
     ["mailbox_id", "uuid"],
     ["subject_id", "uuid"]
   ],
+  "sizes": [
+    ["subject", 10, "check: one of 2 values"]
+  ],
   "primary_key": ["operation_id", "subject_id"],
   "indexes": [
     "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)"

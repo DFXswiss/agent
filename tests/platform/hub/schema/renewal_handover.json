@@ -20,6 +20,17 @@
     ["reopened", "boolean"],
     ["reopened_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sealed", 196608, "check: octet_length <= 196608"],
+    ["sig", 64, "check: octet_length = 64"],
+    ["outcome", 10, "check: one of 4 values"],
+    ["generation", 64, "check: pattern of at most 64 characters"],
+    ["generation_sig", 64, "check: octet_length = 64"],
+    ["confirmed_generation", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "kind"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [

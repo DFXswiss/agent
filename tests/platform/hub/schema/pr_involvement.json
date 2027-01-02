@@ -12,6 +12,11 @@
     ["at", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["tag", 172, "check: length = 43 characters"],
+    ["role", 18, "check: one of 11 values"],
+    ["sealed", 1516, "check: length = 379 characters"]
+  ],
   "primary_key": ["id"],
   "indexes": [
     "(wg_id, epoch, tag, at, id)",

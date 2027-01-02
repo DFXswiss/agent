@@ -22,6 +22,16 @@
     ["updated_at", "timestamp with time zone"],
     ["merge_owner", "boolean"]
   ],
+  "sizes": [
+    ["request_id", 64, "check: pattern of at most 64 characters"],
+    ["base", 40, "check: pattern of at most 40 characters"],
+    ["head", 40, "check: pattern of at most 40 characters"],
+    ["tree", 40, "check: pattern of at most 40 characters"],
+    ["text", 1024, "check: octet_length <= 1024"],
+    ["proposal_sig", 16384, "check: octet_length <= 16384"],
+    ["state", 7, "check: one of 3 values"],
+    ["reason", 40, "check: pattern of at most 40 characters"]
+  ],
   "indexes": [
     "(merge_request_id) WHERE ((merge_request_id IS NOT NULL) AND merge_owner)",
     "(merge_request_id) WHERE ((merge_request_id IS NOT NULL) AND (NOT merge_owner))"

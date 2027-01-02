@@ -7,6 +7,12 @@
     ["at", "timestamp with time zone"],
     ["by_id", "uuid"]
   ],
+  "sizes": [
+    ["state", 10, "check: one of 8 values (NOT VALID: rows older than the check are not judged)"]
+  ],
+  "unsized": [
+    "reason"
+  ],
   "primary_key": ["task_id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

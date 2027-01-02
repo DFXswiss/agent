@@ -10,6 +10,15 @@
     ["unsure", "ARRAY"],
     ["green_kinds", "ARRAY"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["before_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "kinds",
+    "unsure",
+    "green_kinds"
+  ],
   "primary_key": ["branch_id", "head_sha"],
   "plaintext_allowed": [
     "branch_id"

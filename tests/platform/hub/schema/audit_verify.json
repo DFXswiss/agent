@@ -12,6 +12,10 @@
     ["swept_started_at", "timestamp with time zone"],
     ["swept_seq", "bigint"]
   ],
+  "sizes": [
+    ["hash", 64, "check: pattern of at most 64 characters"],
+    ["sweep_hash", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["kind", "text"],
+    ["interrupted", "boolean"],
+    ["paused_at", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["dfx_choice", "boolean"],
+    ["from_access", "text"],
+    ["from_model", "text"],
+    ["suspended", "boolean"],
+    ["resumed_at", "timestamp with time zone"],
+    ["actor_id", "uuid"],
+    ["actor_typed", "boolean"]
+  ],
+  "sizes": [
+    ["kind", 6, "check: one of 2 values"],
+    ["from_access", 12, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "from_model"
+  ]
+}

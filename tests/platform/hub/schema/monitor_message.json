@@ -12,6 +12,12 @@
     ["outcome_at", "timestamp with time zone"],
     ["outcome_by", "uuid"]
   ],
+  "sizes": [
+    ["channel", 12, "check: one of 2 values"],
+    ["event", 14, "check: one of 5 values"],
+    ["text", 4096, "check: char_length <= 1024 characters"],
+    ["outcome", 9, "check: one value"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

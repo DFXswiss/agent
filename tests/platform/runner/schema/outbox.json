@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["origin_seq", "bigint"],
+    ["item_kind", "text"],
+    ["body_ct", "bytea"],
+    ["sealed", "jsonb"],
+    ["created_at", "timestamp with time zone"],
+    ["pushed_at", "timestamp with time zone"],
+    ["task_tag", "bytea"]
+  ],
+  "sizes": [
+    ["item_kind", 20, "check: one of 9 values"],
+    ["body_ct", null, "none: the sealed body of an item the device sends; the schema has no CHECK on its size"],
+    ["sealed", null, "none: the sealed form of an item the device sends; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "task_tag"
+  ]
+}

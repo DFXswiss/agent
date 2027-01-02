@@ -16,6 +16,10 @@
     ["delivered_by", "uuid"],
     ["delivered_session", "uuid"]
   ],
+  "sizes": [
+    ["class", 13, "check: one of 4 values"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["id"],
   "indexes": [
     "(repo_id, number, id) WHERE (repo_id IS NOT NULL)",

@@ -12,6 +12,10 @@
     ["value_micro_usd", "bigint"],
     ["spread", "boolean"]
   ],
+  "sizes": [
+    ["source", 6, "check: one of 7 values"],
+    ["model_id", 800, "check: char_length <= 200 characters"]
+  ],
   "primary_key": ["hour", "session_id", "source", "model_id", "price_id", "spread"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [

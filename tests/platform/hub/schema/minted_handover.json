@@ -13,6 +13,12 @@
     ["confirmed_by", "uuid"],
     ["outcome", "text"]
   ],
+  "sizes": [
+    ["ref", 64, "check: pattern of at most 64 characters"],
+    ["sealed", 4096, "check: octet_length <= 4096"],
+    ["sig", 64, "check: octet_length = 64"],
+    ["outcome", 7, "check: one of 2 values"]
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

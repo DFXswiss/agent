@@ -3,6 +3,10 @@
     ["model_id", "text"],
     ["label", "text"]
   ],
+  "unsized": [
+    "model_id",
+    "label"
+  ],
   "primary_key": ["model_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

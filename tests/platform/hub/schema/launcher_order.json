@@ -12,6 +12,14 @@
     ["fault", "text"],
     ["tail", "text"]
   ],
+  "sizes": [
+    ["kind", 6, "check: one of 3 values"],
+    ["spec", 4096, "check: size <= 4096"],
+    ["boot", 16384, "check: octet_length <= 16384"],
+    ["state", 7, "check: one of 4 values"],
+    ["fault", 32, "check: pattern of at most 32 characters"],
+    ["tail", 8192, "check: char_length <= 2048 characters"]
+  ],
   "indexes": [
     "(device_id, created_at) WHERE (state = 'queued'::text)",
     "(expires_at) WHERE (state = 'queued'::text)",

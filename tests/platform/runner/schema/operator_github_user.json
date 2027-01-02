@@ -1,0 +1,8 @@
+{
+  "columns": [
+    ["user_hmac", "text"]
+  ],
+  "sizes": [
+    ["user_hmac", 64, "check: pattern of at most 64 characters"]
+  ]
+}

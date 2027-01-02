@@ -25,6 +25,19 @@
     ["waits", "jsonb"],
     ["task_id", "uuid"]
   ],
+  "sizes": [
+    ["ticket", 32, "check: pattern of at most 32 characters"],
+    ["order_sealed", 65536, "check: length <= 16384 characters"],
+    ["state", 9, "check: one of 5 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["cancel", 10, "check: one of 3 values"],
+    ["result_sealed", 131072, "check: length <= 32768 characters"],
+    ["result", 8000, "check: size <= 2000 (NOT VALID: rows older than the check are not judged)"],
+    ["waits", 262144, "check: size <= 65536 (NOT VALID: rows older than the check are not judged)"]
+  ],
+  "unsized": [
+    "refused"
+  ],
   "indexes": [
     "(task_id, priority, created_at, id) WHERE ((state = 'requested'::text) AND (task_id IS NOT NULL))",
     "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))",

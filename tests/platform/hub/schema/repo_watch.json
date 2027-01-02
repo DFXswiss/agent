@@ -13,6 +13,10 @@
     ["read_error", "text"],
     ["read_by", "uuid"]
   ],
+  "unsized": [
+    "sealed",
+    "read_error"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

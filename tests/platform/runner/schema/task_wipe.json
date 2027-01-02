@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["closed_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["learned", "text"]
+  ],
+  "sizes": [
+    ["state", 7, "check: one of 2 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["learned", 6, "check: one of 2 values"]
+  ]
+}

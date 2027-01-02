@@ -7,5 +7,9 @@
     ["sealed", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["boot_key", 32, "check: octet_length = 32"],
+    ["sealed", 3072, "check: octet_length <= 3072"]
+  ],
   "writer": ["SELECT", "INSERT"]
 }

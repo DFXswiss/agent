@@ -22,6 +22,15 @@
     ["cause_since", "timestamp with time zone"],
     ["standstill_since", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["category", 14, "check: one of 6 values (NOT VALID: rows older than the check are not judged)"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["ref_kind", 9, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "need",
+    "hub_next"
+  ],
   "indexes": [
     "(org_id, category, since DESC, task_id DESC)",
     "(wg_id, category, since)",

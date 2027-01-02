@@ -5,6 +5,10 @@
     ["ct", "bytea"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "slot",
+    "ct"
+  ],
   "primary_key": ["user_id", "slot"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

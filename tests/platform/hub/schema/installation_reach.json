@@ -8,6 +8,11 @@
     ["writable", "ARRAY"],
     ["writes_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "repos",
+    "read_only",
+    "writable"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

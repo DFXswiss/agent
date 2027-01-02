@@ -13,6 +13,9 @@ Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the arch
 Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
 Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are stored centrally, each once, outside the hub database; what git holds is kept as a reference, and git data lies in the Git mirror.
 Section 1 describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
+Amended by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)): section 4: a bound per table is no longer enough.
+Every column that can hold large data declares its largest value, the hub database stays within 2 GB, and a table of kind `record` with such a column is listed as a deviation.
+Section 4 marks the sentence this changes; whether a record kept by decision moves to a store outside the database needs the decision of each move, and the tables keep their kinds until then.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -249,6 +252,10 @@ Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the archived context chunks
   Since E-66 `retention` bounds what readers load (the
   live table), not what is stored; `agent_hub.storage.history` names for every table how what the hub removes or
   overwrites is kept (section 7), and its guard test fails for a table without an entry.
+  (Amended 2027-01-02 by [ADR-5855](5855-no-large-data-in-a-database.md), rule [E-111](../KONZEPT.md#e-111):) a named bound per table is one of two declarations.
+  Each column of a type without a fixed width also declares its largest value in the table's file or stands there as not examined yet, and `tests/platform/test_column_sizes.py` derives from both whether the column's total has a bound.
+  A table of kind `record` is kept by decision here; under E-111 one with a column that can hold large data stands on the list of deviations, and one with fixed-width columns only falls under the rule but is not judged and not listed.
+  Whether such a record moves to the store needs the decision of each move.
 - **Database size per active task**: the job `storage.textfile` writes `agent_hub.prom` every minute into
   `AGENT_HUB_TEXTFILE_DIR` (the hub host's node_exporter textfile directory, like the runner's file) with the database
   and table sizes, the active (not closed) tasks and `agent_hub_database_bytes_per_active_task`.

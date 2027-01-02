@@ -16,6 +16,13 @@
     ["created_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"],
+    ["cancel", 10, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "outcome"
+  ],
   "indexes": [
     "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"
   ],

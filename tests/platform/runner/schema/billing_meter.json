@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["measured_through", "timestamp with time zone"],
+    ["began", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "vm_id"
+  ]
+}

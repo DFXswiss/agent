@@ -7,6 +7,10 @@
     ["harm", "text"],
     ["todo_id", "uuid"]
   ],
+  "sizes": [
+    ["class", 13, "check: one of 3 values"],
+    ["harm", 10, "check: one of 7 values"]
+  ],
   "primary_key": ["record_id", "position"],
   "closed": [
     ["class", ["merge_blocker", "task_todo", "hint"]]

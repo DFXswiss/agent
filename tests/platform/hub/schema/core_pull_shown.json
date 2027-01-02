@@ -22,6 +22,15 @@
     ["stored_at", "timestamp with time zone"],
     ["merge_hold", "jsonb"]
   ],
+  "unsized": [
+    "state",
+    "blockers",
+    "next",
+    "wgs",
+    "work",
+    "outside",
+    "merge_hold"
+  ],
   "primary_key": ["pull_id"],
   "indexes": ["(org_id, created_at DESC, pull_id DESC) WHERE counted"],
   "plaintext_allowed": [

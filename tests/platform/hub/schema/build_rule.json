@@ -9,6 +9,13 @@
     ["sig", "bytea"],
     ["stored_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["label", 256, "check: length <= 64 characters"],
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "rule"
+  ],
   "primary_key": ["id", "version"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

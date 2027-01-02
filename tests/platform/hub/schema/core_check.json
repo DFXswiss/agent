@@ -19,6 +19,14 @@
     ["known_at", "timestamp with time zone"],
     ["paired_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["kind", 11, "check: one of 3 values"],
+    ["workflow", 1024, "check: octet_length <= 1024"],
+    ["name", 1024, "check: octet_length <= 1024"],
+    ["status", 32, "check: pattern of at most 32 characters"],
+    ["conclusion", 32, "check: pattern of at most 32 characters"]
+  ],
   "indexes": [
     "(repo_id, workflow, name, completed_at DESC) INCLUDE (started_at) WHERE ((kind = 'check_run'::text) AND (conclusion = 'success'::text) AND (started_at IS NOT NULL) AND (completed_at IS NOT NULL))"
   ],

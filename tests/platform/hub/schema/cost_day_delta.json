@@ -12,6 +12,10 @@
     ["amount", "bigint"],
     ["unpriced", "bigint"]
   ],
+  "unsized": [
+    "source",
+    "model_id"
+  ],
   "indexes": [
     "(org_id, hour)"
   ],

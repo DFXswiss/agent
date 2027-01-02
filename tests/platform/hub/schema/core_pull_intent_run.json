@@ -6,6 +6,10 @@
     ["outcome", "text"],
     ["ran_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["key", 64, "check: pattern of at most 64 characters"],
+    ["outcome", 48, "check: pattern of at most 48 characters"]
+  ],
   "indexes": [
     "(org_id, key, outcome)",
     "(org_id, key) WHERE (outcome <> 'claimed'::text)"

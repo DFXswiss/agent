@@ -5,6 +5,9 @@
     ["document", "jsonb"],
     ["created_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "document"
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {

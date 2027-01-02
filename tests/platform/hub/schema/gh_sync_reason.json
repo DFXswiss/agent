@@ -13,6 +13,13 @@
     ["head_sha", "text"],
     ["owner", "text"]
   ],
+  "sizes": [
+    ["kind", 13, "check: one of 10 values (NOT VALID: rows older than the check are not judged)"],
+    ["cause", 13, "check: one of 7 values"],
+    ["detail", 100, "check: pattern of at most 100 characters"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "indexes": ["(id) INCLUDE (kind, cause) WHERE (closed_at IS NULL)"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

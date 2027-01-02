@@ -8,6 +8,11 @@
     ["error_code", "text"],
     ["operations", "bigint"]
   ],
+  "unsized": [
+    "type",
+    "state",
+    "error_code"
+  ],
   "primary_key": ["wg_id", "hours", "start", "type", "state", "error_code"],
   "indexes": [
     "(wg_id) WHERE (operations = 0)"

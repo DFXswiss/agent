@@ -8,6 +8,13 @@
     ["reason", "text"],
     ["tasks", "bigint"]
   ],
+  "unsized": [
+    "state",
+    "status",
+    "urgency",
+    "category",
+    "reason"
+  ],
   "primary_key": ["wg_id", "state", "status", "urgency", "category", "reason"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

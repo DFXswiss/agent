@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["name", "text"],
+    ["state", "text"],
+    ["built_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["state", 8, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "name"
+  ]
+}

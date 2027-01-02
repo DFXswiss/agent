@@ -7,6 +7,10 @@
     ["size", "integer"],
     ["unsettled", "jsonb"]
   ],
+  "unsized": [
+    "repos",
+    "unsettled"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["core_pull_overview_size", "A", ["row", "before", "insert", "update"], "core_pull_overview_size"],

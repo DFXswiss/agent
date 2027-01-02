@@ -9,6 +9,10 @@
     ["blocked_ms", "bigint"],
     ["max_bucket", "smallint"]
   ],
+  "sizes": [
+    ["version", 64, "check: pattern of at most 64 characters"],
+    ["view", 256, "check: length <= 64 characters"]
+  ],
   "primary_key": ["day", "version", "view", "slot"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [

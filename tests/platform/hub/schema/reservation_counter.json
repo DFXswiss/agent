@@ -7,6 +7,11 @@
     ["price_id", "bigint"],
     ["quantity", "bigint"]
   ],
+  "sizes": [
+    ["vm_id", 252, "check: char_length <= 63 characters"],
+    ["vm_kind", 7, "check: one of 4 values"],
+    ["resource", 6, "check: one of 6 values"]
+  ],
   "primary_key": ["session_id", "vm_id", "resource", "price_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

@@ -7,6 +7,14 @@
     ["page", "integer"],
     ["identities", "ARRAY"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["range_id", 3, "check: one of 6 values"],
+    ["sort", 8, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "identities"
+  ],
   "primary_key": ["resource", "generation", "range_id", "sort", "page"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {

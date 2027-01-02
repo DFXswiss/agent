@@ -13,6 +13,10 @@
     ["cache_write_tokens", "bigint"],
     ["cost_micro_usd", "bigint"]
   ],
+  "sizes": [
+    ["access", 16, "check: one of 6 values"],
+    ["model_id", 800, "check: char_length <= 200 characters"]
+  ],
   "primary_key": ["slot", "session_id", "user_id", "access", "model_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [

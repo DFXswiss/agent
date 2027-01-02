@@ -15,6 +15,12 @@
     ["key_id", "text"],
     ["built_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["verdict", 12, "check: one of 2 values"],
+    ["author_key", 64, "check: octet_length <= 64"],
+    ["mac", 32, "check: octet_length = 32"],
+    ["key_id", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["org_id", "platform", "credential_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

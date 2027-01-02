@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["key", "text"],
+    ["value", "text"]
+  ],
+  "unsized": [
+    "key",
+    "value"
+  ]
+}

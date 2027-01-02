@@ -44,6 +44,32 @@
     ["carried_head", "text"],
     ["carried_proof", "text"]
   ],
+  "sizes": [
+    ["kind", 14, "check: one of 7 values"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["base_sha", 64, "check: pattern of at most 64 characters"],
+    ["ci_omitted", 10, "check: one of 3 values"],
+    ["login", 39, "check: pattern of at most 39 characters"],
+    ["release_type", 15, "check: one of 2 values"],
+    ["release_outcome", 4, "check: one of 2 values"],
+    ["release_base", 255, "check: octet_length <= 255"],
+    ["visual_base_sha", 64, "check: pattern of at most 64 characters"],
+    ["visual_result", 8, "check: one of 2 values"],
+    ["visual_digest", 64, "check: pattern of at most 64 characters"],
+    ["automerge_class", 11, "check: one of 3 values"],
+    ["carried_head", 64, "check: pattern of at most 64 characters"],
+    ["carried_proof", 5, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "models",
+    "ci_jobs",
+    "ci_outcomes",
+    "ci_exits",
+    "ci_durations_ms",
+    "ci_timeouts_ms",
+    "ci_digests",
+    "codes"
+  ],
   "unique": [
     "repo_id, number, head_sha, run",
     "repo_id, number, head_sha, ran_at, session_id",

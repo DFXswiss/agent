@@ -11,6 +11,9 @@
     ["free_memory_milli", "smallint"],
     ["free_disk_milli", "smallint"]
   ],
+  "sizes": [
+    ["free_binding", 6, "check: one of 3 values (NOT VALID: rows older than the check are not judged)"]
+  ],
   "primary_key": ["device_id", "measured_at"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

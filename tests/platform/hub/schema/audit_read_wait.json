@@ -19,6 +19,14 @@
     ["on_behalf_of", "uuid"],
     ["chained_seq", "bigint"]
   ],
+  "unsized": [
+    "actor_kind",
+    "action",
+    "result",
+    "target_kind",
+    "target_id",
+    "detail"
+  ],
   "primary_key": ["id"],
   "indexes": [
     "(id) INCLUDE (at) WHERE (chained_seq IS NULL)",

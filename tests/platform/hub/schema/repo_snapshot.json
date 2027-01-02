@@ -11,5 +11,10 @@
     ["ci_main", "text"],
     ["superseded_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["ci_develop", 7, "check: one of 4 values"],
+    ["ci_staging", 7, "check: one of 4 values"],
+    ["ci_main", 7, "check: one of 4 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

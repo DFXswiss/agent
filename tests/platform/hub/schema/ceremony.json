@@ -11,6 +11,14 @@
     ["used_at", "timestamp with time zone"],
     ["pairing_id", "uuid"]
   ],
+  "sizes": [
+    ["kind", 20, "check: one of 6 values"],
+    ["challenge", 32, "check: octet_length = 32"]
+  ],
+  "unsized": [
+    "invite_id",
+    "hub_value"
+  ],
   "closed": [
     ["kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"]]
   ],

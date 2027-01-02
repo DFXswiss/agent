@@ -1527,6 +1527,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-111](KONZEPT.md#e-111)
+  - Bearing on the key model: No large data stays in a database ([ADR-5855](adr/5855-no-large-data-in-a-database.md)): a rule on where content, history and series lie, not on keys.
+    The rule orders no change of a seal: the store holds what the database held, and the record moves no data itself.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [E-112](KONZEPT.md#e-112)
   - Bearing on the key model: A VM leaves nothing on its device, and the context, history and local files of an agent session and a kept work VM lie in a central store ([ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)): a rule on what is stored where, not on keys.
     The rule is not built yet; until decided otherwise the central store follows the rules of a checkpoint and is sealed for the workgroup of the task.

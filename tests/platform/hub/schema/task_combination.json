@@ -9,6 +9,12 @@
     ["access_key", "text"],
     ["model_by_default", "boolean"]
   ],
+  "unsized": [
+    "agent_program",
+    "provider_family",
+    "access_kind",
+    "access_key"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["task_combination_fixed", "O", ["row", "before", "update"], "task_combination_fixed"],

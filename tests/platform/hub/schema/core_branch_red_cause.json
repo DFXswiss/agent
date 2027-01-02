@@ -19,6 +19,18 @@
     ["late_checks", "ARRAY"],
     ["pulls_total", "integer"]
   ],
+  "sizes": [
+    ["kind", 14, "check: one of 4 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["first_red_sha", 64, "check: pattern of at most 64 characters"],
+    ["last_good_sha", 64, "check: pattern of at most 64 characters"],
+    ["pulls", 824, "check: at most 200 elements of 4 bytes"]
+  ],
+  "unsized": [
+    "entries",
+    "checks",
+    "late_checks"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["core_branch_red_cause_pulls_total", "O", ["row", "before", "insert", "update"], "core_branch_red_cause_pulls_total"]

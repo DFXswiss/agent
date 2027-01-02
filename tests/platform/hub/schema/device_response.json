@@ -5,6 +5,9 @@
     ["envelope", "text"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["envelope", null, "none: the sealed envelope of a device response; the schema has no CHECK on its size"]
+  ],
   "primary_key": ["request_id", "seq"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

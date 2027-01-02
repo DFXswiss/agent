@@ -13,6 +13,16 @@
     ["digest", "bytea"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["delivery_id", 64, "check: pattern of at most 64 characters"],
+    ["event", 64, "check: pattern of at most 64 characters"],
+    ["action", 64, "check: pattern of at most 64 characters"],
+    ["owner", 39, "check: pattern of at most 39 characters"],
+    ["repository", 140, "check: pattern of at most 140 characters"],
+    ["headers", null, "none: the headers of a GitHub delivery; the schema has no CHECK on their size"],
+    ["body", null, "none: the whole body of a GitHub delivery in the clear; the schema has no CHECK on its size"],
+    ["digest", 32, "check: octet_length = 32"]
+  ],
   "plaintext_allowed": [
     "body"
   ],

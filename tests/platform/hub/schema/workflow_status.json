@@ -11,6 +11,9 @@
     ["move_to", "uuid"],
     ["archive_noted_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["category", 10, "check: one of 3 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["workflow_status_archive_noted", "O", ["row", "before", "insert", "update"], "workflow_status_archive_noted"]

@@ -13,6 +13,14 @@
     ["gave_up_reason", "text"],
     ["step_ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 18, "check: one of 3 values"],
+    ["level", 9, "check: one of 3 values"],
+    ["gave_up_reason", 14, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "ref"
+  ],
   "closed": [
     ["kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]],
     ["gave_up_reason", ["undelivered", "device_offline"]]

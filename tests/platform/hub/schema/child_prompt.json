@@ -6,6 +6,9 @@
     ["accepted_at", "timestamp with time zone"],
     ["refusal", "text"]
   ],
+  "sizes": [
+    ["refusal", 256, "check: length <= 64 characters"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

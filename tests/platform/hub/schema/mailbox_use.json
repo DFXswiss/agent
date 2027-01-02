@@ -5,6 +5,9 @@
     ["wgs", "jsonb"],
     ["set_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "wgs"
+  ],
   "indexes": [
     "USING gin (wgs)"
   ],

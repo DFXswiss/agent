@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["base_sha", "text"],
+    ["head_sha", "text"],
+    ["outcome", "text"],
+    ["merge_sha", "text"],
+    ["conflicts", "jsonb"],
+    ["created_at", "timestamp with time zone"],
+    ["notified_at", "timestamp with time zone"],
+    ["findings", "text"]
+  ],
+  "sizes": [
+    ["outcome", 8, "check: one of 6 values"]
+  ],
+  "unsized": [
+    "repo",
+    "base_sha",
+    "head_sha",
+    "merge_sha",
+    "conflicts",
+    "findings"
+  ]
+}

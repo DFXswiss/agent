@@ -8,6 +8,11 @@
     ["actor", "text"],
     ["reason", "text"]
   ],
+  "sizes": [
+    ["source", 64, "check: pattern of at most 64 characters"],
+    ["actor", 8, "check: one of 1 values"],
+    ["reason", 2000, "check: char_length <= 500 characters"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {

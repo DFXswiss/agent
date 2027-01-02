@@ -1,0 +1,8 @@
+{
+  "columns": [
+    ["event_tag", "bytea"]
+  ],
+  "sizes": [
+    ["event_tag", 32, "check: octet_length = 32"]
+  ]
+}

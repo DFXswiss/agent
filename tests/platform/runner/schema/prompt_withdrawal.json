@@ -1,0 +1,6 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["withdrawn_at", "timestamp with time zone"]
+  ]
+}

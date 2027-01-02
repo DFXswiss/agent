@@ -10,6 +10,9 @@
     ["number", "integer"],
     ["opened_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["id"],
   "plaintext_allowed": [
     "repo_id"

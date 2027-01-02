@@ -35,6 +35,20 @@
     ["ancestry_cycle", "integer"],
     ["blocked", "boolean"]
   ],
+  "sizes": [
+    ["full_name", 140, "check: pattern of at most 140 characters"],
+    ["alias", 32, "check: pattern of at most 32 characters"],
+    ["default_branch", 255, "check: octet_length <= 255"],
+    ["read_error", 14, "check: one of 3 values"],
+    ["reader", 14, "check: one of 3 values"],
+    ["read_failure", 14, "check: one of 9 values"],
+    ["read_failure_words", 200, "check: octet_length <= 200"],
+    ["ancestry_branch", 1020, "check: char_length <= 255 characters"],
+    ["ancestry_tip", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "one_review_authors"
+  ],
   "defaults": [
     ["decision_revision", "0"]
   ],

@@ -12,5 +12,13 @@
     ["wrap_sig", "bytea"],
     ["wrapped_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kem_pub", 32, "check: octet_length = 32"],
+    ["sig", 64, "check: octet_length = 64"],
+    ["wrap_sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "wrap"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

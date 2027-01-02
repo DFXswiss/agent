@@ -8,6 +8,9 @@
     ["links", "jsonb"],
     ["fetched_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "links"
+  ],
   "primary_key": ["job_id", "placement"],
   "indexes": [
     "(asked_at) WHERE wanted",

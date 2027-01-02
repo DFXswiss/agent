@@ -12,6 +12,10 @@
     ["ended_by", "uuid"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["base", 255, "check: octet_length <= 255"]
+  ],
   "plaintext_allowed": [
     "repo"
   ],

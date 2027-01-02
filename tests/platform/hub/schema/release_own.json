@@ -7,6 +7,9 @@
     ["changed_at", "timestamp with time zone"],
     ["conditions_total", "integer"]
   ],
+  "unsized": [
+    "offer"
+  ],
   "primary_key": ["wg_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [

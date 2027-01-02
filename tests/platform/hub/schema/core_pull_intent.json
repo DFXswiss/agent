@@ -11,6 +11,13 @@
     ["detail", "jsonb"],
     ["recorded_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["kind", 13, "check: one of 15 values"],
+    ["key", 64, "check: pattern of at most 64 characters"],
+    ["mode", 6, "check: one of 3 values"],
+    ["detail", 1024, "check: size <= 1024"]
+  ],
   "indexes": [
     "(org_id, key)",
     "(repo_id, number, head_sha, recorded_at)",

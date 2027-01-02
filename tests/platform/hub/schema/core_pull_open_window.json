@@ -15,6 +15,12 @@
     ["age_since", "timestamp with time zone"],
     ["coverage", "jsonb"]
   ],
+  "sizes": [
+    ["age", 3, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "coverage"
+  ],
   "primary_key": ["org_id", "days", "age"],
   "closed": [["age", ["all", "24h", "3d", "7d"]]],
   "writer": ["SELECT", "INSERT", "UPDATE"],

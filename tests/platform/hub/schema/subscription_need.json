@@ -9,6 +9,10 @@
     ["device_id", "uuid"],
     ["record_version", "integer"]
   ],
+  "sizes": [
+    ["cause", 16, "check: one of 7 values"],
+    ["blocker", 15, "check: one of 4 values"]
+  ],
   "indexes": [
     "(owner_id)",
     "(credential_id) WHERE (cause = 'login_incomplete'::text)"

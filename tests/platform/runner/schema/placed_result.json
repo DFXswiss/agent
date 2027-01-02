@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["placement_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["source", "uuid"],
+    ["sealed", "bytea"],
+    ["sig", "text"],
+    ["outcome", "text"],
+    ["kept_at", "timestamp with time zone"],
+    ["keep_until", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["sealed", 196608, "check: octet_length <= 196608"],
+    ["sig", 86, "check: pattern of at most 86 characters"],
+    ["outcome", 9, "check: one of 5 values"]
+  ]
+}

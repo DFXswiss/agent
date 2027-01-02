@@ -10,6 +10,13 @@
     ["repo_id", "uuid"],
     ["number", "integer"]
   ],
+  "sizes": [
+    ["setting", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "tag",
+    "conditions"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(repo_id, number) WHERE (repo_id IS NOT NULL)"

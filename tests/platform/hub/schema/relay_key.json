@@ -6,6 +6,9 @@
     ["boot_key", "bytea"],
     ["reported_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["boot_key", 32, "check: octet_length = 32"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

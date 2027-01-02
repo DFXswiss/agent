@@ -15,6 +15,10 @@
     ["device_id", "uuid"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["event", 9, "check: one of 3 values"],
+    ["reason", 63, "check: pattern of at most 63 characters"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {

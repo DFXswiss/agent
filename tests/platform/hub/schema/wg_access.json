@@ -7,6 +7,9 @@
     ["revoked_seq", "integer"],
     ["inherited", "boolean"]
   ],
+  "sizes": [
+    ["access", 5, "check: one of 2 values"]
+  ],
   "primary_key": ["wg_id", "user_id"],
   "closed": [
     ["access", ["read", "write"]]

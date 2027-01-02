@@ -6,6 +6,10 @@
     ["sig", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kem", 32, "check: octet_length = 32"],
+    ["sig", 64, "check: octet_length = 64"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

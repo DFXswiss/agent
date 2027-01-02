@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["prompt_id", "uuid"],
+    ["session_id", "uuid"],
+    ["actor_id", "uuid"],
+    ["cause", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["accepted_at", "timestamp with time zone"],
+    ["actor_typed", "boolean"],
+    ["ended_at", "timestamp with time zone"],
+    ["priority", "smallint"],
+    ["handed_at", "timestamp with time zone"],
+    ["hold_until", "timestamp with time zone"],
+    ["refused_at", "timestamp with time zone"],
+    ["notice_id", "uuid"],
+    ["notice_covers", "ARRAY"],
+    ["notice_turn", "integer"],
+    ["notice_not_before", "timestamp with time zone"],
+    ["notice_registered_vm", "text"],
+    ["notice_attempt", "uuid"],
+    ["notice_unreported", "uuid"],
+    ["notice_attempts", "jsonb"]
+  ],
+  "sizes": [
+    ["cause", 9, "check: one of 8 values"]
+  ],
+  "unsized": [
+    "notice_covers",
+    "notice_registered_vm",
+    "notice_attempts"
+  ]
+}

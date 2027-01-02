@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["owner_id", "uuid"],
+    ["is_primary", "boolean"],
+    ["version", "integer"],
+    ["record", "jsonb"]
+  ],
+  "unsized": [
+    "record"
+  ]
+}

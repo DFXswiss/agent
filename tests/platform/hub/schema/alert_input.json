@@ -5,6 +5,12 @@
     ["labels", "jsonb"],
     ["value", "double precision"]
   ],
+  "sizes": [
+    ["metric", 512, "check: length <= 128 characters"]
+  ],
+  "unsized": [
+    "labels"
+  ],
   "primary_key": ["metric", "at", "labels"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {

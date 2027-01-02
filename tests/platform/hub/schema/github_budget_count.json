@@ -17,6 +17,10 @@
     ["share_min", "double precision"],
     ["limit_live", "boolean"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["identity", "resource", "minute"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

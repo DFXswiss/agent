@@ -11,6 +11,12 @@
     ["cause", "text"],
     ["delivery_seq", "bigint"]
   ],
+  "sizes": [
+    ["kind", 9, "check: one of 12 values"],
+    ["from_value", 1024, "check: octet_length <= 1024"],
+    ["to_value", 1024, "check: octet_length <= 1024"],
+    ["cause", 9, "check: one of 3 values"]
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],

@@ -10,6 +10,9 @@
     ["github_id", "bigint"],
     ["held_since", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["failure", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["repo_id"],
   "plaintext_allowed": [
     "repo_id"

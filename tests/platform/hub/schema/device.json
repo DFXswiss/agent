@@ -33,6 +33,27 @@
     ["runner_commit", "text"],
     ["host_name", "text"]
   ],
+  "sizes": [
+    ["kind", 8, "check: one of 2 values"],
+    ["kem_pub", 32, "check: octet_length = 32"],
+    ["sig_pub", 32, "check: octet_length = 32"],
+    ["state", 21, "check: one of 4 values"],
+    ["retire_reason", 800, "check: char_length <= 200 characters"],
+    ["vm_class", 16, "check: pattern of at most 16 characters"],
+    ["free_binding", 6, "check: one of 3 values"],
+    ["placement_paused_release", 64, "check: pattern of at most 64 characters"],
+    ["runner_commit", 40, "check: pattern of at most 40 characters"],
+    ["host_name", 400, "check: char_length <= 100 characters"]
+  ],
+  "unsized": [
+    "agent_version",
+    "os",
+    "arch",
+    "capacity",
+    "features",
+    "name_hint",
+    "placement_pause_reason"
+  ],
   "closed": [
     ["kind", ["platform", "org"]],
     ["state", ["pending_certification", "active", "decertified", "removed"]]

@@ -19,6 +19,12 @@
     ["ended_at", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "route",
+    "actor_kind",
+    "positions",
+    "repeated"
+  ],
   "primary_key": ["id"],
   "unique": [
     "object_id, route, actor_id, agent_id) NULLS NOT DISTINCT WHERE (ended_at IS NULL"

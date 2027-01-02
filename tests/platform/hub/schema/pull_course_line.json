@@ -8,6 +8,13 @@
     ["points", "ARRAY"],
     ["stored_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["age", 3, "check: one of 4 values"],
+    ["points", 5784, "check: at most 1440 elements of 4 bytes"]
+  ],
+  "unsized": [
+    "who"
+  ],
   "primary_key": ["id"],
   "indexes": ["(org_id, reach, who, age)"],
   "closed": [

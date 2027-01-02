@@ -13,6 +13,11 @@
     ["mem_psi_some_avg60", "real"],
     ["mem_psi_full_avg60", "real"]
   ],
+  "unsized": [
+    "entity_kind",
+    "entity_id",
+    "state"
+  ],
   "primary_key": ["entity_kind", "entity_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

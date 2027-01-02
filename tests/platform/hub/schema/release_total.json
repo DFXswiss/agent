@@ -7,6 +7,9 @@
     ["places", "integer"],
     ["until", "timestamp with time zone"]
   ],
+  "unsized": [
+    "repo"
+  ],
   "primary_key": ["person_id", "repo", "number"],
   "indexes": ["(until) WHERE (until IS NOT NULL)"],
   "plaintext_allowed": [

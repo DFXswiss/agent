@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["kind", "text"],
+    ["org_id", "uuid"],
+    ["object_id", "uuid"],
+    ["event_id", "uuid"],
+    ["ts", "text"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"],
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"]
+  ],
+  "sizes": [
+    ["kind", 15, "check: one of 5 values"],
+    ["sealed", null, "none: the local copy of a sealed event; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "ts",
+    "author_sig"
+  ]
+}

@@ -14,6 +14,19 @@
     ["approved_by", "ARRAY"],
     ["approved_no_access", "ARRAY"]
   ],
+  "sizes": [
+    ["head_sha", 40, "check: pattern of at most 40 characters"],
+    ["main_sha", 40, "check: pattern of at most 40 characters"],
+    ["merge_sha", 40, "check: pattern of at most 40 characters"],
+    ["parent_base", 40, "check: pattern of at most 40 characters"],
+    ["parent_head", 40, "check: pattern of at most 40 characters"],
+    ["tree", 40, "check: pattern of at most 40 characters"],
+    ["read_error", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "approved_by",
+    "approved_no_access"
+  ],
   "primary_key": ["org_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

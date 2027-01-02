@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["mac_id", "text"],
+    ["session_id", "uuid"],
+    ["root", "text"],
+    ["manifest", "jsonb"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "mac_id",
+    "root",
+    "manifest"
+  ]
+}

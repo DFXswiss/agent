@@ -23,6 +23,17 @@
     ["origin_seq", "bigint"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["scope", 3, "check: one of 2 values"],
+    ["author_kind", 6, "check: one of 3 values"],
+    ["ct", null, "none: the sealed content of an event; the schema has no CHECK on its size"],
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "kind",
+    "ref",
+    "header_text"
+  ],
   "primary_key": ["scope_id", "scope_seq"],
   "unique": [
     "id"

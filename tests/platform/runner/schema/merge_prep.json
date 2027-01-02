@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["branch", "text"],
+    ["head_sha", "text"],
+    ["base_sha", "text"],
+    ["merge_base_sha", "text"],
+    ["changed", "jsonb"],
+    ["conflicts", "jsonb"],
+    ["sides", "jsonb"],
+    ["markers", "jsonb"],
+    ["state", "text"],
+    ["commit_sha", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["base_sha", 64, "check: pattern of at most 64 characters"],
+    ["merge_base_sha", 64, "check: pattern of at most 64 characters"],
+    ["state", 9, "check: one of 3 values"],
+    ["commit_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "repo",
+    "branch",
+    "changed",
+    "conflicts",
+    "sides",
+    "markers"
+  ]
+}

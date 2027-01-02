@@ -13,6 +13,13 @@
     ["held_seconds", "real"],
     ["seen_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 5, "check: one of 2 values"],
+    ["subject", 64, "check: octet_length <= 64"],
+    ["holder", 256, "check: octet_length <= 256"],
+    ["holder_state", 64, "check: octet_length <= 64"],
+    ["place", 1024, "check: octet_length <= 1024"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["session_id", "uuid"],
+    ["kind", "text"],
+    ["turn_end", "text"],
+    ["instruction_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["kind", 14, "check: one of 2 values"],
+    ["turn_end", 17, "check: one value"],
+    ["sealed", null, "none: the local copy of a sealed event; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "author_sig"
+  ]
+}

@@ -9,6 +9,9 @@
     ["general", "double precision"],
     ["fable", "double precision"]
   ],
+  "unsized": [
+    "label"
+  ],
   "primary_key": ["device_id", "label", "step", "ts"],
   "indexes": [
     "(device_id, label, step, ts) INCLUDE (at, read, general, fable)"

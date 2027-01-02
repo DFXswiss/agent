@@ -15,6 +15,16 @@
     ["settings_sealed", "jsonb"],
     ["wg_id", "uuid"]
   ],
+  "sizes": [
+    ["mode", 32, "check: pattern of at most 32 characters"],
+    ["state", 3, "check: one of 2 values"],
+    ["way", 9, "check: one of 5 values"],
+    ["reason", 13, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "driver_state",
+    "settings_sealed"
+  ],
   "primary_key": ["task_id", "mode"],
   "indexes": [
     "(chosen_by) WHERE (state = 'on'::text)",

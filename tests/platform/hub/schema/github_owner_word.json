@@ -5,6 +5,9 @@
     ["open_changes", "integer"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "primary_key": ["owner", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

@@ -12,6 +12,10 @@
     ["at", "timestamp with time zone"],
     ["pull_id", "bigint"]
   ],
+  "sizes": [
+    ["role", 18, "check: one of 11 values"],
+    ["source", 9, "check: one of 2 values"]
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],

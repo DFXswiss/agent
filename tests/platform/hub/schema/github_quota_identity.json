@@ -4,6 +4,10 @@
     ["identity", "text"],
     ["last_hour", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["identity", 36, "check: pattern of at most 36 characters"]
+  ],
   "primary_key": ["resource", "identity"],
   "writer": ["SELECT"],
   "owner_written": true,

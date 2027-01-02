@@ -53,6 +53,16 @@ the names in code; renaming requires an ADR.
    `hub.keep_row()`, or, for the bulk tables, in the archive `hub.<table>_removed` the retention job moves it into.
    Exempt are only the tables and columns §2.10 names, each with its reason.
    No API reads the kept rows.
+7. **No large data in a database** ([E-111](../KONZEPT.md#e-111), [ADR-5855](../adr/5855-no-large-data-in-a-database.md)).
+   A table holds small structured state: references, hashes, counters, timestamps, states and short texts.
+   Content (binary pieces, archives, logs, transcripts, outputs, files, pictures, whole bodies), history and series live in a store outside the database, and the row keeps the reference, the hash, the size and the state.
+   The measure is the bytes a column holds in total: its largest value, times the rows that arise, times how long they stay.
+   The hub database stays within 2 GB with its indexes and its out-of-line data, and every endpoint and statement keeps its maximum.
+   The principle holds for the schema `hub` (§2), the runner store (§4), the guest journal (§5) and every other database of the platform.
+   Every column of a type without a fixed width (`bytea`, `text`, `jsonb`, `json`, an array) declares its largest value in the file of its table (`tests/platform/hub/schema/`, `tests/platform/runner/schema/`) or stands there under `unsized` as not examined yet.
+   `tests/platform/test_column_sizes.py` fails for a column that does neither, for a changed number of columns under `unsized`, and for a declared total without a bound that is not on the list of deviations.
+   It does not judge a table whose columns all have a fixed width, also where its rows never go.
+   What breaks the principle today is named in `tests/platform/column_deviations.json` and in the row of E-111 in [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen), which also counts the tables the list leaves out; a description of such a column below is the built state and no permission.
 
 ## 2. Hub schema `hub`
 

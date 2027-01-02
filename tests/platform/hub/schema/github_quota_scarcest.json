@@ -10,6 +10,10 @@
     ["usable", "integer"],
     ["live", "integer"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["identity", 36, "check: pattern of at most 36 characters"]
+  ],
   "primary_key": ["resource"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

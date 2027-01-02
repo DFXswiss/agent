@@ -5,6 +5,10 @@
     ["state", "text"],
     ["state_aged", "text"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 3 values"],
+    ["state_aged", 8, "check: one of 4 values"]
+  ],
   "primary_key": ["org_id", "slot"],
   "closed": [
     ["state", ["complete", "partial", "missing"]],

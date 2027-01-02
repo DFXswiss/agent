@@ -5,6 +5,9 @@
     ["start", "timestamp with time zone"],
     ["held", "bigint"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["resource", "seconds", "start"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

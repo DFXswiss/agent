@@ -10,6 +10,15 @@
     ["changed_at", "timestamp with time zone"],
     ["xact", "bigint"]
   ],
+  "sizes": [
+    ["op", 6, "check: one of 2 values"],
+    ["old_values", null, "none: the whole old row of any kept table; the schema has no CHECK on its size"],
+    ["sel_kind", 7, "check: one of 8 values"]
+  ],
+  "unsized": [
+    "table_name",
+    "row_key"
+  ],
   "indexes": [
     "(table_name, changed_at)",
     "(sel_kind, sel_id)",

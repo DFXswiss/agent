@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["object_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["source", "text"],
+    ["state", "text"],
+    ["manifest", "jsonb"],
+    ["sig", "text"],
+    ["bytes", "bigint"],
+    ["uploaded", "integer"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"],
+    ["committed_at", "timestamp with time zone"],
+    ["kind", "text"]
+  ],
+  "sizes": [
+    ["source", 7, "check: one of 2 values"],
+    ["state", 9, "check: one of 3 values"],
+    ["kind", 7, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "manifest",
+    "sig"
+  ]
+}

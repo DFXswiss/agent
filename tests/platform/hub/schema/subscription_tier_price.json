@@ -6,6 +6,9 @@
     ["monthly_price_micro_usd", "bigint"],
     ["set_by", "uuid"]
   ],
+  "sizes": [
+    ["tier", 24, "check: one of 14 values"]
+  ],
   "primary_key": ["org_id", "tier", "valid_from"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

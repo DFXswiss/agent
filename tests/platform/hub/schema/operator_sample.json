@@ -6,6 +6,10 @@
     ["at", "timestamp with time zone"],
     ["entry", "jsonb"]
   ],
+  "unsized": [
+    "label",
+    "entry"
+  ],
   "primary_key": ["device_id", "label", "bucket"],
   "indexes": [
     "(bucket)",

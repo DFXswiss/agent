@@ -10,6 +10,9 @@
     ["newest_id", "uuid"],
     ["held_id", "uuid"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 3 values"]
+  ],
   "closed": [
     ["state", ["current", "stale", "disputed"]]
   ],

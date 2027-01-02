@@ -18,6 +18,15 @@
     ["retired_at", "timestamp with time zone"],
     ["retired_session", "uuid"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["kind", 7, "check: one of 7 values (NOT VALID: rows older than the check are not judged)"],
+    ["review2_model", 256, "check: char_length <= 64 characters"],
+    ["next_step", 40, "check: pattern of at most 40 characters"]
+  ],
+  "unsized": [
+    "refused"
+  ],
   "indexes": [
     "(repo_id, number, head_sha, kind) WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
     "(repo_id, number, head_sha, kind, ordered_at DESC)",

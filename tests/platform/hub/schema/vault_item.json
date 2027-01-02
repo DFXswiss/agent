@@ -30,6 +30,19 @@
     ["vm_sessions", "ARRAY"],
     ["send_confirm_by", "uuid"]
   ],
+  "sizes": [
+    ["scope", 4, "check: one of 3 values"],
+    ["kind", 16, "check: one of 8 values"],
+    ["ct", null, "none: the sealed value of a vault item; the schema has no CHECK on its size"],
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "header_text",
+    "policy_wgs",
+    "policy_tasks",
+    "policy_tools",
+    "vm_sessions"
+  ],
   "indexes": [
     "(scope, scope_id, revoked_at)"
   ],

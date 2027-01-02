@@ -12,6 +12,11 @@
     ["mark", "text"],
     ["shown_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "windows",
+    "windows_at",
+    "mark"
+  ],
   "indexes": [
     "(owner_id)"
   ],

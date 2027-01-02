@@ -8,6 +8,12 @@
     ["sig", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "wrap"
+  ],
   "primary_key": ["user_id", "cred_epoch", "platform_epoch"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

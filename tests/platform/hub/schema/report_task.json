@@ -11,6 +11,9 @@
     ["remaining_seconds", "bigint"],
     ["seq", "bigint"]
   ],
+  "sizes": [
+    ["category", 10, "check: one of 3 values"]
+  ],
   "indexes": [
     "(sprint_id) WHERE (sprint_id IS NOT NULL)"
   ],

@@ -25,6 +25,11 @@
     ["done_pull_id", "uuid"],
     ["text_event_id", "uuid"]
   ],
+  "sizes": [
+    ["origin", 7, "check: one of 4 values"],
+    ["state", 7, "check: one of 3 values"],
+    ["done_head_sha", 64, "check: pattern of at most 64 characters"]
+  ],
   "unique": [
     "task_id, \"position\""
   ],

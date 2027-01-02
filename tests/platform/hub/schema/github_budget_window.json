@@ -5,6 +5,13 @@
     ["reset_at", "timestamp with time zone"],
     ["sessions", "ARRAY"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
+  "unsized": [
+    "sessions"
+  ],
   "primary_key": ["identity", "resource", "reset_at"],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

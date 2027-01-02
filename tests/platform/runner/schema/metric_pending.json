@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["taken_at", "timestamp with time zone"],
+    ["samples", "jsonb"]
+  ],
+  "unsized": [
+    "samples"
+  ]
+}

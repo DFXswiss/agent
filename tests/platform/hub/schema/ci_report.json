@@ -12,6 +12,12 @@
     ["ended_at", "timestamp with time zone"],
     ["failure", "text"]
   ],
+  "sizes": [
+    ["name", 46, "check: pattern of at most 46 characters"],
+    ["phase", 11, "check: one of 3 values"],
+    ["said", 1600, "check: length <= 400 characters"],
+    ["failure", 64, "check: pattern of at most 64 characters"]
+  ],
   "plaintext_allowed": [
     "failure",
     "name",

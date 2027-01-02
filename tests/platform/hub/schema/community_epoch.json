@@ -5,6 +5,9 @@
     ["created_by", "uuid"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["key_check", 32, "check: octet_length = 32"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

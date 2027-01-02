@@ -9,5 +9,8 @@
     ["added_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["category", 10, "check: one of 3 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

@@ -11,6 +11,12 @@
     ["verified_rows", "boolean"],
     ["database_notice", "boolean"]
   ],
+  "sizes": [
+    ["repo", 804, "check: length <= 201 characters"],
+    ["base", 1020, "check: length <= 255 characters"],
+    ["merge_after", 12, "check: one of 3 values"],
+    ["pulls", 6, "check: one of 2 values"]
+  ],
   "primary_key": ["org_id", "repo", "base"],
   "plaintext_allowed": [
     "repo"

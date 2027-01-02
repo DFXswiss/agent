@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["owner_id", "uuid"],
+    ["base_version", "integer"],
+    ["base_record", "jsonb"],
+    ["record", "jsonb"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "base_record",
+    "record"
+  ]
+}

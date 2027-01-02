@@ -12,6 +12,14 @@
     ["place", "bigint"],
     ["free_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["side", 5, "check: one of 2 values"],
+    ["ref", 2048, "check: octet_length <= 2048"],
+    ["state", 6, "check: one of 5 values"]
+  ],
+  "unsized": [
+    "told"
+  ],
   "primary_key": ["red_id", "side"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

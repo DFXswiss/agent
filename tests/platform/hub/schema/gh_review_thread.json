@@ -9,6 +9,11 @@
     ["written_at", "timestamp with time zone"],
     ["source", "text"]
   ],
+  "sizes": [
+    ["owner", 39, "check: pattern of at most 39 characters"],
+    ["resolution", 10, "check: one of 3 values"],
+    ["source", 8, "check: one of 3 values"]
+  ],
   "primary_key": ["id", "owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

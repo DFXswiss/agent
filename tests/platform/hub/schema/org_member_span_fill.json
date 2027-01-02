@@ -5,6 +5,9 @@
     ["done", "boolean"],
     ["pending", "ARRAY"]
   ],
+  "unsized": [
+    "pending"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

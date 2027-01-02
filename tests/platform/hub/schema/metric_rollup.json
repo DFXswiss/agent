@@ -60,6 +60,13 @@
     ["disk_probed", "integer"],
     ["disk_missing", "integer"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "entity_id",
+    "state"
+  ],
   "primary_key": ["entity_kind", "entity_id", "ts"],
   "archive_indexes": [
     "(device_id)"

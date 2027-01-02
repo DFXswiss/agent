@@ -9,6 +9,13 @@
     ["general", "ARRAY"],
     ["fable", "ARRAY"]
   ],
+  "unsized": [
+    "label",
+    "at",
+    "read",
+    "general",
+    "fable"
+  ],
   "primary_key": ["device_id", "label", "step"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

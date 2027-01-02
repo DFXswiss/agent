@@ -7,6 +7,9 @@
     ["core_seconds", "numeric"],
     ["cpu_seconds", "bigint"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 2 values"]
+  ],
   "primary_key": ["wg_id", "ts", "owner_id", "entity_kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

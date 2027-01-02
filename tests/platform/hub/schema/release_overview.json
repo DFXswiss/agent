@@ -16,6 +16,18 @@
     ["rules_error", "text"],
     ["rules_error_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 40, "check: pattern of at most 40 characters"],
+    ["base_sha", 40, "check: pattern of at most 40 characters"],
+    ["contained", 4024, "check: at most 1000 elements of 4 bytes"],
+    ["read_error", 64, "check: pattern of at most 64 characters"],
+    ["rules_error", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "migrations",
+    "switches",
+    "required"
+  ],
   "primary_key": ["org_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

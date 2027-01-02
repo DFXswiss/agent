@@ -6,6 +6,9 @@
     ["wg_ids", "ARRAY"],
     ["at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "wg_ids"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

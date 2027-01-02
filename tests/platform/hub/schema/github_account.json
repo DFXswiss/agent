@@ -9,6 +9,9 @@
     ["proof_record", "uuid"],
     ["proof_sig", "bytea"]
   ],
+  "sizes": [
+    ["proof_sig", 64, "check: octet_length = 64"]
+  ],
   "checks": [
     ["github_account_proof", "CHECK ((num_nulls(proof_account, proof_record, proof_sig) = ANY (ARRAY[0, 3])))"]
   ],

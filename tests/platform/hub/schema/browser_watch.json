@@ -5,6 +5,9 @@
     ["until", "timestamp with time zone"],
     ["kbps", "integer"]
   ],
+  "unsized": [
+    "instance"
+  ],
   "primary_key": ["session_id", "instance"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "unlogged": true,

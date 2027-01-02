@@ -1,0 +1,52 @@
+{
+  "columns": [
+    ["id", "text"],
+    ["lima_name", "text"],
+    ["slot", "integer"],
+    ["scope", "text"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["requested_by", "uuid"],
+    ["implicit", "boolean"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["size", "text"],
+    ["cpus", "integer"],
+    ["memory_mib", "integer"],
+    ["disk_gib", "integer"],
+    ["image", "text"],
+    ["state", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["last_used_at", "timestamp with time zone"],
+    ["stopped_at", "timestamp with time zone"],
+    ["deleted_at", "timestamp with time zone"],
+    ["delete_reason", "text"],
+    ["triggered_by", "uuid"],
+    ["remote_placement", "uuid"],
+    ["remote_target", "uuid"],
+    ["remote_ticket", "text"],
+    ["remote_key", "bytea"],
+    ["placement", "uuid"],
+    ["remote_resumed_at", "text"],
+    ["kept_until", "timestamp with time zone"],
+    ["disk_proof", "text"],
+    ["started_attempt", "text"]
+  ],
+  "sizes": [
+    ["id", 12, "check: pattern of at most 12 characters"],
+    ["scope", 7, "check: one of 7 values"],
+    ["size", 8, "check: one of 3 values"],
+    ["state", 8, "check: one of 6 values"],
+    ["delete_reason", 16, "check: one of 16 values"],
+    ["disk_proof", 9, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "lima_name",
+    "image",
+    "remote_ticket",
+    "remote_key",
+    "remote_resumed_at",
+    "started_attempt"
+  ]
+}

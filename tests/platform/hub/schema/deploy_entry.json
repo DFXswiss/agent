@@ -14,6 +14,15 @@
     ["entry", "text"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 9, "check: one of 3 values"],
+    ["request", 64, "check: pattern of at most 64 characters"],
+    ["fingerprint", 50, "check: pattern of at most 50 characters"],
+    ["entry", 65536, "check: octet_length <= 65536"]
+  ],
+  "unsized": [
+    "deployed"
+  ],
   "primary_key": ["target_id", "seq"],
   "indexes": [
     "(not_after) WHERE (kind = 'proposal'::text)",

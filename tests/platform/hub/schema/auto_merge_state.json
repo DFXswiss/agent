@@ -24,6 +24,24 @@
     ["untold", "jsonb"],
     ["noted", "ARRAY"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"],
+    ["reason", 24, "check: one of 47 values"],
+    ["head_key", 172, "check: length = 43 characters"],
+    ["facts_key", 172, "check: length = 43 characters"],
+    ["dispatched", 172, "check: length = 43 characters"],
+    ["method", 6, "check: one of 2 values"],
+    ["readied", 172, "check: length = 43 characters"],
+    ["told_key", 320, "check: length <= 80 characters"],
+    ["reason_detail", 1024, "check: size <= 1024"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["class_reason", 19, "check: one of 9 values"]
+  ],
+  "unsized": [
+    "tag",
+    "untold",
+    "noted"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, textcat('auto-'::text, (ordered)::text)) WHERE (ordered IS NOT NULL)"

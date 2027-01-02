@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["dir", "text"],
+    ["digest", "text"],
+    ["commit_sha", "text"],
+    ["branch", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["artefacts", "jsonb"]
+  ],
+  "sizes": [
+    ["digest", 64, "check: pattern of at most 64 characters"],
+    ["commit_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "dir",
+    "branch",
+    "artefacts"
+  ]
+}

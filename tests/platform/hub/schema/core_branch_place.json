@@ -12,6 +12,9 @@
     ["deleted_until", "timestamp with time zone"],
     ["judged_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["name", 1020, "check: char_length <= 255 characters (NOT VALID: rows older than the check are not judged)"]
+  ],
   "primary_key": ["repo_id", "name"],
   "plaintext_allowed": [
     "name",

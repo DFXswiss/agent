@@ -12,6 +12,12 @@
     ["updated_at", "timestamp with time zone"],
     ["completed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 9, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "digest"
+  ],
   "archive_indexes": [
     "(org_id)"
   ],

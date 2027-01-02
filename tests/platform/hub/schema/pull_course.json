@@ -9,6 +9,10 @@
     ["built_at", "timestamp with time zone"],
     ["reads", "uuid"]
   ],
+  "unsized": [
+    "wgs",
+    "reaches"
+  ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -16,6 +16,14 @@
     ["source", "text"],
     ["owner", "text"]
   ],
+  "sizes": [
+    ["owner_login", 39, "check: pattern of at most 39 characters"],
+    ["full_name", 140, "check: pattern of at most 140 characters"],
+    ["default_ref", 255, "check: octet_length <= 255"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"],
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "primary_key": ["id", "owner"],
   "indexes": ["(id, as_of DESC, owner)"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

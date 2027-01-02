@@ -6,6 +6,9 @@
     ["envelope", "text"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["envelope", null, "none: the sealed picture of a check for humans; the schema has no CHECK on its size"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "unlogged": true,
   "notes": {

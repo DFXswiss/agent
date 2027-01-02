@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["seq", "bigint"],
+    ["hash", "text"]
+  ],
+  "unsized": [
+    "hash"
+  ]
+}

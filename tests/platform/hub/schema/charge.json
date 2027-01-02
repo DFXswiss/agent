@@ -19,6 +19,12 @@
     ["part", "integer"],
     ["triggered_by", "uuid"]
   ],
+  "sizes": [
+    ["kind", 7, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "quantity"
+  ],
   "unique": [
     "device_id, origin_seq, part"
   ],

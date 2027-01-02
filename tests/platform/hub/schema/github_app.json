@@ -11,6 +11,12 @@
     ["head_read_account_id", "bigint"],
     ["further_installations", "jsonb"]
   ],
+  "sizes": [
+    ["slug", 34, "check: pattern of at most 34 characters"]
+  ],
+  "unsized": [
+    "further_installations"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

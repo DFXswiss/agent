@@ -32,6 +32,18 @@
     ["mirror_target", "bytea"],
     ["test_vm", "text"]
   ],
+  "sizes": [
+    ["state", 9, "check: one of 9 values"],
+    ["mirror_target", 32, "check: octet_length = 32 (NOT VALID: rows older than the check are not judged)"],
+    ["test_vm", 7, "check: one of 2 values (NOT VALID: rows older than the check are not judged)"]
+  ],
+  "unsized": [
+    "type",
+    "error_code",
+    "dedupe_tag",
+    "boot_key",
+    "boot_sig"
+  ],
   "indexes": [
     "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text) AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
     "(task_id, COALESCE(finished_at, created_at) DESC, id DESC) WHERE ((type = 'github.push'::text) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text, 'succeeded'::text])))",

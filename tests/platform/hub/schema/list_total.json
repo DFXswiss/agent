@@ -4,6 +4,12 @@
     ["scope_id", "uuid"],
     ["totals", "jsonb"]
   ],
+  "sizes": [
+    ["list", 17, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "totals"
+  ],
   "primary_key": ["list", "scope_id"],
   "closed": [
     ["list", ["outdated_vms", "device_candidates", "org_devices"]]

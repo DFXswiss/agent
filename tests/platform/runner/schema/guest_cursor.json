@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["journal_seq", "bigint"]
+  ],
+  "unsized": [
+    "vm_id"
+  ]
+}

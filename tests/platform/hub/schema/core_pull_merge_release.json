@@ -8,6 +8,9 @@
     ["set_at", "timestamp with time zone"],
     ["pull_node_id", "text"]
   ],
+  "sizes": [
+    ["pull_node_id", 128, "check: octet_length <= 128"]
+  ],
   "primary_key": ["repo_id", "number"],
   "plaintext_allowed": [
     "repo_id"

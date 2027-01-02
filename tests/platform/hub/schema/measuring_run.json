@@ -27,6 +27,23 @@
     ["stands_failed", "text"],
     ["stands_failed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head", 40, "check: pattern of at most 40 characters"],
+    ["state", 10, "check: one of 7 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["commit_sha", 40, "check: pattern of at most 40 characters"],
+    ["follows_sha", 40, "check: pattern of at most 40 characters"],
+    ["text_base", 40, "check: pattern of at most 40 characters"],
+    ["text_sha", 40, "check: pattern of at most 40 characters"],
+    ["open_text", 262144, "check: length <= 65536 characters"],
+    ["stands_why", 13, "check: one of 9 values"],
+    ["stands_failed", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "lists",
+    "beside",
+    "beside_heads"
+  ],
   "indexes": [
     "(repo_id) WHERE (ended_at IS NULL)",
     "(repo_id, night) WHERE (night IS NOT NULL)",

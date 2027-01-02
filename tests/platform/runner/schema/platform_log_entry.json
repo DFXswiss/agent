@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["entry_text", "text"],
+    ["entry_hash", "text"]
+  ],
+  "unsized": [
+    "entry_text",
+    "entry_hash"
+  ]
+}

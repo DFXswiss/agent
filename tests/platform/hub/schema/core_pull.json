@@ -62,6 +62,37 @@
     ["shown_class", "text"],
     ["github_id", "bigint"]
   ],
+  "sizes": [
+    ["title", 1200, "check: char_length <= 300 characters"],
+    ["author", 100, "check: octet_length <= 100"],
+    ["state", 6, "check: one of 3 values"],
+    ["base", 255, "check: octet_length <= 255"],
+    ["head", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["merged_by", 100, "check: octet_length <= 100"],
+    ["review_decision", 17, "check: one of 3 values"],
+    ["mergeable", 8, "check: one of 2 values"],
+    ["mergeable_head_sha", 64, "check: pattern of at most 64 characters"],
+    ["mergeable_base_sha", 64, "check: pattern of at most 64 characters"],
+    ["ci", 7, "check: one of 4 values"],
+    ["review1_result", 9, "check: one of 3 values"],
+    ["review1_head_sha", 64, "check: pattern of at most 64 characters"],
+    ["review2_result", 9, "check: one of 3 values"],
+    ["review2_head_sha", 64, "check: pattern of at most 64 characters"],
+    ["comment_author", 100, "check: octet_length <= 100"],
+    ["class", 11, "check: one of 7 values"],
+    ["written_by", 9, "check: one of 3 values"],
+    ["review2_model", 128, "check: pattern of at most 128 characters"],
+    ["node_id", 128, "check: pattern of at most 128 characters"],
+    ["changed_files_head", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "labels",
+    "ci_counts",
+    "decision_hold",
+    "merge_hold",
+    "shown_class"
+  ],
   "defaults": [
     ["open_blockers", "0"],
     ["todos_left", "0"],

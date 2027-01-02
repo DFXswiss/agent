@@ -11,6 +11,9 @@
     ["due_at", "timestamp with time zone"],
     ["named_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["base", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["repo_id", "base"],
   "defaults": [
     ["cycle", "0"]

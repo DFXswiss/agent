@@ -10,6 +10,12 @@
     ["created_at", "timestamp with time zone"],
     ["read_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 27, "check: one of the kinds of notification_kind_check"]
+  ],
+  "unsized": [
+    "ref"
+  ],
   "closed": [
     ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none", "deploy.attention", "measuring.standstill", "workgroup.merge_constraints", "branch.red", "branch.green", "measuring.standstill_over"]]
   ],

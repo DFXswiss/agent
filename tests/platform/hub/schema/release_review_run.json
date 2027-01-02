@@ -21,6 +21,15 @@
     ["updated_at", "timestamp with time zone"],
     ["posted_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["type", 15, "check: one of 2 values"],
+    ["base", 255, "check: octet_length <= 255"],
+    ["base_sha", 64, "check: pattern of at most 64 characters"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["from_sha", 64, "check: pattern of at most 64 characters"],
+    ["state", 7, "check: one of 4 values"],
+    ["reason", 40, "check: pattern of at most 40 characters"]
+  ],
   "primary_key": ["task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "plaintext_allowed": ["repo_id"],

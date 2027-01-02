@@ -13,6 +13,8 @@ The fast path of an idle or suspended session on its own VM falls away, because 
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
 The first part of step 5 is built with pull request #5841 (amendment of 2027-01-02 below): a conversation restored from its archive keeps the paths of its work directory (§7).
 Points 2 and 3 of that amendment name the exceptions: the archived session's own directory, a sandbox that already exists, and a `cwd` of another form.
+Pointed by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)) to pull request #5846: §5: where the bytes of a new context object lie is decided there.
+§5 describes the built state until it is merged, and after that the chunks stored before it, which stay in their rows until their retention or a later move that is not yet ordered.
 Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are synchronized to the central store, so what git does not hold is no longer lost with the VM, and a restored session gets its local files back.
 The addendum of 2026-12-12 ("a checkpoint holds no workspace") describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
 
@@ -163,6 +165,7 @@ Every subagent gets a final archive at the hub before its device removes anythin
   cascade** - a checkpoint is deleted with its task) and `hub.context_chunk` (object, index, ciphertext `bytea`,
   SHA-256).
   PostgreSQL keeps chunks transactional and inside the existing backup.
+  (Noted 2027-01-02 by [ADR-5855](5855-no-large-data-in-a-database.md), rule [E-111](../KONZEPT.md#e-111):) a chunk in a `bytea` column is content in a database; pull request #5846 puts the bytes of new chunks into a store outside it and leaves reference, hash and state in the row, and it moves no existing chunk.
 - Device API (signed; upload and commit: the calling device is assigned to the session's workgroup **and** the main
   session runs or ran on it, rule E7):
   `PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}` (idempotent for identical bytes, `409

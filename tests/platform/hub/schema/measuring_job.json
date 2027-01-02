@@ -25,6 +25,18 @@
     ["lost_started_at", "timestamp with time zone"],
     ["refused_why", "text"]
   ],
+  "sizes": [
+    ["kind", 5, "check: one of 4 values"],
+    ["state", 10, "check: one of 4 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "refused",
+    "left_devices",
+    "left_placements",
+    "left_starts",
+    "refused_why"
+  ],
   "indexes": [
     "(run_id)",
     "(seconds DESC, id) WHERE (state = 'waiting'::text)",

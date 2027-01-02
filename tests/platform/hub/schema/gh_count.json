@@ -5,6 +5,10 @@
     ["name", "text"],
     ["count", "bigint"]
   ],
+  "sizes": [
+    ["outcome", 10, "check: one of 7 values"],
+    ["name", 129, "check: pattern of at most 129 characters"]
+  ],
   "primary_key": ["day", "outcome", "name"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -19,6 +19,12 @@
     ["catch_rounds", "integer"],
     ["catch_xmax", "bigint"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "zero_cursor"
+  ],
   "checks": [
     ["task_count_wg_cursor", "CHECK (((cursor_at IS NULL) = (cursor_id IS NULL)))"]
   ],

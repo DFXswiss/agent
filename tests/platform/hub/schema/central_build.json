@@ -20,6 +20,16 @@
     ["digest", "text"],
     ["tag", "text"]
   ],
+  "sizes": [
+    ["label", 256, "check: length <= 64 characters"],
+    ["image", 1020, "check: length <= 255 characters"],
+    ["head", 40, "check: pattern of at most 40 characters"],
+    ["state", 10, "check: one of 13 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["sha256", 64, "check: pattern of at most 64 characters"],
+    ["digest", 71, "check: pattern of at most 71 characters"],
+    ["tag", 128, "check: pattern of at most 128 characters"]
+  ],
   "primary_key": ["id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

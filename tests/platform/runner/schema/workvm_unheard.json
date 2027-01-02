@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["workvm_id", "text"],
+    ["kind", "text"],
+    ["message", "text"],
+    ["failed_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["kind", 6, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "workvm_id",
+    "message"
+  ]
+}

@@ -17,6 +17,14 @@
     ["source", "text"],
     ["owner", "text"]
   ],
+  "sizes": [
+    ["target", 5, "check: one of 2 values"],
+    ["author_login", 100, "check: octet_length <= 100"],
+    ["text_digest", 32, "check: octet_length = 32"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"],
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "primary_key": ["id", "owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

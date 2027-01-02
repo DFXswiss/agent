@@ -18,6 +18,12 @@
     ["swept", "uuid"],
     ["noted_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["statuses", 320024, "check: at most 20000 elements of 16 bytes"],
+    ["state", 7, "check: one of 3 values"],
+    ["reason", 18, "check: one of 1 values"],
+    ["skipped", 1624, "check: at most 100 elements of 16 bytes"]
+  ],
   "primary_key": ["org_id", "topic_id"],
   "indexes": [
     "(next_at, topic_id) WHERE (state = 'running'::text)"

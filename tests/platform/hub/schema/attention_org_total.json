@@ -6,6 +6,9 @@
     ["tasks", "integer"],
     ["others", "integer"]
   ],
+  "unsized": [
+    "of"
+  ],
   "primary_key": ["person_id", "of", "org_id"],
   "indexes": ["(org_id)"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

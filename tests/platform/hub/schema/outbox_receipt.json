@@ -8,6 +8,12 @@
     ["error", "text"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["item_kind", 20, "check: one of 9 values (NOT VALID: rows older than the check are not judged)"],
+    ["item_sha256", 32, "check: octet_length = 32"],
+    ["status", 8, "check: one of 2 values"],
+    ["error", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["device_id", "origin_seq"],
   "archive_indexes": [
     "(device_id)"

@@ -4,6 +4,9 @@
     ["kind", "text"],
     ["changes", "bigint"]
   ],
+  "sizes": [
+    ["kind", 12, "check: one of 5 values"]
+  ],
   "primary_key": ["day", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -13,6 +13,10 @@
     ["revoked_at", "timestamp with time zone"],
     ["closed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["key_ref", 128, "check: pattern of at most 128 characters"],
+    ["envelope", 32768, "check: char_length <= 8192 characters"]
+  ],
   "unique": [
     "key_ref",
     "org_id, device_id) WHERE (revoked_at IS NULL"

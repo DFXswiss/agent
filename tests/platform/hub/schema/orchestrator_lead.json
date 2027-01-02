@@ -12,6 +12,14 @@
     ["way", "text"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["holder_name", 32, "check: pattern of at most 32 characters"],
+    ["way", 11, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "target"
+  ],
   "primary_key": ["user_id", "target"],
   "indexes": ["(user_id, until, target) WHERE (ended_at IS NULL)"],
   "plaintext_allowed": ["repo"],

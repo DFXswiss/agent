@@ -11,6 +11,12 @@
     ["log_store", "boolean"],
     ["interval_seconds", "integer"]
   ],
+  "sizes": [
+    ["kind", 10, "check: one of 2 values"],
+    ["name", 63, "check: pattern of at most 63 characters"],
+    ["origin", 267, "check: octet_length <= 267"],
+    ["token_sha256", 32, "check: octet_length = 32"]
+  ],
   "plaintext_allowed": ["token_sha256"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

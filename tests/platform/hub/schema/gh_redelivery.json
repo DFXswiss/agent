@@ -8,6 +8,11 @@
     ["http_status", "integer"],
     ["outcome", "text"]
   ],
+  "sizes": [
+    ["hook", 86, "check: pattern of at most 86 characters"],
+    ["delivery_id", 64, "check: pattern of at most 64 characters"],
+    ["outcome", 12, "check: one of 9 values"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

@@ -17,6 +17,9 @@
     ["minimum_charged", "boolean"],
     ["duration_minutes", "integer"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

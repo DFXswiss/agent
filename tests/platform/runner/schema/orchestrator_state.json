@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["pairing_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["epoch", "bigint"],
+    ["ct", "bytea"],
+    ["vm_id", "text"],
+    ["saved_at", "timestamp with time zone"],
+    ["state_sha256", "text"]
+  ],
+  "sizes": [
+    ["ct", null, "none: the sealed state of an orchestrator; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "vm_id",
+    "state_sha256"
+  ]
+}

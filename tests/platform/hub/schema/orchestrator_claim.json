@@ -8,6 +8,10 @@
     ["way", "text"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["holder_name", 32, "check: pattern of at most 32 characters"],
+    ["way", 11, "check: one of 2 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

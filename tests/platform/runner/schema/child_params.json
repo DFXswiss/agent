@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["session_id", "uuid"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"],
+    ["kept_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "author_sig",
+    "sealed"
+  ]
+}

@@ -9,6 +9,10 @@
     ["joined_seq", "integer"],
     ["failed_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "listed",
+    "access_keys"
+  ],
   "primary_key": ["org_id", "user_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

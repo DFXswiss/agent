@@ -14,6 +14,15 @@
     ["refused", "text"],
     ["asked_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["branch", 7, "check: one of 2 values"],
+    ["list", 14, "check: one of 2 values"],
+    ["path", 1024, "check: octet_length <= 1024"],
+    ["seen_sha", 64, "check: pattern of at most 64 characters"],
+    ["blob_sha", 64, "check: pattern of at most 64 characters"],
+    ["refused_sha", 64, "check: pattern of at most 64 characters"],
+    ["refused", 10, "check: one of 2 values"]
+  ],
   "primary_key": ["repo_id", "branch", "list"],
   "closed": [
     ["branch", ["develop", "staging"]],

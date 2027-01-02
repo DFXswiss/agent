@@ -20,6 +20,13 @@
     ["archive_told_at", "timestamp with time zone"],
     ["name_taken_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["full_name", 140, "check: pattern of at most 140 characters"],
+    ["default_branch", 255, "check: octet_length <= 255"],
+    ["state", 13, "check: one of 5 values"],
+    ["read_error", 13, "check: one of 2 values"],
+    ["read_failure", 14, "check: one of 9 values"]
+  ],
   "unique": [
     "org_id, full_name"
   ],

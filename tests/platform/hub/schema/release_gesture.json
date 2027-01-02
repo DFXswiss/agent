@@ -8,6 +8,10 @@
     ["at", "timestamp with time zone"],
     ["parsed", "boolean"]
   ],
+  "sizes": [
+    ["fingerprint", 50, "check: pattern of at most 50 characters"],
+    ["gesture", 32, "check: octet_length = 32"]
+  ],
   "primary_key": ["fingerprint", "gesture"],
   "indexes": [
     "(fingerprint) WHERE (NOT parsed)"

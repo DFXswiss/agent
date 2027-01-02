@@ -16,6 +16,16 @@
     ["source", "text"],
     ["owner", "text"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["name", 1024, "check: octet_length <= 1024"],
+    ["app_slug", 100, "check: octet_length <= 100"],
+    ["status", 32, "check: pattern of at most 32 characters"],
+    ["conclusion", 32, "check: pattern of at most 32 characters"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"],
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "primary_key": ["id", "owner"],
   "indexes": [
     "(repository_id, head_sha, owner, id)",

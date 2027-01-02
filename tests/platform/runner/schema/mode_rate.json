@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["window_start", "timestamp with time zone"],
+    ["used", "integer"]
+  ],
+  "unsized": [
+    "identity"
+  ]
+}

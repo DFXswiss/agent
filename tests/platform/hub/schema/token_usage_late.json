@@ -7,6 +7,9 @@
     ["access", "text"],
     ["tokens", "bigint"]
   ],
+  "unsized": [
+    "access"
+  ],
   "primary_key": ["id"],
   "indexes": [
     "(org_id, slot)"

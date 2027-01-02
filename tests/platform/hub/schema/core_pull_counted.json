@@ -7,6 +7,9 @@
     ["known", "boolean"],
     ["counted_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "repos"
+  ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

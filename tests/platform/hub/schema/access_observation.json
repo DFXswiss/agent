@@ -14,6 +14,12 @@
     ["retry_after", "integer"],
     ["record_version", "integer"]
   ],
+  "sizes": [
+    ["access_key", 512, "check: char_length <= 128 characters"],
+    ["status", 17, "check: one of 6 values"],
+    ["model", 512, "check: char_length <= 128 characters"],
+    ["effect", 32, "check: pattern of at most 32 characters"]
+  ],
   "indexes": [
     "(access_key, at) WHERE (access_key IS NOT NULL)",
     "(session_id, at)",

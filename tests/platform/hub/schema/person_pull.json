@@ -26,6 +26,23 @@
     ["acts", "jsonb"],
     ["ruled", "ARRAY"]
   ],
+  "sizes": [
+    ["repo", 201, "check: pattern of at most 201 characters"],
+    ["outcome", 7, "check: one of 3 values"],
+    ["role", 8, "check: one of 6 values"],
+    ["state", 6, "check: one of 3 values"],
+    ["base", 255, "check: octet_length <= 255"],
+    ["head", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["node_id", 128, "check: pattern of at most 128 characters"],
+    ["word", 40, "check: pattern of at most 40 characters"]
+  ],
+  "unsized": [
+    "methods",
+    "method",
+    "acts",
+    "ruled"
+  ],
   "closed": [
     ["outcome", ["read", "unknown", "unread"]],
     ["role", ["none", "read", "triage", "write", "maintain", "admin"]],

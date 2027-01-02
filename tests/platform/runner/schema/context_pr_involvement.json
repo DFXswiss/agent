@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["state", "text"],
+    ["attempts", "integer"],
+    ["waits", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"]
+  ]
+}
