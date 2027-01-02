@@ -177,7 +177,8 @@ Decision:
    The hub moves no stream position for them, writes no receipt and asks for no missing item, so the gap rule, the replay and every other item are untouched.
 3. The order within a session stays the outbox's: both steps go together, and a start with any other transition still waiting goes with the outbox alone.
 4. The hub knows a step again by session, state, device time and device.
-   The second copy changes nothing; once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
+   The second copy changes nothing but the VM of an open session: it names the one the session lacks (#5730), and the copy of the step the session is still in, when the queue brings it, also corrects a former one (#5765).
+   Once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
    So a lost answer never turns into a confirmation of a session the hub ended meanwhile.
    Nor does a late one: once the device state or a refusal names the end of the session, no `ok` confirms it, in whichever order they come.
    After a `replayed` an `ok` counts only once the device state was read since then; a read that fails leaves the start waiting.
@@ -272,7 +273,8 @@ Decision:
 2. No state a transition brought is skipped.
    Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
    So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
-   The same holds before a step of an operation of such a task, unless the transitions left its session at work (PR #5604): an accepted operation that begins to execute puts a task at rest to work again.
+   The same holds before a step of an operation of such a task (PR #5604): an accepted operation that begins to execute puts a task at rest to work again.
+   A session the transitions left at work is no exception (PR #5677): while its model requests are held, its device has failed or no access exists for it, it waits, and the step would hide that wait.
 3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
 4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
    A start sent ahead does so as well.
