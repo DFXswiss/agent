@@ -415,8 +415,8 @@ def test_two_links_marked_same_while_a_pass_has_them_in_two_batches_count_once(
                 mark()
         return iter(found)
 
-    def working(connection: Any, each: UUID, keys: Any, *values: Any) -> Any:
-        result = work_out(connection, each, keys, *values)
+    def working(connection: Any, each: UUID, keys: Any, *values: Any, **read: Any) -> Any:
+        result = work_out(connection, each, keys, *values, **read)
         if connection is own:
             worked.append({key[1] for key in keys})
             if moment == "between two snapshots" and len(worked) == 1:

@@ -372,7 +372,7 @@ def test_valid_held() -> None:
             " - its task is closed since 2027-01-02 00:51 UTC; the hub merges only for an open task",
         ),
     ],
-    ids=["own", "other-session", "other-workgroup", "locked", "task-closed"],
+    ids=["own", "other-session", "other-workgroup", "unnamed", "locked", "task-closed"],
 )
 def test_auto_merge_line_names_who_holds_a_link(held: dict[str, Any], named: dict[str, Any], says: str) -> None:
     """Red before: `Auto-merge: off (not in effect)` and nothing else."""

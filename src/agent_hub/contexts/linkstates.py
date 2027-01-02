@@ -1170,9 +1170,8 @@ def _keep(
     since the facts were read is left out as a whole: what that one stored is newer. With `whole` (`renew`, whose facts
     are read under the lock) every row is written, and the figures and the totals of `tasks` always. With `same_setting`
     (a request that set no auto-merge) the rows keep what the stored ones say of who holds them (`_still_held`). `news`
-    gets the
-    workgroup when a row that showed an auto-merge shows another reason now. The links whose written row says `fork` and
-    whose row before did not are added to `marked`."""
+    gets the workgroup when a row that showed an auto-merge shows another reason now. The links whose written row says
+    `fork` and whose row before did not are added to `marked`."""
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
