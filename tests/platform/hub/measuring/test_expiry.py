@@ -160,9 +160,7 @@ def ignored(seed: Seed, entry: str, change: str) -> None:
     ("entry", "change"),
     [("long", "result = 'fail'"), ("never", "state = 'never'"), ("GET /a", "duration = 100000")],
 )
-def test_the_end_of_the_ignore_of_a_red_row_is_told(
-    desk: Desk, seed: Seed, core: str, entry: str, change: str
-) -> None:
+def test_the_end_of_the_ignore_of_a_red_row_is_told(desk: Desk, seed: Seed, core: str, entry: str, change: str) -> None:
     """A failed run, a test nobody ran and a time over its maximum: no renewal is for them, and develop is red then."""
     ignored(seed, entry, change)
     assert warned(desk, SOON - timedelta(seconds=1)) == 0
