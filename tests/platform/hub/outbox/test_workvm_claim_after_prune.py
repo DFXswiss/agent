@@ -332,7 +332,7 @@ def test_an_item_reads_the_owner_again_behind_its_lock_of_the_work_vm(
     outbox, other = case.outbox, case.other
     read = gates.read[outbox.device.id] = Gate()
     mine = [
-        outbox.output(2, case.mine),
+        case.first[0],  # A's event, item 2
         outbox.audit(3, "runner.alert", ALERT, target_kind="device"),
         item(4, "metrics", {"samples": [sample("workvm", VM, outbox.now(), session_id=case.mine, cpus=2)]}),
     ]
