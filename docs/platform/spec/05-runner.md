@@ -7089,7 +7089,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Nothing of it may be open:
   an operation of the child that is `accepted` or `executing` or ended within those 15 minutes (its runner wakes it with that end),
   a job its device reported running in one of its work VMs, a child of its own that has not ended or ended within those 15 minutes, a continuation of a refused turn or a pause that cut its turn (ADR-4686),
-  an instruction routed to it, an instruction of its parent that is open or ended within those 15 minutes, a ping of its turn end the hub wrote for its parent and that is undelivered, and a person's terminal tunnel to it.
+  an instruction routed to it, an instruction of its parent that is open or succeeded within those 15 minutes, a ping of its turn end the hub wrote for its parent and that is undelivered, and a person's terminal tunnel to it.
   Its parent has neither ended nor is ending, and its device is online.
   The end of each of these wakes that job, at once or for the end of the 15 minutes; a walk through the resting children every 30 seconds is only its safety net (KONZEPT E-105).
   The hub has no receipt of the ping the runner gives the parent on the device; the 15 minutes since the turn end stand for it.

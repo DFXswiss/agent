@@ -5,12 +5,15 @@ fall due: at once, or `DELIVERY_BOUND` after an event that keeps them for that t
 `agent_hub.sessions.finished`, "The events"). A note names a session, for itself and its own subagents (`SESSION`), or a
 device, for the subagents on it (`DEVICE`). It decides nothing: the pass that takes it judges each of them by the rows.
 
-A note made again keeps the later of its two times. That loses no subagent and ends none late: an event with a bound
-keeps its subagents until that bound by a condition of its own, so none of them was finished before the later time.
+A note made again keeps the later of its two times. That loses no subagent: an event with a bound keeps its subagents
+until that bound by a condition of its own, so none of them was finished before the later time. The one exception is an
+instruction that did not succeed: it keeps nobody, and the walk of the job may end a subagent before the note of it
+falls due.
 
 The notes live in the memory of this hub process only. One that a restart lost, that another process had while two of
 them overlap in a rollout, or that was dropped at `NOTES_MAX`, costs the time until the walk of the job reaches the
-subagent.
+subagent. That notes were dropped is remembered (`Due.dropped`) until the walk read every resting subagent after the
+last of them was due (`Due.settled`), so what it finds until then is not taken for an event that was never announced.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ class Due:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._notes: Final[dict[Key, tuple[datetime, UUID]]] = {}
+        self._dropped: datetime | None = None
 
     def note(self, key: Key, at: datetime) -> None:
         """The subagents of `key` are to be judged at `at`, from the first one on."""
@@ -46,6 +50,19 @@ class Due:
             self._notes[key] = (at if held is None else max(at, held[0]), FIRST)
             if len(self._notes) > NOTES_MAX:
                 del self._notes[min(self._notes, key=lambda each: self._notes[each][0])]
+                # the note made now falls due no earlier than the dropped one, and not before this moment
+                self._dropped = at if self._dropped is None else max(at, self._dropped)
+
+    def dropped(self) -> bool:
+        """Whether notes were dropped at `NOTES_MAX` whose subagents the walk may not have read since."""
+        with self._lock:
+            return self._dropped is not None
+
+    def settled(self, began: datetime) -> None:
+        """The walk read every resting subagent since `began`: notes dropped and due before that are made good."""
+        with self._lock:
+            if self._dropped is not None and self._dropped <= began:
+                self._dropped = None
 
     def take(self, now: datetime) -> tuple[Key, UUID] | None:
         """The note that is due the longest, which is forgotten; None while none is due."""

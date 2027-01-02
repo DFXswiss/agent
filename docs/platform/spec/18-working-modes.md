@@ -140,7 +140,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
   `session_busy` also names the turn of a session that has not taken a job within 15 minutes.
   All of this holds only while the hub leads, by the setting as each pass reads it.
-  A review subagent whose job is done is ended by the hub 15 minutes after the end of its turn, as every finished subagent is, whatever its profile and whoever leads (05-runner.md section 13, "End"), but not while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago.
+  A review subagent whose job is done is ended by the hub 15 minutes after the end of its turn, as every finished subagent is, whatever its profile and whoever leads (05-runner.md section 13, "End"), but not while its parent has a `subagent.instruct` that goes on or succeeded less than 15 minutes ago.
   The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).

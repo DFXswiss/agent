@@ -56,7 +56,7 @@ PROFILES: dict[str, Profile] = {
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test begins with the cursor, the walks and the notes of a new process."""
     monkeypatch.setattr(finished._Cursor, "last", finished._FIRST)
-    for name, value in (("began", None), ("at", None), ("rounds", 0), ("ended", ())):
+    for name, value in (("began", None), ("at", None), ("rounds", 0), ("round_at", None), ("ended", ())):
         monkeypatch.setattr(finished._Walk, name, value)
     monkeypatch.setattr(due, "DUE", due.Due())
 
@@ -338,7 +338,9 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
         "closed terminal",
         "terminal of an expired request",
         "ended subagent of its own",
-        "refused instruction",
+        "rejected instruction",
+        "failed instruction",
+        "expired instruction",
         "rest before a pause",
     ],
 )
@@ -379,9 +381,13 @@ def test_what_is_over_keeps_no_subagent(desk: Desk, case: str) -> None:
         below = _child(desk, child)
         _moved(desk, below, "stopped", ended)
         desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", ended, below)
-    elif case == "refused instruction":
+    elif case == "rejected instruction":
         # the hub or the device refused it: it gives nobody work, whenever it was asked
         _operation(desk, parent, "subagent.instruct", "rejected", ended + DELIVERY_BOUND)
+    elif case in ("failed instruction", "expired instruction"):
+        # it ended a moment ago and gave nobody work. Red before: its end kept them all for the bound
+        state = case.removesuffix(" instruction")
+        _operation(desk, parent, "subagent.instruct", state, ended, ended=ended + DELIVERY_BOUND)
     elif case == "rest before a pause":
         # it rested for minutes before the pause suspended it: the pause cut no turn
         _moved(desk, child, "suspended", ended + 5 * MINUTE, "credit_exhausted")
@@ -731,6 +737,31 @@ def test_the_safety_net_logs_what_no_event_announced(
     }[case]
 
 
+def test_an_end_after_notes_were_dropped_is_logged_as_found_after_an_overflow(
+    desk: Desk, events: Events, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The event named the subagent, and its note was dropped at the bound: no defect of the event path. Once the walk
+    went round since, an end no event named is one again. Red before: both were logged as unannounced."""
+    monkeypatch.setattr(due, "NOTES_MAX", 1)
+    parent, children = _several(desk, 1)
+    events.after(2 * DELIVERY_BOUND.total_seconds())
+    finished._Walk.began, finished._Walk.rounds = desk.hub.clock() - 2 * DELIVERY_BOUND, 1
+    now = desk.hub.clock()
+    due.DUE.note((due.SESSION, UUID(children[0])), now)
+    due.DUE.note((due.SESSION, UUID(str(uuid7()))), now)  # one more than there is room for
+    assert due.DUE.dropped()
+    with caplog.at_level(logging.INFO, logger="agent_hub.sessions"):
+        assert events.run(walk=True) == 1
+        assert not due.DUE.dropped()
+        late = _child(desk, parent)
+        _moved(desk, late, "working", now - 2 * DELIVERY_BOUND)
+        _moved(desk, late, "idle", now - DELIVERY_BOUND - MINUTE)
+        assert events.run(walk=True) == 1
+        events.run()
+    said = [entry.getMessage().split(":")[0] for entry in caplog.records if "end_finished." in entry.getMessage()]
+    assert said == [f"end_finished.overflow session={children[0]}", f"end_finished.unannounced session={late}"]
+
+
 def test_a_round_counts_once_the_notes_of_an_earlier_process_fell_due(desk: Desk, events: Events) -> None:
     """The first round that begins `DELIVERY_BOUND` after the start still ends what an earlier process noted."""
     rounds = []
@@ -770,6 +801,21 @@ def test_the_notes_keep_the_later_time_and_their_number(monkeypatch: pytest.Monk
     notes.note(three, now + MINUTE)
     assert (notes.holds(two), notes.holds(one, two), notes.holds(three)) == (False, True, True)
     assert notes.wait(now + timedelta(hours=1)) == 0.0
+
+
+def test_a_drop_is_remembered_until_a_round_began_after_it_was_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(due, "NOTES_MAX", 1)
+    now = datetime(2027, 1, 2, 12, tzinfo=UTC)
+    notes = due.Due()
+    one, two, three = ((due.SESSION, UUID(int=number)) for number in (1, 2, 3))
+    notes.note(one, now)
+    assert not notes.dropped()
+    notes.note(two, now + MINUTE)
+    notes.note(three, now + 2 * MINUTE)
+    notes.settled(now + MINUTE)  # a round that began before the last one was due may have passed its subagents
+    assert (notes.dropped(), notes.holds(one, two), notes.holds(three)) == (True, False, True)
+    notes.settled(now + 2 * MINUTE)
+    assert not notes.dropped()
 
 
 INDEXES = {

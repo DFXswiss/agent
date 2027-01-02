@@ -10,9 +10,11 @@ that grows with the hub's history.
 All are figures of the row `WORK sessions.end_finished`, and the rows of the response times alone judge them
 (ADR-3753). The volume: `MAINS` working main sessions with `CHILDREN` subagents each, one of them resting with its job
 done and the others ended; `OPERATIONS` ended operations of each main session, one in `INSTRUCT_EVERY` an instruction to
-a subagent; `AUDITS` audit rows, one in `TUNNEL_EVERY` the beginning of a terminal tunnel to a resting subagent and the
-row after it the end of that tunnel; `PINGS` delivered pings of ends of subagents; a work VM of every subagent that
-carries no job.
+a subagent, and `RUNNING` that run; of each resting subagent `OWN_OPERATIONS` ended operations and `BELOW` ended
+subagents of its own, all older than the bound, so each question about them reads rows that keep nobody; `AUDITS` audit
+rows, one in `TUNNEL_EVERY` the beginning of a terminal tunnel to a resting subagent and the row after it the end of
+that tunnel, ten closed tunnels for each of them within the life of a request; `PINGS` delivered pings of ends of
+subagents; a work VM of every subagent that carries no job.
 
 The rows are written by the database's superuser with `session_replication_role = replica`, as
 `tests/platform/hub/operations/test_step_wake_search_timing.py` seeds its rows."""
@@ -45,6 +47,9 @@ MAINS = 200
 CHILDREN = 100
 OPERATIONS = 1_000
 INSTRUCT_EVERY = 20
+RUNNING = 20
+OWN_OPERATIONS = 500
+BELOW = 50
 AUDITS = 200_001
 """One more than a multiple of `TUNNEL_EVERY`, so the last tunnel has its end as well."""
 TUNNEL_EVERY = 100
@@ -108,6 +113,32 @@ _OPERATIONS = (
     " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(operations)s) AS k"
 )
 """The ended operations of each main session, the instructions among them all older than the bound."""
+_RUNNING = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('run-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s,"
+    " %(device)s, %(owner)s, 'test.run', 'executing', %(now)s - make_interval(secs => k), %(now)s"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(running)s) AS k"
+)
+"""What runs in the task of a resting subagent and is not its own: the rows of `operation_task_running`."""
+_OWN_OPERATIONS = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at, finished_at)"
+    " SELECT md5('own-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, md5('child-' || n || '-1')::uuid, %(org)s,"
+    " %(wg)s, %(device)s, %(owner)s, 'github.push', 'succeeded', %(now)s - make_interval(secs => 1800 + k * 5),"
+    " %(now)s - make_interval(secs => 1800 + k * 5), %(now)s - make_interval(secs => 1800 + k * 5)"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(own_operations)s) AS k"
+)
+"""The ended operations of each resting subagent, older than the bound."""
+_BELOW = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+    " created_at, active_at, ended_at, agent_path)"
+    " SELECT md5('below-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s,"
+    " md5('child-' || n || '-1')::uuid, 2, 'stopped', %(now)s - interval '1 day', %(now)s - interval '40 minutes',"
+    " %(now)s - interval '30 minutes', '1.' || k"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(below)s) AS k"
+)
+"""The subagents of each resting subagent, all ended before the bound."""
 _PINGS = (
     "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, delivered_at)"
     " SELECT md5('ping-' || n)::uuid, md5('main-' || 1 + n %% %(mains)s)::uuid, 'subagent.finished', NULL,"
@@ -157,6 +188,9 @@ def _seed(database: HubDatabase) -> None:
         "children": CHILDREN,
         "operations": OPERATIONS,
         "instruct_every": INSTRUCT_EVERY,
+        "running": RUNNING,
+        "own_operations": OWN_OPERATIONS,
+        "below": BELOW,
         "pings": PINGS,
         "audits": AUDITS,
         "tunnel_every": TUNNEL_EVERY,
@@ -175,7 +209,8 @@ def _seed(database: HubDatabase) -> None:
             " runner_reported) VALUES (%s, 'test', %s, %s, true)",
             (device, FIXED_NOW, FIXED_NOW),
         )
-        for write in (_TASKS, _MAINS, _MAIN_TURNS, _CHILDREN, _CHILD_TURNS, _OPERATIONS, _PINGS, _VMS, _AUDITS):
+        sessions = (_TASKS, _MAINS, _MAIN_TURNS, _CHILDREN, _BELOW, _CHILD_TURNS)
+        for write in (*sessions, _OPERATIONS, _RUNNING, _OWN_OPERATIONS, _PINGS, _VMS, _AUDITS):
             admin.execute(write, values)
 
 
@@ -231,6 +266,8 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
         for index in (
             "operation_instruct",
             "operation_session_finished",
+            "operation_task_running",
+            "session_parent",
             "audit_terminal_connect",
             "audit_terminal_close",
         ):

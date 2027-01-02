@@ -798,8 +798,9 @@ def test_ten_children_of_a_task_refuse_an_eleventh_locally(rig: Rig) -> None:
         assert (op.state, op.error_code) == ("rejected", "limit_exceeded")
         assert op.answer is not None
         assert op.answer["error"]["message"] == (
-            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). Do"
-            " this work in this session: a subagent that delivered its result is ended."
+            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). A"
+            " subagent that ended counts as well, so an end frees no place. subagent.instruct still reaches a subagent"
+            " of this session that has not ended."
         )
         # nine ended children leave room for one more
         async with found.env.pool.connection() as conn:

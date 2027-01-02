@@ -156,7 +156,7 @@ This amendment is step 2 of the rule that an agent ends with its job, which pull
 3. **Nothing of it is open.**
    No operation of it goes on or ended less than 15 minutes ago, and no subagent of its own lives or ended less than 15 minutes ago: its runner wakes it with either end, and the turn for it may not have begun yet.
    Its device reported no running job in one of its work VMs, no instruction routed to it is open, and no person's terminal tunnel to it is open.
-   Its parent has no `subagent.instruct` that goes on or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
+   Its parent has no `subagent.instruct` that goes on or succeeded less than 15 minutes ago, because the hub cannot read which subagent it is for; one that was refused, failed or expired gives nobody work.
    Its parent has neither ended nor is ending, and its device is online.
 4. **The result reached the parent.**
    The runner tells the parent the end of a turn on the device, and the hub gets no receipt of that.
@@ -186,5 +186,11 @@ Consequences:
   The transition itself reaches the open pages with its commit.
 - A walk through the resting subagents every 30 seconds stays as the safety net.
   It logs each subagent it ends that no event named as a defect of the event path.
+  Its log names an end after an overflow of the notes as such, and not as a defect.
   The notes live in the memory of one hub process: what a restart loses, and what another process heard while two run beside each other in a rollout, the walk finds, and it logs no defect before it went round once from 15 minutes after the start on.
+- Two gaps are known and stay:
+  - A ping the hub wrote for the parent and gave up is still undelivered, so it keeps the subagent.
+    That ends when the device delivers the ping after all or the parent reads the result; otherwise the subagent stays until its parent stops it or ends, its task closes, or the runtime limit of its unit ends it.
+  - A person's terminal request that is not paired yet has no `terminal.connect` row, so it does not keep the subagent.
+    A terminal that joins in the instant of the end meets a subagent that is ending.
 - Two ends have no event and are left to the walk, recorded in [KONZEPT part D](../KONZEPT.md#d-offen): a job in a work VM, which the hub knows from the samples of its device alone, and a terminal tunnel whose hub process died without writing its closing row.

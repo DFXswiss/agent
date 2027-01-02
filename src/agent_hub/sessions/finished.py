@@ -17,9 +17,10 @@ pass):
 - nothing is about to give it work (`agent_hub.operations.resting._KEPT`): no continuation of a refused turn is due or
   waits, no credit or model pause cut its turn, its device did not fail within a turn, no instruction routed to it is
   open, and no instruction it gave a subagent of its own runs;
-- its parent has no `subagent.instruct` that is open or ended within `DELIVERY_BOUND`: which subagent an instruction
-  names lies in its sealed parameters, so each subagent of that parent may be the one, and its next turn may not have
-  begun yet. One the hub refused gives nobody work;
+- its parent has no `subagent.instruct` that is open or succeeded within `DELIVERY_BOUND`: which subagent an
+  instruction names lies in its sealed parameters, so each subagent of that parent may be the one, and its next turn may
+  not have begun yet. One that was refused, failed or expired gives nobody work and keeps none. A guest that took one
+  the runner had given up begins its turn on it, and a subagent that works is not finished;
 - no operation of it is `accepted` or `executing` (a test run, a question to a person, an approval) or ended within
   `DELIVERY_BOUND`: its runner wakes it with that end, and the turn for it may not have begun yet. Its device reported
   no running job of it (`hub.child_jobs`), and no work VM of it was reported with a job running within `DELIVERY_BOUND`
@@ -68,7 +69,9 @@ safety net for an event that was lost: the next `BATCH` in the order of their ID
 begins again). A subagent the walk ends that no note named is a defect of the event path, and the next pass logs it as
 one (`_judge_walk`; a pass later, because an event may be stored a moment before it is noted). The notes live in the
 memory of one process, so those of before its start are lost, and another process that runs beside it in a rollout has
-its own: what the walk ends before it went round once from `DELIVERY_BOUND` after the start on is no defect.
+its own: what the walk ends before it went round once from `DELIVERY_BOUND` after the start on is no defect. Nor is
+what it ends after notes were dropped at their bound (`due.NOTES_MAX`), until it went round once since: an event may
+have named that subagent, and the log says so.
 
 Both judge their subagents in one statement (`_FINISHED`) and end each finished one in a transaction of its own
 (`_end`): the global audit lock first, waited for briefly (`agent_hub.audit.chain.brief_audit_lock`), then the task's
@@ -154,10 +157,11 @@ one, which is near the end for a session that rests."""
 _INSTRUCTED = (
     "EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = s.parent_session_id"
     f" AND o.type = '{INSTRUCT}' AND (o.state IN ('received', 'accepted', 'executing')"
-    " OR o.finished_at > %(rested)s) OFFSET 0)"
+    " OR (o.state = 'succeeded' AND o.finished_at > %(rested)s)) OFFSET 0)"
 )
-"""SQL over `hub.session s`: its parent instructs a subagent, or did within `DELIVERY_BOUND` (`operation_instruct`,
-which holds the instructions alone with the columns asked for)."""
+"""SQL over `hub.session s`: its parent instructs a subagent, or did with success within `DELIVERY_BOUND`
+(`operation_instruct`, which holds the instructions alone with the columns asked for). One that ended `failed`,
+`expired`, `rejected`, `denied` or `duplicate` keeps nobody (module docstring)."""
 _OPERATES = (
     "(EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.session_id = s.id"
     " AND o.state IN ('accepted', 'executing') OFFSET 0)"
@@ -230,8 +234,11 @@ class _Walk:
     rounds: int = 0
     """How many rounds through all resting subagents began `DELIVERY_BOUND` or more after `began`. The first of them
     still ends what the notes of an earlier process would have named."""
-    ended: tuple[tuple[Finished, bool], ...] = ()
-    """What the newest walk ended, each with whether an event of this process must have named it."""
+    round_at: datetime | None = None
+    """When the round that goes on began; None between two rounds."""
+    ended: tuple[tuple[Finished, bool, bool], ...] = ()
+    """What the newest walk ended, each with whether an event of this process must have named it, and whether notes were
+    dropped that may have named it (`due.Due.dropped`)."""
 
 
 def finished(connection: Connection, subagents: Sequence[UUID], now: datetime) -> list[Finished]:
@@ -311,14 +318,18 @@ def end_finished(context: Any) -> int:
     now = context.clock()
     if _Cursor.last == _FIRST and _Walk.began is not None and now >= _Walk.began + DELIVERY_BOUND:
         _Walk.rounds += 1
+    began = _Walk.round_at = _Walk.round_at or now
     with context.pool.connection() as connection:
         rows = connection.execute(_RESTING, {"after": _Cursor.last, "batch": BATCH}).fetchall()
         resting_now = [row[0] for row in rows]
         found = finished(connection, resting_now, now) if resting_now else []
     ended, held = _end_each(context, found, now)
-    _Walk.ended += tuple((each, _Walk.rounds > 1) for each in ended)
+    _Walk.ended += tuple((each, _Walk.rounds > 1, due.DUE.dropped()) for each in ended)
     if not held:  # else the cursor stays: the next walk reads these subagents again
         _Cursor.last = resting_now[-1] if len(resting_now) == BATCH else _FIRST
+        if _Cursor.last == _FIRST:
+            _Walk.round_at = None
+            due.DUE.settled(began)
     return len(ended)
 
 
@@ -326,10 +337,17 @@ def _judge_walk() -> None:
     """Log what the walk before ended and no event named (module docstring, "The job"). A note that names it still waits
     here: only a pass takes notes, and none ran since."""
     ended, _Walk.ended = _Walk.ended, ()
-    for each, expected in ended:
+    for each, expected, dropped in ended:
         if due.DUE.holds((due.SESSION, each.id), (due.SESSION, each.parent_id), (due.DEVICE, each.device_id)):
             continue
-        if expected:
+        if expected and dropped:
+            LOG.warning(
+                "end_finished.overflow session=%s: the safety net ended a finished subagent after some of more than %s"
+                " notes were dropped; an event may have announced it",
+                each.id,
+                due.NOTES_MAX,
+            )
+        elif expected:
             LOG.warning(
                 "end_finished.unannounced session=%s: the safety net ended a finished subagent that no event announced;"
                 " this is a defect of the event path",
