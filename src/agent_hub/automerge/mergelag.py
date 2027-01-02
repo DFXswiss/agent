@@ -51,7 +51,7 @@ def condition(connection: Any, org: Any, repo: str, number: int, head: str) -> d
     return None if row is None else row[0]
 
 
-def measure(pool: Any, org: Any, repo: str, number: int, head: str, merged_at: datetime) -> float | None:
+def measure(pool: Any, org: Any, repo: str, number: int, head: str, *, merged_at: datetime) -> float | None:
     """Count the merge of `head` that ended at `merged_at` (module docstring); the seconds since its last condition,
     None when there is none to count from or the measurement failed."""
     try:

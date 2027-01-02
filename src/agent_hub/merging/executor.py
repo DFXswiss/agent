@@ -1214,7 +1214,7 @@ def _merged(
     if row[9] in requests.AUTOMATIC:
         # after the commit: how long the merge came after the last condition of its head (ADR-695, addendum of
         # 2027-01-02); the measurement never reaches the merge
-        mergelag.measure(pool, row[1], str(row[3]), int(row[4]), str(row[6]), now)
+        mergelag.measure(pool, row[1], str(row[3]), int(row[4]), str(row[6]), merged_at=now)
     return "merged"
 
 
