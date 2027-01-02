@@ -89,7 +89,7 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    That index also holds the records that say a wait without a stored beginning, so the job finds them.
    The index `entry_repair_task` finds the rows of one task, the newest assignment first (migration `20270102084100_entry_repair_task`).
    It is built concurrently, after the transaction of the other migrations: a registration writes `task_attention` before and after `entry_repair`, so no transaction holds both for a migration.
-   The step `20270101060005_task_attention_lock_order` takes `task_attention` together with the other tables this release changes, because a running hub reads them in the same transactions.
+   The step `20270101060003_task_attention_lock_order` takes `task_attention` together with the other tables this release changes, because a running hub reads them in the same transactions.
    It takes every mode the next steps ask for without waiting, `task_attention` also in the weaker one: while a writer waits, PostgreSQL 16 refuses such a request even to the holder of a stronger lock.
 6. The task that asks still never waits for the repair.
    No ignore gets longer, no check weaker, and no setting or switch turns this on.

@@ -1,6 +1,6 @@
 -- 20270102084000_task_repair_since: since when a task waits for a place to repair an ignored row (ADR-5456, ADR-1191)
 -- requires: 20261231121500_task_standstill
--- requires: 20270101060005_task_attention_lock_order
+-- requires: 20270101060003_task_attention_lock_order
 --
 -- `hub.task_attention.repair_since`: the beginning of that wait, as the job `tasks.repair_starts` decided it in its
 -- last pass; NULL for every other task. The record itself (`reason`, `since`) cannot keep it: a stronger reason, such
@@ -15,7 +15,7 @@
 -- Additive: no row is rewritten, the index reads the table once, one row per task, and the previous hub code names its
 -- columns and runs on this schema.
 --
--- Both statements lock `task_attention` alone, which 20270101060005_task_attention_lock_order took together with the
+-- Both statements lock `task_attention` alone, which 20270101060003_task_attention_lock_order took together with the
 -- other tables of this release. The index on `entry_repair` is built outside that transaction
 -- (20270102084100_entry_repair_task), so the two tables are never held together.
 

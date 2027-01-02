@@ -22,7 +22,8 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    adopted and, once it is decided to be the session's creation, again under the key of that time
    (`operations.creations`), while later work on the pull request (`github.merge_base`) makes a link as well. A link
    whose session only adopted the pull request or worked on it by the hub's rows never counts, whatever its body says;
-   without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted. That mark
+   without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted or, where an
+   older hub answered beside a newer one (a rolling start), another answer says that it did not create it. That mark
    does not veto the link of another session that created the pull request (after a key rotation the creator's link
    and an adopter's link lie under different epochs). A link without a body (registered by an older runner)
    authenticates no task and does not count;
@@ -148,10 +149,12 @@ class HubPulls:
 
         # together: one after the other, the waits of a slow hub added up past the controller's bound (2026-12-31)
         rows = await asyncio.gather(*(row_of(wg, epoch, tag) for (_org, wg, epoch), _key, tag in asked))
-        owners: list[tuple[int, Owner, object]] = []
+        owners: list[tuple[int, Owner, bool]] = []
         adopted: dict[str, int] = {}
-        # the sessions the hub's rows name as the creator, whichever epoch's link says so
-        created = {row.get("session_id") for row in rows if row is not None and row.get("opened_as") == "created"}
+        # what the hub's rows say of each session, whichever epoch's link says so: the creator, or anything else
+        said = [(row.get("session_id"), row.get("opened_as")) for row in rows if row is not None]
+        created = {session for session, opened_as in said if opened_as == "created"}
+        named = {session for session, opened_as in said if opened_as is not None}
         for (scope, key, tag), row in zip(asked, rows, strict=True):
             if row is None:
                 continue
@@ -161,18 +164,21 @@ class HubPulls:
                 adopted[mark.session] = max(scope[2], adopted.get(mark.session, 0))
                 continue
             if owner is not None:
-                owners.append((scope[2], owner, row.get("opened_as")))
+                # nothing said of the link: by a hub that knows the answer (null), or by an older one, whose silence
+                # counts only where no other answer of this lookup names the session
+                silent = row["opened_as"] is None if "opened_as" in row else owner.session_id not in named
+                owners.append((scope[2], owner, silent))
 
-        def creates(epoch: int, owner: Owner, opened_as: object) -> bool:
+        def creates(epoch: int, owner: Owner, *, silent: bool) -> bool:
             """Whether the link names its session as the creator. An adopted mark vetoes the links its own session
             registered before it (one sealed before CI-02 under an older epoch), never the creation of another session;
             a later one of its session needs the session's row as the creator (a find decided to be the session's
             creation after a rotation of the key)."""
             if owner.session_id in created:
                 return epoch > adopted.get(owner.session_id, 0)
-            return opened_as is None and owner.session_id not in adopted
+            return silent and owner.session_id not in adopted
 
-        first = next((owner for epoch, owner, opened_as in owners if creates(epoch, owner, opened_as)), None)
+        first = next((owner for epoch, owner, silent in owners if creates(epoch, owner, silent=silent)), None)
         if first is not None:
             self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
         elif owners:

@@ -21,6 +21,9 @@
 //   none is after a sign-out: both are looked at again right before each read begins.
 // - `rereadQueries`: the same for the lists the hub orders and filters alone, right after a link, an unlink or a change
 //   of a link's person on the page itself; the other lists take that change over by themselves (`addLink`, `removeLink`).
+// - `READS_AT_ONCE` bounds the reads of a workgroup, not those of one call: a frame and a change on the page that
+//   overlap, or two changes, share the same reads (`taken`, `free`), and a read that finds none free begins when one
+//   that runs has ended, in the order they asked.
 //
 // The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
 import { type Store, subscribe } from '../store/store';
@@ -107,6 +110,10 @@ interface Watched {
   /** Whether a read of them runs, and the store's generation in which something asked for one more, else null. */
   running: boolean;
   asked: number | null;
+  /** How many of its lists are being read now, at most `READS_AT_ONCE` whatever began the reads, and the reads that
+   *  wait for one of them to end, in the order they asked. */
+  reading: number;
+  readonly queue: (() => void)[];
 }
 
 const watched = new WeakMap<Store, Map<string, Watched>>();
@@ -114,9 +121,26 @@ const watched = new WeakMap<Store, Map<string, Watched>>();
 function watchedOf(store: Store, wg: string): Watched {
   const all = watched.get(store) ?? new Map<string, Watched>();
   watched.set(store, all);
-  const mine = all.get(wg) ?? { lists: new Set(), stop: null, running: false, asked: null };
+  const mine = all.get(wg) ?? { lists: new Set(), stop: null, running: false, asked: null, reading: 0, queue: [] };
   all.set(wg, mine);
   return mine;
+}
+
+/** Takes one of the reads the workgroup may have at the same time: at once while one is free, so a read begins with
+ *  what asked for it, else once a read that runs has ended and no read waits longer. */
+function taken(mine: Watched): Promise<void> | null {
+  if (mine.reading < READS_AT_ONCE) {
+    mine.reading += 1;
+    return null;
+  }
+  return new Promise((resolve) => mine.queue.push(resolve));
+}
+
+/** Gives the read back: to the one that waits longest, else to the workgroup. */
+function free(mine: Watched): void {
+  const next = mine.queue.shift();
+  if (next === undefined) mine.reading -= 1;
+  else next();
 }
 
 /** Reads the lists of `wg` again at every frame `pr_links` of it and every new connection (module comment). */
@@ -146,15 +170,23 @@ export function watchQuery(store: Store, wg: string, read: () => Promise<void>, 
   };
 }
 
-/** Reads `entries` of `mine` again, in their order and `READS_AT_ONCE` at the same time (module comment). Right before
- *  each read begins it is looked at again whether its list is still on the screen and the store is still the one of
- *  `generation`: a list that left meanwhile is not read, and after a sign-out none is. */
+/** Reads `entries` of `mine` again, in their order and `READS_AT_ONCE` at the same time (module comment): the bound is
+ *  the workgroup's, so the reads of two calls that overlap (a frame and a change on the page, two changes) share it and
+ *  never add up to more. Right before each read begins it is looked at again whether its list is still on the screen
+ *  and the store is still the one of `generation`: a list that left meanwhile is not read, and after a sign-out none is. */
 async function readEach(store: Store, mine: Watched, entries: readonly Shown[], generation: number): Promise<void> {
   const waiting = [...entries];
   const reader = async (): Promise<void> => {
     for (let entry = waiting.shift(); entry !== undefined; entry = waiting.shift()) {
-      if (store.generation !== generation) return;
-      if (mine.lists.has(entry)) await entry.read();
+      const later = taken(mine);
+      // no turn is waited for while a read is free: the first reads begin with the call itself
+      if (later !== null) await later;
+      try {
+        if (store.generation !== generation) return;
+        if (mine.lists.has(entry)) await entry.read();
+      } finally {
+        free(mine);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, waiting.length) }, reader));
