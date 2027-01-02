@@ -832,7 +832,7 @@ def test_two_passes_at_once_place_no_vm_twice_and_none_beyond_a_bound(scene: Mov
         passes = [threads.submit(placed, scene) for _ in range(2)]
         assert sum(one.result() for one in passes) == 3
     assert sum(len(there) for there in running(scene)) == 3
-    assert scene.desk.rows("SELECT DISTINCT placement FROM hub.measuring_job WHERE state = 'placed'") == [(1,)]
+    assert scene.desk.rows("SELECT DISTINCT attempts FROM hub.measuring_job WHERE state = 'placed'") == [(1,)]
 
 
 def test_only_a_device_that_hosts_measuring_vms_gets_one(scene: Moves) -> None:

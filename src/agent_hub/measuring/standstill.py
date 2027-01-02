@@ -69,7 +69,8 @@ MISSED_METRIC = "agent_measuring_standstill_missed_total"
 """One per end of a standstill the job wrote instead of the event path (`watch`)."""
 SETTLES = timedelta(seconds=15)
 """How long the job leaves a movement to the event path, whose work follows the commit on the notification worker: well
-above a pass of `measuring.place`, which may move a run on only then, and `place.RETRY_SECONDS` together."""
+above a pass of `measuring.place`, which may move a run on only then (`place.PASS_SECONDS`), and `place.RETRY_SECONDS`
+together."""
 NO_TASK, NO_DEVICE = "no_task", "no_device"
 NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", rules.NOT_PLACED, "vm_silent"
 NO_ORDER, UNKNOWN = rules.NO_ORDER, "unknown"
