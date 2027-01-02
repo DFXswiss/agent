@@ -227,21 +227,23 @@ SEEN_NEW: LiteralString = (
 that exists, and its transaction does nothing else (`add_seen`, as `ADDED` for the set)."""
 SEEN: LiteralString = (
     "UPDATE hub.covered_repo c SET state = v.state, github_id = coalesce(v.github_id, c.github_id)"
-    " FROM jsonb_to_recordset(%(rows)s) AS v(name text, github_id bigint, state text)"
-    " WHERE c.org_id = %(org)s AND c.full_name = v.name AND c.state IN ('retired', 'not_installed')"
+    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, github_id bigint, state text)"
+    " WHERE c.id = v.id AND c.state IN ('retired', 'not_installed')"
 )
-"""What a batch says of names the hub has a row of, among the rows the batch holds already (`note`, `_hold`): it adds
-no row, so no writer of a new name waits for the batch."""
+"""What a batch says of names the hub has a row of, in the rows the batch holds already, by their IDs (`note`,
+`_hold`): it adds no row, so no writer of a new name waits for the batch, and it takes no row the batch does not
+hold."""
 DELETED: LiteralString = (
-    "WITH held AS MATERIALIZED (SELECT c.id, v.at FROM hub.covered_repo c"
-    " JOIN jsonb_to_recordset(%(rows)s) AS v(name text, at timestamptz) ON v.name = c.full_name"
-    " WHERE c.org_id = %(org)s AND c.state <> 'retired'"
-    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE OF c)'
-    " UPDATE hub.covered_repo u SET state = 'retired', read_at = GREATEST(u.read_at, held.at) FROM held"
-    " WHERE u.id = held.id"
+    "UPDATE hub.covered_repo u SET state = 'retired', read_at = GREATEST(u.read_at, v.at)"
+    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, at timestamptz) WHERE u.id = v.id AND u.state <> 'retired'"
 )
-"""The repositories GitHub deleted are retired. The statement takes their rows first, in the order of the names, and
-writes the ones it holds (`created.RETIRED` says why): an update alone takes the rows as it finds them."""
+"""The repositories GitHub deleted are retired, in the rows the batch holds already, by their IDs (`note`, `_hold`).
+
+By the ID and never by the name: a row of a deleted name that another writer adds after the batch took its rows
+(`created.KEEP_NEW_REPO`) is none the batch holds. A statement that went by the names would find it and take it while
+the batch holds rows of later names, out of the order of the names, and wait for a writer that holds it and waits for
+one of those. Such a row is left as it was added: it is newer than the batch's read, and the set decides of it with
+GitHub's next complete answer (`settle`)."""
 
 
 def _delivered(connection: Any, cover: Cover) -> tuple[Any, int, list[tuple[str, int, Any, bool]]]:
@@ -288,12 +290,13 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
 
     Before its first write it takes every row it goes on to write, in the order of the names (`_hold`): those GitHub
     deleted (`DELETED`) and those the batch says something new of (`SEEN`). Its statements would each take their own
-    rows in that order, and the two together would not."""
+    rows in that order, and the two together would not. Both write the rows that hold returned alone, by their IDs:
+    a row of one of these names that is added afterwards is not written."""
     reach = cover.reach
     last, size, found = _delivered(connection, cover)
     if not size:
         return False
-    gone_rows = [{"name": name, "at": at} for name, _seq, at, gone in found if gone]
+    gone_at = {name: at for name, _seq, at, gone in found if gone}
     unreached = _unreached(cover, found)
     changed: list[dict[str, Any]] = []
     new: list[dict[str, Any]] = []
@@ -301,11 +304,13 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
         changed, new = _take_names(connection, cover, unreached, now)
     if new:
         return False
-    _hold(connection, reach.org_id, [row["name"] for row in (*gone_rows, *changed)])
+    held = _hold(connection, reach.org_id, [*gone_at, *(row["name"] for row in changed)])
+    gone_rows = [{"id": str(held[name]), "at": at} for name, at in gone_at.items() if name in held]
     if gone_rows:
-        connection.execute(DELETED, {"org": reach.org_id, "rows": Jsonb(gone_rows)})
-    if changed:
-        connection.execute(SEEN, {"org": reach.org_id, "rows": Jsonb(changed)})
+        connection.execute(DELETED, {"rows": Jsonb(gone_rows)})
+    seen_rows = [{**row, "id": str(held[row["name"]])} for row in changed if row["name"] in held]
+    if seen_rows:
+        connection.execute(SEEN, {"rows": Jsonb(seen_rows)})
     connection.execute(CURSOR, (reach.org_id, last))
     return bool(size == BATCH)
 
@@ -417,11 +422,11 @@ ADDED: LiteralString = _WRITTEN + " ON CONFLICT ON CONSTRAINT covered_repo_name 
 """Add the rows of names the hub has no row of, as the pass decided them; the names it added. It takes no lock of a
 row that exists, and its transaction does nothing after it (`add`)."""
 HELD: LiteralString = (
-    "SELECT c.full_name FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
+    "SELECT c.full_name, c.id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
     ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE'
 )
 """Take the rows of these names, in their order, each held until the pass's transaction ends, with the lock an update
-of the row takes.
+of the row takes; the name and the ID of each row it took.
 
 The lock holds against every other writer of the row, and not against the insert of a pull request, which only needs
 the row to stay (`store.HOLD`), so no delivery and no registration of a pull request waits for this pass.
@@ -598,12 +603,14 @@ KEPT_IDS: LiteralString = (
 statement waits for nothing and takes no row the pass did not have; it names the lock it reads under."""
 
 
-def _hold(connection: Any, org_id: UUID, names: Collection[str]) -> None:
+def _hold(connection: Any, org_id: UUID, names: Collection[str]) -> dict[str, UUID]:
     """Take every row the pass goes on to write, in the order of the names, before it writes one of them (`HELD`),
-    `WRITE` rows a statement."""
-    wanted = sorted(names)
+    `WRITE` rows a statement; the ID of each row it took, by name. A name without a row then is not among them."""
+    wanted, held = sorted(names), dict[str, UUID]()
     for start in range(0, len(wanted), WRITE):
-        connection.execute(HELD, (org_id, wanted[start : start + WRITE]))
+        rows = connection.execute(HELD, (org_id, wanted[start : start + WRITE])).fetchall()
+        held.update((str(name), cast(UUID, ident)) for name, ident in rows)
+    return held
 
 
 def _decided(stored: Mapping[str, Row], cover: Cover, facts: Mapping[str, Any]) -> tuple[dict[str, str], list[Row]]:

@@ -105,8 +105,9 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   For a batch of the stored deliveries (`note`) they are the rows of the repositories GitHub deleted and the rows of the names the batch says something new of.
   The order of the names is that of their bytes (`COLLATE "C"`), in which the program sorts the names of a chunk, whatever collation the database has.
   A statement of these two jobs that writes the rows of several repositories does one of two things.
-  Either it writes among the rows its transaction holds already (`KEEP` and `SEEN` in `src/agent_hub/pulls/covered/repos.py`, `FLAG` in `src/agent_hub/pulls/covered/created.py`).
-  Or it takes its rows in that order first and writes the ones it holds: `DELETED` in `src/agent_hub/pulls/covered/repos.py`, whose batch holds them already, and `RETIRED`, `REVIVED` and `READERLESS` in `src/agent_hub/pulls/covered/created.py`.
+  Either it writes among the rows its transaction holds already (`KEEP`, `SEEN` and `DELETED` in `src/agent_hub/pulls/covered/repos.py`, `FLAG` in `src/agent_hub/pulls/covered/created.py`).
+  Or it takes its rows in that order first and writes the ones it holds: `RETIRED`, `REVIVED` and `READERLESS` in `src/agent_hub/pulls/covered/created.py`.
+  A batch of the stored deliveries writes the rows its hold returned, by their IDs (`SEEN`, `DELETED`): a row of a deleted name that another writer adds after the hold is not written by the batch, and the set decides of it later.
   The last three each take other rows, so each runs in a transaction of its own (`_pass` in `src/agent_hub/pulls/covered/created.py`): in one transaction the three together would go by no single order.
   Neither job adds the row of a new name in a transaction that takes other rows: each adds such rows first, in a transaction that does nothing after it (`add` and `add_seen` in `src/agent_hub/pulls/covered/repos.py`, `_step` in `src/agent_hub/pulls/covered/created.py`).
   A row that is added and not committed makes every other writer of the same name wait for the end of that transaction, so the registration of a release pull request in a new repository would wait for a whole pass otherwise.

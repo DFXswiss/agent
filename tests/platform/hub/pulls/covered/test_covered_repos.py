@@ -393,8 +393,14 @@ def two_rows(world: World, state: str, *, only_created: bool = False, read_failu
 
 def deleted(world: World) -> Any:
     two_rows(world, "covered")
-    rows = [{"name": name, "at": world.clock().isoformat()} for name in (SECOND, FIRST)]
-    return lambda connection: connection.execute(repos.DELETED, {"org": ORG, "rows": Jsonb(rows)})
+    at = world.clock().isoformat()
+
+    def work(connection: Any) -> None:  # as a batch of deliveries does: the hold by the names, then the write by ID
+        held = repos._hold(connection, UUID(ORG), [SECOND, FIRST])
+        rows = [{"id": str(ident), "at": at} for ident in held.values()]
+        connection.execute(repos.DELETED, {"rows": Jsonb(rows)})
+
+    return work
 
 
 def retired(world: World) -> Any:
@@ -535,6 +541,53 @@ def test_a_batch_of_deliveries_takes_every_row_it_writes_in_one_order(covered: W
     assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", early) == (99,)
 
 
+def test_a_batch_of_deliveries_writes_no_row_that_was_added_after_it_took_its_rows(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5565 (merge blocker) and Review 1 at the same head: a batch of the stored deliveries took its rows
+    by the names (`_hold`) and retired the deleted ones by the names again (`DELETED`). The hold finds no row of a
+    deleted name the hub has none of and takes the row of a later name the batch changes. A batch of the job
+    `pulls.covered_created` that adds the row of the deleted name then, takes it and waits for the later one would
+    wait for ever: `DELETED` found the new row and waited for it, holding the later one. Both statements write the
+    rows the hold returned alone, by their IDs. Two real connections with exactly this order: the batch has taken the
+    row of the later name; the other connection adds the row of the earlier, deleted name, commits and holds it as
+    that job's batch would; the batch goes on and ends. Red before: the batch waited for the added row, here until
+    its lock timeout, as the other side would wait for the later row."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    early, late = "second-org/a-gone", "second-org/z-known"
+    covered.delivered(hook, late)
+    covered.pass_()
+    assert covered.states()[late] == "not_installed"
+    assert early not in covered.states()
+    covered.delivered(hook, late, github_id=99)  # the batch changes the row of the later name
+    covered.delivered(hook, early, "repository", "deleted")  # and GitHub deleted a repository the hub has no row of
+    hold = repos._hold
+    took: list[list[str]] = []
+    with covered.pool.connection() as other:
+
+        def then_added(connection: Any, org_id: Any, names: Any) -> Any:
+            held = hold(connection, org_id, names)
+            if early in names:
+                took.append(sorted(held or ()))
+                now = covered.clock()
+                other.execute(NEW_ROW, (uuid4(), ORG, early, "not_installed", True, None, now, now))
+                other.commit()  # the first transaction of that job's batch: the row of the new name
+                other.execute(HELD_ROW, (early,))  # its second one holds that row, and would wait for the later name
+                connection.execute("SET LOCAL lock_timeout = '2s'")  # a batch that waits for it fails, and hangs not
+            return held
+
+        monkeypatch.setattr(repos, "_hold", then_added)
+        try:
+            covered.pass_(60)
+        finally:
+            other.rollback()
+    monkeypatch.setattr(repos, "_hold", hold)
+    assert took == [[late]]  # the hold found the row of the later name alone
+    assert covered.states()[early] == "not_installed"  # as it was added: the batch wrote nothing of it
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", late) == (99,)
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+
+
 @pytest.mark.parametrize(
     "statement",
     [
@@ -542,14 +595,13 @@ def test_a_batch_of_deliveries_takes_every_row_it_writes_in_one_order(covered: W
         repos.HELD,
         repos.KEEP,
         repos.KEPT_IDS,
-        repos.DELETED,
         created.KEEP_REPO,
         created.KEEP_NEW_REPO,
         created.RETIRED,
         created.REVIVED,
         created.READERLESS,
     ],
-    ids=["SEEN", "HELD", "KEEP", "KEPT_IDS", "DELETED", "KEEP_REPO", "KEEP_NEW_REPO", "RETIRED", "REVIVED", "READER"],
+    ids=["SEEN_NEW", "HELD", "KEEP", "KEPT_IDS", "KEEP_REPO", "KEEP_NEW_REPO", "RETIRED", "REVIVED", "READERLESS"],
 )
 def test_every_statement_that_goes_by_the_names_orders_them_as_the_program_sorts_them(
     world: World, statement: str
