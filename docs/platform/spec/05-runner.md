@@ -619,6 +619,10 @@ Steps (each idempotent):
   The steps `vm_assigning` and `vm_ready` of a start that waits for the hub also go at once in a request of their own (`ahead: true`), beside the push that is on the way, while the newest device state says `starts_ahead: true`.
   They keep their numbers and stay in the outbox; a start with any other transition still waiting there goes with the outbox alone.
   Without an answer they go again after 10 s (`confirm.ASK_S`), with the read of the device state that was there before.
+  The steps after them, `sandbox_ready`, `agent_starting` and `prompt_delivering` or the `failed` that ends the start, go the same way while the device state says `start_steps_ahead: true` and another item waits in front of one of them (`sync/starts.py`).
+  `failed` goes with the outbox alone while an item before it there reports a prompt of the task as withdrawn or refused, an instruction of the session as refused, or the refusal of its model access (`access_refused`): the hub decides on the next attempt by them.
+  The first turn and what follows it go with the outbox alone, so a turn that is over never reads as work for as long as the outbox runs behind (KONZEPT E-106).
+  A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
