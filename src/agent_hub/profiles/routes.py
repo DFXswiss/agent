@@ -57,7 +57,7 @@ from agent_hub.profiles import model, store
 from agent_hub.profiles.model import CLASSES, RIGHTS, SCOPE_ORG, SCOPE_WG, Profile, invalid_operations
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.sessions.taskstate import REPAIRS_SIGNAL, Actor, audit
 from agent_hub.stream.publish import hint
 from agent_hub.tasks.service import task_for_write
 from agent_hub.workgroups.routes import path_id
@@ -317,6 +317,7 @@ def set_task_profile(
         (task.id,),
     ):
         effects.hint(device, "reconcile", {})
+    effects.signal(REPAIRS_SIGNAL)
     return effects, wanted
 
 

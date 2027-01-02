@@ -523,6 +523,7 @@ task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid ca
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code
   count_xid:number hub_next:code stands_since:time cause_since:time standstill_since:time
+  repair_since:time
 task_counter: mainagents | org_id:uuid last:number
   rank_last:number rank_offset:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid

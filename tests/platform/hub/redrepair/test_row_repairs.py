@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -15,18 +16,23 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.handling import task as handling
 from agent_hub.notices import row_repair
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls.store import prompt_lock
 from agent_hub.orgs import rights
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import BUILTIN
+from agent_hub.profiles.routes import set_task_profile
+from agent_hub.pulls import sync
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import RECOVERY_REASON, RETRY_REASON, ROW_REPAIR_REASON
 from agent_hub.sessions.recovery import MAX_ATTEMPTS
+from agent_hub.sessions.taskstate import HUB, lock_task, write_state
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import repair_due, repair_starts
+from agent_hub.tasks import signals as tasks_signals
 from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, REPO, Red
@@ -311,8 +317,8 @@ def test_a_task_without_a_place_says_so_until_it_starts(red: Red) -> None:
     assert _run(red) == {"started": 1, "full": 1}
     assert _record(red, tasks[3])[1] != "repair_place"
     assert _record(red, tasks[4])[:2] == ("pending", "repair_place")
-    red.clock.advance(25 * OVER_HOUR)  # no longer due, and its row is not ignored
-    assert _record(red, tasks[4], derived=True)[:2] == ("done", "unstarted")
+    assert _run(red, 25 * OVER_HOUR) == {}  # no longer due, and its row is not ignored
+    assert _record(red, tasks[4])[:2] == ("done", "unstarted")
 
 
 def test_a_named_task_says_its_wait_when_only_the_hour_made_it_due(red: Red) -> None:
@@ -724,11 +730,77 @@ def test_a_list_that_hands_the_wait_to_another_row_keeps_its_beginning(
     assert _record(red, task)[:3] == waits
 
 
-def test_a_look_costs_the_same_for_every_wait(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Red before: each waiting task had statements of its own, and a wait whose list was stored again read all that
-    changed since it began."""
-    tasks = [UUID(task) for task in _five(red)[2:]]
-    _ignored(red, *(f"run{number}" for number in range(5)))
+def test_an_assignment_without_a_row_bridges_no_gap(red: Red) -> None:
+    """Red before: one whose row was never on `develop` counted as waiting until the list was stored last, which joined
+    the wait of the first row with that of the second one half a minute later."""
+    _full(red)
+    task = _idle(red)
+    hour = _assigned(red, task) + repair_due.UNSTARTED
+    red.clock.advance(45)
+    _capture(red, "other", task_id=task)
+    _capture(red, "absent", task_id=task)
+    _ignored(red, RUN, "other")
+    red.writer.execute(
+        "UPDATE hub.core_list_row SET ignored_until = %s WHERE entry = %s", (hour + timedelta(seconds=15), RUN)
+    )
+    assert _run(red, 60 * MINUTE - 45) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", hour)
+    red.clock.advance(45)
+    _list_stored(red)
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", hour + timedelta(seconds=45))
+
+
+@pytest.mark.parametrize("waits", [False, True], ids=["before", "while it waits"])
+@pytest.mark.parametrize("stored", ["never", "later"])
+def test_a_row_that_passed_never_shows_a_wait(red: Red, stored: str, *, waits: bool) -> None:
+    """Red before: where the time of its list is not known, or comes after the look, the record said a wait the job did
+    not see."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    if waits:
+        assert _run(red, OVER_HOUR) == {"full": 1}
+        assert _record(red, task)[1] == "repair_place"
+    red.writer.execute("UPDATE hub.core_list_row SET result = 'pass'")
+    if stored == "never":
+        red.writer.execute("UPDATE hub.core_list SET written_at = NULL, blob_sha = NULL")
+    else:
+        red.writer.execute("UPDATE hub.core_list SET written_at = %s", (red.clock() + timedelta(hours=3),))
+    assert _run(red, OVER_HOUR) == {}
+    assert _record(red, task, derived=True)[:2] == ("done", "unstarted")
+
+
+def _began(spans: list[tuple[float, float]], now: float) -> float | None:
+    """Since when a task waits, out of the spans of its rows; all times are seconds after a beginning."""
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def at(seconds: float) -> datetime:
+        return start + timedelta(seconds=seconds)
+
+    rows = [
+        repair_due.Assigned(
+            UUID(int=number), at(since) - repair_due.UNSTARTED, False, since <= now < until, None, at(until)
+        )
+        for number, (since, until) in enumerate(spans)
+    ]
+    found = repair_due.began(rows, at(now), listed=True)
+    return None if found is None else (found - start).total_seconds()
+
+
+def test_a_long_chain_of_rows_is_one_wait_up_to_its_last_gap() -> None:
+    """The order of the rows changes nothing; equal boundaries join, a second between two rows does not."""
+    chain: list[tuple[float, float]] = [(10.0 * number, 10.0 * number + 10) for number in range(2000)]
+    assert _began(chain, 19_995) == 0
+    assert _began(chain[::-1], 19_995) == 0
+    gap = [*chain[:500], (5001, 5010), *chain[501:]]
+    assert _began(gap, 19_995) == 5001
+    assert _began([*gap, (4000, 6000)], 19_995) == 0
+    assert _began(chain, 20_000) is None
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch, work: Callable[[], object]) -> list[str]:
+    """The statements of `work`."""
     found: list[str] = []
     execute = psycopg.Cursor.execute
 
@@ -736,11 +808,193 @@ def test_a_look_costs_the_same_for_every_wait(red: Red, monkeypatch: pytest.Monk
         found.append(str(query))
         return execute(cursor, query, *args, **kwargs)
 
+    with monkeypatch.context() as patched:
+        patched.setattr(psycopg.Cursor, "execute", counted)
+        work()
+    return found
+
+
+def test_a_request_on_a_waiting_task_reads_none_of_its_assignments(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: each refresh of the record read all of them under the audit lock. Here 200 from two asking tasks
+    follow each other, a minute each; no pass runs between the first and the last."""
+    _full(red)
+    task = _idle(red)
+    hour = _assigned(red, task) + repair_due.UNSTARTED
+    _ignored(red)
+    _capture(red, "other", task_id=task)
+    waits = ("pending", "repair_place", hour)
+
+    def request() -> list[str]:
+        found = _counted(monkeypatch, lambda: _record(red, task, derived=True))
+        assert not any("hub.entry_repair" in query for query in found)
+        assert _record(red, task)[:3] == waits
+        return found
+
+    assert _run(red, 60 * MINUTE) == {"full": 1}
+    one = request()
+    red.ops.desk.execute(
+        "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+        " assigned_at) SELECT org_id, repo_id, list, 'chain' || n, task_id, asking_task_id, operation_id,"
+        " assigned_at + make_interval(mins => n) FROM hub.entry_repair JOIN generate_series(1, 200) n"
+        " ON entry = CASE WHEN n %% 2 = 0 THEN 'other' ELSE 'storage' END WHERE task_id = %s",
+        task,
+    )
+    red.writer.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result, ignored_until)"
+        " SELECT org_id, repo_id, branch, list, 'chain' || n, state, at, result,"
+        " %s::timestamptz + make_interval(mins => n + 1) FROM hub.core_list_row CROSS JOIN generate_series(1, 200) n"
+        " WHERE entry = %s",
+        (hour, RUN),
+    )
+    red.writer.execute(
+        "UPDATE hub.core_list_row SET ignored_until = %s WHERE entry = %s", (hour + timedelta(minutes=1), RUN)
+    )
+    assert _run(red, 200 * MINUTE + 30) == {"full": 1}
+    assert _record(red, task)[:3] == waits
+    assert len(request()) == len(one)
+
+
+def test_the_wait_goes_on_behind_a_stronger_reason(red: Red) -> None:
+    """A person the task is assigned to comes first; the wait the pass stored keeps its beginning meanwhile."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    waits = _record(red, task)[:3]
+    assert waits == ("pending", "repair_place", _assigned(red, task) + repair_due.UNSTARTED)
+    assign = "UPDATE hub.task SET status = 'todo', assignee_id = %s WHERE id = %s"
+    red.ops.desk.execute(assign, red.ops.scene.reader.id, task)
+    assert _record(red, task, derived=True)[:2] == ("needs_decision", "assigned")
+    assert _run(red, 10 * MINUTE) == {"full": 1}
+    assert _record(red, task)[:2] == ("needs_decision", "assigned")
+    red.ops.desk.execute(assign, None, task)
+    assert _record(red, task, derived=True)[:3] == waits
+
+
+def test_a_wait_of_a_hub_before_the_column_is_taken_over(red: Red) -> None:
+    """That hub wrote the record alone: its beginning counts as stored."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    waits = _record(red, task)[:3]
+    red.ops.desk.execute("UPDATE hub.task_attention SET repair_since = NULL WHERE task_id = %s", task)
+    _list_stored(red)
+    assert _run(red, 10 * MINUTE) == {"full": 1}
+    assert _record(red, task, derived=True)[:3] == waits
+
+
+def test_a_closed_task_waits_for_nothing_and_anew_once_it_is_open_again(red: Red, woken: list[str]) -> None:
+    """The close ends the stored wait at once, and the task that opens again wakes the job."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    red.close(task)
+    assert _record(red, task, derived=True)[:2] == ("done", "closed")
+    assert red.rows("SELECT repair_since FROM hub.task_attention WHERE task_id = %s", task) == [(None,)]
+    red.clock.advance(10 * MINUTE)
+    woken.clear()
+    effects = Effects()
+    with red.ops.hub.pool.connection() as connection, connection.transaction():
+        closed = lock_task(connection, UUID(task))
+        assert closed is not None
+        write_state(connection, closed, "idle", None, red.clock(), actor=HUB, effects=effects)
+        attention.refresh(connection, task, red.clock(), effects)
+    effects.flush()
+    assert woken == [repair_starts.JOB]
+    assert _record(red, task)[:2] == ("done", "unstarted")
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", red.clock())
+
+
+@pytest.mark.parametrize("case", ["handling", "profile", "coordination"])
+def test_what_may_begin_or_end_a_wait_wakes_the_job(red: Red, woken: list[str], case: str) -> None:
+    """Each after its commit; an entry of the membership log does as well."""
+    task, effects, config = red.ops.scene.new_task(), Effects(), red.context().config
+    _profiled(red, task, "development")
+    with red.ops.hub.pool.connection() as connection, connection.transaction():
+        if case == "handling":
+            row = lock_task(connection, UUID(task))
+            assert row is not None
+            handling.change(
+                connection, row, "orchestrator", actor=HUB, now=red.clock(), effects=effects, switches=config.features
+            )
+        elif case == "profile":
+            owner, root = UUID(str(red.ops.scene.writer.id)), config.platform_root_key
+            effects.extend(set_task_profile(connection, owner, UUID(task), None, now=red.clock(), root_key=root)[0])
+    if case == "coordination":
+        sync._tell(red.org, sync.SyncResult((), (), (), (), turned=(REPO,)))
+    effects.flush()
+    assert woken == [repair_starts.JOB]
+    assert tasks_signals.SUBSCRIBERS["log.appended"] == [tasks_signals.on_repairs]
+
+
+def _ending(red: Red, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Two tasks whose stored wait is over, in the order in which the pass writes them, each in a batch of its own."""
+    tasks = sorted(_five(red)[3:], key=UUID)
+    assert _run(red) == {"started": 3, "full": 1}
+    for task in tasks:
+        red.owned(task, red.ops.scene.reader)
+    monkeypatch.setattr(repair_starts, "SAID_TOGETHER", 1)
+    return tasks
+
+
+def _shown(red: Red, published: MemoryPublisher, tasks: list[str]) -> tuple[list[str], list[str]]:
+    """The reason of each task's stored record, and the tasks whose record was sent since the last look."""
+    sent = [str(item.data["task_id"]) for item in published.items() if item.frame == attention.FRAME]
+    published.clear()
+    return [_record(red, task)[1] for task in tasks], sent
+
+
+def test_a_wait_another_writer_holds_up_is_written_by_the_next_pass(
+    red: Red, published: MemoryPublisher, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first batch finds the audit lock held: nothing is written or sent, and the job comes again for all of it."""
+    tasks = _ending(red, monkeypatch)
+    published.clear()
+    woken.clear()
+    with red.ops.hub.pool.connection() as other, other.transaction():
+        wait_audit_lock(other)
+        repair_starts._say(red.context(), [], red.clock())
+    assert woken == [repair_starts.JOB]
+    assert _shown(red, published, tasks) == (["repair_place"] * 2, [])
+    repair_starts._say(red.context(), [], red.clock())
+    assert woken == [repair_starts.JOB]
+    assert _shown(red, published, tasks) == (["unstarted"] * 2, tasks)
+
+
+def test_a_batch_that_fails_is_rolled_back_and_stops_no_other(
+    red: Red, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It fails after its writes: they are undone and not sent, the failure is logged, and the next pass writes them."""
+    tasks = _ending(red, monkeypatch)
+    published.clear()
+    store = attention.repair_waits
+
+    def failing(connection: Any, begun: Any, *args: Any) -> None:
+        store(connection, begun, *args)
+        if UUID(tasks[0]) in begun:
+            raise RuntimeError("invented failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(attention, "repair_waits", failing)
+        repair_starts._say(red.context(), [], red.clock())
+    assert sum("was not written" in record.getMessage() for record in caplog.records) == 1
+    assert _shown(red, published, tasks) == (["repair_place", "unstarted"], tasks[1:])
+    repair_starts._say(red.context(), [], red.clock())
+    assert _shown(red, published, tasks) == (["unstarted"] * 2, tasks[:1])
+
+
+def test_a_look_costs_the_same_for_every_wait(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: each waiting task had statements of its own, and a wait whose list was stored again read all that
+    changed since it began."""
+    tasks = [UUID(task) for task in _five(red)[2:]]
+    _ignored(red, *(f"run{number}" for number in range(5)))
+
     def look(looked: list[UUID]) -> int:
-        found.clear()
-        with red.ops.hub.pool.connection() as connection, connection.transaction(), monkeypatch.context() as patched:
-            patched.setattr(psycopg.Cursor, "execute", counted)
-            attention.moved(connection, looked, red.clock())
+        with red.ops.hub.pool.connection() as connection, connection.transaction():
+            found = _counted(monkeypatch, lambda: repair_due.waits(connection, looked, red.clock()))
         assert sum(rights._WRITERS in query for query in found) == 1  # the bounds, asked once for all
         assert not any("hub.row_history" in query for query in found)
         return len(found)
@@ -810,7 +1064,7 @@ def test_the_next_pass_comes_with_the_hour_of_a_named_task(red: Red, monkeypatch
     assert _run(red, 58 * MINUTE) == {}
     assert found == [90]
     assert _run(red, found.pop()) == {"full": 1}
-    assert found == []
+    assert found == [(48 * 60 - 61) * MINUTE + 30]  # then the end of the ignore, which may end the wait
     _list_stored(red)
     assert _run(red) == {"full": 1}
     assert _record(red, task)[:3] == ("pending", "repair_place", _assigned(red, task) + repair_due.UNSTARTED)

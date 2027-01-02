@@ -117,7 +117,7 @@ record of rule 2b (ADR-4759):
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task without a main session that the hub is to start
    for the repair of an ignored row (`Inputs.repair_since`, ADR-5456) → `pending/repair_place` (`REPAIR_PLACE`) with
-   `since` the time it became due; any other task that never had a main session (a captured task nobody started) →
+   `since` the time its job stored; any other task that never had a main session (a captured task nobody started) →
    `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
    main session holds a prompt no turn took yet (`Inputs.prompt_waits`, ADR-4783) → `pending/device` (`PROMPT_WAITS`):
    the next turn is on its way, so what the last one left is neither a result nor an unproven end; a task that rested
@@ -913,7 +913,7 @@ class Inputs:
     (`agent_hub.tasks.completion.closes_sql`)."""
     repair_since: datetime | None = None
     """Since when the hub is to start the idle task, which never had a main session, for the repair of an ignored row
-    (rule 6, `agent_hub.tasks.repair_due`), else None."""
+    (rule 6), else None: the job `tasks.repair_starts` decides it (`agent_hub.tasks.repair_due.waits`) and stores it."""
 
     @property
     def works(self) -> bool:

@@ -1,9 +1,10 @@
 """Storing the attention record of a task (ADR-076 sections 1 and 4; 02-data-model.md section 2.4 `task_attention`).
 
-`refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; the only other writer
-is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen device
-(`PUT /v1/tasks/{task}/placement`), so a client that shows the task beside its record refreshes both; since rule E-78
-nothing of the served record depends on the chosen device. Every writer that changes an input of the
+`refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; beside it
+`repair_waits` stores one of its inputs for the job `tasks.repair_starts` (ADR-5456) and refreshes. The only other
+writer is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen
+device (`PUT /v1/tasks/{task}/placement`), so a client that shows the task beside its record refreshes both; since rule
+E-78 nothing of the served record depends on the chosen device. Every writer that changes an input of the
 derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
 `close_task`, the writers of operation states). It
 
@@ -34,11 +35,11 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
    device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
    prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing; of a task that
-   waits for a place to repair a row (`derive.REPAIR_PLACE`) the beginning of the newest unbroken stretch in
-   which one of its rows waited (ADR-5456, `agent_hub.tasks.repair_due.began`). A new row starts with `seq` 1
-   and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time the step was
-   captured, so a record that is derived again and a step that was closed and opened again keep the step's age. `need`
-   is what the agent on an open step waits for (rule 1a), which is never served, or of a failed task that the
+   waits for a place to repair a row (`derive.REPAIR_PLACE`) the beginning its job stored in `repair_since`
+   (ADR-5456, `repair_waits`), which a refresh only reads and the close of the task empties. A new row starts with
+   `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time the step
+   was captured, so a record that is derived again and a step that was closed and opened again keep the step's age.
+   `need` is what the agent on an open step waits for (rule 1a), which is never served, or of a failed task that the
    hub's wakes for its pull request are used up (rule 2), which the row serves as `pulls_unfinished`; its start
    counts as an occasion (`seq` +1, `since` stays).
    `stands_since` is the beginning of the whole standstill: since when nothing of the task has worked, whatever reasons
@@ -101,7 +102,6 @@ from agent_hub.attention.derive import (
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
-    REPAIR_PLACE,
     RESTING,
     RESULT_UNREAD,
     RUNNING_OPERATION_STATES,
@@ -395,8 +395,8 @@ _INPUTS = (
     f" CASE WHEN (t.state = 'idle' OR {_RETRYING}) AND m.state NOT IN ('stopped', 'failed')"
     " THEN {untaken} ELSE false END,"
     " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END,"
-    # rule 6 (ADR-5456): the assignments for which the hub is to start a task without a main session, and the record
-    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN {repair} END, a.category, a.reason, a.since,"
+    # rule 6 (ADR-5456): since when a task without a main session waits for a place, as `repair_waits` stored it
+    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN a.repair_since END,"
     # the stop behind that continuation, with its time: a task that waits for nothing else does not name it itself
     f" CASE WHEN {_RETRYING} THEN (SELECT jsonb_build_array(z.reason,"
     f" z.received_at) FROM {model_stop_sql('t.id')} z) END"
@@ -502,8 +502,8 @@ _INPUTS_ALL = (
     + _INPUTS.replace("%(task)s", "k.task")
     + ") x"
 )
-"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}`,
-`{closes}` and `{repair}` as in `_INPUTS` (`_inputs_query`)."""
+"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}` and
+`{closes}` as in `_INPUTS` (`_inputs_query`)."""
 _LAST_TURNS = (
     "SELECT k.n, x.id, x.type, x.state, x.error_code"
     " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
@@ -544,11 +544,8 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
     never reads that part - about two seconds each, under the audit lock."""
     from agent_hub.sessions.prompts import untaken_sql  # noqa: PLC0415 - the sessions area refreshes this record
     from agent_hub.tasks.completion import closes_sql  # noqa: PLC0415 - so does the booking of a finished task
-    from agent_hub.tasks.repair_due import waits_sql  # noqa: PLC0415 - so do the settings of a task's handling
 
-    query = _INPUTS_ALL.format(
-        person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql(), repair=waits_sql("t.id")
-    )
+    query = _INPUTS_ALL.format(person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql())
     return query, {"tasks": list(task_ids), "now": now}
 
 
@@ -648,7 +645,6 @@ def read_inputs_all(
         if _credit_counts(rows_by_task[task_id], held=rows_by_task[task_id][3] in held)
     }
     exhausted = credit.exhausted_orgs(connection, sorted(set(asking.values())), now) if asking else {}
-    repairs = _repairs(connection, rows_by_task, now)
     return {
         task_id: _read(
             rows_by_task[task_id],
@@ -659,35 +655,9 @@ def read_inputs_all(
             untold=task_id in untold,
             pull=lacks.get(task_id),
             held=rows_by_task[task_id][3] in held,
-            repair=repairs.get(task_id),
         )
         for task_id in ordered
     }
-
-
-def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]], now: datetime) -> dict[UUID, datetime]:
-    """The tasks of these `_INPUTS` rows that the hub is to start for the repair of an ignored row (ADR-5456), each with
-    the beginning of its wait (`agent_hub.tasks.repair_due.began`) out of the assignments and the record in its row. A
-    task with a prompt is a person's, and one the hub may not start waits for no place: the bounds are asked only for
-    the tasks that are due, once for all of them (`repair_due.refusals_many`)."""
-    from agent_hub.tasks import repair_due  # noqa: PLC0415 - its imports refresh this record
-
-    due: dict[UUID, list[repair_due.Assigned]] = {}
-    for task_id, row in rows.items():
-        assigned = [] if row[44] is None or row[11] is not None else repair_due.assigned(row[44])
-        if any(one.asks(now) for one in assigned):
-            due[task_id] = assigned
-    if not due:
-        return {}
-    refused = repair_due.refusals_many(connection, {task: [one.operation for one in due[task]] for task in due})
-    found: dict[UUID, datetime] = {}
-    for task_id, assigned in due.items():
-        category, reason, recorded = rows[task_id][45:48]
-        allowed = [one for one in assigned if one.operation not in refused[task_id]]
-        since = repair_due.began(allowed, recorded, now, waits=(category, reason) == REPAIR_PLACE)
-        if since is not None:
-            found[task_id] = since
-    return found
 
 
 def _standing(row: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -746,7 +716,6 @@ def _read(
     untold: bool,
     pull: str | None,
     held: bool,
-    repair: datetime | None,
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
@@ -808,7 +777,7 @@ def _read(
         silent_since=min((at for at in silences if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
-        repair_since=repair,
+        repair_since=row[44] if prompt_at is None else None,  # a task with a prompt is a person's
     )
     if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
@@ -1113,6 +1082,7 @@ _WRITE_ALL = (
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
     " subagents_active = k.subagents_active, wait_until = k.wait_until, need = k.need,"
     " hub_next = k.hub_next, stands_since = k.stands_since, cause_since = k.cause_since,"
+    f" repair_since = CASE WHEN k.reason <> '{CLOSED}' THEN a.repair_since END,"
     " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::text[], %b::uuid[], %b::timestamptz[], %b::int[], %b::int[],"
     " %b::int[], %b::timestamptz[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
@@ -1121,6 +1091,37 @@ _WRITE_ALL = (
 )
 """The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
 statement reads them back (ADR-1191)."""
+
+
+_LOCK_RECORDS = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) ORDER BY task_id FOR UPDATE"
+_REPAIR_SINCE = (
+    "UPDATE hub.task_attention a SET repair_since = k.since"
+    " FROM unnest(%b::uuid[], %b::timestamptz[], %b::timestamptz[]) AS k(task_id, stored, since)"
+    " WHERE a.task_id = k.task_id AND a.repair_since IS NOT DISTINCT FROM k.stored"
+    f" AND (k.since IS NULL OR a.reason <> '{CLOSED}')"
+)
+"""The beginnings of `repair_waits`, each only in place of the one it was decided by, and none for a closed task."""
+
+
+def repair_waits(
+    connection: Connection,
+    begun: Mapping[UUID, tuple[datetime | None, datetime | None]],
+    others: Sequence[UUID],
+    now: datetime,
+    effects: Effects,
+) -> None:
+    """Store since when tasks wait for a place to repair a row, and derive their records and those of `others` again in
+    the caller's transaction. `begun`: the stored beginning the job `tasks.repair_starts` read and the one it decided
+    (`agent_hub.tasks.repair_due.waits`), None for no wait. The audit lock comes first, then the records by ID, as in
+    `refresh_all`."""
+    wait_audit_lock(connection)
+    ids = sorted(begun)
+    if ids:
+        known = {row[0] for row in connection.execute(_LOCK_RECORDS, (ids,)).fetchall()}
+        refresh_all(connection, [task_id for task_id in ids if task_id not in known], now, effects)  # makes them
+        stored, since = zip(*(begun[task_id] for task_id in ids), strict=True)
+        connection.execute(_REPAIR_SINCE, (ids, list(stored), list(since)))
+    refresh_all(connection, [*ids, *others], now, effects)
 
 
 def refresh_all(

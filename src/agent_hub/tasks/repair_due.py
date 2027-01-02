@@ -1,10 +1,10 @@
-"""Which tasks the hub is to start because they repair an entry of a repository's lists, and for whom it may
-(ADR-5456). The job that starts them (`agent_hub.tasks.repair_starts`) and the record that says a task waits for its
-place (`agent_hub.attention.store`) read the same rules here.
+"""Which tasks the hub is to start because they repair an entry of a repository's lists, for whom it may, and since when
+one of them waits (ADR-5456). The job that starts them (`agent_hub.tasks.repair_starts`) alone asks that, in its pass;
+it stores the answer, which the record of the task reads (`agent_hub.attention.store`).
 
 A start spends the model access of the task's owner on the word of a session, so both sides bound it. Each assignment is
 judged by itself (`refusals`): one that fulfils the bounds lets the hub start the task (`allowed`), and only the rows of
-such assignments are ordered and date the wait (`agent_hub.notices.row_repair`, `agent_hub.attention.store`):
+such assignments are ordered and date the wait (`agent_hub.notices.row_repair`, `waits`):
 
 - the owner still writes in the task's workgroup, and owns the task of the session that named it as well: a session
   spends for the person it works for and for nobody else;
@@ -14,16 +14,18 @@ such assignments are ordered and date the wait (`agent_hub.notices.row_repair`, 
 
 A task that may not be started stays one that nobody started, and a person starts it with a prompt.
 
-Since when it waits (`began`, KONZEPT E-106) follows from its current rows and its record, never from older versions of
-the rows: the wait is the newest stretch without a gap in which at least one of its assignments asked for a session, as
-far as the assignments let the hub start the task now.
+A task waits while `DUE` holds over `ROWS` for an assignment that lets the hub start it, the very condition it is
+started by. Since when (`began`, KONZEPT E-106) follows from the current rows and the beginning the pass before stored,
+never from older versions of the rows: the wait is the newest stretch without a gap in which at least one of those
+assignments asked for a session.
 
 - An assignment asks for a day from a capture, and otherwise from its hour on until its row expired, left the list or no
-  longer asked (`Assigned.spans`). Spans that touch are one stretch.
-- No row tells when it was listed first. While the record says the wait, a span therefore begins at its hour, and only a
-  gap between these exact times begins a new wait; a list that is stored again begins none.
-- What a stored list ends or brings back is seen by the pass its event wakes (`agent_hub.tasks.repair_starts`), which
-  ends the record. The next wait begins no earlier than that record, and not before the stored list.
+  longer asked (`Assigned.spans`). Spans that touch are one stretch. One without a row on `develop` asks for nothing but
+  that day.
+- No row tells when it was listed first. While a wait is stored, a span therefore begins at its hour, and only a gap
+  between these exact times begins a new wait; a list that is stored again begins none.
+- What a stored list ends or brings back is seen by the pass its event wakes, which ends the stored wait. The next one
+  begins no earlier than the record that followed, and not before the stored list.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import REPAIR_PLACE
 from agent_hub.handling.settings import SESSION, TODO
 from agent_hub.orgs import rights
 from agent_hub.profiles import model
@@ -55,24 +58,20 @@ def _interval(span: timedelta) -> str:
 
 
 _NOW = "%(now)s::timestamptz"
-_ASSIGNED = (
+ROWS = (
     "hub.entry_repair r JOIN hub.core_repo c ON c.id = r.repo_id AND c.unlisted_at IS NULL AND c.coordinated"
     f" JOIN hub.task k ON k.id = r.task_id AND k.state <> 'closed' AND k.handling IN ('{TODO}', '{SESSION}')"
     " LEFT JOIN hub.core_list f ON f.repo_id = r.repo_id AND f.branch = 'develop' AND f.list = r.list"
     " LEFT JOIN hub.core_list_row l ON l.repo_id = r.repo_id AND l.branch = 'develop' AND l.list = r.list"
-    " AND l.entry = r.entry"
-)
-"""The assignments `r` of open tasks `k` in listed and coordinated repositories, with the stored list `f` of `develop`
-and the row `l` as it is now, also one that asks for nothing any more."""
-ROWS = (
-    f"{_ASSIGNED} AND l.gone_at IS NULL AND l.ignored_until > {_NOW} AND l.result IS DISTINCT FROM 'pass'"
+    f" AND l.entry = r.entry AND l.gone_at IS NULL AND l.ignored_until > {_NOW} AND l.result IS DISTINCT FROM 'pass'"
     " CROSS JOIN LATERAL (SELECT k.request_operation_id = r.operation_id"
     f" AND r.assigned_at > {_NOW} - {_interval(CAPTURED)} AS captured) q"
 )
-"""`_ASSIGNED` with the row `l` only while it is ignored and did not pass, and whether the operation of the assignment
-captured the task within `CAPTURED`."""
+"""The assignments `r` of open tasks `k` in listed and coordinated repositories, with the stored list `f` of `develop`,
+the row `l` only while it is ignored and did not pass, and whether the operation of the assignment captured the task
+within `CAPTURED`."""
 DUE = f"(q.captured OR (r.assigned_at <= {_NOW} - {_interval(UNSTARTED)} AND l.entry IS NOT NULL))"
-"""SQL over `ROWS`: the assignment asks for a session now, as far as the task has none."""
+"""SQL over `ROWS`: the assignment asks for a session now, as far as the task has none (`free_sql`)."""
 NAMED_AT = (
     f"CASE WHEN q.captured THEN r.assigned_at WHEN f.written_at > r.assigned_at + {_interval(UNSTARTED)}"
     " THEN f.written_at END"
@@ -80,66 +79,106 @@ NAMED_AT = (
 """SQL over `ROWS`: when an event made the assignment due, NULL where only the hour did."""
 
 
-def waits_sql(task: str) -> str:
-    """SQL, one JSON array of `[operation, at, captured, written, ended]` (`Assigned`) for each assignment of the task
-    whose ID is the SQL expression `task`; NULL without one. The caller looks that the task never had a session, and
-    which assignments let the hub start it (`refusals_many`)."""
+def free_sql(task: str) -> str:
+    """SQL: the task with the ID `task` never had a main session or a prompt."""
     return (
-        "(SELECT jsonb_agg(jsonb_build_array(r.operation_id, r.assigned_at, k.request_operation_id = r.operation_id,"
-        " f.written_at, LEAST(l.ignored_until, l.gone_at, CASE WHEN l.result = 'pass' OR l.ignored_until IS NULL"
-        f" THEN f.written_at END))) FROM {_ASSIGNED} WHERE r.task_id = {task})"
+        f"NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0)"
+        f" AND NOT EXISTS (SELECT 1 FROM hub.event p WHERE p.task_id = {task} AND p.kind = 'prompt')"
     )
+
+
+NEXT = (
+    f"SELECT min(x.at) FROM {ROWS} CROSS JOIN LATERAL (VALUES (r.assigned_at + CASE WHEN q.captured"
+    f" THEN {_interval(CAPTURED)} ELSE {_interval(UNSTARTED)} END), (l.ignored_until)) AS x(at)"
+    f" WHERE x.at > {_NOW} AND {free_sql('k.id')}"
+)
+"""When time alone changes next what one of the assignments asks for: its hour, the end of the day of a capture, or the
+end of the ignore of its row."""
+_ASSIGNED = (
+    f"SELECT r.task_id, r.operation_id, r.assigned_at, k.request_operation_id = r.operation_id, {DUE}, f.written_at,"
+    " CASE WHEN l.entry IS NOT NULL THEN l.ignored_until"
+    " WHEN o.entry IS NOT NULL THEN LEAST(o.ignored_until, o.gone_at,"
+    " CASE WHEN o.result = 'pass' OR o.ignored_until IS NULL"
+    " THEN COALESCE(f.written_at, TIMESTAMPTZ '0001-01-01 00:00:00+00') END) END"
+    f" FROM {ROWS} LEFT JOIN hub.core_list_row o ON o.repo_id = r.repo_id AND o.branch = 'develop' AND o.list = r.list"
+    f" AND o.entry = r.entry WHERE r.task_id = ANY(%(tasks)s::uuid[]) AND {free_sql('k.id')}"
+)
+"""The assignments of some tasks that never had a session (`Assigned`), with the row `o` as it is now, also one that
+asks for nothing any more."""
+_STORED = (
+    "SELECT task_id, repair_since, category, reason, since FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
+)
 
 
 @dataclass(frozen=True)
 class Assigned:
-    """An assignment of a task: its operation and time, whether that operation captured the task, when the list of its
-    row was stored last, and until when the row asks for its repair, None without a row. One that passed, or is not
-    ignored, stopped with the newest stored list at the latest."""
+    """An assignment of a task: its operation and time, whether that operation captured the task, whether it is `DUE`,
+    when the list of its row was stored last, and until when the row asks for its repair, None without a row. One that
+    passed, or is not ignored, stopped with the newest stored list at the latest, and never asked where no time of that
+    list is known."""
 
     operation: UUID
     at: datetime
     captured: bool
+    due: bool
     written: datetime | None
     ended: datetime | None
 
     def spans(self, now: datetime, *, listed: bool) -> list[tuple[datetime, datetime]]:
-        """From when until when the assignment asked for a session, as far as that began by `now`. `listed`: its row
-        counts as listed since its hour, else since the newest stored list at the earliest (module docstring)."""
+        """From when until when the assignment asked for a session; one that is not due did so until `now` at the
+        latest. `listed`: its row counts as listed since its hour, else since the newest stored list at the earliest
+        (module docstring)."""
         found = [(self.at, self.at + CAPTURED)] if self.captured else []
         if self.ended is not None:
             hour = self.at + UNSTARTED
             stored = None if listed or self.written is None else min(self.written, now)
             found.append((hour if stored is None else max(hour, stored), self.ended))
-        return [(since, until) for since, until in found if since < until and since <= now]
-
-    def asks(self, now: datetime) -> bool:
-        """Whether it asks for a session `now` (`DUE`)."""
-        return any(until > now for _since, until in self.spans(now, listed=True))
+        if not self.due:
+            found = [(since, min(until, now)) for since, until in found]
+        return [(since, until) for since, until in found if since < until]
 
 
-def assigned(found: Iterable[Sequence[Any]]) -> list[Assigned]:
-    """The assignments in the answer of `waits_sql`."""
-
-    def time(value: str | None) -> datetime | None:
-        return None if value is None else datetime.fromisoformat(value)
-
-    return [
-        Assigned(UUID(operation), datetime.fromisoformat(at), bool(captured), time(written), time(ended))
-        for operation, at, captured, written, ended in found
-    ]
-
-
-def began(assignments: Sequence[Assigned], recorded: datetime | None, now: datetime, *, waits: bool) -> datetime | None:
-    """Since when a task waits whose `assignments` let the hub start it (module docstring); None for one that does not
-    wait `now`. `recorded`: the beginning its record names, and `waits` whether that is the beginning of this wait."""
-    spans = [span for one in assignments for span in one.spans(now, listed=waits)]
-    begins = min((since for since, until in spans if until > now), default=None)
-    if begins is None:
+def began(assignments: Iterable[Assigned], now: datetime, *, listed: bool) -> datetime | None:
+    """The beginning of the newest stretch without a gap in which one of `assignments` asked for a session; None when
+    none is due. The sorted spans are merged in one go."""
+    found = list(assignments)
+    if not any(one.due for one in found):
         return None
-    while earlier := [since for since, until in spans if since < begins <= until]:
-        begins = min(earlier)
-    return begins if recorded is None else max(begins, recorded)
+    begins: datetime | None = None
+    ends: datetime | None = None
+    for since, until in sorted(span for one in found for span in one.spans(now, listed=listed)):
+        if begins is None or ends is None or since > ends:
+            begins, ends = since, until
+        else:
+            ends = max(ends, until)
+    return begins
+
+
+def waits(
+    connection: Connection, tasks: Sequence[UUID], now: datetime
+) -> dict[UUID, tuple[datetime | None, datetime | None]]:
+    """Of each of `tasks` the beginning of its wait for a place as it is stored and as it is now (module docstring),
+    None where it does not wait: one statement for the stored ones, one for the assignments of all tasks, and the bounds
+    of the due ones asked together. Nothing is locked. A record that says the wait without a stored beginning is one of
+    a hub before the column, and its beginning counts as stored."""
+    records = {row[0]: row[1:] for row in connection.execute(_STORED, (list(tasks),)).fetchall()}
+    assigned: dict[UUID, list[Assigned]] = {}
+    rows = connection.execute(_ASSIGNED, {"now": now, "tasks": list(tasks)}).fetchall()
+    for task, operation, at, captured, asks, written, ended in rows:
+        one = Assigned(operation, at, bool(captured), bool(asks), written, ended)
+        assigned.setdefault(task, []).append(one)
+    due = {task: found for task, found in assigned.items() if any(one.due for one in found)}
+    asked = {task: [one.operation for one in found] for task, found in due.items()}
+    refused = refusals_many(connection, asked) if asked else {}
+    found: dict[UUID, tuple[datetime | None, datetime | None]] = {}
+    for task in tasks:
+        stored, category, reason, recorded = records.get(task, (None, None, None, None))
+        known = stored or (recorded if (category, reason) == REPAIR_PLACE else None)
+        may = [one for one in due.get(task, []) if one.operation not in refused[task]]
+        since = began(may, now, listed=known is not None)
+        earliest = known or recorded
+        found[task] = (stored, since if since is None or earliest is None else max(since, earliest))
+    return found
 
 
 _TASKS = "SELECT id, owner_id, wg_id, agent_profile FROM hub.task WHERE id = ANY(%b::uuid[])"

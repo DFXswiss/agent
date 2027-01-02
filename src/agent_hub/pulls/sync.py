@@ -51,6 +51,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -525,6 +526,8 @@ def _tell(org_id: UUID | str, result: SyncResult) -> None:
     if result.moved:
         frames.send([org_id])
     told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
+    if result.turned:  # what the lists of a repository ask for depends on its coordination
+        signals.emit(told.LISTS)
 
 
 def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
