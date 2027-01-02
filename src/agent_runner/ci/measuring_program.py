@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import json
 import math
 import os
@@ -39,7 +40,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 DEFINITION = Path(".agent", "measuring.json")
 RESERVE_S = 60.0
@@ -51,9 +52,12 @@ DISTURBED = 2.0
 LINE_MAX = 4096
 
 
-def ran(command: str, root: Path, until: float, given: str = "", entry: str = "") -> tuple[int | None, str]:
-    """The exit code and the standard output of a command; None when `until` ended it, with everything it started."""
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as into:
+def ended(
+    command: str, root: Path, until: float, out: IO[bytes] | int, given: str = "", entry: str = ""
+) -> int | None:
+    """The exit code of a command whose standard output goes to `out`; None when `until` ended it, with everything it
+    started."""
+    with tempfile.TemporaryFile() as into:
         into.write(given.encode())
         into.seek(0)
         process = subprocess.Popen(
@@ -72,6 +76,13 @@ def ran(command: str, root: Path, until: float, given: str = "", entry: str = ""
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)  # also what the command left running
         process.wait()
+        return code
+
+
+def ran(command: str, root: Path, until: float, given: str = "", entry: str = "") -> tuple[int | None, str]:
+    """The exit code of a command as `ended` gives it, and its standard output."""
+    with tempfile.TemporaryFile() as out:
+        code = ended(command, root, until, out, given, entry)
         out.seek(0)
         return code, out.read().decode(errors="replace")
 
@@ -133,12 +144,15 @@ def result(part: dict[str, Any], output: str, default: float, own: float | None 
 
 def works(ready: str | None, root: Path) -> bool:
     """Whether the VM itself still works, as the repository's command says; true when it names none. A VM that cannot
-    even start the command does not work, and the rows before it stay."""
+    even start the command does not work, and the rows before it stay. Only the exit code counts, so nobody keeps or
+    reads the output. A command too long to start is a wrong definition and raises its `OSError`."""
     if ready is None:
         return True
     try:
-        return ran(ready, root, time.monotonic() + READY_LIMIT_S)[0] == 0
+        return ended(ready, root, time.monotonic() + READY_LIMIT_S, subprocess.DEVNULL) == 0
     except OSError as error:
+        if error.errno == errno.E2BIG:  # its own length: the VM just started a test run with the same environment
+            raise
         print(f"ready: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
         return False
 
