@@ -636,13 +636,19 @@ class Reader:
             await scope.judge_due(context, self.app)
             # last the pull requests outside the core repositories, while the hub acts for them (switch
             # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
-            from agent_hub.records import outside_merge, outside_read  # noqa: PLC0415 - they import auto-merge's rules
+            from agent_hub.records import (  # noqa: PLC0415 - they import auto-merge's rules
+                outside_merge,
+                outside_missing,
+                outside_read,
+            )
 
             # the reviews of their heads that only took the base branch in (ADR-2930), before what reads the reviews; no
             # condition of it is the switch of the hub's own Ready and merge there
             await review_carry.judge_outside(context, self._outside(context), self.scope)
             # each read also says of a finished head without any check why the hub does not merge it
             await outside_read.read_due(context, self._outside(context), self.scope, after=outside_merge.unchecked)
+            # then one that a task created without a head its device could name, so the hub keeps no row of it yet
+            await outside_missing.fill(context, self._outside(context), self.scope)
             # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
             await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:

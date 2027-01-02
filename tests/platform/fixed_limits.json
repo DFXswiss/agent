@@ -1905,7 +1905,15 @@
    "HOUR_MAX": "rate",
    "LIMIT": "page"
   },
+  "src/agent_hub/records/outside_missing.py": {
+   "DONE_MAX": "size",
+   "LIMIT": "page"
+  },
+  "src/agent_hub/records/outside_own.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
   "src/agent_hub/records/outside_read.py": {
+   "BASES_MAX": "answer",
    "EVENTS_MAX": "answer",
    "HOUR_MAX": "rate",
    "LIGHT_MAX": "answer",

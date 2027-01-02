@@ -17,10 +17,12 @@ partial index `pull_record_pull_changed`) - and that read is older than `READ_SE
 (`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, a merge waits for
 it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
 minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
-`PENDING_SECONDS` while the checks of its head are
-pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
-refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
-`READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
+`PENDING_SECONDS` while the checks of its head are pending or while it is a reviewed draft (`_REVIEWED`), which the hub
+takes out of draft by itself once a read finds nothing missing, else `QUIET_SECONDS`. A reviewed draft is not read every
+`READ_SECONDS` once it is quiet: six drafts a person holds would use up the whole `HOUR_MAX`. So an open pull request
+nobody works on is read twice an hour, not sixty times. A session's Ready that waits for the read makes the row busy and due, and a refusal of Ready that the read
+decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than `READ_SECONDS` after its last read), so a
+session that asks on a quiet row waits a minute, not half an hour.
 
 A merged row is read again only after a change, or while a live merge request waits for the merge commit no read named
 yet (`facts_of`): every `READ_SECONDS`, for `RECENT_SECONDS` after the row's last change. GitHub may show the merge
@@ -43,7 +45,8 @@ the trusted file's `lifecycle.light_workflows` (at most `LIGHT_MAX`), which the 
 dispatches (`agent_hub.records.outside_light`), the
 repository's default branch, which the merge assessment reads, the pull request's base (`baseRefName`), which the
 merge compares with the base of its build, and whether the trusted file exists (`guard_file`, null when it does not
-read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`), and of a merged
+read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`), the bases that
+file allows (`bases`, `_bases`), which the hub's own Ready asks (`agent_hub.records.outside_own`), and of a merged
 pull request its merge commit (`merge_commit`, where GitHub names one in form), which a merge request that waits for
 the hub's facts ends `merged` with (`agent_hub.merging.executor._OUTSIDE_MERGED_KNOWN`): the read of a merge tells the
 merge executor after its commit (`agent_hub.pulls.told.announce`, KONZEPT E-105). A refusal of GitHub other
@@ -184,13 +187,22 @@ _BUSY: LiteralString = (
 """A row a Ready, a start of the light checks or a merge waits for (a build of its head without a hold, younger than
 `RECENT_SECONDS`), or whose head, records or facts changed within `RECENT_SECONDS` (module docstring, "The read
 budget")."""
+_REVIEWED: LiteralString = (
+    "(%(facts)s::jsonb ->> 'draft' = 'true' AND updated_at > %(settled)s AND open_blockers = 0 AND "
+    + outside.BLOCKERS_1
+    + " = 0 AND "
+    + outside.BLOCKERS_2
+    + " = 0)"
+)
+"""An open draft whose head has a clean Review 1 and Review 2, changed within `RECHECK_SECONDS`: the hub takes it out of
+draft by itself once nothing else is missing (`agent_hub.records.outside_own`)."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     f" {outside.SEEN_SET},"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
     " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
-    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' OR " + _REVIEWED + " THEN %(now)s + %(pending)s::interval"
     " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
@@ -200,8 +212,8 @@ WRITE: LiteralString = (
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
 the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
-`OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
-with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
+`OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY`, pending checks or `_REVIEWED` sooner); `updated_at`
+moves only with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent
 after this read began counts as sent at its end: the read cannot tell the checks it brings
@@ -245,6 +257,10 @@ _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 """The form of a head branch the hub keeps (`outside_light`)."""
 OWN_BRANCH = "own_branch"
 """The fact that the head is a branch of the repository itself although `head_ref` names none (`_own_branch`)."""
+BASES = "bases"
+"""The fact with the bases the trusted `.github/pr-guard.json` allows a merge by the hub into (`_bases`)."""
+BASES_MAX = 20
+"""The most names of `auto_merge.bases` the read keeps; a list with more allows none."""
 LIGHT_MAX = 10
 """The most paths of `lifecycle.light_workflows` the read keeps; a list with more keeps none."""
 LIGHT_PATH_MAX = 200
@@ -282,9 +298,9 @@ def _checks(pull: Mapping[str, Any], head: str) -> str:
     return _CHECKS.get(str(_get(rollup, "state")), "unknown")
 
 
-def _lifecycle(guard: object) -> Mapping[str, Any] | None:
-    """The `lifecycle` of the trusted `.github/pr-guard.json` of the default branch: empty without the file or without
-    the key, None when the file does not read (cut, not JSON, not an object)."""
+def _config(guard: object) -> Mapping[str, Any] | None:
+    """The trusted `.github/pr-guard.json` of the default branch: empty without the file, None when the file does not
+    read (cut, not JSON, not an object)."""
     if guard is None:
         return {}
     text = _get(guard, "text")
@@ -294,10 +310,29 @@ def _lifecycle(guard: object) -> Mapping[str, Any] | None:
         found = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(found, Mapping):
+    return found if isinstance(found, Mapping) else None
+
+
+def _lifecycle(config: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The `lifecycle` of the trusted file (`_config`): empty without the key, None when the file does not read."""
+    if config is None:
         return None
-    lifecycle = found.get("lifecycle")
+    lifecycle = config.get("lifecycle")
     return lifecycle if isinstance(lifecycle, Mapping) else {}
+
+
+def _bases(guard: object, config: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """`BASES` of a repository whose trusted file exists and reads: the branches `auto_merge.bases` names, `develop`
+    where it names none (`hubfacts.DEFAULT_BASES`), none at all for a list out of form. Nothing of any other repository:
+    without the file `develop` holds, and a file that does not read allows none (`outside_own.base_allowed`)."""
+    if guard is None or config is None:
+        return {}
+    section = config.get("auto_merge")
+    found = section.get("bases") if isinstance(section, Mapping) else None
+    if found is None:
+        return {BASES: ["develop"]}
+    formed = isinstance(found, list) and len(found) <= BASES_MAX
+    return {BASES: [name for name in found if _branch(name) is not None] if formed else []}
 
 
 def _head_ref(pull: Mapping[str, Any]) -> str | None:
@@ -348,7 +383,9 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
     formed = isinstance(node, str) and _NODE_ID.fullmatch(node) is not None and isinstance(draft, bool)
     if not formed or not isinstance(head, str) or _SHA.fullmatch(head) is None:
         return state, None
-    lifecycle = _lifecycle(_get(repository, "guard"))
+    guard = _get(repository, "guard")
+    config = _config(guard)
+    lifecycle = _lifecycle(config)
     return state, {
         "node_id": node,
         "head_sha": head,
@@ -362,7 +399,8 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
         "light_workflows": _light(lifecycle),
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),
-        "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
+        "guard_file": None if config is None else guard is not None,
+        **_bases(guard, config),
         **_merge_commit(pull, state),
         **_holds(pull, repo, number),
     }
@@ -469,7 +507,8 @@ async def read_due(
     switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
     the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
     it. `after` gets the context and the ID of each row once its read is committed
-    (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
+    (`agent_hub.records.outside_merge.unchecked`, which imports this module), and then the hub's own Ready looks at it
+    (`outside_hold.wake_ready`)."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
@@ -487,4 +526,5 @@ async def read_due(
             told.announce(())
         if after is not None:
             after(context, row[0])
+        outside_hold.wake_ready()  # the read may leave a draft finished, or a Ready may wait for it
     return len(rows)

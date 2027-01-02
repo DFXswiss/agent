@@ -4,9 +4,10 @@
 every `PASS_SECONDS` (`agent_hub.records.contained`, docs/platform/pull-request-records.md, "Releases"), while the
 switch `task_todos` is on; off, it reads and writes nothing.
 
-`records.outside_write` marks the pull requests outside the core repositories ready whose Ready check H3e accepted
-(`agent_hub.records.outside_write`, docs/platform/pull-request-records.md, "The hub acts outside the core
-repositories"), while the switch `pull_records_outside_hub` acts; off, it reads and writes nothing.
+`records.outside_write` marks the pull requests outside the core repositories ready whose Ready check H3e accepted, and
+the finished drafts no session asked for (`agent_hub.records.outside_write`, `outside_own`,
+docs/platform/pull-request-records.md, "The hub acts outside the core repositories"), while the switch
+`pull_records_outside_hub` acts; off, it reads and writes nothing. A stored read or record wakes it.
 
 `records.outside_light` starts the light checks of those pull requests whose clean Review 1 record marked them
 (`agent_hub.records.outside_light`), behind the same switch; off, it reads and writes nothing.

@@ -1,0 +1,366 @@
+"""The hub's own Ready of a finished draft outside the core repositories (docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"; `agent_hub.records.outside_own`, `agent_hub.records.outside_write`), on a real
+PostgreSQL:
+
+- a finished draft into `develop` is marked ready and then merged without a session or a person asking for either;
+- each condition keeps it a draft: no check, checks that are not green, a missing review, a merge blocker, a conflict, a
+  person's draft hold, a wait for a person, an earlier pull request, an `off` link, a pull request of no admin, a fork,
+  a branch of the release path, a guard that sets Ready itself, and every base but an allowed one;
+- a protected path leaves draft, and the merge holds it for a person;
+- the conditions are asked again before the write;
+- at most `MAX_ATTEMPTS` Readies in a row at one head, each later than the one before, and only after an outcome that
+  says nothing against the head; a new head starts anew;
+- a stored read wakes the job."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import github_access
+from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import wakes
+from agent_hub.operations import readying
+from agent_hub.prflow import live, plan
+from agent_hub.records import outside_hold, outside_own, outside_read, outside_ready, outside_write
+from tests.platform.hub import person_waits
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
+from tests.platform.hub.contexts.test_merge_outside_hub import (
+    READ,
+    built,
+    created_link,
+    guardless,
+    merged,
+    person_sets,
+    reads,
+    set_to,
+)
+from tests.platform.hub.contexts.test_ready_outside_hub import (
+    ANSWER,
+    NUMBER,
+    OWN,
+    REFUSING,
+    UNDECIDED,
+    Lifecycle,
+    asked,
+    carried,
+    fresh_budget,
+    installation,
+    kept,
+    marks,
+    ops,
+    read,
+    target,
+    writer,
+)
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
+from tests.platform.hub.operations.support import Ops
+
+__all__ = ["core_org", "fresh_budget", "installation", "ops", "writer"]
+"""The fixtures of the modules they come from."""
+
+DRAFT: dict[str, Any] = {**READ, "draft": True}
+"""The hub's read of a finished draft into `develop` in a repository without the A38 guard."""
+GUARDED: dict[str, Any] = {**DRAFT, "guard_file": True, "bases": ["develop"]}
+"""The same in a repository whose trusted `.github/pr-guard.json` allows `develop`."""
+DONE = {"ordered": 1, "done": 1}
+
+
+@pytest.fixture(autouse=True)
+def core(ops: Ops, core_org: CoreOrg) -> None:
+    """The sessions of the organization name the pull requests of their links, so the hub knows whose one is
+    (`agent_hub.automerge.admins.OUTSIDE`)."""
+    core_org(ops.scene.org)
+
+
+def finished(ops: Ops, facts: dict[str, Any] = DRAFT, **how: Any) -> str:
+    """`REPO#544` at `HEAD` with clean records, created by an admin's task, and the hub's read `facts`; the session."""
+    _task, session = kept(ops, **how)
+    read(ops, facts)
+    return session
+
+
+def stays(ops: Ops) -> bool:
+    """Whether a pass leaves the pull request a draft and the row without a Ready."""
+    lifecycle = Lifecycle()
+    return carried(ops, lifecycle) == {} and lifecycle.written == [] and marks(ops) == [(None, None, None, False)]
+
+
+def test_a_finished_draft_leaves_draft_and_is_merged_without_a_session(ops: Ops) -> None:
+    """Red before: nobody asked for its Ready, so it stayed a draft for good."""
+    finished(ops)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == DONE
+    [written] = lifecycle.written
+    assert (written.repo, written.number, written.head_sha, written.kind) == (REPO.lower(), NUMBER, HEAD, "ready")
+    assert marks(ops) == [(HEAD, None, "done", True)]
+    read(ops, READ)
+    built(ops)
+    assert merged(ops) == {"asked": 1}
+    assert carried(ops, lifecycle) == {}
+
+
+@pytest.mark.parametrize("facts", [GUARDED, {**GUARDED, "base_ref": "trunk", "bases": ["develop", "trunk"]}])
+def test_the_bases_of_a_trusted_guard_file_allow_it(ops: Ops, facts: dict[str, Any]) -> None:
+    finished(ops, facts)
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_a_branch_of_the_repository_with_a_name_out_of_form_is_its_own(ops: Ops) -> None:
+    finished(ops, {**DRAFT, "head_ref": None, "own_branch": True})
+    assert carried(ops, Lifecycle()) == DONE
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+@pytest.mark.parametrize("base", ["main", "staging", "master", "Main"])
+def test_a_release_base_is_never_touched(ops: Ops, base: str, guarded: bool) -> None:
+    finished(ops, {**(GUARDED if guarded else DRAFT), "base_ref": base, "bases": [base, "develop"]})
+    assert stays(ops)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"checks": "none"},
+        {"checks": "pending"},
+        {"checks": "failure"},
+        {"mergeable": "conflict"},
+        {"mergeable": "unknown"},
+        {"auto_ready": True},
+        {"auto_ready": None},
+        {"ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}},
+        {"ready_hold": None},
+        {"no_change_yet": True},
+        {"head_sha": NEWER},
+        {"base_ref": None},
+        {"base_ref": "feature/other"},
+        {"head_ref": None},
+        {"head_ref": "staging"},
+        {"head_ref": "develop", "base_ref": "develop"},
+        {"guard_file": None},
+        {"guard_file": True},
+        {"guard_file": True, "bases": []},
+    ],
+    ids=lambda change: json.dumps(change)[:40],
+)
+def test_what_the_read_names_keeps_it_a_draft(ops: Ops, change: dict[str, Any]) -> None:
+    finished(ops, {**DRAFT, **change})
+    assert stays(ops)
+
+
+@pytest.mark.parametrize("how", [{"review1": False}, {"review2": False}, {"admin": False}])
+def test_a_missing_review_and_a_pull_request_of_no_admin_keep_it_a_draft(ops: Ops, how: dict[str, bool]) -> None:
+    finished(ops, **how)
+    assert stays(ops)
+
+
+def test_the_reason_of_a_pull_request_of_no_admin_is_named(ops: Ops) -> None:
+    finished(ops, admin=False)
+    assert refused(ops) == outside_own.NOT_ADMIN
+
+
+def refused(ops: Ops) -> str | None:
+    """Why the hub leaves the pull request a draft (`outside_own.refused`)."""
+    with ops.hub.pool.connection() as connection:
+        found = connection.execute("SELECT id FROM hub.pull_record_pull").fetchone()
+        assert found is not None
+        row = outside_ready.kept_of(connection.execute(outside_ready.HELD, found).fetchone())
+        return outside_own.refused(connection, row, ops.hub.clock())
+
+
+def test_a_link_set_off_keeps_it_a_draft_until_a_person_takes_it_back(ops: Ops) -> None:
+    finished(ops)
+    set_to(ops, created_link(ops), "off")
+    assert stays(ops)
+    assert refused(ops) == "opt_out"
+    person_sets(ops, created_link(ops), "inherit")
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_a_wait_for_a_person_and_a_merge_blocker_keep_it_a_draft(ops: Ops) -> None:
+    finished(ops)
+    person_waits.wait(ops.desk, table="pull_record_pull", number=NUMBER)
+    assert stays(ops)
+    person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1")
+    assert stays(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 0")
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_an_old_read_decides_nothing(ops: Ops) -> None:
+    finished(ops)
+    read(ops, DRAFT, age=outside_ready.FRESH.total_seconds())
+    assert stays(ops)
+
+
+def test_an_earlier_pull_request_that_is_open_keeps_it_a_draft(ops: Ops) -> None:
+    finished(ops, {**DRAFT, "after_pulls": [NUMBER - 1]})
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, task_id, head_sha, head_at, updated_at,"
+        " created_at, state) SELECT %s, org_id, wg_id, repo, %s, task_id, head_sha, head_at, updated_at, created_at,"
+        " 'open' FROM hub.pull_record_pull WHERE number = %s",
+        uuid7(),
+        NUMBER - 1,
+        NUMBER,
+    )
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {}
+    assert lifecycle.written == []
+
+
+def test_a_protected_path_leaves_draft_and_its_merge_waits_for_a_person(ops: Ops) -> None:
+    finished(ops)
+    assert carried(ops, Lifecycle()) == DONE
+    read(ops, READ)
+    built(ops, guardless(protected=True))
+    assert merged(ops) == {"protected_path": 1}
+
+
+def test_without_a_writer_or_githubs_answer_nothing_is_marked(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    finished(ops)
+    assert outside_write.run_pass(ops.hub.pool, ops.hub.clock(), live.OrgWriters()) == {}
+    with monkeypatch.context() as patch:
+        patch.setattr(github_access, "process_scope", lambda: None)
+        assert stays(ops)
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_a_row_another_process_holds_and_one_that_fails_wait_for_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    finished(ops)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        assert holder.execute("SELECT id FROM hub.pull_record_pull FOR NO KEY UPDATE").fetchall()
+        assert carried(ops, Lifecycle()) == {}
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the decision of this row fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_own, "refused", broken)
+        assert stays(ops)
+    assert "records.outside_write order row=" in caplog.text
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_the_conditions_are_asked_again_before_the_write(ops: Ops) -> None:
+    """The first write is sent nowhere, so the mark waits; a person sets the link `off` before the next pass."""
+    finished(ops)
+    assert carried(ops, Lifecycle(error=UNDECIDED)) == {"ordered": 1, "deferred": 1}
+    set_to(ops, created_link(ops), "off")
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+
+
+def again(ops: Ops, attempt: int) -> None:
+    """Right before the wait after `attempt` Readies ends the hub asks for none; then the wait is over."""
+    wait = plan.unsent_wait(attempt).total_seconds()
+    ops.hub.clock.advance(wait - 1)
+    read(ops, DRAFT)
+    assert carried(ops, Lifecycle()) == {}
+    ops.hub.clock.advance(1)
+    read(ops, DRAFT)
+
+
+PASSES = live.WriteRefused("github_502")
+"""A refusal that passes by itself (`prflow.store.READY_PASSES`)."""
+
+
+def test_a_failure_that_passes_is_tried_again_at_most_three_times_in_a_row(ops: Ops) -> None:
+    finished(ops)
+    for attempt in range(1, outside_own.MAX_ATTEMPTS + 1):
+        assert carried(ops, Lifecycle(error=PASSES)) == {"ordered": 1, "refused:github_502": 1}
+        if attempt < outside_own.MAX_ATTEMPTS:
+            again(ops, attempt)
+    ops.hub.clock.advance(plan.UNSENT_WAIT_MAX.total_seconds())
+    read(ops, DRAFT)
+    assert carried(ops, Lifecycle()) == {}
+    # a new head starts anew
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_head = %s", NEWER)
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def test_a_refusal_for_good_is_final_for_the_head(ops: Ops) -> None:
+    finished(ops)
+    assert carried(ops, Lifecycle(error=REFUSING)) == {"ordered": 1, "refused:github_403": 1}
+    ops.hub.clock.advance(plan.UNSENT_WAIT_MAX.total_seconds())
+    read(ops, DRAFT)
+    assert carried(ops, Lifecycle()) == {}
+
+
+def test_a_ready_github_carried_out_is_final_although_a_person_set_it_back(ops: Ops) -> None:
+    finished(ops)
+    assert carried(ops, Lifecycle()) == DONE
+    ops.hub.clock.advance(plan.UNSENT_WAIT_MAX.total_seconds())
+    read(ops, DRAFT)
+    assert carried(ops, Lifecycle()) == {}
+
+
+def test_a_sessions_ready_that_ended_unwritten_is_followed_by_the_hubs_own(ops: Ops) -> None:
+    session = finished(ops, {**DRAFT, "base_ref": None})
+    assert asked(ops, session, target())["state"] == "accepted"
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", outside_write.UNWRITTEN)
+    again(ops, 1)
+    assert marks(ops) == [(HEAD, OWN, outside_write.UNWRITTEN, True)]
+    assert carried(ops, Lifecycle()) == DONE
+    assert marks(ops) == [(HEAD, None, "done", True)]
+
+
+@pytest.mark.parametrize("outcome", [None, *outside_ready.IN_FLIGHT])
+def test_a_ready_that_runs_is_never_joined_by_another(ops: Ops, outcome: str | None) -> None:
+    session = finished(ops)
+    assert asked(ops, session, target())["state"] == "accepted"
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", outcome)
+    with ops.hub.pool.connection() as connection:
+        found = connection.execute("SELECT id FROM hub.pull_record_pull").fetchone()
+        row = outside_ready.kept_of(connection.execute(outside_ready.HELD, found).fetchone())
+        candidates = (ops.hub.clock() - outside_ready.FRESH, UUID(int=0), outside_write.LIMIT)
+        assert connection.execute(outside_own.CANDIDATES, candidates).fetchall() == []
+    assert not outside_own.due(row, ops.hub.clock())
+
+
+def test_the_statement_and_the_rule_name_the_same_outcomes() -> None:
+    assert outside_own.MAX_ATTEMPTS == readying.MAX_ATTEMPTS
+    for outcomes in (outside_own.ENDED, outside_ready.IN_FLIGHT):
+        assert "(" + ", ".join(f"'{outcome}'" for outcome in outcomes) + ")" in outside_own.CANDIDATES
+
+
+def test_a_read_that_finishes_a_draft_wakes_the_job_and_the_draft_leaves(ops: Ops) -> None:
+    """The whole way from GitHub's answer: the read keeps the facts the hub's own Ready asks."""
+    kept(ops)
+    before = wakes(outside_hold.WRITE_JOB)
+    reads(ops, "SUCCESS", isDraft=True)
+    assert wakes(outside_hold.WRITE_JOB) > before
+    assert carried(ops, Lifecycle()) == DONE
+
+
+def guard(**section: Any) -> dict[str, Any]:
+    return {"text": json.dumps({"auto_merge": section} if section else {}), "isTruncated": False}
+
+
+@pytest.mark.parametrize(
+    ("found", "exists", "bases"),
+    [
+        (None, False, None),
+        (guard(), True, ["develop"]),
+        (guard(enabled=True), True, ["develop"]),
+        (guard(bases=["develop", "trunk", 7, "a b"]), True, ["develop", "trunk"]),
+        (guard(bases="develop"), True, []),
+        (guard(bases=["develop"] * (outside_read.BASES_MAX + 1)), True, []),
+        ({"text": "{", "isTruncated": False}, None, None),
+        ({"text": "[]", "isTruncated": False}, None, None),
+        ({"text": "{}", "isTruncated": True}, None, None),
+    ],
+)
+def test_the_read_keeps_the_bases_of_the_trusted_file(
+    found: dict[str, Any] | None, exists: bool | None, bases: list[str] | None
+) -> None:
+    answer = {"repository": {**ANSWER["repository"], "guard": found}}
+    _state, facts = outside_read.facts_of(answer, REPO, NUMBER)
+    assert facts is not None
+    assert (facts["guard_file"], facts.get(outside_read.BASES)) == (exists, bases)

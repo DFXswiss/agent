@@ -589,7 +589,14 @@ def test_the_record_that_finishes_a_head_without_checks_shows_its_hold_at_once(
     assert (job.retried, job.lost()) == ([], [])
 
 
-@pytest.mark.parametrize("facts", [READ, {**READ, "checks": "pending"}, {**UNCHECKED, "draft": True}, None])
+PERSON_HOLDS = {"state": "held", "holder": None, "else": "held", "ready": None}
+"""The draft hold of a person, as the hub's read keeps it (`ready_hold`)."""
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [READ, {**READ, "checks": "pending"}, {**UNCHECKED, "draft": True, "ready_hold": PERSON_HOLDS}, None],
+)
 def test_a_record_holds_no_head_for_a_check_it_has_or_that_lacks_more(
     ops: Ops, job: Follower, facts: dict[str, Any] | None
 ) -> None:

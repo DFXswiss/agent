@@ -484,7 +484,8 @@ Notes:
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
     A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.
-    While the checks of its head are pending its next read is `PENDING_SECONDS` 5 min away; otherwise it is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
+    Since #5865 `outside_missing.fill` sends the same request for a created pull request without a row, at most one per pass and inside the same 360 an hour.
+    While the checks of its head are pending, or while it is a reviewed draft that changed within 7 days (#5865), its next read is `PENDING_SECONDS` 5 min away; otherwise it is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
     A closed row and one `out_of_scope` are read again every `QUIET_SECONDS`, never sooner, until they have not changed for `RECHECK_SECONDS` 7 days; an `out_of_scope` row sends no request at all.
     A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.

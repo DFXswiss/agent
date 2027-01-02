@@ -2,10 +2,13 @@
 acts outside the core repositories"): the job `records.outside_write`, behind the switch `pull_records_outside_hub`
 (`outside_read.acting`); off, it reads and writes nothing.
 
-Check H3e marks a Ready it accepted on the row of `hub.pull_record_pull` (`outside_ready.MARK`). Every
-`INTERVAL_SECONDS` one pass reads such rows that wait for their outcome, the oldest first, in pages of `LIMIT`
-(`PENDING`, partial index `pull_record_pull_ready_due`; `in_pages`: rows that go on waiting hold back none behind
-them), and carries each out at most once, as `prflow.ready` carries out the hub's Ready of the core repositories:
+Check H3e marks a Ready it accepted on the row of `hub.pull_record_pull` (`outside_ready.MARK`), and the pass itself
+first marks the hub's own one on each finished draft (`_order`, `agent_hub.records.outside_own`), which no session asks
+for. A stored read, a review record, a check and a change of a link or a role wake the job after their commit
+(`outside_hold.wake_ready`); its interval of `INTERVAL_SECONDS` is the safety net. One pass then reads such rows that
+wait for their outcome, the oldest first, in pages of `LIMIT` (`PENDING`, partial index `pull_record_pull_ready_due`;
+`in_pages`: rows that go on waiting hold back none behind them), and carries each out at most once, as `prflow.ready`
+carries out the hub's Ready of the core repositories:
 
 1. In a first transaction the row is held by its primary key without waiting (`outside_ready.HELD`, `SKIP LOCKED`: a
    row another process holds is left to it) and revalidated: still the Ready the pass read (its operation) without an
@@ -16,9 +19,10 @@ them), and carries each out at most once, as `prflow.ready` carries out the hub'
    the repositories of the row's account yet (`github_access.Scope.decides`, right after a start of the hub) it waits
    instead of deciding on an empty or incomplete scope. While the organization's writer is not available
    (`live.WRITER`, registered by the hub's start, `prflow.ready_writer`) it waits. The hub's newest read and the records
-   are asked again (`outside_ready.reason`, for the account the session acted as): a read that is not fresh or does
-   not read waits for the reader's next one, any other refusal is `stale`. Then it is claimed (`claimed`) with the node
-   ID of that read.
+   are asked again (`outside_ready.reason`, for the account the session acted as; for the hub's own Ready its further
+   conditions too, `outside_own.refused`): a read that is not fresh or does not read waits for the reader's next one,
+   also where the session asked without a fresh read, any other refusal is `stale`. Then it is claimed (`claimed`)
+   with the node ID of that read.
 2. Outside every transaction the organization's writer marks it ready (`live.Write` of kind `ready`), so no call holds a
    row or a lock a request waits for (ADR-1191 section 3). GitHub's answer names the head it marked: when that is
    another head than the decided one, a push came between the read and the write, and the writer puts the pull request
@@ -43,9 +47,9 @@ deciding on its repository after the claim (`live.SCOPE_UNKNOWN`, ADR-2842): it 
 whose outcome a stopped hub never recorded is settled by a later pass after `STUCK` (`SETTLE`): `claimed` becomes
 `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready
 never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
-Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED`, `OWNERS`, `OUTCOME` and
-`REFUSED_BY` (the row by its primary key), and `outside_hold.MOVED` at the end of a row's transactions, whose hold is
-announced after the commit.
+Statements: `SETTLE`, `outside_own.CANDIDATES` with `outside_own.ALLOWED` and `outside_ready.MARK` per draft, `PENDING`,
+`COMPARED`, `outside_ready.HELD`, `outside.LISTED`, `OWNERS`, `OUTCOME` and `REFUSED_BY` (the row by its primary key),
+and `outside_hold.MOVED` at the end of a row's transactions, whose hold is announced after the commit.
 """
 
 from __future__ import annotations
@@ -62,11 +66,13 @@ from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.prflow import live, store
-from agent_hub.records import outside, outside_hold, outside_merge, outside_read, outside_ready
+from agent_hub.records import outside, outside_hold, outside_merge, outside_own, outside_read, outside_ready
 from agent_hub.records import store as records
 
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
+SPACING_SECONDS = 1.0
+"""The least time between the beginnings of two passes: the reads of one pass of the reader wake the job one by one."""
 LIMIT = 20
 """The rows of one page of the waiting Readies (`PENDING`) and of the comparisons (`COMPARED`), and the most of each one
 pass gives an outcome (`in_pages`)."""
@@ -98,6 +104,8 @@ STUCK = timedelta(minutes=15)
 """How long a Ready may stay `claimed` or `REVERTING` after the row's last change before a pass settles it (`SETTLE`):
 far beyond the writer's calls, each bounded by `pulls.github_app.TIMEOUT_SECONDS`, so only a claim a stopped hub left
 behind is that old (Review 2 of #2549)."""
+ORDERED, LEFT = "ordered", "left"
+"""The names of a draft the pass marked for the hub's own Ready and of one it left (`_order`)."""
 UNSETTLED = "unsettled"
 """The count of the claims a pass settled (`SETTLE`)."""
 SETTLE: LiteralString = (
@@ -221,9 +229,29 @@ def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: li
         return DEFERRED
     head, task = str(row.ready_head), row.task_id
     found = outside_ready.reason(row, head_sha=head, task=task, own=row.ready_actor, now=now)
+    if found is None and outside_own.attempt(row):
+        found = outside_own.refused(connection, row, now)
     if found == outside_ready.FACTS_UNAVAILABLE:
         return DEFERRED
     return CLAIMED if found is None else STALE
+
+
+def _order(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str:
+    """Mark the hub's own Ready of one finished draft (`outside_own`): `ORDERED`, or `LEFT` while a condition is open,
+    the writer or GitHub's answer on the installation is missing, or another process holds the row. It waits for no row,
+    and a failure is logged and never stops the pass."""
+    try:
+        with outside_hold.announced(pool) as connection:
+            found = connection.execute(outside_ready.HELD, (pending[0],)).fetchone()
+            row = None if found is None else outside_ready.kept_of(found)
+            if row is None or not outside_own.due(row, now) or writer.writer_of(row.org_id) is None:
+                return LEFT
+            if _ours(connection, row) is not True or outside_own.refused(connection, row, now) is not None:
+                return LEFT
+            return ORDERED if outside_own.ask(connection, row, now) else LEFT
+    except Exception:
+        LOG.exception("records.outside_write order row=%s failed", pending[0])
+        return LEFT
 
 
 def _claim(
@@ -363,12 +391,14 @@ def in_pages(
     *,
     waits: tuple[str, ...],
     counted: dict[str, int],
+    start: tuple[datetime, UUID] = START,
 ) -> None:
     """Carry out each row of `statement` (`id` first, its time last) with `carry` and count the name it answers. The
     next page is read while the page was full, at most `PAGES` pages, and it ends once `limit` rows got another name
     than those of `waits`: rows that go on waiting, for example of an account GitHub did not answer for (ADR-2842), hold
-    back none behind them in those pages. No transaction stays open while `carry` runs."""
-    after, handled = START, 0
+    back none behind them in those pages. It reads from the position `start` on. No transaction stays open while `carry`
+    runs."""
+    after, handled = start, 0
     for _ in range(PAGES):
         with transaction(pool) as connection:
             rows = connection.execute(statement, (*after, limit)).fetchall()
@@ -384,11 +414,25 @@ def in_pages(
 
 
 def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int]:
-    """One pass (module docstring): the stuck claims (`SETTLE`), the waiting Readies (`PENDING`), then the comparisons
-    (`COMPARED`); the count of each outcome."""
+    """One pass (module docstring): the stuck claims (`SETTLE`), the hub's own Readies of the finished drafts
+    (`_order`), the waiting Readies (`PENDING`), those among them, then the comparisons (`COMPARED`); the count of each
+    outcome."""
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
+    ordered: dict[str, int] = {}
+    oldest = (now - outside_ready.FRESH, UUID(int=0))
+    in_pages(
+        pool,
+        outside_own.CANDIDATES,
+        LIMIT,
+        lambda row: _order(pool, row, now, writer),
+        waits=(LEFT,),
+        counted=ordered,
+        start=oldest,
+    )
+    if ORDERED in ordered:  # a draft left out is looked at again each pass, so it is no news
+        counted[ORDERED] = ordered[ORDERED]
     waits = (DEFERRED, "locked")
     in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
     in_pages(pool, COMPARED, LIMIT, lambda row: _compare_one(pool, row, now, writer), waits=waits, counted=counted)
@@ -404,4 +448,13 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), live.WRITER[0])
 
 
-JOBS = (Job("records.outside_write", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)
+JOBS = (
+    Job(
+        outside_hold.WRITE_JOB,
+        INTERVAL_SECONDS,
+        sweep,
+        initial_delay_seconds=INTERVAL_SECONDS,
+        wakeable=True,
+        spacing_seconds=SPACING_SECONDS,
+    ),
+)

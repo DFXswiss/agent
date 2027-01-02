@@ -6,14 +6,15 @@ repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through
   pull request with a row of `hub.pull_record_pull` is decided from that row, its Review 1 and Review 2 records of the
   row's head and the hub's own read of it (`facts`, `read_at`); accepted, the hub marks the row once per operation and
   answers `{accepted: true}` - its own writer marks it ready, the device writes nothing;
-- every reason in its order: `not_own`, `guard_sets_ready`, `facts_unavailable` (no read, an old read, a read of
-  another head, no draft, a hold that does not read), `not_open`, `stale_head`, `draft_hold` (the draft events of the
+- every reason in its order: `not_own`, `guard_sets_ready`, `facts_unavailable` (no draft, a guard file or a hold
+  that does not read), `not_open`, `stale_head`, `draft_hold` (the draft events of the
   account the operation acts as hold nothing), `review1_missing`, `review2_defects`, `review2_missing`,
   `merge_blockers`, `checks_not_green`, `conflict`, `mergeability_unknown`, and `hub_writer_unavailable` without a
   writer for the organization; a refusal stays one on a repetition (`replayed`);
-- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`, as do one
-  while the process has no installation, one of another organization than the installation's and one in a repository
-  the installation does not reach (`outside_ready.reached`), and the row is not marked;
+- a pull request without a row is refused `no_record`, one of a repository listed for the overview `overview_only`, one
+  of another organization than the installation's `other_organization` and one in a repository the installation does not
+  reach `repository_not_reached`, and the row is not marked;
+- a Ready that lacks only a fresh read, or GitHub's answer on the installation, is accepted and waits at the writer;
 - a later Ready never replaces one the writer has not settled (`outside_ready.IN_FLIGHT`): at the same head it is
   accepted with the row as it was, at another head refused `facts_unavailable`; a settled one it replaces;
 - the reader's pass writes a row it does not read here (outside the installation, or listed) as `out_of_scope` and
@@ -205,10 +206,8 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
 @pytest.mark.parametrize(
     ("facts", "reason"),
     [
-        (None, "facts_unavailable"),
         ({**CLEAN, "auto_ready": True}, "guard_sets_ready"),
         ({**CLEAN, "auto_ready": None}, "facts_unavailable"),
-        ({**CLEAN, "head_sha": NEWER}, "facts_unavailable"),
         ({**CLEAN, "draft": False}, "facts_unavailable"),
         ({**CLEAN, "ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}}, "draft_hold"),
         ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
@@ -281,12 +280,72 @@ def test_the_read_names_a_head_without_a_changed_file_once_github_judged_it(merg
         assert (facts.get("no_change_yet") is True) is (empty and count == 0)
 
 
-def test_an_old_read_or_a_closed_pull_request_refuses(ops: Ops) -> None:
+STALE = outside_ready.FRESH.total_seconds()
+"""The age of a read that no longer counts."""
+
+
+def due(ops: Ops) -> bool:
+    """Whether the reader's next pass reads the row (`outside_read.DUE`)."""
+    now = ops.hub.clock()
+    params = {
+        "org": ops.desk.org,
+        "now": now,
+        "busy": now - timedelta(seconds=outside_read.READ_SECONDS),
+        "recent": now - timedelta(seconds=outside_read.RECENT_SECONDS),
+        "limit": 5,
+    }
+    with ops.hub.pool.connection() as connection:
+        return bool(connection.execute(outside_read.DUE, params).fetchall())
+
+
+@pytest.mark.parametrize(
+    ("facts", "age"),
+    [(CLEAN, STALE), (None, STALE), ({**CLEAN, "head_sha": NEWER}, 90.0)],
+    ids=["an old read", "a failed read", "a read of the head before"],
+)
+def test_a_ready_that_lacks_only_a_fresh_read_waits_for_it_and_is_carried_out(
+    ops: Ops, facts: dict[str, Any] | None, age: float
+) -> None:
+    """Red before: a quiet row is read every half hour and its facts count three minutes, so the session read
+    `facts_unavailable`, only the next read was made due, and the request was lost."""
     _task, session = kept(ops)
-    read(ops, age=outside_ready.FRESH.total_seconds())
-    assert asked(ops, session, target()) == refusal("facts_unavailable")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET read_due_at = %s", ops.hub.clock() + timedelta(hours=1))
+    read(ops, facts, age=age)
+    assert asked(ops, session, target()) == {"state": "accepted", "ready_target": {"accepted": True}}
+    assert due(ops)  # the mark makes the row due, no reader waits for its quiet time
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"deferred": 1}
+    read(ops)
+    assert carried(ops, lifecycle) == {"done": 1}
+    assert marks(ops) == [(HEAD, OWN, "done", True)]
+
+
+def test_the_read_a_ready_waited_for_decides_it_anew(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops, age=STALE)
+    assert asked(ops, session, target())["state"] == "accepted"
+    read(ops, {**CLEAN, "ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}})
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+
+
+def test_what_the_hub_knows_without_a_read_refuses_at_once(ops: Ops) -> None:
+    _task, session = kept(ops, review2=False)
+    read(ops, age=STALE)
+    assert asked(ops, session, target()) == refusal("review2_missing")
+    assert asked(ops, session, target(head=NEWER)) == refusal("facts_unavailable")
+    recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
+    assert told(recorded) == ACCEPTED
+    ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1")
+    assert asked(ops, session, target()) == refusal("merge_blockers")
+    person_waits.wait(ops.desk, table="pull_record_pull", number=NUMBER)
+    assert asked(ops, session, target()) == refusal("waits_for")
+    read(ops, state="closed", age=STALE)
+    assert asked(ops, session, target()) == refusal("not_open")
     read(ops, state="closed")
     assert asked(ops, session, target()) == refusal("not_open")
+    assert marks(ops) == [(None, None, None, False)]
 
 
 @pytest.mark.parametrize(
@@ -332,28 +391,42 @@ def test_without_a_writer_for_the_organization_it_is_refused(ops: Ops, writer: E
     assert marks(ops) == [(None, None, None, False)]
 
 
-def test_without_a_row_or_in_a_repository_listed_for_the_overview_it_stays_not_coordinated(ops: Ops) -> None:
+def test_without_a_row_or_in_a_repository_listed_for_the_overview_the_refusal_says_which(ops: Ops) -> None:
+    """Red before: both were `not_coordinated`, as were the two of the next test."""
     _task, session = ops.session()
-    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert asked(ops, session, target()) == refusal("no_record")
     overview(ops)
-    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert asked(ops, session, target()) == refusal("overview_only")
 
 
-@pytest.mark.parametrize("scope", ["no_installation", "other_organization", "not_reached"])
-def test_a_pull_request_the_installation_does_not_reach_stays_not_coordinated(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str
+@pytest.mark.parametrize("reason", ["other_organization", "repository_not_reached"])
+def test_a_pull_request_the_installation_does_not_reach_is_refused_with_that_reason(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
     _task, session = kept(ops)
     read(ops)
-    found = {
-        "no_installation": None,
-        "other_organization": installed(uuid4(), REPO),
-        "not_reached": installed(ops.desk.org, "example-org/another"),
-    }[scope]
+    other = reason == "other_organization"
+    found = installed(uuid4(), REPO) if other else installed(ops.desk.org, "example-org/another")
     monkeypatch.setattr(github_access, "process_scope", lambda: found)
-    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert asked(ops, session, target()) == refusal(reason)
     assert marks(ops) == [(None, None, None, False)]
     assert intents(ops) == []
+
+
+@pytest.mark.parametrize("built", [False, True], ids=["no scope yet", "no answer of GitHub yet"])
+def test_a_ready_right_after_a_start_of_the_hub_waits_for_githubs_answer(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, built: bool
+) -> None:
+    """Red before: an unknown scope counted as a repository the installation does not reach."""
+    _task, session = kept(ops)
+    read(ops)
+    unknown = github_access.Scope(str(ops.desk.org)) if built else None
+    monkeypatch.setattr(github_access, "process_scope", lambda: unknown)
+    assert asked(ops, session, target())["state"] == "accepted"
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"deferred": 1}
+    monkeypatch.setattr(github_access, "process_scope", lambda: installed(ops.desk.org, REPO))
+    assert carried(ops, lifecycle) == {"done": 1}
 
 
 class Lifecycle:

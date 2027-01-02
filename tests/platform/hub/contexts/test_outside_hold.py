@@ -165,14 +165,16 @@ def test_a_hold_that_was_hidden_follows_its_link_as_soon_as_it_shows_again(
 
     def wake(name: str) -> None:
         woken.append(name)
-        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+        if name == outside_hold.FOLLOW_JOB:
+            outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
 
     monkeypatch.setattr(outside_hold, "wake_job", wake)
     hub_reads(ops, ANSWER)
     assert shown(ops) == ("ready_refused", "person")
-    assert woken == [outside_hold.FOLLOW_JOB]  # the job does not wake itself
+    assert woken.count(outside_hold.FOLLOW_JOB) == 1  # the job does not wake itself
+    woken.clear()
     hub_reads(ops, ANSWER)
-    assert len(woken) == 1  # a read that changes no hold wakes nobody
+    assert woken == [outside_hold.WRITE_JOB]  # a read that changes no hold wakes only the hub's own Ready
 
 
 @pytest.mark.parametrize("data", [{"repository": None}, {}], ids=["no repository", "no answer"])

@@ -14,7 +14,9 @@ outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_read
 refused on pending checks (`outside_ready.DUE_NOW`, the review findings of #2549), and the statements of the jobs - the
 reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
 `outside_write.COMPARED`, `outside_ready.HELD`, `outside_write.OUTCOME` and `outside_write.SETTLE` (of the claims every
-`PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
+`PENDING_EVERY`-th row's 40th and 45th left), `outside_light.SETTLE`, those of the hub's own Ready
+(`outside_own.CANDIDATES`, `outside_own.ALLOWED`) and the look for a created pull request without a row
+(`outside_missing.MISSING`);
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
@@ -61,6 +63,8 @@ from agent_hub.records import (
     outside_hold,
     outside_light,
     outside_merge,
+    outside_missing,
+    outside_own,
     outside_read,
     outside_ready,
     outside_write,
@@ -149,6 +153,12 @@ FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = p.repo AND q.num
 """
 """A merge request that waits for the merge commit of `LIVE` merged rows, which no read named yet, each due for its next
 read (the third part of `outside_read.DUE`)."""
+FINISHED_SEED = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('head_sha', head_sha)"
+    " WHERE org_id = %(org)s AND state = 'open' AND number %% 97 = 0"
+)
+"""The few drafts the hub read at their own head, so they lack nothing (`outside_own.CANDIDATES`); the read of every
+other one names another head, so the statement looks past about ten thousand drafts for them."""
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
     "checkpoints",
@@ -215,6 +225,7 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_ma
     )
     for statement in WAITED_FOR.split(";"):
         owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now, "live": LIVE})
+    assert owner.execute(FINISHED_SEED, {"org": ops.desk.org}).rowcount > 100
     owner.execute("ANALYZE " + ", ".join((*SEEDED, "hub.merge_request")))
     quiet(migrated_db, *SEEDED, "hub.merge_request")
     figures = timing.Timings()
@@ -312,6 +323,14 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         settled, ms = _timed(partial(connection.execute, outside_write.SETTLE, stuck))
         assert len(settled.fetchall()) == outside_write.LIMIT
         took.setdefault("settle", []).append(ms)
+        drafts = (now - outside_ready.FRESH, UUID(int=0), outside_write.LIMIT)
+        found, ms = _timed(partial(connection.execute, outside_own.CANDIDATES, drafts))
+        candidates = found.fetchall()
+        assert len(candidates) == outside_write.LIMIT
+        took.setdefault("finished drafts", []).append(ms)
+        allowed, ms = _timed(partial(connection.execute, outside_own.ALLOWED, (candidates[0][0],)))
+        assert allowed.fetchone() is not None
+        took.setdefault("allowed", []).append(ms)
 
 
 @pytest.mark.timing
@@ -436,12 +455,12 @@ REQUEST_SEED = (
 
 UNCHECKED_SEED = (
     "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha,"
-    " 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
+    " 'checks', 'none', 'base_ref', 'develop') || jsonb_build_object('draft', number %% 2 = 0), merge_head = head_sha, merge_base = 'develop',"
     " merge_facts = '{}'::jsonb, merge_failure = 'held:no_checks', merge_built_at = %(now)s, merge_by = 'hub'"
     f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 1"
 )
-"""About a thousand finished pull requests held for a head without a check, which stay in both ranges of
-`outside_merge.FINISHED_LATER` for good."""
+"""About a thousand finished pull requests held for a head without a check, half of them drafts, which stay in the
+ranges of `outside_merge.FINISHED_LATER` for good."""
 
 
 @pytest.mark.timing
@@ -642,6 +661,11 @@ def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, outside_merge.ROW, (ops.desk.org, *named)))
         row = found.fetchone()
         took.setdefault("owner row", []).append(ms)
+        since = now - outside_missing.SINCE
+        asked = {"org": ops.desk.org, "since": since, "limit": outside_missing.LIMIT}
+        found, ms = _timed(partial(connection.execute, outside_missing.MISSING, asked))
+        assert found.fetchall() == []  # every created pull request has its row
+        took.setdefault("created without a row", []).append(ms)
         assert row is not None
         assert row[outside_merge.OWNED] is False  # outside the core repositories never (`owners.OUTSIDE`, #4172)
 

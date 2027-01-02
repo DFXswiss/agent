@@ -74,11 +74,13 @@ the one merge executor carries it out.
 
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
 only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
-person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
-check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision. A pull request of
-a person whose pull requests the hub merges at once (the owner's decision of 2026-12-28, `owners.OUTSIDE`, fact
-`from_owner`) is no longer held for a protected path or as `not_admin`; a fork still is (`LEFT_TO_A_PERSON`, decision D3
-of ADR-695).
+person, since no merge order reaches outside the core repositories. Such a pull request leaves draft by the Ready check
+H3e on a session's request (`agent_hub.records.outside_ready`) or, once it is finished, by the hub's own decision under
+the same author rule (`agent_hub.records.outside_own`). The exemption of a person whose pull requests the hub merges at
+once (the owner's decision of 2026-12-28, fact `from_owner`) reaches no pull request here: `owners.OUTSIDE` is always
+false, since the hub keeps no record of the heads a branch had outside the core repositories. So such a person's pull
+request is judged as every other one: a protected path and a fork (`LEFT_TO_A_PERSON`, decision D3 of ADR-695) wait for
+a person, and it needs an admin's task (`not_admin`).
 
 Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
@@ -268,8 +270,10 @@ _BLOCKED: LiteralString = (
     " OR COALESCE(" + outside.BLOCKERS_2 + ", 0) > 0)"
 )
 """A review record of the row's head names an open merge blocker, whatever the hub read of GitHub."""
+_NO_HOLD: LiteralString = "(p.facts -> 'ready_hold' ->> 'state') = 'none'"
+"""No person holds the draft, by the hub's read (`draft_hold.ready_hold`)."""
 _UNCHECKED: LiteralString = (
-    "CASE WHEN COALESCE(p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    "CASE WHEN COALESCE(p.state = 'open' AND ((p.facts ->> 'draft') = 'false' OR " + _NO_HOLD + ")"
     " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND (p.facts ->> 'base_ref') IS NOT NULL AND p.open_blockers = 0"
     " AND p.merge_asked IS DISTINCT FROM p.head_sha"
@@ -277,20 +281,26 @@ _UNCHECKED: LiteralString = (
     " THEN CASE WHEN COALESCE(p.merge_failure = 'held:no_checks' AND p.merge_head = p.head_sha"
     " AND p.merge_base = (p.facts ->> 'base_ref'), false) THEN NULL ELSE 'hold' END"
     " WHEN p.merge_failure = 'held:no_checks' AND p.merge_facts = '{}'::jsonb AND (COALESCE("
-    "(p.facts ->> 'draft') = 'true' OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
+    "((p.facts ->> 'draft') = 'true' AND NOT " + _NO_HOLD + ")"
+    " OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
     " OR ((p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') <> 'unknown'), false)"
     " OR " + _STARTED + " OR " + _BLOCKED + ") THEN 'end' END"
 )
 UNCHECKED: LiteralString = "SELECT " + _UNCHECKED + " FROM hub.pull_record_pull p WHERE p.id = %s"
 """What the hub knows of a row that gets no build because GitHub names no check at its head (module docstring, step 2),
 by its primary key: `hold` while everything else `BUILD_DUE` asks is there and the row does not say so yet, `end` when
-such a hold (`BARE`) is no longer true, else null. A check or a draft the read names ends it whatever else the read
-cannot tell, and so do a start of the light checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also
-after a read that failed. Otherwise a read that failed or cannot tell the checks or the mergeability changes nothing, so
-a hold does not come and go while GitHub computes them."""
+such a hold (`BARE`) is no longer true, else null. A draft counts as well, since the hub would take a finished one out
+of draft by itself (`outside_own`) and only the missing check keeps it from that; one a person holds does not. A check
+or a person's hold of a draft the read names ends it whatever else the read cannot tell, and so do a start of the light
+checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also after a read that failed. Otherwise a read
+that failed or cannot tell the checks or the mergeability changes nothing, so a hold does not come and go while GitHub
+computes them."""
 FINISHED_LATER: LiteralString = (
     "SELECT f.id, f.later FROM ((SELECT p.id, p.updated_at > p.read_at AS later FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean' AND " + _UNCHECKED + " = 'hold'"
+    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'true'"
     " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean' AND " + _UNCHECKED + " = 'hold'"
     " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND p.merge_failure = 'held:no_checks'"
@@ -299,7 +309,8 @@ FINISHED_LATER: LiteralString = (
 """The rows of one organization whose hold `no_checks` an event after their last read changes (`UNCHECKED`), after the
 ID `after`: one that lacks nothing else now and does not say so yet, or one held so for which that is no longer the
 reason. The second column says whether the row changed after its last read. One range each of
-`pull_record_pull_no_checks` (migration `20270101183500_pull_record_pull_no_checks`) and of
+`pull_record_pull_no_checks` (migration `20270101183500_pull_record_pull_no_checks`), for the drafts of
+`pull_record_pull_no_checks_draft` (migration `20270102150000_pull_record_pull_drafts`), and of
 `pull_record_pull_no_checks_held` (migration `20270101213000_pull_record_pull_no_checks_held`)."""
 APPEARED: LiteralString = (
     "UPDATE hub.pull_record_pull SET facts = jsonb_set(facts, '{checks}', '\"pending\"'), updated_at = %(now)s"

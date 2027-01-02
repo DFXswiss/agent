@@ -1876,7 +1876,7 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
     column does not. The holds outside the core repositories follow with it, since such a tie may end one (Review 1 of
     #5441)."""
     woken: list[str] = []
-    both = [linkstates.JOB, outside_hold.FOLLOW_JOB]
+    both = [linkstates.JOB, outside_hold.FOLLOW_JOB, outside_hold.WRITE_JOB]
     monkeypatch.setattr(linkstates, "wake_job", woken.append)
     monkeypatch.setattr(outside_hold, "wake_job", woken.append)
     scene.run()

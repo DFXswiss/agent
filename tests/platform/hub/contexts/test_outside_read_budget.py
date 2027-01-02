@@ -11,7 +11,8 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
   writer decides it once from that read: `done` for the decided head out of draft, `unwritten` for a draft, back to
   draft (`reverted`) for a newer head the hub's own App took out of draft, and `stale` for one a person took out;
 - the review findings of #2549: a refused Ready a newer read may change makes a quiet row due for the next pass, and
-  one no read changes leaves it; a quiet row with pending checks is read every `PENDING_SECONDS`; a closed row is read
+  one no read changes leaves it; a quiet row with pending checks and a reviewed draft are read every `PENDING_SECONDS`;
+  a closed row is read
   again every `QUIET_SECONDS`, never sooner, and never once it settled for `RECHECK_SECONDS`, until it changes; an
   error the writer does not name is compared with the next read; the writer waits while the process's scope is not
   built; and a claim a stopped hub left is settled after `outside_write.STUCK`."""
@@ -78,7 +79,7 @@ def _started(ops: Ops) -> None:
 
 def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
     """A row nobody changed for longer than `RECENT_SECONDS` since its first read, read again: its next read is
-    `QUIET_SECONDS` away; with the reader and the session of its task. The first read changes the row (its state and
+    `PENDING_SECONDS` away, or `QUIET_SECONDS` without its Review 2; with the reader and the session of its task. The first read changes the row (its state and
     facts), which keeps it busy for `RECENT_SECONDS`; the start of the light checks its clean Review 1 record marked is
     settled (`_started`), since a waiting start keeps the row busy."""
     _task, session = kept(ops, review2=review2)
@@ -91,7 +92,7 @@ def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
 
 
 def test_a_row_nobody_works_on_is_read_only_after_the_quiet_time(ops: Ops) -> None:
-    reader, _session = _quiet(ops)
+    reader, _session = _quiet(ops, review2=False)
     ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
     assert _pass(ops, reader) == 0
     ops.hub.clock.advance(outside_read.QUIET_SECONDS)
@@ -217,13 +218,48 @@ def _pending(*, state: str = "OPEN") -> dict[str, Any]:
     return found
 
 
-def test_a_refused_ready_on_a_quiet_row_makes_it_due_for_the_next_pass(ops: Ops) -> None:
-    reader, session = _quiet(ops)
+def test_a_reviewed_draft_is_read_every_five_minutes_until_it_settled(ops: Ops) -> None:
+    """Red before: a quiet reviewed draft was read every half hour while a read counts three minutes."""
+    reader, _session = _quiet(ops)
+    assert _due(ops) == (timedelta(seconds=outside_read.PENDING_SECONDS), False)
+    ops.hub.clock.advance(outside_read.PENDING_SECONDS)
+    assert _pass(ops, reader) == 1
+    ops.hub.clock.advance(outside_read.RECHECK_SECONDS)
+    assert _pass(ops, reader) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)  # unchanged for a week
+
+
+@pytest.mark.parametrize("lacks", ["review2", "blocker", "draft"])
+def test_only_a_reviewed_draft_is_read_sooner(ops: Ops, lacks: str) -> None:
+    kept(ops, review2=lacks != "review2")
+    _started(ops)
+    if lacks == "blocker":
+        ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1")
+    reader = Reader(_answer(head=HEAD, draft=lacks != "draft"))
+    for _round in range(2):
+        assert _pass(ops, reader) == 1
+        ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
     assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)
+
+
+def test_a_ready_on_a_quiet_row_makes_it_due_for_the_next_pass(ops: Ops) -> None:
+    reader, session = _quiet(ops)
     ops.hub.clock.advance(outside_ready.FRESH.total_seconds())  # the read is no longer fresh
-    request = ops.request(session, TYPE, ready_target=target())
-    assert ops.register(request).json() == refusal("facts_unavailable")
-    assert _pass(ops, reader) == 1  # read on the next pass, not half an hour later
+    assert _pass(ops, reader) == 0
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["state"] == "accepted"
+    ops.hub.clock.advance(1)
+    assert _pass(ops, reader) == 1
+    assert carried(ops, Lifecycle()) == {"done": 1}
+
+
+def test_a_refusal_the_read_decides_makes_a_quiet_row_due_for_the_next_pass(ops: Ops) -> None:
+    reader, session = _quiet(ops)
+    read(ops, {**CLEAN, "checks": "failure"})
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 0
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json() == refusal("checks_not_green")
+    assert _pass(ops, reader) == 1  # read on the next pass, not minutes later
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["state"] == "accepted"
 
 
@@ -256,7 +292,7 @@ def test_a_start_of_the_light_checks_that_waits_keeps_the_row_busy(ops: Ops) -> 
     assert _pass(ops, reader) == 1  # the outcome changed the row after its last read
     ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
     assert _pass(ops, reader) == 1
-    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)  # settled and old: quiet
+    assert _due(ops) == (timedelta(seconds=outside_read.PENDING_SECONDS), False)  # settled and old: a reviewed draft
 
 
 def test_a_closed_row_is_read_again_after_the_quiet_time_and_never_once_it_settled(ops: Ops) -> None:
