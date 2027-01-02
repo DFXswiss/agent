@@ -24,7 +24,7 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
    It is the guest that decides, because it alone knows what waits at the moment it types.
 2. **Nothing waits for company.**
    No timer, no pause and no lower bound collects notices: one that is alone is handed over at once and unchanged, and one that comes after the hand-over comes with the next turn.
-   Only when more notices are already queued while the text still stands in the input box of the first program, it is typed once more with them, at most once.
+   The group is fixed at the moment its text is typed: once verified, the text is submitted as it is, and a notice that comes in between changes neither its keys nor its time.
 3. **Every other prompt keeps its place.**
    The first prompt that may not share a turn ends the group, so a person's prompt between two notices is handed over between them, and a prompt registered with `first` goes ahead as before.
 4. **What may share a turn is a notice: nobody's instruction, and its turn is read by nothing.**
@@ -39,13 +39,15 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
    The text says how many notices it holds, and each stands complete under `Notice k of n:` in the order of arrival.
    A notice whose own text has a line of that form goes alone, also when other or invisible characters disguise it.
    One turn takes at most 50 notices, and its text at most 65,536 characters with its own lines; the rest follows in the next one.
+   The guest looks at no more than 50 waiting prompts for it, those withdrawn meanwhile included.
    The hook context names the sender line of every notice, each different one once, and at its end the numbers of its notices.
 6. **Each notice stays its own.**
    It keeps its registration, its prompt ID and its attempt, and its source learns its outcome from its own `prompt_accepted` or `prompt_refused`.
    The guest accepts all notices of a text in one transaction, or none of them: when one is missing or was withdrawn since, nothing of the text runs.
    What it kept of the text it typed decides, before any waiting prompt of the same text, so no notice is attributed to a person and no person's prompt to the platform.
-   A submission of a joined text that counts no more is refused and never taken as typed text, also by a control process that started since, so no notice runs twice.
-   It keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
+   A joined text is known by its first line, which the guest writes: a submission of that form is taken only for the text the guest typed last, and refused otherwise, whatever its age.
+   It is never taken as typed text, also not by a control process that started since, so no notice runs twice; text of that form that a person types into the pane is refused as well.
+   The guest keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
 7. **A text that does not go through loses no notice.**
    When the program does not take the joined text, the guest refuses nobody: it hands each of its notices over alone, and each has its own outcome.
    A pause of the session withdraws them one by one, as single notices before.
@@ -55,7 +57,7 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 
 ## Consequences
 
-- A session that works gets everything that came meanwhile in its next turn, whatever its number; an idle one gets the first notice at once and what came after it in at most one more.
+- A session that works gets everything that came meanwhile in its next turn, whatever its number; an idle one gets the first notice at once and what came while it was typed or worked on in the next one.
 - The number of turns no longer grows with the number of notices; how many notices there are is the matter of their sources.
 - The turn of several notices is attributed to the person of them when it is the same one, else to nobody, as for every turn with several accepted prompts ([ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
 - A guest before the change `NOTICES-ONE-TURN` gets no mark and hands each notice over in a turn of its own.
@@ -69,4 +71,6 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 - Joining on the runner: it does not know what the guest already holds, and a joined prompt would need an outcome for each of its sources.
 - A list of the hub's kinds on the runner: two kinds carry notices and orders alike, and telling them apart by their text or sender line would be a guess.
 - Waiting a moment to collect more: it would delay every notice, also the one that is alone.
+- Typing a verified text once more with what came during its typing: the first notice would be submitted later than alone, and a restart in that time could lose it.
+- A list of the joined texts that ended: it would have to grow without bound, or forget a text that can still be submitted late.
 - Putting several notices into the tool answers of a running turn: the agent would be told of work in the middle of a step, and no acceptance would say that it read them.

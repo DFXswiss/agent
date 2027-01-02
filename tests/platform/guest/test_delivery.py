@@ -6,6 +6,7 @@ small TUI simulation (``FakeTui``) and time is simulated (``sleep`` advances a c
 
 from __future__ import annotations
 
+import collections
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
@@ -1294,14 +1295,17 @@ def test_a_notice_after_the_hand_over_comes_with_the_next_turn(
     assert without_at(journal(context)) == accepted(*NOTICES[:3])
 
 
-def test_notices_that_come_while_one_is_typed_join_it_once(
+def test_a_notice_that_comes_while_one_is_typed_delays_it_by_nothing(
     context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
 ) -> None:
-    """Notices handed over back to back to an idle session: the first is in the input box when the next ones are
-    queued. It is typed once more with them, and what comes during that comes with the next turn."""
+    """Review 2 of #5761 at 570c4e3c, finding 1: red before, the verified text was cleared and typed again with the
+    notice that came in the pause before ``Enter``. It is submitted as it is, after the same keys and pauses as alone,
+    and what came comes with the next turn."""
     put(context, "idle")
     work = held(context, engine, (NOTICES[0], "One.", True))
     coming = [(NOTICES[1], "Two."), (NOTICES[2], "Three.")]
+    first: list[tuple[list[tuple[str, ...]], list[float]]] = []
+    tui.on_enter = lambda: first.append((list(tui.keys), list(clock_.slept)))
 
     def more(_elapsed: float) -> None:
         if clock_.slept[-1] == delivery.ENTER_PAUSE and coming:
@@ -1313,7 +1317,8 @@ def test_notices_that_come_while_one_is_typed_join_it_once(
 
     clock_.on_sleep = more
     work()
-    assert tui.submitted == [bundles.text(["One.", "Two."]), "Three."]
+    assert first[0] == ([("literal", "One."), ("Enter",)], [delivery.CHUNK_PAUSE, delivery.ENTER_PAUSE])
+    assert tui.submitted == ["One.", "Two.", "Three."]
     assert without_at(journal(context)) == accepted(*NOTICES[:3])
 
 
@@ -1485,23 +1490,55 @@ def test_a_persons_prompt_with_the_common_text_keeps_its_own_turn(
     assert without_at(journal(context)) == accepted(*NOTICES[:2], PROMPT_ID)
 
 
-def test_no_more_notices_are_looked_at_than_one_turn_takes(
-    context: ControlContext, engine: delivery.Delivery, monkeypatch: pytest.MonkeyPatch
+def test_a_prompt_of_the_form_of_a_common_text_that_is_never_accepted_is_refused_once(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
 ) -> None:
-    """Review 2 of #5761 at caa99f0d, finding 5: each look is a transaction. Red before: every waiting one was read."""
+    """Such a prompt goes alone: there is nothing to part, so it is refused after the attempts every prompt has."""
+    put(context, "idle")
+    common = bundles.text(["One.", "Two."])
+
+    def mixed() -> None:
+        tui.text += " mixed"
+
+    tui.on_enter = mixed
+    held(context, engine, (PROMPT_ID, common, False))()
+    assert tui.submitted == [f"{common} mixed"] * (delivery.RETRIES + 1)
+    assert without_at(journal(context))[-1] == refused(PROMPT_ID)
+    assert not registered(context, PROMPT_ID)
+
+
+class ReadQueue(collections.deque[tuple[str, str]]):
+    """A queue that counts the entries read from it."""
+
+    read = 0
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        for item in super().__iter__():
+            self.read += 1
+            yield item
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_no_more_prompts_are_looked_at_than_one_turn_takes(
+    context: ControlContext, engine: delivery.Delivery, monkeypatch: pytest.MonkeyPatch, withdrawn: bool
+) -> None:
+    """Review 2 of #5761 at 570c4e3c, finding 3: each look is a transaction, and the queue is read under the lock. Red
+    before: the whole queue was copied, and a notice withdrawn meanwhile did not count."""
     put(context, "working")
-    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS + 10)]
+    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS * 4)]
     held(context, engine, *[(prompt_id, "Look.", True) for prompt_id in ids])
+    queue = engine._queues[SESSION_ID] = ReadQueue(engine._queues[SESSION_ID])
     looked: list[str] = []
 
     def used(_session_id: str, prompt_id: str) -> bool | None:
         looked.append(prompt_id)
-        return False
+        return None if withdrawn else False
 
     monkeypatch.setattr(engine, "_used", used)
     together = engine._together(SESSION_ID, ids[0], "Look.")
-    assert [prompt_id for prompt_id, _text in together] == ids[: bundles.MEMBERS]
+    assert [prompt_id for prompt_id, _text in together] == ids[: 1 if withdrawn else bundles.MEMBERS]
     assert looked == ids[1 : bundles.MEMBERS]
+    assert queue.read == bundles.MEMBERS
 
 
 def test_a_closed_delivery_leaves_the_queue(context: ControlContext, engine: delivery.Delivery, tui: FakeTui) -> None:

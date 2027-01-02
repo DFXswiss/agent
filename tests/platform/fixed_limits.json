@@ -214,9 +214,6 @@
    "MAX_RATE": "rate",
    "MAX_SECONDS": "time"
   },
-  "src/agent_guest/prompts.py": {
-   "ENDED_MAX": "answer"
-  },
   "src/agent_guest/questions.py": {
    "REASONS_MAX": "answer"
   },

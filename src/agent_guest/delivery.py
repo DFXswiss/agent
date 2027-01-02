@@ -66,14 +66,13 @@ behind earlier ``first`` prompts, ahead of every other waiting one; the prompt i
 
 Notices that wait together share a turn (ADR-5761, ``bundles``): when the prompt to type is registered ``shared``, the
 ``shared`` ones directly behind it go with it as one text (``_together``), formed under the pane lock right before the
-text is typed. The first prompt that is not ``shared`` ends the group, so every prompt keeps its place. Nothing waits
-for company: a notice alone is typed as it is, and one that arrives later comes with the next turn. Only when further
-ones are already queued once the text stands in the input box - notices handed over back to back to an idle session -
-the text is typed once more with them before ``Enter``, at most once per delivery (``_Tries.late``). The common text
-is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook accepts all of them or none, never another
-prompt of the same text. A common text
-that is not accepted in the end refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each
-of its notices is delivered alone, so one bad text never holds the others back.
+text is typed. The first prompt that is not ``shared`` ends the group, so every prompt keeps its place; at most
+``bundles.MEMBERS`` waiting prompts are looked at. Nothing waits for company: a notice alone is typed as it is, the
+group is fixed when its text is typed, and a notice that arrives after that comes with the next turn, so the text goes
+in as soon as it is verified. The common text is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook
+accepts all of them or none, never another prompt of the same text. A common text that is not accepted in the end
+refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each of its notices is delivered
+alone, so one bad text never holds the others back.
 
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
 reaches ``agent_starting`` (``SESSION_EVENTS`` of ``control_routes/prompts.py``) a watcher polls until the input box
@@ -102,6 +101,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import itertools
 import re
 import subprocess
 import sys
@@ -321,10 +321,6 @@ class _Tries:
     """The attempts of one delivery (``Delivery.deliver``)."""
 
     count: int = 0
-    late: bool = True
-    """Notices queued while the text was typed may still join it (once, module docstring)."""
-    grown: bool = False
-    """The last attempt ended before ``Enter`` because of that; it was no failure."""
 
 
 @dataclass
@@ -482,16 +478,16 @@ class Delivery:
 
     def _together(self, session_id: str, prompt_id: str, text: str) -> list[tuple[str, str]]:
         """The notices to type now: ``prompt_id``, in delivery, and the ``shared`` ones directly behind it that are
-        still to be delivered (module docstring); ``prompt_id`` alone when it is no such notice."""
-        alone = [(prompt_id, text)]
+        still to be delivered (module docstring); ``prompt_id`` alone when it is no such notice. At most
+        ``bundles.MEMBERS`` prompts of the queue are looked at, however long it is."""
+        waiting = [(prompt_id, text)]
         with self._lock:
-            queue = list(self._queues.get(session_id, ()))
-            shared = {waiting for session, waiting in self._shared if session == session_id}
-        if prompt_id not in shared or not queue or queue[0][0] != prompt_id:
-            return alone
-        waiting = alone
-        for other, notice in queue[1:]:
-            if len(waiting) == bundles.MEMBERS or other not in shared or not deliverable(notice):
+            front = itertools.islice(self._queues.get(session_id, ()), bundles.MEMBERS)
+            near = list(itertools.takewhile(lambda queued: (session_id, queued[0]) in self._shared, front))
+        if not near or near[0][0] != prompt_id:
+            return waiting
+        for other, notice in near[1:]:
+            if not deliverable(notice):
                 break
             if self._used(session_id, other) is False:
                 waiting.append((other, notice))
@@ -520,10 +516,9 @@ class Delivery:
                 return False
             if self._settle(session_id):
                 continue  # an interrupt ended the turn just now: look at the state again (a pause suspends it)
-            tries.grown = False
-            ready, outcome = self._write(name, session_id, prompt_id, text, tries)
-            if not ready or tries.grown:
-                continue  # suspended or stopped between the check and the lock: wait again; or typed again with more
+            ready, outcome = self._write(name, session_id, prompt_id, text)
+            if not ready:
+                continue  # suspended or stopped between the check and the lock: wait again
             again = self._again(name, session_id, prompt_id, outcome, tries)
             if again is None:
                 return True
@@ -549,7 +544,7 @@ class Delivery:
         tries.count = 0
         return True
 
-    def _write(self, name: str, session_id: str, prompt_id: str, text: str, tries: _Tries) -> tuple[bool, bool | None]:
+    def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
         """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
         when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
         (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew). The
@@ -571,15 +566,8 @@ class Delivery:
                 together = self._together(session_id, prompt_id, text)
                 text = bundles.text([notice for _id, notice in together])
                 keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
-
-                def grown() -> bool:
-                    """More notices came while the text was typed: once, it is typed again with them."""
-                    if tries.late and len(self._together(session_id, *together[0])) > len(together):
-                        tries.late, tries.grown = False, True
-                    return tries.grown
-
                 try:
-                    written, mark = self._type(name, session_id, prompt_id, text, grown)
+                    written, mark = self._type(name, session_id, prompt_id, text)
                 except (tmux.TmuxError, OSError, subprocess.SubprocessError):
                     written, mark = False, 0
             return True, (self._await_acceptance(session_id, prompt_id, mark) if written else written)
@@ -593,7 +581,7 @@ class Delivery:
         meanwhile): there is nothing to part."""
         with self.context.journal.transaction() as db:
             parted = part_bundle(db, session_id)
-            if parted is None:
+            if parted is None or len(parted[1]) == 1:
                 return False
             digest, members = parted
             with self._lock:
@@ -687,12 +675,9 @@ class Delivery:
                 return False
         return self._box(session_id) == ""
 
-    def _type(
-        self, name: str, session_id: str, prompt_id: str, text: str, grown: Callable[[], bool]
-    ) -> tuple[bool | None, int]:
+    def _type(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool | None, int]:
         """One attempt: ``(True, mark)`` verified, ``(False, mark)`` failed, ``(None, mark)`` start again (the input
-        showed other text, the hook refused what was submitted, or ``grown`` says that the text is to be typed with
-        more notices); ``mark`` is the journal head before ``Enter``."""
+        showed other text, or the hook refused what was submitted); ``mark`` is the journal head before ``Enter``."""
         if not self._empty(name, session_id):
             return False, 0
         if typed(text):
@@ -704,8 +689,6 @@ class Delivery:
         self._pause(ENTER_PAUSE)
         if not self._shows(session_id, text, not typed(text)):
             return (False if self._closed.is_set() else None), 0
-        if grown():
-            return None, 0
         mark = self._head()
         probe = _squeezed(marker(text))
         for _ in range(RETRIES + 1):

@@ -12,6 +12,8 @@ parts them, so every prompt keeps its place.
   pretend to be a further notice.
 * ``text(texts)`` - one notice as it is, several behind ``HEAD``, each complete under its own ``PART`` line, in the
   order of their arrival.
+* ``headed(text)`` - whether a submitted text has the form of a common text: it begins with ``HEAD``. So the guest knows
+  one by itself, however old it is, and takes it only for what it typed last (``agent_guest.prompts``).
 * ``senders(lines)`` - the sender lines of these notices for the turn's hook context: that of one as it is, of several
   each different one once with the numbers of its notices.
 
@@ -27,7 +29,8 @@ from collections.abc import Sequence
 from agent_guest import skills
 
 MEMBERS = 50
-"""The most notices of one turn: their sender lines stay within ``mcp/objects.json#/$defs/speaker_context``."""
+"""The most notices of one turn: their sender lines stay within ``mcp/objects.json#/$defs/speaker_context``. Also the
+most waiting prompts looked at for one turn, those that are withdrawn meanwhile included."""
 MAX_CHARS = 65_536
 """The most characters the common text of one turn has, its own lines included; the rest follows in the next turn."""
 HEAD = (
@@ -38,6 +41,12 @@ PART = "Notice {index} of {count}:"
 SENDER = "{line} (This is the sender of notice {numbers} of {count}.)"
 _PART_RE = re.compile(r" ?notice \d+ of \d+\b")
 """``PART`` as ``skills.fold`` leaves it at the start of a line."""
+_HEAD_RE = re.compile(r"\d+" + re.escape(HEAD.removeprefix("{count}")))
+
+
+def headed(text: str) -> bool:
+    """Whether ``text``, without white space in front, has the form of a common text (module docstring)."""
+    return _HEAD_RE.match(text) is not None
 
 
 def joinable(text: str) -> bool:

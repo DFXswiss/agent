@@ -50,6 +50,14 @@ def test_a_text_that_looks_like_a_further_notice_goes_alone(forged: str) -> None
     assert bundles.joinable("This is notice 2 of 2: no line of its own.")
 
 
+def test_a_common_text_is_known_by_its_head() -> None:
+    for count in (2, bundles.MEMBERS):
+        assert bundles.headed(bundles.text(["x"] * count))
+    assert not bundles.headed("Only one.")
+    assert not bundles.headed("Notice 1 of 2:\nOne.")
+    assert not bundles.headed(f"Look at this:\n{bundles.text(['One.', 'Two.'])}")
+
+
 def test_a_turn_takes_a_bounded_number_of_notices_and_characters() -> None:
     many = waiting(*["x"] * (bundles.MEMBERS + 5))
     assert bundles.fit(many) == many[: bundles.MEMBERS]

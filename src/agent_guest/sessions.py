@@ -149,6 +149,7 @@ import base64
 import contextlib
 import grp
 import hashlib
+import itertools
 import json
 import os
 import pwd
@@ -1867,14 +1868,15 @@ class SessionManager:
     def _together(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> list[tuple[str, str]]:
         """(Under the lock.) The notices of the turn about to begin: ``prompt``, which the worker took, and the
         ``shared`` ones directly behind it in the queue that are still unused (``agent_guest.bundles``); ``prompt``
-        alone when it is no such notice. They stay in the queue until they are accepted (``_take``)."""
+        alone when it is no such notice. They stay in the queue until they are accepted (``_take``). At most
+        ``bundles.MEMBERS`` prompts are looked at, ``prompt`` included, however long the queue is."""
         if prompt[0] not in running.shared:
             return [prompt]
         with running.prompts.mutex:
-            queue_ = list(running.prompts.queue)
+            near = list(itertools.islice(running.prompts.queue, bundles.MEMBERS - 1))
         waiting = [prompt]
-        for notice in queue_:
-            if len(waiting) == bundles.MEMBERS or not isinstance(notice, tuple) or notice[0] not in running.shared:
+        for notice in near:
+            if not isinstance(notice, tuple) or notice[0] not in running.shared:
                 break
             if prompts.waits(self.context.journal, session_id, notice[0]):
                 waiting.append(notice)

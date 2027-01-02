@@ -7,6 +7,7 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 
 from __future__ import annotations
 
+import collections
 import errno
 import json
 import os
@@ -14,7 +15,7 @@ import queue
 import subprocess
 import threading
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -929,27 +930,41 @@ def test_a_withdrawn_notice_is_left_out_of_the_turn(manager: sessions.SessionMan
     manager.stop(SESSION)
 
 
-def test_no_more_notices_are_looked_at_than_one_turn_takes(
-    manager: sessions.SessionManager, monkeypatch: pytest.MonkeyPatch
+class ReadQueue(collections.deque[tuple[str, str]]):
+    """A queue that counts the entries read from it."""
+
+    read = 0
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        for item in super().__iter__():
+            self.read += 1
+            yield item
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_no_more_prompts_are_looked_at_than_one_turn_takes(
+    manager: sessions.SessionManager, monkeypatch: pytest.MonkeyPatch, withdrawn: bool
 ) -> None:
-    """Review 2 of #5761 at caa99f0d, finding 5, for a piped program. Red before: every waiting one was read."""
+    """Review 2 of #5761 at 570c4e3c, finding 3, for a piped program. Red before: the whole queue was copied under the
+    lock, and a notice withdrawn meanwhile did not count."""
     enable(manager, ThreadLauncher())
     manager.create(codex_request())
     running = sessions._CodexRunning(manager._starts[SESSION], [], {})
-    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS + 10)]
+    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS * 4)]
     running.shared.update(ids)
-    for prompt_id in ids[1:]:
-        running.prompts.put((prompt_id, "Look."))
+    waiting = ReadQueue((prompt_id, "Look.") for prompt_id in ids[1:])
+    monkeypatch.setattr(running.prompts, "queue", waiting)
     looked: list[str] = []
 
     def waits(_journal: Any, _session_id: str, prompt_id: str) -> bool:
         looked.append(prompt_id)
-        return True
+        return not withdrawn
 
     monkeypatch.setattr(guest_prompts, "waits", waits)
     together = manager._together(SESSION, (ids[0], "Look."), running)
-    assert [prompt_id for prompt_id, _text in together] == ids[: bundles.MEMBERS]
+    assert [prompt_id for prompt_id, _text in together] == ids[: 1 if withdrawn else bundles.MEMBERS]
     assert looked == ids[1 : bundles.MEMBERS]
+    assert waiting.read == bundles.MEMBERS - 1
 
 
 def test_notices_still_share_a_turn_after_a_reload(manager: sessions.SessionManager, context: ControlContext) -> None:
