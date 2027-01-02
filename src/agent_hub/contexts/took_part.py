@@ -22,8 +22,10 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   are exactly those of one such pull request. So whoever holds the keys of some epochs alone gets no number of the
   others, and a wrong naming changes no answer.
 - **Places nobody named as one** pull request, such as those of several workgroups, have no stored number: `total` is
-  null, and the hub counts nothing. The list is still whole: each page selects, for each place, the stored rows behind
-  the cursor in their stored order, without a row whose task has a newer one under another named place.
+  null, and the hub counts nothing. The list is still whole: a page selects the newest of the stored rows of each task
+  and of these the ones behind the cursor. The first page, newest first, needs only as many of the newest rows of each
+  place as it holds, and one more: a row left out has that many newer tasks before it under its own place. Every other
+  page reads all stored rows of the places once, for a row behind the cursor does not say that its task has a newer one.
 - **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
   changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of
@@ -90,15 +92,15 @@ _PAGE = (
 """The stored order of one place or of one pull request from the cursor on (`pr_task_part_order`, `pr_same_part_order`,
 read in either direction)."""
 _APART = (
-    "SELECT s.at, s.task_id FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
-    f" CROSS JOIN LATERAL (SELECT i.at, i.task_id FROM hub.pr_task_part i WHERE {_OF_PLACE}{{behind}}"
-    " AND NOT EXISTS (SELECT 1 FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS q(wg_id, epoch, tag)"
-    " JOIN hub.pr_task_part n ON n.wg_id = q.wg_id AND n.epoch = q.epoch AND n.tag = q.tag AND n.task_id = i.task_id"
-    " WHERE q.wg_id = i.wg_id AND (n.at, n.epoch, n.tag) > (i.at, i.epoch, i.tag) OFFSET 0)"
-    " ORDER BY i.at {way}, i.task_id {way} LIMIT %s) s ORDER BY s.at {way}, s.task_id {way} LIMIT %s"
+    "SELECT i.at, i.task_id FROM (SELECT DISTINCT ON (s.task_id) s.at, s.task_id"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    f" CROSS JOIN LATERAL (SELECT i.at, i.task_id FROM hub.pr_task_part i WHERE {_OF_PLACE}"
+    " ORDER BY i.at DESC, i.task_id DESC LIMIT %s) s ORDER BY s.task_id, s.at DESC) i{behind}"
+    " ORDER BY i.at {way}, i.task_id {way} LIMIT %s"
 )
-"""The stored rows of several places behind the cursor in their stored order, of each task its newest (module docstring,
-"Places nobody named as one"). `OFFSET 0` keeps the look for a newer one a probe of the primary key per row read."""
+"""The newest stored rows of each of several places, of each task its newest, and of these the page (module docstring,
+"Places nobody named as one"). Each place is read once and no row looks into the other places, so the time grows with
+the rows read and never with the square of the places. The first limit is the rows read of each place, NULL for all."""
 _OF_TASKS = (
     "SELECT i.wg_id, i.epoch, i.tag, i.task_id"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
@@ -112,13 +114,13 @@ _ROWS = (
     f" WHERE {_OF_PLACE} AND i.task_id = p.task_id ORDER BY i.at DESC LIMIT %s) n),"
     " ranked AS (SELECT c.*, row_number() OVER (PARTITION BY task_id ORDER BY role = 'read', at DESC, id DESC)"
     " AS place, count(*) OVER part AS found, row_number() OVER part AS nth FROM candidate c"
-    " WINDOW part AS (PARTITION BY wg_id, epoch, tag, task_id))"
+    " WINDOW part AS (PARTITION BY wg_id, epoch, tag))"
     " SELECT r.wg_id, r.epoch, r.tag, r.found, r.nth = 1,"
     " i.id, i.task_id, i.session_id, i.user_id, i.role, i.sealed, i.at"
     " FROM ranked r LEFT JOIN hub.pr_involvement i ON i.id = r.id AND r.place <= %s WHERE r.place <= %s OR r.nth = 1"
 )
 """The rows of the page's parts (module docstring, "Page"): chosen from the index alone, then only the chosen ones are
-read. One row of each part always comes (`nth`), without its columns when it was not chosen, so that a part whose rows
+read. One row of each place always comes (`nth`), without its columns when it was not chosen, so that a place whose rows
 are all left out still says how many there are (`found`)."""
 _SESSIONS = (
     "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
@@ -234,7 +236,7 @@ def _sessions(
 
 def _listed(
     connection: Connection, named: list[Place], page: paging.Window, oldest: bool
-) -> tuple[list[tuple[datetime, UUID]], bool, int | None, dict[UUID, list[Place]]]:
+) -> tuple[list[tuple[datetime, UUID]], bool, int | None, dict[UUID, set[Place]]]:
     """The tasks of the page, each with the time it last took part, whether more follow, the total and the places each
     took part under (module docstring, "Stored" and the two points after it)."""
     found = connection.execute(_TOTALS, involvement.columns(named)).fetchall()
@@ -242,7 +244,7 @@ def _listed(
         return [], False, 0, {}
     stored: list[Place] = [(row[0], int(row[1]), str(row[2])) for row in found]
     way = "ASC" if oldest else "DESC"
-    behind = "" if page.before is None else f" AND (i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
+    behind = "" if page.before is None else f"(i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
     cursor = page.before or ()
     table, key = "pr_task_part", stored[0]
     total: int | None = int(found[0][3])
@@ -250,20 +252,20 @@ def _listed(
         table = "pr_same_part"
         key, total = _same(connection, found)
     if total is None:
-        asked = involvement.columns(stored)
-        query = _APART.format(behind=behind, way=way)
-        params: tuple[Any, ...] = (*asked, *cursor, *asked, page.limit + 1, page.limit + 1)
+        query = _APART.format(behind=behind and f" WHERE {behind}", way=way)
+        newest = None if oldest or cursor else page.limit + 1
+        params: tuple[Any, ...] = (*involvement.columns(stored), newest, *cursor, page.limit + 1)
     else:
-        query = _PAGE.format(table=table, behind=behind, way=way)
+        query = _PAGE.format(table=table, behind=behind and f" AND {behind}", way=way)
         params = (*key, *cursor, page.limit + 1)
     rows = connection.execute(query, params).fetchall()
     tasks, more = paging.cut([(row[0], row[1]) for row in rows], page.limit)
     if len(stored) == 1:
-        return tasks, more, total, {task: [stored[0]] for _at, task in tasks}
-    places: dict[UUID, list[Place]] = {}
+        return tasks, more, total, {task: {stored[0]} for _at, task in tasks}
+    places: dict[UUID, set[Place]] = {}
     of_tasks = (*involvement.columns(stored), [task for _at, task in tasks])
     for wg, epoch, tag, task in connection.execute(_OF_TASKS, of_tasks).fetchall() if tasks else []:
-        places.setdefault(task, []).append((wg, int(epoch), str(tag)))
+        places.setdefault(task, set()).add((wg, int(epoch), str(tag)))
     return tasks, more, total, places
 
 
@@ -293,7 +295,7 @@ def _rows(
         place = (row[0], int(row[1]), str(row[2]))
         rows.setdefault(place, [])
         if row[4]:
-            found[place] = found.get(place, 0) + int(row[3])
+            found[place] = int(row[3])
         if row[5] is not None:
             rows[place].append(row[5:])
     for listed in rows.values():
@@ -354,7 +356,7 @@ def read(
     links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
     listed, more, total, places = _listed(connection, named, page, oldest)
     tasks = [task for _at, task in listed]
-    rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, [])])
+    rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, set())])
     numbers, first_review = _reviews(connection, named)
     states = {
         row[0]: row
@@ -364,6 +366,17 @@ def read(
     }
     acting = list(dict.fromkeys(row[2] for of in rows.values() for row in of if row[2] is not None))
     sessions = _sessions(connection, list(states), acting)
+    # once per task, not once per place it took part under
+    described = {
+        task: {
+            "task_id": str(task),
+            "state": row[1],
+            "created_at": format_time(row[2]),
+            "sessions": sessions[task][0],
+            "sessions_truncated": sessions[task][1],
+        }
+        for task, row in states.items()
+    }
     answers: dict[Place, dict[str, Any]] = {}
     for place in named:
         link = links.get(place)
@@ -372,7 +385,7 @@ def read(
         shown = [
             task
             for task in tasks
-            if (task == linked or place in places.get(task, [])) and task in states and states[task][3] == place[0]
+            if (task == linked or place in places.get(task, set())) and task in states and states[task][3] == place[0]
         ]
         if link is None and not shown:
             continue
@@ -380,16 +393,7 @@ def read(
             "link": link,
             "involved": [_row(row, numbers) for row in rows.get(place, [])],
             "truncated": place in short,
-            "tasks": [
-                {
-                    "task_id": str(task),
-                    "state": states[task][1],
-                    "created_at": format_time(states[task][2]),
-                    "sessions": sessions[task][0],
-                    "sessions_truncated": sessions[task][1],
-                }
-                for task in shown
-            ],
+            "tasks": [described[task] for task in shown],
             "tasks_truncated": False,
         }
     after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if listed and more else None

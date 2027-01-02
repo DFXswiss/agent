@@ -199,6 +199,43 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_the_maximum(
 
 
 @pytest.mark.timing
+def test_a_thousand_places_nobody_named_as_one_stay_below_the_maximum(
+    ops: Ops,  # noqa: F811
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As many places as a request takes, each with other tasks and all with the same ones: the time of a page must not
+    grow with the square of the places."""
+    source, _session = ops.session()
+    volume.spread(owner, source)
+    quiet(migrated_db, *TOOK_PART)
+    wg, limit = ops.scene.wg, took_part.PAGE_DEFAULT
+    assert volume.SPREAD_EPOCHS == who.PLACES_POSTED
+    for case, tag, epochs in (
+        ("other tasks under 1000 epochs", volume.OWN_TAG, volume.SPREAD_EPOCHS),
+        ("the same tasks under 200 epochs", volume.SHARED_TAG, 200),
+        ("the same tasks under 1000 epochs", volume.SHARED_TAG, volume.SPREAD_EPOCHS),
+    ):
+        exact = [
+            row[0]
+            for row in owner.execute(
+                "SELECT task_id::text FROM hub.pr_involvement WHERE wg_id = %s AND tag = %s AND epoch <= %s"
+                " GROUP BY task_id ORDER BY max(at) DESC, task_id DESC",
+                (wg, tag, epochs),
+            ).fetchall()
+        ]
+        places = [f"{wg}.{epoch}.{tag}" for epoch in range(1, epochs + 1)]
+        for sort, order in (("newest", exact), ("oldest", exact[::-1])):
+            body = {"at": places, "limit": limit, "sort": sort}
+            [first] = measure(ops, monkeypatch, {f"{case}, {sort} first": body}, "pr-involvement").values()
+            after = {**body, "before": first["next_before"]}
+            [second] = measure(ops, monkeypatch, {f"{case}, {sort} first, next": after}, "pr-involvement").values()
+            assert [item["task_id"] for page in (first, second) for item in page["tasks"]] == order[: 2 * limit]
+            assert (first["total"], second["total"]) == (None, None)
+
+
+@pytest.mark.timing
 def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],

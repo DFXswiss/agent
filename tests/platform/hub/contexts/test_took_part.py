@@ -4,10 +4,13 @@ the parameters as before."""
 
 from __future__ import annotations
 
+import random
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
+from itertools import product
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +19,7 @@ import pytest
 
 from agent_hub.contexts import same, took_part
 from agent_hub.crypto.encoding import format_time
+from agent_hub.events import paging
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by name, as pytest finds them here
@@ -290,6 +294,64 @@ def test_only_the_places_of_one_named_pull_request_have_a_number(ops: Ops) -> No
     rows_of(ops, other, session, minutes=[9], epoch=4)
     assert asked(1, 2, 3, 4) == ([other, *newest], None)
     assert asked(1, 2, 3) == (newest, 5)
+
+
+def times(shape: str, places: int, tasks: int, chance: random.Random) -> dict[tuple[int, int], int]:
+    """When each task took part under each place, by place and task."""
+    every = [(place, task) for place in range(places) for task in range(tasks)]
+    if shape == "the places one after the other":  # the same tasks again and again fill whole pages of rows
+        return {(place, task): place * tasks + task for place, task in every}
+    if shape == "the tasks one after the other":
+        return {(place, task): task * places + place for place, task in every}
+    if shape == "every task under one place":
+        return {(place, task): chance.randrange(tasks) for place, task in every if task % places == place}
+    return {item: chance.randrange(tasks) for item in every if chance.random() < 0.6}  # many at the same time
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["the places one after the other", "the tasks one after the other", "every task under one place", "by chance"],
+)
+def test_the_pages_of_places_nobody_named_are_those_of_a_plain_reference(
+    migrated_db: HubDatabase,
+    shape: str,
+) -> None:
+    """Every page behind every cursor, in both orders, of tasks under several places of two workgroups: each task once
+    at its newest time, compared with a list put together in Python from the same rows."""
+    chance, start = random.Random(shape), datetime(2026, 1, 1, tzinfo=UTC)
+    workgroups, count = [UUID(new_id()), UUID(new_id())], 24
+    tasks = [UUID(new_id()) for _ in range(count)]
+    chance.shuffle(tasks)
+    places = [(workgroups[number % 2], number, TAG) for number in range(7)]
+    rows = {
+        (places[place], tasks[task]): start + timedelta(minutes=minute)
+        for (place, task), minute in times(shape, len(places), count, chance).items()
+    }
+    newest: dict[UUID, datetime] = {}
+    for (_place, task), when in rows.items():
+        newest[task] = max(when, newest.get(task, when))
+    of_place = Counter(place for place, _task in rows)
+    with migrated_db.admin() as admin:
+        with admin.transaction(), admin.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.pr_task_part (wg_id, epoch, tag, task_id, at) VALUES (%s, %s, %s, %s, %s)",
+                [(*place, task, when) for (place, task), when in rows.items()],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.pr_part_total (wg_id, epoch, tag, tasks) VALUES (%s, %s, %s, %s)",
+                [(*place, number) for place, number in of_place.items()],
+            )
+        for oldest in (False, True):
+            whole = sorted(((when, task) for task, when in newest.items()), reverse=not oldest)
+            # a cursor is the last task of a page, whatever its size was: so every task of the list, and none
+            for limit, (at_index, before) in product((1, 2, 5, 10, 20), enumerate([None, *whole])):
+                page = paging.Window(paged=True, limit=limit, before=before)
+                found, more, total, under = took_part._listed(admin, places, page, oldest)
+                follow = whole[at_index:]
+                assert (found, more, total) == (follow[:limit], len(follow) > limit, None), (oldest, limit, at_index)
+                assert {task: sorted(of) for task, of in under.items()} == {
+                    task: sorted(place for place in places if (place, task) in rows) for _when, task in found
+                }
 
 
 KEPT = "SELECT wg_id, epoch, tag, task_id, at FROM hub.pr_task_part ORDER BY 1, 2, 3, 4"
