@@ -1,9 +1,10 @@
 """Release approvals of DFXswiss/agent (ADR-1821 sections 3 to 6): one approval with an allowlisted approval key on the
 release pull request `staging` -> `main` is the single merge order (`gate.REQUIRED` distinct keys).
 
-`POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser, never a session:
-`403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the release text the
-device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's signature over it
+`POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser or their agent with full access,
+never a session: `403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the
+release text the device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's
+signature over it
 that the browser read from the reader's box, and one approval - a WebAuthn assertion of one of the caller's active
 approval keys (`auth.approval_keys`: the passkey they sign in with, or a dedicated approval passkey) over exactly that
 text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on a refusal:
@@ -82,8 +83,30 @@ request it is the approval of a release that was merged on GitHub: step 6 asks f
 head (`release.merged_as`), and the merge request is `merged` from the start, so the rollout follows as after every
 other release.
 
-Every write is one `pr.release_approval` audit row with the person, the fingerprint of their passkey and who writes at
-GitHub (`written_by`), and with no text, signature or public key.
+**The person's agent with full access** (ADR-5312 section 7; `_own`, `_signed`, `_proven`) approves through the same
+route with its own key and makes no gesture. Its approval key is its own Ed25519 signing key, registered as such
+(`auth.approval_agent`), so it names no `credential_id`. It calls twice:
+
+- without `signature` and `agent_proof`: after steps 1 and 2 the hub answers `{proof}`, the challenge of
+  `agents.proof` for the act `release_approve` on this request in its organization, over exactly the text;
+- with `signature` - the Ed25519 SSHSIG of its own key over the text in the namespace `dfx-deploy-prd`, which the
+  receiving device verifies with its `allowed_signers` as it verifies a person's - and `agent_proof {proof_id,
+  signature}`, its signature over the statement of that challenge.
+
+Every step above holds for it as for its person, with the person's rights and grant: step 8 verifies the SSHSIG with
+the agent's own key (`gate.verify_agent`; `400 credential_invalid` for an agent without an active approval key), step 9
+asks the device's list of the keys of agents (`gate.agent_allowlisted`), and step 10 asks for the signature entry this
+agent stored. The proof is the last step, after every row lock of the approval: only the person's active agent with
+full access passes (`401 key_revoked`, `403 forbidden`), its challenge is used once and only for this text, and a
+refusal rolls the whole approval back. The stored approval names the agent, its generation and the proof, and counts
+only while that agent is active with its approval key (`auth.approval_keys.COUNTS`): the revocation of the agent ends
+it before a merge or a rollout that has not happened. An agent's approval never adds to one its person gave
+(`gate.counted`). A retry on the same proof is answered with the stored state. The audit rows carry `proof: agent_key`
+and the agent beside the person, and the person is told after the commit (`Approved.told`). A session or an agent
+paired to one stays refused (`403 mode_needs_instruction`, `agents.scope.PRODUCTION_STEPS`).
+
+Every write is one `pr.release_approval` audit row with the person, the fingerprint of the approving key and who
+writes at GitHub (`written_by`), and with no text, signature or public key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first, and `target`, the production target an operator bound when it is live in this workgroup
@@ -93,8 +116,9 @@ tables only (ADR-1191).
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -102,15 +126,18 @@ from uuid import UUID
 import psycopg
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import production, proof
 from agent_hub.audit.chain import AuditRow, held, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.approval_keys import OF_APPROVAL, active_key, usable
+from agent_hub.auth.approval_keys import COUNTS, active_key, usable
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
+from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import rights
 from agent_hub.personacts import release as personal
 from agent_hub.personacts.store import Scope
@@ -131,10 +158,11 @@ _READ_BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AN
 _BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 """The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
 _APPROVALS = (
-    f"SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, EXISTS ({OF_APPROVAL})"
+    f"SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, {COUNTS}, a.agent_id"
     " FROM hub.release_approval a WHERE a.release_id = ANY(%s) ORDER BY a.at, a.id"
 )
-"""The stored approvals of requests, each with whether its key is still an active approval key of its person."""
+"""The stored approvals of requests, each with whether its key is still an active approval key - of its person, or of
+the agent with full access that gave it (`auth.approval_keys.COUNTS`) - and that agent, null for a person's own."""
 _LIST = (
     f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -147,9 +175,17 @@ _REPEATED = (
 )
 """The stored approval of a retry (`_stored`), the first one of its key or one given again: the unique index
 `(release_id, fingerprint)` and the index `release_approval_again_release` find the request's few rows."""
+_REPEATED_PROOF = (
+    "SELECT 1 FROM hub.release_approval WHERE release_id = %(release)s AND person_id = %(user)s"
+    " AND proof_id = %(proof)s UNION ALL"
+    " SELECT 1 FROM hub.release_approval_again WHERE release_id = %(release)s AND person_id = %(user)s"
+    " AND proof_id = %(proof)s LIMIT 1"
+)
+"""The stored approval of a retry of an agent (`_stored`): the one given on the same proof. The signature of an
+agent's key over a text is the same every time, so its proof tells a retry from an approval given again."""
 _AGAIN = (
     "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
-    " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " signature, at, agent_id, agent_gen, proof_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The gesture of an approval given again with a key that approved before: recognized in a retry, never counted."""
 _GESTURE = (
@@ -235,7 +271,12 @@ class Approval:
     text: str
     proposal_sig: str
     credential_id: str
+    """The person's approval key; empty from an agent, whose approval key is its own key (`_own`)."""
     signature: str
+    """The approval: the passkey SSHSIG of a person, or the Ed25519 SSHSIG of an agent's own key; empty in the call
+    of an agent that asks for the challenge of its proof."""
+    proof: tuple[UUID, str] | None = None
+    """The proof of an agent with full access (`agents.proof`): its ID and the agent's signature over its statement."""
     exception: Mapping[str, str] | None = None
     """The checks that did not pass and that the person excepts, each with the state the page showed
     (`exception.admit`); None without an exception."""
@@ -259,6 +300,9 @@ class Approved:
     refusal: HubError | None = None
     released: RequestRow | None = None
     ended: tuple[UUID, ...] = ()
+    told: tuple[Notification, ...] = ()
+    """The notification of the person whose agent approved (`agents.notify.agent_act`): the route publishes it after
+    the commit."""
 
 
 def _audit(
@@ -269,12 +313,16 @@ def _audit(
     user: UUID,
     now: datetime,
     count: int,
+    own: production.Bound | None = None,
     **named: str,
 ) -> None:
     """One `pr.release_approval` row: the event, the pull request, the state, the reason and the count; of an approval
-    also the fingerprint of the passkey (`fingerprint`) and of the order who writes at GitHub (`written_by`). Never the
-    text, a signature or a public key (02-data-model.md section 2.9). Kept back inside `approve`'s `held` block until
-    the next append, which comes after the locks of the order (`audit.chain.hold`), and appended at once elsewhere."""
+    also the fingerprint of the approving key (`fingerprint`) and of the order who writes at GitHub (`written_by`). An
+    approval of an agent with full access (`own`) names that agent beside the person and says `proof: agent_key`, so
+    it is never taken for a gesture of the person. Never the text, a signature or a public key (02-data-model.md
+    section 2.9). Kept back inside `approve`'s `held` block until the next append, which comes after the locks of the
+    order (`audit.chain.hold`), and appended at once elsewhere."""
+    by: dict[str, str] = {} if own is None else {**proof.DETAIL, "agent": str(own.agent_id)}
     hold(
         connection,
         AuditRow(
@@ -287,7 +335,16 @@ def _audit(
             wg_id=cast(UUID, row[3]),
             target_kind="release_request",
             target_id=str(row[0]),
-            detail={"event": event, "pull": int(row[4]), "state": row[5], "reason": row[6], "count": count, **named},
+            detail={
+                "event": event,
+                "pull": int(row[4]),
+                "state": row[5],
+                "reason": row[6],
+                "count": count,
+                **named,
+                **by,
+            },
+            agent_id=None if own is None else own.agent_id,
         ),
     )
 
@@ -301,36 +358,45 @@ def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, tuple[di
     return {cast(UUID, row[0]): (requests.view(row[:-1]), bool(row[-1])) for row in rows}
 
 
-def _counts(fingerprint: str, active: bool) -> bool:
-    """A stored approval counts only while its key is still allowlisted (`gate.allowlisted`, the trust in memory) and
-    is still an active approval key (ADR-1821 section 4): a key withdrawn, removed or retired since never counts
-    again."""
-    return bool(active) and gate.allowlisted(fingerprint)
+def _counts(fingerprint: str, active: bool, agent: object = None) -> bool:
+    """A stored approval counts only while its key is still allowlisted (`gate.listed`, the trust in memory: the list
+    of passkeys for a person's key, the list of the keys of agents for the key of the agent `agent`) and is still an
+    active approval key (ADR-1821 section 4): a key withdrawn, removed or retired since never counts again, nor the
+    key of an agent that is revoked."""
+    return bool(active) and gate.listed(fingerprint, agent)
+
+
+def _count(rows: list[tuple[Any, ...]]) -> int:
+    """The approvals the `_APPROVALS` rows make that count now (`_counts`, `gate.counted`)."""
+    return gate.counted((row[1], row[2], row[6]) for row in rows if _counts(row[1], row[5], row[6]))
 
 
 DELIVERED = (
     "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND kind = 'signature' AND request = %s AND fingerprint = %s"
-    " AND by_user = %s LIMIT 1"
+    " AND by_user = %s AND by_agent IS NOT DISTINCT FROM %s LIMIT 1"
 )
 """The sealed signature entry of one key over one request in the device's mailbox (ADR-849 section 3.4), stored by the
-approving person: one probe of the partial index `deploy_entry_signature` (its few rows of the key filtered by
-`by_user`)."""
+approving person, or by their agent that approves: one probe of the partial index `deploy_entry_signature` (its few
+rows of the key filtered by `by_user` and `by_agent`)."""
 
 
-def delivered(connection: Connection, target: UUID, request_id: str, fingerprint: str, person: UUID) -> bool:
+def delivered(  # noqa: PLR0917 - one entry: where, of which request and key, and who stored it
+    connection: Connection, target: UUID, request_id: str, fingerprint: str, person: UUID, agent: UUID | None = None
+) -> bool:
     """The device's mailbox of `target` holds the sealed signature of the key `fingerprint` over the request, stored by
-    `person` - the authenticated person who gives the approval: the device can fetch it before the hub orders anything
-    (the owner's order: no merge unless delivery has happened), and an entry another member stored never counts."""
-    return connection.execute(DELIVERED, (target, request_id, fingerprint, person)).fetchone() is not None
+    `person` - the authenticated person who gives the approval - or, for the approval of their agent with full access,
+    by exactly that `agent`: the device can fetch it before the hub orders anything (the owner's order: no merge unless
+    delivery has happened), and an entry another member or another agent stored never counts."""
+    return connection.execute(DELIVERED, (target, request_id, fingerprint, person, agent)).fetchone() is not None
 
 
 def counting(connection: Connection, ids: list[UUID]) -> dict[UUID, int]:
-    """The number of stored approvals of each request that count now (`_counts`), one indexed statement."""
-    found: dict[UUID, int] = dict.fromkeys(ids, 0)
+    """The number of stored approvals of each request that count now (`_count`), one indexed statement."""
+    found: dict[UUID, list[tuple[Any, ...]]] = {ident: [] for ident in ids}
     if ids:
-        for release, fingerprint, _person, _at, _signature, active in connection.execute(_APPROVALS, (ids,)).fetchall():
-            found[release] += int(_counts(fingerprint, active))
-    return found
+        for row in connection.execute(_APPROVALS, (ids,)).fetchall():
+            found[row[0]].append(row)
+    return {ident: _count(rows) for ident, rows in found.items()}
 
 
 def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> list[dict[str, Any]]:
@@ -339,16 +405,16 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
     if not rows:
         return []
     found: dict[UUID, list[dict[str, Any]]] = {cast(UUID, row[0]): [] for row in rows}
-    counting: dict[UUID, int] = dict.fromkeys(found, 0)
+    given: dict[UUID, list[tuple[Any, ...]]] = {ident: [] for ident in found}
     lapsed: dict[UUID, str | None] = dict.fromkeys(found)
-    for release, fingerprint, person, at, _signature, active in connection.execute(
-        _APPROVALS, (list(found),)
-    ).fetchall():
+    for stored in connection.execute(_APPROVALS, (list(found),)).fetchall():
+        release, fingerprint, person, at, _signature, active, agent = stored
+        # an approval of the person's agent names the fingerprint of the agent's key, never one of a passkey
         found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
-        counted = _counts(fingerprint, active)
-        counting[release] += int(counted)
-        if not counted and lapsed[release] is None:
+        given[release].append(stored)
+        if not _counts(fingerprint, active, agent) and lapsed[release] is None:
             lapsed[release] = KEY_RETIRED if not active else KEY_NOT_ALLOWLISTED
+    counting = {ident: _count(rows) for ident, rows in given.items()}
     merges = _merge_views(connection, [row[7] for row in rows if row[7] is not None])
     reviews = review.views(connection, [row[0] for row in rows if row[7] is not None], now)
     views = []
@@ -454,6 +520,7 @@ def _given(
     *,
     user: UUID,
     renews: bool,
+    agent: UUID | None = None,
 ) -> list[tuple[Any, ...]]:
     """Steps 9 and 10 after the key's checks: the request's stored approvals, refusing the same key with another
     signature (`key_used`; a repetition was answered before every other check), a request no longer open
@@ -465,14 +532,18 @@ def _given(
         raise HubError("conflict", detail={"reason": "key_used"})
     if not renews and row is not None and row[5] != "open":
         raise HubError("conflict", detail={"reason": "request_ordered"})
-    if not delivered(connection, body.target, release.request_id, fingerprint, user):
+    if not delivered(connection, body.target, release.request_id, fingerprint, user, agent):
         raise HubError("conflict", detail={"reason": "signature_undelivered"})
     return list(given)
 
 
 def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Approval) -> bool:
     """The caller's approval with exactly this credential and signature is stored for the request `row` already: a
-    retry after a lost reply, answered with the stored state whatever happened since (ordered, merged, void)."""
+    retry after a lost reply, answered with the stored state whatever happened since (ordered, merged, void). Of an
+    agent it is the approval stored on the same proof (`_REPEATED_PROOF`)."""
+    if body.proof is not None:
+        params = {"release": row[0], "user": user, "proof": body.proof[0]}
+        return connection.execute(_REPEATED_PROOF, params).fetchone() is not None
     raw = b64url_decode(body.credential_id)
     if raw is None:
         return False
@@ -490,8 +561,8 @@ def _keep(connection: Connection, gesture: tuple[Any, ...], used: bytes) -> None
         raise HubError("conflict", detail={"reason": "key_used"})
     added = connection.execute(
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
-        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING"
-        " RETURNING id",
+        " signature, at, agent_id, agent_gen, proof_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (release_id, fingerprint) DO NOTHING RETURNING id",
         gesture,
     ).fetchone()
     if added is None:
@@ -519,6 +590,76 @@ def _point(connection: Connection, user: UUID, credential: str) -> bytes:
     if row is None or not usable(bytes(row[0])):
         raise HubError("credential_invalid")
     return bytes(row[0])
+
+
+def _own(connection: Connection, principal: Principal | None, user: UUID, body: Approval) -> production.Bound | None:
+    """Who approves: None for a person, who names their approval key and sends its signature; for an agent the agent
+    itself with its own approval key (`agents.production.own_bound`, `400 credential_invalid` without an active one),
+    which names no credential. A body of the other form is `400 request_invalid`."""
+    if principal is None or principal.kind != "agent":
+        if not body.credential_id or not body.signature or body.proof is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/credential_id"]})
+        return None
+    agent = principal.attributes.get("agent_id")
+    if body.credential_id or not isinstance(agent, UUID) or (body.proof is None) != (not body.signature):
+        raise HubError("request_invalid", detail={"pointers": ["/agent_proof"]})
+    own = production.own_bound(connection, agent, user)
+    if own is None:
+        raise HubError("credential_invalid")
+    return own
+
+
+def _ask(org: UUID, release: Release) -> proof.Ask:
+    """What an agent proves to approve a release: the act `release_approve` on the request of the text in its
+    organization, over exactly the text."""
+    return proof.Ask.in_org(production.APPROVE, org, release.request_id, release.text.encode("ascii"))
+
+
+def _signed(  # noqa: PLR0917 - one approval: whose, which body and text, the relying party and the agent
+    connection: Connection, user: UUID, body: Approval, release: Release, rp: gate.Relying, own: production.Bound | None
+) -> tuple[str, bytes]:
+    """Steps 8 and 9 up to the gesture: the fingerprint of the key whose signature verifies over the text and that the
+    device allowlists, and what marks this approval as given once. Of a person the passkey and its gesture
+    (`_gesture`); of an agent its own key (`gate.verify_agent`, the list of the keys of agents) and its proof, whose
+    challenge the hub accepts once (`_proven`)."""
+    if own is None:
+        point = _point(connection, user, body.credential_id)
+        fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
+    else:
+        fingerprint = gate.verify_agent(body.signature, release.text, own.sig_pub)
+    if not gate.listed(fingerprint, own):  # a registered key counts only once the device allowlists it
+        raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
+    if own is not None and body.proof is not None:
+        return fingerprint, hashlib.sha256(b"agent_proof:" + body.proof[0].bytes).digest()
+    used = _gesture(body.signature)
+    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None or _used_unparsed(
+        connection, fingerprint, used
+    ):
+        raise HubError("conflict", detail={"reason": "key_used"})  # the same gesture in another encoding
+    return fingerprint, used
+
+
+def _proven(  # noqa: PLR0917 - one proof: who, whose key, which proof, which act and the time
+    connection: Connection,
+    principal: Principal | None,
+    own: production.Bound | None,
+    body: Approval,
+    ask: proof.Ask,
+    now: datetime,
+) -> list[Notification]:
+    """The proof of the agent that approves, as the last step of the approval, after every row lock of it (the audit
+    lock, then the agent's row: `agents.fullaccess`, **Locks**): its signature over the hub's challenge for exactly
+    this text (`proof.prove`: `401 signature_invalid`, `400 challenge_mismatch` for one used or expired, `401
+    key_revoked`, `403 forbidden` for an agent without full access), the act on it (`proof.act_on`), and the agent is
+    still the one the approval names, with the same approval key (`400 credential_invalid`). A refusal here rolls the
+    whole approval back. The notification of the person; nothing for a person's own approval."""
+    if principal is None or own is None or body.proof is None:
+        return []
+    agent = proof.prove(connection, principal, body.proof[0], ask, body.proof[1], now)
+    told = proof.act_on(connection, agent.agent_id, agent.user_id, body.proof[0], ask, now)
+    if production.own_bound(connection, own.agent_id, own.user_id) != own:
+        raise HubError("credential_invalid")
+    return told
 
 
 def _insert_request(
@@ -648,13 +789,16 @@ def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | N
     return review.renews(connection, row[7]) or (merged is not None and personal.ended(connection, row[7]))
 
 
-def _release(connection: Connection, scope: Scope, body: Approval, *, slot: UUID, root_key: bytes) -> RequestRow | None:
-    """The device request the ordering approval releases to the central executor, None without one."""
+def _release(
+    connection: Connection, scope: Scope, body: Approval, *, slot: UUID, root_key: bytes, agent: UUID | None = None
+) -> RequestRow | None:
+    """The device request the ordering approval releases to the central executor, None without one. `agent`: the agent
+    with full access that approves, which signed the request of the review itself."""
     if body.act is not None and body.act.request is not None:
         return personal.request(connection, scope, body.act.request, slot=slot, root_key=root_key)
     if body.review is None:
         return None
-    return review.release(connection, scope.person, body.review, scope.now, slot=slot, root_key=root_key)
+    return review.release(connection, scope.person, body.review, scope.now, slot=slot, root_key=root_key, sender=agent)
 
 
 def approve(
@@ -667,10 +811,12 @@ def approve(
     rp: gate.Relying,
     root_key: bytes,
     session: bool = False,
+    principal: Principal | None = None,
 ) -> Approved:
     """`POST /v1/workgroups/{wg}/release-approvals` (module docstring): the answer, or the refusal to raise after the
     caller committed (a void request is kept void). `root_key`: the platform root key that judges the central executor
-    of the review (`review.release`)."""
+    of the review (`review.release`). `principal`: the caller, whose agent with full access approves with its own
+    proof (**The person's agent with full access**)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -679,6 +825,11 @@ def approve(
     grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
     if grant is None and body.act is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
+    own, ask = _own(connection, principal, user, body), _ask(org, release)
+    if principal is not None and own is not None and body.proof is None:
+        return Approved({"proof": proof.issue(connection, principal, ask, now)})  # the challenge of the agent's proof
+    if own is not None:
+        body = replace(body, credential_id=b64url_encode(production.key_id(own.sig_pub)))
     _, repeated = _repeat(connection, _READ_BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
     if repeated is not None:  # before any lock: a row lock alone would make the transaction write
         return repeated
@@ -700,22 +851,15 @@ def approve(
         return Approved(refusal=HubError("conflict", detail={"reason": moved}))
     scope = Scope(user, org, now)
     excepted, admitted = _admitted(connection, scope, wg, release, body, merged=merged)
-    point = _point(connection, user, body.credential_id)
-    fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
-    if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
-        raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    used = _gesture(body.signature)
-    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None or _used_unparsed(
-        connection, fingerprint, used
-    ):
-        raise HubError("conflict", detail={"reason": "key_used"})  # the same gesture in another encoding
+    fingerprint, used = _signed(connection, user, body, release, rp, own)
+    by = None if own is None else own.agent_id
     renews = _renews(connection, row, merged, own=body.act is not None)
-    given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
+    given = _given(connection, row, body, release, fingerprint, user=user, renews=renews, agent=by)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
     # a renewal starts the approvals anew, so its exception is compared with none given before
     exception.same(connection, row[0], 0 if renews else len(given), excepted)
-    count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
+    count = _count([*given, (row[0], fingerprint, user, now, body.signature, True, by)])
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
     ended: list[UUID] = []
     # every audit row of the approval is kept back (`held`) until the order took its row locks: the global audit lock
@@ -725,7 +869,7 @@ def approve(
         # the device request before the first audit row, as every other path locks them (`review`, module
         # docstring); its own audit row is kept back as well (`requests.store.create_request`), and so are those of the
         # device requests it expires or replaces (`requests.store.audit_state`, Review 1 of #4464)
-        released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
+        released = _release(connection, scope, body, slot=row[0], root_key=root_key, agent=by) if orders else None
         gesture = (
             UUID(uuid7(int(now.timestamp() * 1000))),
             row[0],
@@ -736,6 +880,9 @@ def approve(
             fingerprint,
             body.signature,
             now,
+            by,
+            None if own is None else own.gen,
+            None if body.proof is None else body.proof[0],
         )
         _keep(connection, gesture, used)
         exception.store(
@@ -750,13 +897,14 @@ def approve(
             found=excepted,
             now=now,
         )
-        _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
+        _audit(connection, row, "approved", user=user, now=now, count=count, own=own, fingerprint=fingerprint)
         if orders:
             row = _order(
                 connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released, ended=ended
             )
             if released is not None and body.review is not None:
                 review.keep(connection, row, released, now)
-            by = review.APP if admitted is None else review.PERSON
-            _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
-    return Approved(_views(connection, [row], now)[0], released=released, ended=tuple(ended))
+            named = {"fingerprint": fingerprint, "written_by": review.APP if admitted is None else review.PERSON}
+            _audit(connection, row, "ordered", user=user, now=now, count=count, own=own, **named)
+        told = _proven(connection, principal, own, body, ask, now)
+    return Approved(_views(connection, [row], now)[0], released=released, ended=tuple(ended), told=tuple(told))

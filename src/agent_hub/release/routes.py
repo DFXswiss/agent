@@ -14,8 +14,9 @@ and the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`)
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=&conditions=` (`wg:read`):
   `overview.view`, with `limit` its lists in short, with `part` a page of one of them (`parts`), and with `conditions`
   (1 to 80) only so many conditions of the person's own act.
-- `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
-  the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
+- `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. A person approves
+  with their passkey, their agent with full access with a proof of its own key (ADR-5312); no other agent and no
+  session gives one (`agents.scope.PRODUCTION_STEPS`).
 - `GET /v1/device/release-update` and `POST /v1/device/release-update/report` (`device`, platform devices only, without
   a feature): the update of the calling runner device in a production rollout (`update.order`, `update.report`).
 
@@ -39,6 +40,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.merging import requests
 from agent_hub.modes.choice import session_agent
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.personacts.models import CONDITIONS_MAX
 from agent_hub.personacts.release import Given
@@ -159,8 +161,9 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         seq=body.seq,
         text=body.text,
         proposal_sig=body.proposal_sig,
-        credential_id=body.credential_id,
-        signature=body.signature,
+        credential_id=body.credential_id or "",
+        signature=body.signature or "",
+        proof=None if body.agent_proof is None else (UUID(body.agent_proof.proof_id), body.agent_proof.signature),
         exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
         review=body.review,
         act=None if body.act is None else Given(tuple(body.act.passed_over), body.act.request, body.act.account_id),
@@ -176,9 +179,11 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
                 rp=gate.relying_of(context.config),
                 root_key=context.config.platform_root_key,
                 session=session_agent(connection, principal),
+                principal=principal,
             )
         if done.refusal is not None:  # raised after the commit, so a request it voided stays void
             raise done.refusal
+    publish_rows(list(done.told), context.pool)  # after the commit: telling the person never holds the approval
     if done.released is not None:  # after the commit: the central executor fetches the request the approval released
         hint(done.released.device_id, "request", {"request_id": str(done.released.id)})
     for request in done.ended:  # after the commit as well, so a rolled back approval notes nothing

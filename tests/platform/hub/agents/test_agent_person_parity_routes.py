@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache, lru_cache
 from typing import Any
 
@@ -35,6 +35,7 @@ from agent_hub.crypto.recovery import sign_proof
 from agent_hub.device.runner_version import DECISIONS_VERSION
 from tests.platform.hub.agents import route_parity_cases as cases
 from tests.platform.hub.agents import route_parity_kept as kept_cases
+from tests.platform.hub.agents import route_parity_production as production_cases
 from tests.platform.hub.agents import route_parity_table as table
 from tests.platform.hub.agents import test_accounts as accounts_suite
 from tests.platform.hub.agents.route_parity_stage import Side, Stage, Unequal, compare_state, fresh_hub, plain, staged
@@ -56,7 +57,9 @@ ANSWER_ONLY: Mapping[str, str] = {
 }
 """The routes of which the generic comparison compares the answers alone, and why: what they keep is about the caller's
 own key or name. They come after the last look at the rows (`_steps`), so they hide nothing of another route."""
-GATED = frozenset(f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS))
+GATED = frozenset(
+    f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS, *scope.PRODUCTION_STEPS)
+)
 """The routes at whose gate the agent of an ordinary session is refused before anything else is looked at."""
 FIXED = {
     "epoch": "1",
@@ -339,6 +342,13 @@ def _played(name: str, side: Side) -> Played:
         return Played(stage.answers(), stage.state(case.own), broken)
 
 
+def _without_challenges(played: Played, routes: frozenset[str]) -> Played:
+    """`played` with the status alone of the answers of `routes` (`route_parity_cases.case`, `challenge`): the fresh
+    challenge of each side is its own."""
+    answers = [(route, status, None if route in routes else body) for route, status, body in played.answers]
+    return replace(played, answers=answers)
+
+
 def _params() -> list[Any]:
     found = []
     for name in sorted(cases.CASES):
@@ -354,6 +364,13 @@ def _params() -> list[Any]:
 
 def test_every_case_of_the_table_is_played() -> None:
     assert set(cases.CASES) == set(table.CASES)
+
+
+def test_the_steps_of_production_are_played_as_open_steps() -> None:
+    """The cases of `route_parity_production.py` (ADR-5312) are cases of the table, and none is a kept step."""
+    module = {name for name, case in cases.CASES.items() if case.play.__module__ == production_cases.__name__}
+    assert module == {"approval_passkey", "deploy_sign", "deploy_target", "release_approve"}
+    assert not module & {row.case for row in table.KEPT}
 
 
 def test_the_expected_failures_are_the_list_of_kept_steps() -> None:
@@ -379,6 +396,7 @@ def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str, ag
     assert [answer for answer in person.answers if answer[1] >= 300] == []
     assert {route for route, _status, _body in person.answers} == set(table.CASES[name])
     own = _played(name, agent)
+    person, own = _without_challenges(person, case.challenge), _without_challenges(own, case.challenge)
     pairs = [
         {"person": left, "agent": right}
         for left, right in zip(person.answers, own.answers, strict=False)

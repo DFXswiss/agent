@@ -61,6 +61,7 @@ from agent_platform import (
     optimize,
     orgskills,
     orguniquename,
+    ownkey,
     ownmac,
     prassign,
     prmerge,
@@ -122,6 +123,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     opssources.register,  # after `security`: `platform source` joins the group `platform`
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
     release_rollout.register,
+    ownkey.register,  # after `deploy`: the groups `release` and `deploy`
     creds.register,
     identities.register,
     release_overview.register,  # after `deploy`: the group `release`

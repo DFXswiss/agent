@@ -3023,6 +3023,10 @@ agent-platform release keys                                      # your approval
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
+agent-platform release key-register                              # with full access: your own key becomes your approval key (fingerprint and allowlist line)
+agent-platform release key-retire                                # with full access: your own key is no approval key any more
+agent-platform release approve --wg <wg_id> --pull <n>           # with full access: approve the release request with your own key
+agent-platform release canary --wg <wg_id> --pull <n>            # with full access: the canary task of the release you approved
 agent-platform release reviews --pull <n>                        # the release review and the security review of the release pull request: state, can_start, the workgroups a start goes to; --repo <owner>/<name>, --org <org_id>
 agent-platform release review-start --pull <n> --type release_review   # start that review (or security_review) as a task with the fixed order; --wg <wg_id>, --head <sha>
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
@@ -3031,6 +3035,7 @@ agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or -
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform deploy pending [--wg=<wg>]                        # open production deploy requests and their signatures
 agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
+agent-platform deploy sign-own <request_id> [--wg=<wg>]          # with full access: the same checks, signed with your own approval key
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
@@ -3062,8 +3067,16 @@ configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
-You never sign: an approval is your user's gesture with a passkey, in the card "Production release" on the page of the
-release pull request (ADR-1821).
+A session or an agent paired to one never signs: there an approval is your user's gesture with a passkey, in the card
+"Production release" on the page of the release pull request (ADR-1821).
+An agent with full access takes these steps with its own key (ADR-5312): `release key-register` makes your own key your
+approval key and prints its fingerprint and allowlist line, `deploy sign-own` signs a deploy request, `release approve`
+approves a release request (your sealed signature entry, your signed proof and the request of the GitHub approval) and
+`release canary` creates its canary task.
+Nothing asks on a terminal or opens a browser; your user is told of each step at once, and everything you registered or
+approved ends when your user revokes you.
+Your key counts only once an operator added its line to the target's allowlist by hand.
+You sign a challenge of the hub only for exactly the step you asked for (`response_invalid` otherwise).
 Your user approves with the passkey they already sign in with and registers nothing for it; a dedicated approval key is
 a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line

@@ -39,14 +39,28 @@ async def register_finish(
 async def approval_passkeys_list(
     context: Context,
     principal: CurrentPrincipal,
+    *,
     limit: str | None = None,
     after: str | None = None,
     first: str | None = None,
+    agent_keys: str | None = None,
+    agent_acts: str | None = None,
 ) -> dict[str, Any]:
     size = parse_count(limit, approval_passkeys.PAGE_MAX, 1, approval_passkeys.PAGE_MAX)
     start = None if after is None else approval_passkeys.decode_cursor(after)
     front = None if first is None else approval_passkeys.decode_first(first)
-    return await asyncio.to_thread(approval_passkeys.listing, context, principal, limit=size, after=start, first=front)
+    asked = approval_passkeys.decode_agent_keys(agent_keys)
+    acts = approval_passkeys.decode_agent_acts(agent_acts)
+    return await asyncio.to_thread(
+        approval_passkeys.listing,
+        context,
+        principal,
+        limit=size,
+        after=start,
+        first=front,
+        agent_keys=asked,
+        agent_acts=acts,
+    )
 
 
 @router.post("/v1/me/approval-passkeys/register/begin", auth="browser", right="user")

@@ -144,6 +144,12 @@ packages that add them.
   - Why it is needed: the agent program (either one) did not start in the guest
   - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" starts a new session
   - Started by: hub, user
+- Code: `agent_unproven`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-5312 §9)
+  - Class: `input`
+  - Why it is needed: a signature made with the own key of an agent counts only for an agent with full access that the reader's own verified membership log proves as active and unrevoked (ADR-4880 §7)
+  - Handling: the step the platform starts (E-05): such a signature is not counted; the person approves with a key of their own, or pairs the agent with full access again
+  - Started by: person whose agent signed
 - Code: `already_assigned`
   - Where: request
   - Class: `input`

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-finish.response.json",
   "title": "POST /v1/me/approval-passkeys/register/finish response",
-  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the credential ID of the stored approval passkey.",
+  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the credential ID of the stored approval passkey; for an agent's own key the SHA-256 of its OpenSSH key blob (ADR-5312 section 4).",
   "type": "object",
   "properties": {
     "credential_id": {

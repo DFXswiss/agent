@@ -53,7 +53,7 @@ import psycopg
 
 from agent_hub.agents import combinations, defaults
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.auth.approval_keys import OF_APPROVAL
+from agent_hub.auth.approval_keys import COUNTS
 from agent_hub.billing import credit
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import transaction
@@ -85,9 +85,11 @@ OWN_KEY = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is
 
 _REQUEST = "SELECT id, state FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 _APPROVED = (
-    "SELECT a.fingerprint FROM hub.release_approval a WHERE a.release_id = %s AND a.person_id = %s"
-    f" AND EXISTS ({OF_APPROVAL})"
+    "SELECT a.fingerprint, a.agent_id FROM hub.release_approval a WHERE a.release_id = %s AND a.person_id = %s"
+    f" AND {COUNTS}"
 )
+"""The approvals of the person for the release whose key is still active: their own, or the one their agent with full
+access gave with its own key (ADR-5312), which is the person's approval for the canary as well."""
 _OF_REQUEST = (
     "SELECT c.task_id FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
     " WHERE r.request_id = %s ORDER BY c.created_at DESC LIMIT 1"
@@ -227,7 +229,7 @@ def require(connection: Connection, user: UUID, wg: UUID, request: str) -> UUID:
         raise HubError("conflict", detail={"reason": "request_void"})
     release = cast(UUID, row[0])
     given = connection.execute(_APPROVED, (release, user)).fetchall()
-    if not any(gate.allowlisted(fingerprint) for (fingerprint,) in given):  # with its key active: it counts
+    if not any(gate.listed(fingerprint, agent) for fingerprint, agent in given):  # with its key active: it counts
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
     if connection.execute("SELECT 1 FROM hub.release_canary WHERE release_id = %s", (release,)).fetchone() is not None:
         raise HubError("conflict", detail={"reason": "exists"})

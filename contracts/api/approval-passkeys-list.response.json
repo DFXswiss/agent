@@ -28,6 +28,197 @@
       "type": "integer",
       "minimum": 0
     },
+    "agent_keys": {
+      "type": "array",
+      "description": "only with the query agent_keys=true: the approval keys of the caller's active agents with full access (ADR-5312 section 4), oldest first, empty on every page but the first: each agent's own Ed25519 signing key as the ssh-ed25519 line an operator lists, its fingerprint and its credential ID (the SHA-256 of its OpenSSH key blob). Such a key ends with the revocation of its agent.",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "credential_id": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "agent_id",
+          "credential_id",
+          "key",
+          "fingerprint",
+          "created_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "agent_acts": {
+      "type": "object",
+      "description": "only with the query agent_acts=true: what the caller's active agents with full access made for production with their own keys (ADR-5312 section 12), each row named with its agent and newest first, at most 50 of a kind and a mark that more exist; empty on every page but the first. devices: the deploy targets bound to such an agent, which end with its revocation until a member takes them over; approvals: the release approvals such an agent gave, with the state of the release request; signatures: the deploy signature entries such an agent stored, one per agent key and request. Only rows of the caller's own agents that are active with the generation the row names; metadata only, never a label or a sealed content.",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "target_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "created_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "version": {
+                "$ref": "../common.json#/$defs/positive"
+              }
+            },
+            "required": [
+              "agent_id",
+              "target_id",
+              "org_id",
+              "wg_id",
+              "created_at",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "devices_more": {
+          "type": "boolean"
+        },
+        "approvals": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "number": {
+                "$ref": "../common.json#/$defs/positive"
+              },
+              "request_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "ordered",
+                  "void"
+                ]
+              }
+            },
+            "required": [
+              "agent_id",
+              "org_id",
+              "wg_id",
+              "number",
+              "request_id",
+              "fingerprint",
+              "at",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "approvals_more": {
+          "type": "boolean"
+        },
+        "signatures": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "target_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "request_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "seq": {
+                "$ref": "../common.json#/$defs/positive"
+              }
+            },
+            "required": [
+              "agent_id",
+              "target_id",
+              "org_id",
+              "wg_id",
+              "request_id",
+              "fingerprint",
+              "at",
+              "seq"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "signatures_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "devices",
+        "devices_more",
+        "approvals",
+        "approvals_more",
+        "signatures",
+        "signatures_more"
+      ],
+      "additionalProperties": false
+    },
     "next_after": {
       "anyOf": [
         {

@@ -62,6 +62,7 @@ import psycopg
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, append_audits
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.errors import HubError
 from agent_hub.events.paging import CURSOR_MAX
 from agent_hub.events.routes import parse_count
@@ -167,8 +168,11 @@ _GRANTED = (
     " AND g.repo = lower(%(repo)s) AND g.base = 'main' AND g.revoked_at IS NULL"
     " AND (g.until IS NULL OR g.until > %(now)s))"
 )
-_BOUND = "EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id AND b.retired_at IS NULL)"
-_TARGET = "EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND d.retired_at IS NULL)"
+_BOUND = (
+    "EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id"
+    f" AND {deploy_targets.live('b')})"
+)
+_TARGET = f"EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND {deploy_targets.live('d')})"
 _START_IN = f"SELECT w.id{_GRANTED} AND w.org_id = %(org)s ORDER BY {_BOUND} DESC, {_TARGET} DESC, w.id LIMIT %(limit)s"
 """The first workgroups the person may write and has a live grant in (`wg_access_user`, `merge_grant_open`): the write
 access before the limit, so a grant in a workgroup the person only reads takes no place. The one of the bound production

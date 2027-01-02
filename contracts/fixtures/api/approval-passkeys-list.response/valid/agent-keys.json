@@ -1,0 +1,16 @@
+{
+  "rp_id": "agent.dfx.swiss",
+  "approval_passkeys": [],
+  "sign_in_passkeys": [],
+  "sign_in_unusable": 0,
+  "agent_keys": [
+    {
+      "agent_id": "0193d5c4-8f00-7000-8000-0000000000c1",
+      "credential_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "created_at": "2027-01-01T12:00:00.000Z"
+    }
+  ],
+  "next_after": null
+}

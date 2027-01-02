@@ -758,6 +758,23 @@ async def opened_for_release(context: Any, person: str, slug: str) -> AsyncItera
     raise cache.CredentialUnavailable(reason)
 
 
+async def org_for_release(context: Any, person: str, slug: str) -> str:
+    """The organization whose App record `slug` opens for the review of a release `person` approved: the one
+    `opened_for_release` writes with. The executor names it itself, from the records it holds, when it judges the act
+    of an agent by the verified log of that organization (ADR-4880 section 7); `CredentialUnavailable` as there."""
+    reason = "missing"
+    for record in await _app_records(context, person):
+        try:
+            async with identities.opened(context, record) as body:
+                found = app.app_of(body)
+        except cache.CredentialUnavailable as unavailable:
+            reason = unavailable.reason
+            continue
+        if found is not None and found.slug == slug:
+            return record.owner
+    raise cache.CredentialUnavailable(reason)
+
+
 async def primary_record_id(conn: AsyncConnection[Any], operation: Acting) -> str | None:
     """The record ID of the task owner's cached primary `github` record."""
     user = identity_user(operation)

@@ -9,6 +9,9 @@
 - `bound_target`: that one target for a reader of the workgroup (the rollout steps of section 11), None without it.
 - `allowlisted`: an approval key counts only when its fingerprint is one of the receiving device's allowlisted keys
   (`trust.Trust.fingerprints`), else `key_not_allowlisted`.
+- `verify_agent`, `agent_allowlisted`, `counted`: the same for the approval of a person's agent with full access
+  (ADR-5312), which signs with its own Ed25519 key: the SSHSIG over the text, the device's list of the keys of agents
+  (`trust.Trust.agent_fingerprints`), and the count in which an agent never adds to what its person gave.
 - `check_merge`: the executor's check right before its single write of a merge into `main` of `dfxswiss/agent`
   (ADR-1821 section 5): the merge request is of origin `release` and linked to an ordered release request whose text
   still parses and names exactly its pull request and head; the trust holds and the request's target is still the
@@ -24,6 +27,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -31,7 +35,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.auth.approval_keys import OF_APPROVAL
+from agent_hub.auth.approval_keys import OF_AGENT, OF_APPROVAL
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
@@ -50,15 +54,19 @@ _ORDERED = (
     " AND wg_id = %s AND state = 'ordered' AND merge_owner"
 )
 _PROOFS = (
-    "SELECT a.fingerprint, a.signature, p.public_key FROM hub.release_approval a JOIN hub.release_request q"
-    f" ON q.id = a.release_id CROSS JOIN LATERAL ({OF_APPROVAL}) p"
+    "SELECT a.fingerprint, a.signature, p.public_key, a.person_id, a.agent_id FROM hub.release_approval a"
+    " JOIN hub.release_request q ON q.id = a.release_id"
+    f" CROSS JOIN LATERAL (SELECT k.public_key FROM ({OF_APPROVAL}) k WHERE a.agent_id IS NULL"
+    f" UNION ALL SELECT g.sig_pub FROM ({OF_AGENT}) g WHERE a.agent_id IS NOT NULL) p"
     " WHERE a.release_id = %s AND EXISTS (SELECT 1 FROM hub.deploy_entry e WHERE e.target_id = q.target"
     " AND e.kind = 'signature' AND e.request = q.request_id AND e.fingerprint = a.fingerprint"
-    " AND e.by_user = a.person_id)"
+    " AND e.by_user = a.person_id AND e.by_agent IS NOT DISTINCT FROM a.agent_id)"
     " ORDER BY a.at, a.id"
 )
 """The stored approvals of a request whose sealed signature entry the approving person stored in the device's mailbox
-(device first): an approval without it, or with only another member's entry, never counts for the write."""
+(device first): an approval without it, or with only another member's entry, never counts for the write. The approval
+of an agent with full access (`a.agent_id`, ADR-5312) comes with the agent's own key while that agent is active
+(`OF_AGENT`), and its entry is the one that agent stored."""
 
 
 @dataclass(frozen=True)
@@ -135,18 +143,63 @@ def allowlisted(fingerprint_: str) -> bool:
     return found is not None and fingerprint_ in found.fingerprints
 
 
+def agent_fingerprint(key: bytes) -> str:
+    """The fingerprint of the approval key of an agent: `SHA256:` of the OpenSSH key blob of its Ed25519 key."""
+    return sshsig.fingerprint(sshsig.ed25519_key_blob(key))
+
+
+def verify_agent(signature: str, text: str, key: bytes) -> str:
+    """Verify the approval of an agent with full access (ADR-5312): an armored Ed25519 SSHSIG of the agent's own key
+    over exactly the release text in the namespace `dfx-deploy-prd`, as the receiving device verifies it with its
+    `allowed_signers`; its key fingerprint, `signature_invalid` otherwise."""
+    failed = False
+    try:
+        sshsig.verify_ed25519(sshsig.blob_of_armored(signature), text.encode("ascii"), key, sshsig.NS_PRD)
+    except CryptoError:
+        failed = True
+    if failed:
+        raise HubError("signature_invalid")
+    return agent_fingerprint(key)
+
+
+def agent_allowlisted(fingerprint_: str) -> bool:
+    """The key of `fingerprint_` is one of the approval keys of agents the receiving device allowlists (memory only);
+    a passkey of that fingerprint never counts here, nor an agent's key in `allowlisted`."""
+    found = trust.current()
+    return found is not None and fingerprint_ in found.agent_fingerprints
+
+
+def listed(fingerprint_: str, agent: object) -> bool:
+    """`allowlisted` for the key of a person (`agent` None), `agent_allowlisted` for the key of an agent."""
+    return allowlisted(fingerprint_) if agent is None else agent_allowlisted(fingerprint_)
+
+
+def counted(rows: Iterable[tuple[str, object, object]]) -> int:
+    """How many approvals the rows `(fingerprint, person, agent)` of approvals that count make (ADR-5312 section 7):
+    every distinct key of a person is one, and the approvals of the agents of one person are one together, and none
+    beside an approval that person gave with a key of their own. An agent so never adds to what its person gave."""
+    found = list(rows)
+    keys = {fingerprint_ for fingerprint_, _person, agent in found if agent is None}
+    persons = {person for _fingerprint, person, agent in found if agent is None}
+    agents = {person for _fingerprint, person, agent in found if agent is not None}
+    return len(keys) + len(agents - persons)
+
+
 def _verified(proofs: list[tuple[Any, ...]], text: str, rp: Relying) -> int:
-    """The number of distinct allowlisted fingerprints whose stored signature verifies again with its key's current
-    point."""
-    good: set[str] = set()
-    for stored, signature, point in proofs:
+    """The number of approvals (`counted`) of allowlisted keys whose stored signature verifies again with its key's
+    current value: the point of a person's passkey, or the own key of the agent that approved."""
+    good: list[tuple[str, object, object]] = []
+    for stored, signature, key, person, agent in proofs:
         try:
-            found = verify_approval(str(signature), text, bytes(point), rp)
+            if agent is None:
+                found = verify_approval(str(signature), text, bytes(key), rp)
+            else:
+                found = verify_agent(str(signature), text, bytes(key))
         except HubError:
             continue
-        if found == stored and allowlisted(found):
-            good.add(found)
-    return len(good)
+        if found == stored and listed(found, agent):
+            good.append((found, person, agent))
+    return counted(good)
 
 
 def _parsed(text: str) -> Release | None:

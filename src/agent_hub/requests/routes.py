@@ -287,6 +287,6 @@ async def ask_release_review(context: Context, principal: ActiveDevice, id: str,
 
     def work(connection: Any) -> dict[str, Any]:
         row = store.asked_write(connection, device, request_id, now, kinds=(review.KIND,), root_key=root)
-        return review.ask(connection, row.id, now)
+        return review.ask(connection, row.id, now, agent=None if row.sender == row.user_id else row.sender)
 
     return await _in_transaction(context, work)

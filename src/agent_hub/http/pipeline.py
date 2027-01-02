@@ -151,9 +151,14 @@ def check_auth(
     (`step_gated`), so an agent paired to a session is not refused its step here."""
     if principal.kind == "agent":
         state = principal.attributes.get("state")
-        in_session = session_paired(principal)
         if not agent_allowed(
-            method, path or "", spec.auth, state, in_session=in_session, confirmed_steps=confirmed_steps
+            method,
+            path or "",
+            spec.auth,
+            state,
+            in_session=session_paired(principal),
+            confirmed_steps=confirmed_steps,
+            production=steps_confirmable(principal),
         ):
             raise HubError("forbidden")
         return

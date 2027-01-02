@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-begin.request.json",
   "title": "POST /v1/me/approval-passkeys/register/begin request",
-  "description": "Body of POST /v1/me/approval-passkeys/register/begin (03-api.md section 4.1b): a fresh assertion of an active sign-in passkey of the caller over the challenge of POST /v1/me/recovery/begin, as for a further sign-in passkey (04-crypto.md section 5.6).",
+  "description": "Body of POST /v1/me/approval-passkeys/register/begin (03-api.md section 4.1b): a fresh assertion of an active sign-in passkey of the caller over the challenge of POST /v1/me/recovery/begin, as for a further sign-in passkey (04-crypto.md section 5.6); or own_key of the person's agent with full access, which makes no gesture and proves the step with its own key (ADR-5312 section 4).",
   "type": "object",
   "properties": {
     "assertion": {
@@ -38,10 +38,24 @@
         "signature"
       ],
       "additionalProperties": false
+    },
+    "own_key": {
+      "type": "boolean",
+      "const": true,
+      "description": "the caller is the person's agent with full access and registers its own signing key as its approval key (ADR-5312 section 4); never beside assertion, and 400 request_invalid from a browser session"
     }
   },
-  "required": [
-    "assertion"
+  "oneOf": [
+    {
+      "required": [
+        "assertion"
+      ]
+    },
+    {
+      "required": [
+        "own_key"
+      ]
+    }
   ],
   "additionalProperties": false
 }

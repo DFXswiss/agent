@@ -126,6 +126,62 @@ def refused(call: Callable[[], object]) -> str:
     return str(error.value.code)
 
 
+def test_the_key_of_an_agent_counts_only_for_an_agent_the_readers_log_proves() -> None:
+    """ADR-5312 section 9: the reader decides by its own verified log what the own key of an agent is worth. The key of
+    an agent the log proves counts, the key of any other agent is `agent_unproven` and adds nothing, and a key that is
+    no agent's counts as before. Red on the old state: every Ed25519 signature that verified was counted."""
+    box = Box()
+    text = request_text()
+    rid = box.propose(text)
+    proven, unproven, person = (Ed25519PrivateKey.generate() for _ in range(3))
+    for key in (proven, unproven, person):
+        box.sign(text, approver_sig(text, key))
+    standing = {ed25519_public_raw(proven): True, ed25519_public_raw(unproven): False}
+    asked: list[bytes] = []
+
+    def agents(raw: bytes) -> bool | None:
+        asked.append(raw)
+        return standing.get(raw)
+
+    read = approval.read(box.items, box.target, agents)
+    prints = [sshsig.fingerprint(sshsig.ed25519_key_blob(ed25519_public_raw(key))) for key in (proven, person)]
+    assert approval.state_of(read, rid, NOW).fingerprints == tuple(prints)
+    assert [(found.kind, found.request_id, found.code) for found in read.refused] == [
+        ("signature", rid, "agent_unproven")
+    ]
+    assert asked == [ed25519_public_raw(key) for key in (proven, unproven, person)]
+    # a signature that does not verify is refused for that, before the log is asked
+    asked.clear()
+    other = approver_sig(request_text(), unproven)
+    assert refused(lambda: approval.verify_approval(other, text, agents)) == "signature_invalid"
+    assert asked == []
+    # without a log of its own the reader counts as before (the approval page of a person's browser)
+    assert len(approval.state_of(box.read(), rid, NOW).fingerprints) == 3
+
+
+def test_a_log_the_reader_could_not_read_is_named_as_that_and_never_as_the_agents_fault() -> None:
+    """A reader whose hub did not answer cannot tell what the key of an agent is worth: the signature is not counted,
+    and its refusal names the missing log (`log_unavailable`), not the agent (`agent_unproven`)."""
+    box = Box()
+    text = request_text()
+    rid = box.propose(text)
+    agent, person = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    for key in (agent, person):
+        box.sign(text, approver_sig(text, key))
+
+    def agents(raw: bytes) -> bool | None:
+        if raw == ed25519_public_raw(agent):
+            raise approval.Refused("log_unavailable")
+        return None
+
+    read = approval.read(box.items, box.target, agents)
+    counted = sshsig.fingerprint(sshsig.ed25519_key_blob(ed25519_public_raw(person)))
+    assert approval.state_of(read, rid, NOW).fingerprints == (counted,)
+    assert [(found.kind, found.request_id, found.code) for found in read.refused] == [
+        ("signature", rid, "log_unavailable")
+    ]
+
+
 def test_an_open_request_counts_distinct_keys() -> None:
     box = Box()
     text = request_text()
