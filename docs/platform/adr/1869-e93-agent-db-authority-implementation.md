@@ -70,8 +70,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
    A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
-   One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read or a look that goes ahead alone (`decide._Pass.step`).
-   Of what was decided since the walk began it keeps only what it did not pass yet, and at most 4,096 pull requests; one more is decided again at its turn.
+   One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).
+   Of what was decided by its name, as a find or in the batch since the walk began it keeps an open pull request until the walk over the open ones passed it and an ended one until the walk over the ended ones did, and at most 4,096 of both; one more is decided again at its turn.
    What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
    When a page of it fails, the ended pull requests have their turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.

@@ -168,7 +168,8 @@ view that called its facts current is logged.
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
 the merge executor), a view the ageing step marked or restored, an ended decision and the reviews of an ended pull
 request. A decision that says the same again sends nothing. While a pass decides many, one frame names the changes of
-at most `TELL_SECONDS`, and none waits for a look that goes ahead alone or for another statement that is no decision.
+at most `TELL_SECONDS`, besides the look, the step back or the decision that runs then, and none waits for another
+statement or is lost with an error that ends the pass.
 
 Every statement stays within the maximum on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
@@ -196,7 +197,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -255,7 +256,7 @@ EXPIRY_SECONDS = 0.05
 (`_next`): so many views that age one after the other bring no look each between short decisions. What `outdated` brings
 does not wait for it (`_Snapshot.walks`)."""
 TELL_SECONDS = 0.25
-"""The longest a pass keeps a stored change from its pages while it decides on, besides the decision that runs then
+"""The longest a pass keeps a stored change from its pages while it decides on, besides the step that runs then
 (`_Pass.tell`): one frame then names the changes of many pull requests of an organization, and a frame per pull request
 never floods its pages. It counts from the last frame that was sent."""
 ASKED_MAX = 4096
@@ -616,13 +617,14 @@ class _Walk:
 
     ranges: dict[str, tuple[UUID, int]]
     """The statements that are not done yet, each with the last key whose turn came: its next page begins after it."""
-    decided: set[tuple[UUID, int]] = field(default_factory=set)
-    """Those decided otherwise since the walk began, by their name, as a find or in the batch, that it did not pass yet;
-    at most `ASKED_MAX`: one more has its turn all the same."""
+    decided: dict[tuple[UUID, int], str] = field(default_factory=dict)
+    """Those decided otherwise since the walk began, by their name, as a find or in the batch, each with the statement
+    that lists it, which did not pass it yet; at most `ASKED_MAX`: one more has its turn all the same."""
 
-    def ahead(self, key: tuple[UUID, int]) -> bool:
-        """Whether the turn of `key` can still come."""
-        return any(key > after for after in self.ranges.values())
+    def ahead(self, key: tuple[UUID, int], statement: str) -> bool:
+        """Whether the turn of `key` in the range of `statement` can still come. One that ends after its turn among the
+        open ones is named by that event."""
+        return statement in self.ranges and key > self.ranges[statement]
 
 
 _WALK: list[_Walk | None] = [None]
@@ -1575,7 +1577,10 @@ def run(context: Any) -> dict[str, int]:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
         if not on or work.rests(at):
             if error is not None:
-                raise error
+                try:
+                    work.tell()  # no later pass does: nothing of it changes again
+                finally:
+                    raise error
             return work.counted
         knew = _KNOWN[0]
 
@@ -1640,8 +1645,7 @@ class _Pass:
         further look (`_next`)."""
 
     def look(self) -> None:
-        """One look at every view, alone, after what the pages still have to hear."""
-        self.tell()
+        """One look at every view, alone."""
         look = _Look(self.context)
         look.run()
         self.seen(look)
@@ -1691,13 +1695,14 @@ class _Pass:
     def step[T](self, work: Callable[[], T], at: _At = _At.STATEMENT) -> T:
         """`work`, a step of the pass that is no look, after what goes before it (`_next`): one look at most, and what
         events named, once, also during that look. After either a further look runs beside it. What the pages still have
-        to hear goes before a statement that is no decision: only the end of a decision sends it, and after an error of
-        the statement no later pass would, since nothing of it changes again."""
-        if at is _At.STATEMENT:
-            self.tell()
+        to hear goes before a statement that is no decision, and what waited `TELL_SECONDS` before any step and after a
+        look alone: so nothing waits longer than that and one step, and a look before each decision brings no frame
+        each."""
+        self._tell_due(at_once=at is _At.STATEMENT)
         found, seen = self.next(at)
         if found is _Next.LOOK:
             self.look()
+            self._tell_due()
             found, seen = self.next(at)
         if found is _Next.EVENTS:
             self.events(seen)
@@ -1748,7 +1753,7 @@ class _Pass:
         show, at most every `TELL_SECONDS`."""
         self.step(partial(self._decide, key, named=True), _At.DECISION)
 
-    def turn(self, key: tuple[UUID, int], decided: set[tuple[UUID, int]], *, named: bool) -> None:
+    def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> None:
         """The turn of a pull request in the batch, or `named` in the walk over every one, after what happened since.
         Not when it is among those `decided` since that began, as a find or by its name, also right before this step:
         that decision read all that the turn stands for."""
@@ -1794,8 +1799,10 @@ class _Pass:
             self.undecided.pop(key, None)
         if outcome != "failed":
             self.decided.add(key)
-            if (walk := _WALK[0]) is not None and len(walk.decided) < ASKED_MAX and walk.ahead(key):
-                walk.decided.add(key)
+            walk, lists = _WALK[0], _ENDED_VIEWS if outcome == "not_open" else _OPEN
+            written = named or lists is _OPEN  # the batch writes no reviews of an ended one, which keeps its turn
+            if walk is not None and written and len(walk.decided) < ASKED_MAX and walk.ahead(key, lists):
+                walk.decided[key] = lists
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
         for decision in changed:
             stored(decision, self.context.clock)
@@ -1803,8 +1810,7 @@ class _Pass:
         if not named and any(decision.found for decision in changed):
             # the cycle is the safety net alone: what it finds is a defect of the event path (KONZEPT E-105)
             LOG.warning("evaluation.decide repo=%s number=%d changed without an event that named it", repo_id, number)
-        if _monotonic() - self.told_at >= TELL_SECONDS:
-            self.tell()
+        self._tell_due()
 
     def events(self, seen: _Snapshot) -> None:
         """What happened since the pass began, before its next pull request: those named meanwhile are decided now, and
@@ -1875,9 +1881,11 @@ class _Pass:
             for key in found:
                 self.turn(key, walk.decided, named=True)
                 walk.ranges[statement] = key
+                if walk.decided.get(key) == statement:
+                    del walk.decided[key]
             if len(found) < BATCH:
                 del walk.ranges[statement]
-            walk.decided = {key for key in walk.decided if walk.ahead(key)}
+            walk.decided = {key: lists for key, lists in walk.decided.items() if walk.ahead(key, lists)}
             self.decided.clear()  # the turns of the batch are over
             if len(found) < BATCH:
                 return
@@ -1890,6 +1898,11 @@ class _Pass:
         self.orgs |= over
         if ended:
             self.counted[ENDED] = self.counted.get(ENDED, 0) + ended
+
+    def _tell_due(self, *, at_once: bool = False) -> None:
+        """Tell the pages when the last frame is `TELL_SECONDS` ago, or `at_once`."""
+        if at_once or _monotonic() - self.told_at >= TELL_SECONDS:
+            self.tell()
 
     def tell(self) -> None:
         """Send the frame `pulls` of the organizations whose pages show something else since the last call, and begin
