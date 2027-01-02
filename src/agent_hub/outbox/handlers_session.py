@@ -3,7 +3,8 @@
 The step itself is `agent_hub.sessions.transitions.apply` (HUB-09) with the device as reporter: it checks
 `device:session` (`404 not_found` for an unknown session, `403 forbidden` for a session of another device), the reason
 of the state and the state machine (`400 request_invalid` for a refused step, which the push acknowledges as
-`rejected`, the result names the hub's state of the session, HOT-44); the current state again changes nothing. A
+`rejected`, the result names the hub's state of the session, HOT-44); the current state again changes no state, only
+what it says of the VM (`_correct_vm`) or the wait. A
 transition with `resync` (HOT-44) is the runner's full current state after such a refusal: the hub takes it from
 every state that has not begun to end (`agent_hub.sessions.derive.resync_step`). `at` is the device clock, the
 receive time is the push's. A transition that names its VM (`vm_id`, ADR-075: a workgroup may have several VMs on
@@ -59,8 +60,8 @@ SET_VM = (
 FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
 copy of a step cannot bring a former one back with it."""
-CORRECT_VM = SET_VM + " AND s.vm_id IS DISTINCT FROM %s AND s.ended_at IS NULL RETURNING s.org_id"
-"""The same for a session with another VM as well, for the newest step alone (`_fill_vm`)."""
+CORRECT_VM = SET_VM + " AND s.vm_id IS DISTINCT FROM %s RETURNING s.org_id"
+"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`)."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -116,13 +117,24 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
     `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brings."""
     if body.vm_id is None:
         return
-    values = (body.vm_id, body.session_id, item.device, body.vm_id)
     if newest and not item.push.ahead and body.state != VM_READY:
-        filled = item.connection.execute(CORRECT_VM, (*values, body.vm_id)).fetchone()
-    else:
-        filled = item.connection.execute(FILL_VM, values).fetchone()
+        _correct_vm(item, body)
+        return
+    values = (body.vm_id, body.session_id, item.device, body.vm_id)
+    filled = item.connection.execute(FILL_VM, values).fetchone()
     if filled is not None:
         item.effects.org_frame(filled[0], "session", rows.session_frame(item.connection, body.session_id))
+
+
+def _correct_vm(item: ItemContext, body: SessionTransitionBody) -> None:
+    """Give a session the VM the report of the state it is in names, and show it when it is another one (`CORRECT_VM`).
+    Its frame names the same newest transition as the frame of the step itself, which `apply` read before:
+    `vm_corrected` tells the page which of the two is the newer one, in whatever order they arrive."""
+    values = (body.vm_id, body.session_id, item.device, body.vm_id, body.vm_id)
+    corrected = item.connection.execute(CORRECT_VM, values).fetchone()
+    if corrected is not None:
+        frame = {**rows.session_frame(item.connection, body.session_id), "vm_corrected": True}
+        item.effects.org_frame(corrected[0], "session", frame)
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
@@ -163,10 +175,10 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+    item.effects.extend(applied.effects)
     if body.vm_id is not None:
-        item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
+        _correct_vm(item, body)
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:
         remote.jobs(item.connection, body.session_id, body.jobs, item.now, item.effects)  # ADR-631 section 5
-    item.effects.extend(applied.effects)
