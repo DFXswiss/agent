@@ -38,7 +38,8 @@ row either, which a hub of a release without this lock can hold during a deploym
 can finish last. So under the lock a read compares the time it asked with the stored one (`read_at`): an older answer,
 failure or hold than the stored answer changes nothing and tells nobody, and so does an older failure or hold than the
 stored failure. An older answer after a newer failure is kept, and so are that failure and its next try; only where
-`NOTE` made the repository due again since does it end that failure. A hold is no result: an older failure replaces it.
+`NOTE` or `TAKEN` made the repository due again since does it end that failure. A hold is no result: an older failure
+replaces it.
 
 Where the repository became due again after a read asked (`NOTE`, `TAKEN`, `SOON`, the next try of a failure), a
 failure or a hold of that read changes nothing either, and the repository is read at once. A reopening does not make one
