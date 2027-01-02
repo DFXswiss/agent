@@ -30,6 +30,7 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the maximum holds for every single request.
 - The hub writes a duration with one decimal, so a request of 500.04 ms reads `ms=500.0 max_ms=500 budget=over`; the script honours the flag and enters 500.01 ms, over the maximum.
+  The same holds for a maximum with more decimals: `ms=500.0 max_ms=500.03 budget=over` enters 500.04 ms, so the verdict of the hub stands and the row keeps its `ignored_until`.
 - `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over its maximum (`over_max`); the first feed creates it.
   A count of the time before 2026-12-30 said how many were over 100 ms and proves nothing about the maximum, so the one that stood there went with `--judge`.
   A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
