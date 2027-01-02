@@ -161,7 +161,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   While only that proof is missing, the head waits for it until `RERUN_WAIT_SECONDS` plus `CI_WAIT_SECONDS` (25 minutes) after the start before it; then `fix_checks` follows.
   Only a check run with a known check suite counts a workflow as stopped, so two missing IDs never match.
   Since then a lost second run without a suite no longer shows in `check_details.FIRST_LOSS`, so the further start also leaves out each workflow that ran more than once (`check_details.RETRIED`).
-  Amended on 2027-01-02 (#5713): every attempt of a run counts as a run there and in `check_details.FIRST_LOSS`, and one that ended without a job does not (`checks.without_job`).
+  Amended on 2027-01-02 (#5713): every attempt of a run counts as a run there and in `check_details.FIRST_LOSS`, but for the last attempt of a run that ended without a job (`checks.without_job`).
+  GitHub's list of the runs says only what became of the last attempt, so every earlier one counts.
+  Since #5739 the earlier attempts count also when the last one was skipped; before, the whole run was left out and its workflow could run a third time.
   A workflow whose second run could not start therefore still counts as lost for the first time and gets the further start, and one that was re-run under the same run ID and lost again does not.
   The claim of the further start asks for the proof until the end of the wait again (`live._waited_out`), so one planned before #5601 on an earlier proof waits for newer facts.
   A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
@@ -607,6 +609,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Such a step is `between_passes` only within a pass after something that can end that very status (`parity.LIFTS`), so a light run that ends at a held head excuses nothing.
     The two holds are kept apart (#3633): the end of a wait for a person ends `waits_for` alone, and `earlier_open` ends with the last of the named pull requests, never while one of them is open.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
+    Since #5739 the wait after the first second start of a head counts `CI_WAIT_SECONDS` longer, 25 minutes in all, since the planner may wait that long for the proof of a further one (section 5) and no row keeps whether it did.
+    So a fix without an intent is no difference when the pull request left the head before that wait and one pass were over.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
   - A re-run is recorded as soon as one job is red, while other light runs may still go (`runs.going`); one of those that ends red belongs to it where an attempt of it followed (changed by #4916: before, it was always asked for).
   - A state the planner sees right after statuses `assessment_pending` may have begun since the first of them, so a job given meanwhile can be the one it orders then.
@@ -733,6 +737,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     A start marked `records` leaves out a workflow that ran before (#3801), so one with a run that may be from before is not judged where it decides (`parity._ran`).
     Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._kept_going`).
     Since #5155 the same holds for the workflows that still ran by then; the days of the last week are compared again (`parity_store.RULES`).
+    Since #5739 it holds for the further start of a head also for the workflows that had run more than once by then, counted as `check_details.RETRIED` counts them (`parity._ran_again`); those days are compared again as well.
     While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
   - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
   - The runs of one start: all within one hour, those whose event or begin nobody kept included.

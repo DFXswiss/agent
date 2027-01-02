@@ -986,8 +986,9 @@ class Facts:
     """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended,
     when no other check of it is red (`store.timed_out_of`); empty while the hub does not lead."""
     first_loss: bool = False
-    """Each workflow such an end stopped has no other run of the head (`automerge.check_details.FIRST_LOSS`), so the hub
-    still starts it once more (`_second_start`); false while the hub does not lead."""
+    """Each workflow whose newest run such an end is known to have stopped ran once on the head, so the hub still starts
+    it once more (`_second_start`). Every attempt of a run counts, but for its last one when that had no job
+    (`automerge.check_details.FIRST_LOSS`); false while the hub does not lead."""
     fix_open: bool = False
     """Auto-fix (ADR-1088) ordered the conflict of the head and that order still stands (`autofix.store.repairing`),
     read only while the hub leads: the machine orders no second one."""

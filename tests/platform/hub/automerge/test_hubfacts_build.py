@@ -1038,13 +1038,27 @@ def test_a_workflow_whose_second_run_was_lost_without_a_suite_is_named_as_retrie
           _ended("b.yml", "cancelled", 2)], None, True, [".github/workflows/a.yml"]),
         # only its third attempt had no job
         ([{**_ended("a.yml", "startup_failure", 1), "run_attempt": 3}], 1, None, None),
+        # it ran twice under one ID, and its third attempt was skipped: both earlier ones count
+        ([{**_ended("a.yml", "skipped", 1), "run_attempt": 3}, _ended("b.yml", "cancelled", 2)],
+         None, True, [".github/workflows/a.yml"]),
+        ([{**_ended("a.yml", "skipped", 1), "run_attempt": 3}, _ended("b.yml", "cancelled", 2)], 1, None, None),
+        ([_ended("a.yml", "cancelled", 1), {**_ended("a.yml", "skipped", 3, hour=11), "run_attempt": 2}],
+         1, None, None),
+        # it ran once, and nothing started it once more
+        ([{**_ended("a.yml", "skipped", 1), "run_attempt": 2}], 1, True, None),
+        # a skipped run decides nothing beside one that passed
+        ([_ended("a.yml", "success", 1), {**_ended("a.yml", "skipped", 3, hour=11), "run_attempt": 2},
+          _ended("b.yml", "cancelled", 2)], None, True, None),
     ],
-    ids=["beside another first loss", "alone", "an attempt", "an attempt without a suite", "a third attempt"],
+    ids=["beside another first loss", "alone", "an attempt", "an attempt without a suite", "a third attempt",
+         "a skipped third attempt", "a skipped third attempt with a suite", "a skipped attempt of a second run",
+         "a skipped second attempt", "a skipped attempt after a pass"],
 )  # fmt: skip
 def test_a_second_run_is_an_attempt_or_a_run_that_had_a_job(
     rules: Rules, runs: list[dict[str, Any]], suite: int | None, first: bool | None, retried: list[str] | None
 ) -> None:
-    """Red before: a run without a job counted as the second run, and the second attempt of a run did not."""
+    """Red before: a run without a job counted as the second run, and the second attempt of a run did not; and a run
+    whose last attempt was skipped lost its earlier attempts, so the further start gave its workflow a third one."""
     read = world()
     read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": runs}
     read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
