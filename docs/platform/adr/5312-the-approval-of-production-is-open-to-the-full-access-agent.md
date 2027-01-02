@@ -167,7 +167,11 @@ Its own list of keys and its own clock decide as before, and its operator remove
 
 **A reader of a mailbox** (`agent_hub.deploy.approval`, the agent tool's `deploy pending`, `deploy sign` and `deploy sign-own`).
 The signature of an agent's own key counts only for an agent with full access that the reader's own verified log proves as active and unrevoked (`agent_unproven` otherwise).
-While a log of the person is missing, no key of an agent counts.
+While a log of the person is missing, no key of an agent counts, and the reason is `log_unavailable`, never `agent_unproven`.
+
+**No answer is never a refusal of the agent.**
+A receiver that gets no answer does not act, and it names what it could not reach as the reason: the central executor ends `review_unreachable` when the hub does not answer or when it holds no verified log of its organization, and a reader of a mailbox says `log_unavailable`.
+Neither reports a lack of rights, a revocation or an invalid request for it, because what could not be read proves nothing against anybody.
 
 ### 10. The commands of the agent tool
 

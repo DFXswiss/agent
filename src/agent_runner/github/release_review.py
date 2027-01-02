@@ -56,6 +56,11 @@ when all of this holds, and asks for nothing of the person:
 An agent whose log proves no kind of access, a session's agent and a body of the person's form from an agent end
 `review_invalid`.
 
+**No answer is never a refusal of the agent.** When the hub does not answer the question before the write, or the
+executor holds no verified log of its organization, nothing is written and the outcome is `review_unreachable`: it
+names what could not be reached, never `review_invalid` or a lack of rights, because what could not be read proves
+nothing against anybody.
+
 **That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
 and none between two tries; beside it GitHub is only told to make the App's token for this write, for the installation
 the App's record names (`ops.write_client`): nothing is read there.
@@ -246,7 +251,10 @@ async def _agent_approved(flow: Flow, now: datetime) -> tuple[Release, Proven]:
     book = book_for(flow.context)
     log = book.log(org)
     if log is None:
-        raise Ended(INVALID)
+        # the device holds no verified log of the organization: nothing is written, and the reason is the missing
+        # log, never a fault of the request or of the agent (what could not be read proves nothing against anybody)
+        flow.service.line(f"release_review request_id={flow.id} log=missing")
+        raise Ended(UNREACHABLE)
     others = [found.state for name in book.acting_orgs() if name != org and (found := book.log(name)) is not None]
     return approved_by_agent(
         flow.body,

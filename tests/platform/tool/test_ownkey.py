@@ -12,17 +12,21 @@ import hashlib
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.deploy import mailbox, sshsig
-from agent_platform import devicereq, ownkey
+from agent_platform import deploy, devicereq, ownkey
 from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.deploy import approval
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import x25519_public_raw
+from agent_runner.crypto.log import verify
+from agent_runner.crypto.log.vectors import ORG, access_builder, sig_pk
 from agent_runner.crypto.request import open_request
 
 from .conftest import Tool
@@ -215,6 +219,31 @@ def test_the_agent_signs_a_deploy_request_with_its_own_key(
     code, refused = tool.run("deploy", "sign-own", "0" * 64)
     assert (code, refused["error"]) == (1, "not_found")
     assert len(device.entries) == before + 1
+
+
+def test_a_log_the_reader_could_not_read_is_named_as_that_and_never_as_the_agents_fault() -> None:
+    """ADR-5312 section 9: while a log of the user could not be read (the hub did not answer), the reader counts no key
+    of an agent, and says why: `log_unavailable`, never `agent_unproven`. A key of no agent is judged as before."""
+    state = verify.verify_log(access_builder().entries, sig_pk("alice")).state
+
+    class Reader:
+        def __init__(self, logs: list[Any] | None) -> None:
+            self.logs = logs
+
+        def org_log(self, org: str) -> Any:
+            return SimpleNamespace(state=state)
+
+        def all_user_logs(self) -> list[Any] | None:
+            return self.logs
+
+    bot = b64u_decode(sig_pk("bot"))
+    unread = deploy._agents(cast(Any, Reader(None)), ORG)
+    with pytest.raises(approval.Refused) as refused:
+        unread(bot)
+    assert refused.value.code == "log_unavailable"
+    assert unread(b"\x01" * 32) is None
+    read = deploy._agents(cast(Any, Reader([SimpleNamespace(state=state)])), ORG)
+    assert read(bot) is True
 
 
 def approve(tool: Tool, gate: Gate) -> tuple[int, Json]:

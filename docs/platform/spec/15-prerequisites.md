@@ -150,6 +150,12 @@ packages that add them.
   - Why it is needed: a signature made with the own key of an agent counts only for an agent with full access that the reader's own verified membership log proves as active and unrevoked (ADR-4880 §7)
   - Handling: the step the platform starts (E-05): such a signature is not counted; the person approves with a key of their own, or pairs the agent with full access again
   - Started by: person whose agent signed
+- Code: `log_unavailable`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending`, `deploy sign` and `deploy sign-own`, ADR-5312 §9)
+  - Class: `technical`
+  - Why it is needed: the reader judges the key of an agent by its own verified membership logs, and one of them could not be read: the hub did not answer, or the log did not verify
+  - Handling: the step the platform starts (E-05): the signature is not counted while the log is missing, and the reason names the log, never the agent; the command is run again when the hub answers
+  - Started by: the one who reads the mailbox
 - Code: `already_assigned`
   - Where: request
   - Class: `input`

@@ -933,8 +933,9 @@ def _reader_target(place: Place) -> approval.Target:
 def _agents(account: Account, org: str) -> approval.Agents:
     """What this reader's own verified logs say of an Ed25519 key that signed in `org` (`approval.Agents`, ADR-5312
     section 9): the key of an agent counts only for an active agent with full access of its person that no verified
-    log of the user revokes (`require_full_agent`). While a log of the user is missing, no key of an agent counts: a
-    revocation may stand in the log that was not read."""
+    log of the user revokes (`require_full_agent`). While a log of the user is missing - the hub did not answer, refused
+    it or it did not verify - no key of an agent counts, because a revocation may stand in the log that was not read;
+    the refusal then names the missing log (`log_unavailable`), never the agent (`agent_unproven`)."""
     state = account.org_log(org).state
     logs = account.all_user_logs()
     others = [] if logs is None else [log.state for log in logs if log.state.org != org]
@@ -945,7 +946,7 @@ def _agents(account: Account, org: str) -> approval.Agents:
         if not owners:
             return None
         if logs is None:
-            return False
+            raise approval.Refused("log_unavailable")
         for found in owners:
             try:
                 require_full_agent(state, org, str(found.parent), found.id, others)

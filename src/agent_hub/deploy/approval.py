@@ -59,6 +59,7 @@ CODES = frozenset(
         "key_type_unsupported",
         "signature_invalid",
         "agent_unproven",
+        "log_unavailable",
         "status_invalid",
         "request_expired",
         "request_superseded",
@@ -72,7 +73,9 @@ Agents = Callable[[bytes], bool | None]
 """What the reader's own verified membership log says of an Ed25519 key (ADR-5312 section 9, ADR-4880 section 7): None
 when it is the key of no agent, True for the own key of an active agent with full access that no log of its person
 revokes, False for the key of any other agent. The reader builds it from the log it verified itself, never from an
-answer of the hub."""
+answer of the hub. A reader that could not read a log it needs for the answer - the hub did not answer, or a log did not
+verify - says so: it raises `Refused("log_unavailable")`. The signature is not counted then either, but the reason
+names the missing log, never the agent: what could not be read proves nothing against anybody."""
 
 
 class Refused(Exception):
@@ -164,7 +167,7 @@ def verify_approval(armored: str, text: str, agents: Agents | None = None) -> st
     """Verify an approval signature over `text` in `dfx-deploy-prd`: an Ed25519 key, or an approval passkey whose
     signature carries user verification and the origin `ORIGIN` (T2). Returns the key's fingerprint. With `agents` an
     Ed25519 key that is the own key of an agent counts only for an agent the reader's verified log proves
-    (`agent_unproven` otherwise)."""
+    (`agent_unproven` otherwise, `log_unavailable` when the reader could not read a log it needs)."""
     try:
         blob = sshsig.blob_of_armored(armored)
         parsed = sshsig.parse(blob)

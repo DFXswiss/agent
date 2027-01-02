@@ -7,13 +7,16 @@ replayed and an altered request all end `review_invalid`."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_hub.release import text as hub_text
+from agent_runner.credentials import acting
 from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
@@ -147,6 +150,39 @@ def test_a_replayed_statement_is_taken_once_and_only_within_the_executors_own_ti
     late = body_of(release(), expires=NOW + timedelta(minutes=30))
     assert refused(late) == "review_invalid"  # an end the signer wrote beyond the executor's own maximum
     assert refused(body_of(release(not_after=NOW - timedelta(seconds=1)))) == "review_invalid"
+
+
+def test_a_log_the_executor_does_not_hold_is_unreachable_and_never_a_fault_of_the_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a verified log of its organization the executor writes nothing, and the outcome names what could not be
+    reached (`review_unreachable`), not the request or the agent (`review_invalid`)."""
+    lines: list[str] = []
+
+    class Book:
+        def log(self, org: str) -> None:
+            return None
+
+        def acting_orgs(self) -> list[str]:
+            return [ORG]
+
+    async def org_of(context: object, person: str, slug: str) -> str:
+        return ORG
+
+    monkeypatch.setattr(acting, "org_for_release", org_of)
+    monkeypatch.setattr(release_review, "book_for", lambda context: Book())
+    flow = SimpleNamespace(
+        body=body_of(release()),
+        context=object(),
+        user=pid("alice"),
+        requester=pid("bot"),
+        id="request",
+        service=SimpleNamespace(line=lines.append),
+    )
+    with pytest.raises(Ended) as ended:
+        asyncio.run(release_review._agent_approved(cast(Any, flow), NOW))
+    assert ended.value.outcome == "review_unreachable"
+    assert lines == ["release_review request_id=request log=missing"]
 
 
 def _with_proof(body: Json, **changes: Any) -> Json:
