@@ -57,6 +57,7 @@
     "attention.reason.pulls_unheard": "state",
     "attention.reason.quota_choice": "state",
     "attention.reason.quota_choice.at": "state",
+    "attention.reason.repair_place": "state",
     "attention.reason.result_unread": "state",
     "attention.reason.skills_unavailable": "state",
     "attention.reason.terminal_open": "state",

@@ -411,16 +411,21 @@ class StreamService:
             return
         if message.oversized:
             self._call(self._deliver_resync, message.item)
-        elif message.instance == NO_INSTANCE and message.item.frame == "notification":
+        elif (
+            message.instance == NO_INSTANCE
+            and message.item.frame == "notification"
+            and "counted_at" not in message.item.data
+        ):
             self._call(self._deliver, self._recounted(message.item))
         else:
             self._call(self._deliver, message.item)
 
     def _recounted(self, item: Published) -> Published:
-        """A notification its own transaction sent (`agent_hub.stream.bus.tell`), with the person's unread count as it
-        is now and when it was counted: the transaction counted before its commit, without a row or a marking that
-        committed beside it. Read only where a stream of the person is open. One that cannot be read, or for which no
-        connection is free within `RECOUNT_SECONDS`, leaves the count of the transaction."""
+        """A notification sent by the transaction that wrote its row (`agent_hub.stream.bus.tell`), with the unread
+        count of the person as it is now and when it was counted: the transaction counted before its commit, without a
+        row or a marking that committed beside it. A frame that says when it was counted never comes here, since every
+        later message waits for this read. Read only where a stream of the person is open. One that cannot be read, or
+        for which no connection is free within `RECOUNT_SECONDS`, leaves the count of the transaction."""
         if item.audience.id not in self.by_user:
             return item
         try:

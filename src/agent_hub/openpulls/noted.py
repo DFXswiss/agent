@@ -13,9 +13,12 @@ after a turn, a wait of the session, an hour after a wake. `DUE` keeps that time
 the earliest one (`Deadlines.arm`), so the next decision follows the time itself and no pass. It also keeps why a pull
 request is due where that matters (`PARKED`, `RETRY`), and which ones waited for their facts as long as they may.
 
-Both live in the hub process only. A restart loses them: the first pass of `openpulls.sweep`, within seconds of the
-start, decides every open pull request and sets the deadlines again. What is dropped at the bound waits for that pass as
-well.
+Both live in the hub process only. A restart loses them: the first round of `openpulls.sweep` decides every open pull
+request and sets the deadlines again, and one whose facts are still to come waits for them as before
+(`agent_hub.openpulls.jobs._park`). The round begins within seconds of the start and takes one page a pass, at most
+`agent_hub.openpulls.jobs.SWEEP_LIMIT` (500) with those a lock left over, a pass every minute: with up to 500 open pull
+requests the first pass decides them all, and each further 500 take one pass more, so of 1,200 the last ones are decided
+about two minutes after the first. What is dropped at the bound waits for the sweep as well.
 """
 
 from __future__ import annotations

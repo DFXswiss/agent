@@ -22,12 +22,21 @@ from typing import Any, cast
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.dfx_app import shared
 from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
-from agent_hub.records import outside_hold, outside_light, outside_read, outside_ready, outside_write
+from agent_hub.records import (
+    outside_hold,
+    outside_light,
+    outside_merge,
+    outside_read,
+    outside_ready,
+    outside_write,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
+from tests.platform.hub.contexts.test_merge_outside_hub import ON
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -110,7 +119,7 @@ def started(
     if not decides:
         scope.decides, scope.reached = lambda _repo: False, False
     writer = outside_light.Dispatches(lambda: scope, lambda: found)
-    return outside_light.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writer)
+    return outside_light.run_pass(ops.hub.pool, lambda: ops.hub.clock() + timedelta(seconds=seconds), writer)
 
 
 def lights(ops: Ops) -> list[tuple[Any, ...]]:
@@ -192,7 +201,7 @@ def test_a_start_whose_repository_became_undecided_after_the_claim_waits_again(o
             super().write(write, names)
 
     writer = Meanwhile(lambda: scope, lambda: found)
-    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": 1}
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock, writer) == {"wait": 1}
     assert (client.sent, lights(ops)) == ([], [(HEAD, None)])
     assert started(ops, found) == {"done": 1}
 
@@ -218,13 +227,127 @@ def test_each_outcome_wakes_the_holds_before_the_next_start_is_sent(ops: Ops) ->
             super().write(write, names)
 
     writer = Slow(lambda: scope, lambda: found)
-    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"done": 2}
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock, writer) == {"done": 2}
     assert stored == [["None", "claimed"], ["claimed", "done"]]
     before, first, second = woken
     assert first > before  # the claim of the first start
     assert second >= first + 2  # its outcome and the claim of the second one
     assert wakes(outside_hold.FOLLOW_JOB) > second
     assert ops.desk.rows("SELECT DISTINCT light_at FROM hub.pull_record_pull") == [(ops.hub.clock(),)]
+
+
+def written(ops: Ops, began: Any) -> Any:
+    """A read of GitHub that `began` then and finds a head that lacks only a check, written now as the reader does; what
+    the hub then says of the head (`outside_merge.UNCHECKED`)."""
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    facts = {**STARTABLE, "checks": "none", "draft": False, "base_ref": "develop"}
+    values = outside_read.write_params((row, None, None, None, None), "open", facts, ops.hub.clock(), began=began)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert connection.execute(outside_read.WRITE, values).rowcount == 1
+        found = connection.execute(outside_merge.UNCHECKED, (row,)).fetchone()
+    assert found is not None
+    return found[0]
+
+
+@pytest.mark.parametrize("ends", ["while it is sent", "after it was sent"])
+def test_a_read_that_overlaps_a_start_says_nothing_of_its_checks(ops: Ops, ends: str) -> None:
+    """Review 1 of #5513: the start had the time its pass began, so such a read was newer and `no_checks` was shown
+    right after the start. Here the clock moves while GitHub is called."""
+    kept(ops)
+    read(ops, STARTABLE)
+    found: Any = Provider(ops.desk.org, Client())
+    scope: Any = Installation(ops.desk.org)
+    began: list[Any] = []
+
+    class Moving(outside_light.Dispatches):
+        def write(self, write: Any, names: tuple[str, ...]) -> None:
+            ops.hub.clock.advance(1)
+            began.append(ops.hub.clock())
+            ops.hub.clock.advance(1)
+            if ends == "while it is sent":
+                assert written(ops, began[0]) is None
+            super().write(write, names)
+            ops.hub.clock.advance(1)
+
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock, Moving(lambda: scope, lambda: found)) == {"done": 1}
+    assert ops.desk.rows("SELECT light_at FROM hub.pull_record_pull") == [(ops.hub.clock(),)]
+    ops.hub.clock.advance(1)
+    if ends == "after it was sent":
+        assert written(ops, began[0]) is None
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with ops.hub.pool.connection() as connection:
+        assert connection.execute(outside_merge.UNCHECKED, (row,)).fetchone() == (None,)
+    ops.hub.clock.advance(1)
+    assert written(ops, ops.hub.clock()) == "hold"  # this read began after the start, so its `none` counts
+
+
+def test_a_read_written_right_before_the_outcome_of_a_start_says_nothing_of_its_checks(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5598: the start takes its time, then such a read is written with a later one, then the outcome. The
+    start keeps the later time, else the read would count as one after it."""
+    kept(ops)
+    read(ops, STARTABLE)
+    began = ops.hub.clock()
+    settle = outside_write.settle
+
+    def late(*values: Any, **named: Any) -> Any:
+        ops.hub.clock.advance(1)
+        assert written(ops, began) is None
+        return settle(*values, **named)
+
+    monkeypatch.setattr(outside_write, "settle", late)
+    assert started(ops, Provider(ops.desk.org, Client())) == {"done": 1}
+    assert ops.desk.rows("SELECT light_at = read_at, light_at FROM hub.pull_record_pull") == [(True, ops.hub.clock())]
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with ops.hub.pool.connection() as connection:
+        assert connection.execute(outside_merge.UNCHECKED, (row,)).fetchone() == (None,)
+
+
+def test_the_job_takes_the_time_of_each_start_and_goes_on_past_an_outcome_it_could_not_write(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5598, the whole job under its switch: each start has the time after its own call, and a failed
+    write of one outcome stops no later start. It fails after the outcome was written, which is rolled back
+    (Review 2 of #5711). That claim is never sent again."""
+    marked(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
+        "'id', gen_random_uuid(), 'number', p.number + 1))).* FROM hub.pull_record_pull p"
+    )
+
+    class Moving(Client):
+        def request(self, method: str, path: str, *, json: Any = None) -> SimpleNamespace:
+            ops.hub.clock.advance(1)
+            return super().request(method, path, json=json)
+
+    client = Moving()
+    provider = Provider(ops.desk.org, client)
+    monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
+    monkeypatch.setattr(shared, "current", lambda: provider)
+    settle = outside_write.settle
+    settled: list[Any] = []
+    before_rollback: list[Any] = []
+
+    def first_fails(connection: Any, statement: Any, row: Any, *values: Any, **named: Any) -> None:
+        settled.append(named["now"])
+        settle(connection, statement, row, *values, **named)
+        if len(settled) == 1:
+            written = "SELECT light_outcome FROM hub.pull_record_pull WHERE id = %s"
+            before_rollback.append(connection.execute(written, (row[0],)).fetchone())
+            raise RuntimeError("the transaction of this outcome fails")
+
+    monkeypatch.setattr(outside_write, "settle", first_fails)
+    began = ops.hub.clock()
+    assert outside_light.sweep(context(ops, ON)) == {"error": 1, "done": 1}
+    assert before_rollback == [("done",)]
+    each = timedelta(seconds=len(LIGHT))
+    assert settled == [began + each, began + 2 * each]
+    kept_times = "SELECT light_outcome, light_at FROM hub.pull_record_pull ORDER BY light_outcome"
+    [(claimed, _asked), done] = ops.desk.rows(kept_times)
+    assert (claimed, done) == ("claimed", ("done", began + 2 * each))
+    assert outside_light.sweep(context(ops, ON)) == {}
+    assert len(client.sent) == 2 * len(LIGHT)
 
 
 def test_starts_of_an_undecided_account_hold_back_none_behind_them(ops: Ops) -> None:
@@ -236,7 +359,7 @@ def test_starts_of_an_undecided_account_hold_back_none_behind_them(ops: Ops) -> 
     scope: Any = Installation(ops.desk.org)
     scope.decides = lambda repo: repo.lower() == REPO.lower()
     writer = outside_light.Dispatches(lambda: scope, lambda: found)
-    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": WAITING, "done": 1}
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock, writer) == {"wait": WAITING, "done": 1}
     assert len(client.sent) == len(LIGHT)
     assert sorted(lights(ops), key=str) == [(HEAD, "done"), *[(HEAD, None)] * WAITING]
 

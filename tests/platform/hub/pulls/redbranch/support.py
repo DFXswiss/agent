@@ -31,6 +31,10 @@ def sha(letter: str) -> str:
     return letter * 40
 
 
+class Stopped(BaseException):
+    """The process ends here: nothing after it runs, and no handler of an error either."""
+
+
 class World:
     """One listed repository with a clock of its own; `branch` is the one the methods mean."""
 
@@ -94,16 +98,26 @@ class World:
         tests: str = "success",
         runs: str = "success",
         web: str = "success",
+        first: str = "success",
+        second: str = "success",
         by_hand: bool = False,
     ) -> None:
         """The light checks of `head` as `.github/workflows/platform-pr-check.yml` reports a push to develop: the job
         `platform tests` runs the static checks, then the guards, then judges the lists, whose statuses are posted only
-        when the static checks passed. `tests` is the guards, and before 2027-01-02 the consistency tests, which have
-        two jobs of their own since (ADR-1998). `check` and `light checks of develop` repeat its result and the one
-        of the web part. A run started `by_hand` posts two statuses more."""
+        when the static checks passed. `tests` is the guards; `first` and `second` are the two jobs of the consistency
+        tests beside it (ADR-1998). `check` and `light checks of develop` are green only when every part is. A run
+        started `by_hand` posts two statuses more."""
         result = "success" if static == tests == runs == "success" else "failure"
-        both = result if web == "success" else "failure"
-        self.check(head, static="success", web_checks_and_release_build=web, platform_tests=result, check=both)
+        both = "success" if result == web == first == second == "success" else "failure"
+        self.check(
+            head,
+            static="success",
+            platform_consistency_tests_1_of_2=first,
+            platform_consistency_tests_2_of_2=second,
+            web_checks_and_release_build=web,
+            platform_tests=result,
+            check=both,
+        )
         if static == "success":
             self.status(head, "heavy results check", runs)
             self.status(head, "response times check", "success")
