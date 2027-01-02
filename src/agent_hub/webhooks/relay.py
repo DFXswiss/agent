@@ -129,9 +129,10 @@ class Step:
     named: tuple[str, str | None, str | None] | None = None
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
-    installation: bool = False
-    """It tells of an installation of the App (`deliveries.INSTALLATION_EVENTS`), also one that is not `trusted`: it
-    only has the hub ask GitHub itself (`agent_hub.pulls.linked.installation_told`)."""
+    installation: tuple[tuple[str, str, str], ...] | None = None
+    """What it tells of an installation of the App (`deliveries.installation_tells`), None for a delivery of no event of
+    `deliveries.INSTALLATION_EVENTS`; also of one that is not `trusted`: it only has the hub ask GitHub itself
+    (`agent_hub.pulls.linked.installation_told`)."""
 
 
 def trusted(stored: store.Stored) -> bool:
@@ -342,7 +343,9 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
     named = (stored.event, stored.action, stored.repo) if trusted(stored) else None
-    installation = stored.event in deliveries.INSTALLATION_EVENTS
+    installation = None
+    if stored.event in deliveries.INSTALLATION_EVENTS:
+        installation = deliveries.installation_tells(stored.event, _payload(stored.body) or {})
     return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation)
 
 
@@ -394,8 +397,8 @@ def drain(
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)
-            if step.installation:
-                linked.installation_told()
+            if step.installation is not None:
+                linked.installation_told(step.installation)
             told.update(dict.fromkeys(step.told))
             _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
             unhinted += step.fed

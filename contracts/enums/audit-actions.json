@@ -938,6 +938,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.organizations",
+      "group": "read"
+    },
+    {
       "action": "read.me.attention.summary",
       "group": "read"
     },

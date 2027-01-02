@@ -4,8 +4,10 @@
 The audit chain is seeded with `AUDIT_ROWS` rows and `hub.session_transition` with `TRANSITIONS` rows of other sessions,
 both quieted. Each form runs `CALLS` pushes of these steps, each of a session set back to `requested`, measured at the
 hub from the request handed to the application to its last byte. The second copies are those of steps that came ahead,
-with the queue once the session works: each is looked up among the transitions (`transitions.TAKEN`). Every push is held
-to the maximum of the endpoint; the suite's guard judges the statements. The figures are printed (`pytest -s`)."""
+with the queue once the session works: each is looked up among the transitions (`transitions.TAKEN`), and the one of
+`vm_ready` names the VM the session has not (`handlers_session.FILL_VM`). Every push is held to the maximum of the
+endpoint; the suite's guard judges the statements. The figures, with the slowest statement of each form, are printed
+(`pytest -s`)."""
 
 from __future__ import annotations
 
@@ -13,7 +15,10 @@ import gc
 
 import pytest
 
+from agent_hub.http import timing
 from agent_hub.outbox.ahead import STATES as KNOWN
+from agent_hub.outbox.handlers_session import FILL_VM
+from agent_hub.sessions.transitions import TAKEN
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.events.support import Json
@@ -72,13 +77,17 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
         outbox.hub.clock.advance(0.01)  # a start of its own each time: a step is known again by its device time
         outbox.desk.execute("UPDATE hub.session SET state = 'requested' WHERE id = %s", start.session)
         return [
-            outbox.transition(position + place, start.session, state) for place, state in enumerate(STATES, start=1)
+            outbox.transition(
+                position + place, start.session, state, **({"vm_id": "vm-0000e001"} if state == "vm_ready" else {})
+            )
+            for place, state in enumerate(STATES, start=1)
         ]
 
     def again() -> float:
         copies = steps()
         push(copies, True, "ok")
-        outbox.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", start.session)
+        # without its VM, as after a step that came before the VM's own item: the copy names it (`FILL_VM`)
+        outbox.desk.execute("UPDATE hub.session SET state = 'working', vm_id = NULL WHERE id = %s", start.session)
         return push(copies, False, "replayed")
 
     forms = {
@@ -90,8 +99,16 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
     for name, form in forms.items():
         form()  # warm
         gc.collect()
+        figures = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", figures)
         seen = [form() for _call in range(CALLS)]
         print(_figures(f"POST /v1/device/outbox start {name}", seen))
+        ran = [one for one in figures.snapshot().statements if one.owner.endswith("/v1/device/outbox")]
+        slowest = max(ran, key=lambda one: one.largest)
+        print(f"  slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:100]!r}")
+        if name.startswith("again"):
+            digests = {one.shape.digest for one in ran}
+            assert {timing.shape_of(text).digest for text in (TAKEN, FILL_VM)} <= digests
         if max(seen) > BOUND_SECONDS:
             over[name] = f"{max(seen) * 1000:.1f} ms"
     assert not over, over
