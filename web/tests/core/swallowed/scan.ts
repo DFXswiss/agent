@@ -98,7 +98,13 @@ const READ: ReadonlySet<ts.SyntaxKind> = new Set([
  *  a place, so it must not try to tell more from the text. */
 const HANDLES = /\b(?:catch|then)\b|\\u/;
 
-/** One file with what its names stand for: `<path>#<name>` for a function, the path for a whole file. It is walked once,
+/** Between the path and the name of a key: no path and no name holds it, while both may hold a `#` (`this.#save`). */
+const BETWEEN = '\0';
+
+/** The key of a function: the path of its file and its name. */
+const keyOf = (path: string, name: string): string => `${path}${BETWEEN}${name}`;
+
+/** One file with what its names stand for: a key (`keyOf`) for a function, the path for a whole file. It is walked once,
  *  here, and keeps the nodes the scan asks for. */
 class File {
   readonly path: string;
@@ -166,7 +172,7 @@ class File {
       if (node.exportClause === undefined) this.all.push(path);
       else if (ts.isNamedExports(node.exportClause)) {
         for (const one of node.exportClause.elements) {
-          this.again.set(`${this.path}#${one.name.text}`, `${path}#${(one.propertyName ?? one.name).text}`);
+          this.again.set(keyOf(this.path, one.name.text), keyOf(path, (one.propertyName ?? one.name).text));
         }
       }
     }
@@ -184,7 +190,7 @@ class File {
   }
 
   private bind(local: string, path: string, name: string): void {
-    this.names.set(local, `${path}#${name}`);
+    this.names.set(local, keyOf(path, name));
   }
 
   /** The file a name stands for in `import('…').then((name) => …)`. */
@@ -201,14 +207,14 @@ class File {
 
   /** The function that `save`, `this.save` or `all.save` names, null where the scan cannot tell. */
   named(expression: ts.Expression): string | null {
-    if (ts.isIdentifier(expression)) return this.names.get(expression.text) ?? `${this.path}#${expression.text}`;
+    if (ts.isIdentifier(expression)) return this.names.get(expression.text) ?? keyOf(this.path, expression.text);
     if (!ts.isPropertyAccessExpression(expression)) return null;
     const name = expression.name.getText();
-    if (expression.expression.kind === ts.SyntaxKind.ThisKeyword) return `${this.path}#this.${name}`;
+    if (expression.expression.kind === ts.SyntaxKind.ThisKeyword) return keyOf(this.path, `this.${name}`);
     if (!ts.isIdentifier(expression.expression)) return null;
     const of = expression.expression.text;
     const path = this.wholes.get(of) ?? this.loaded(expression, of);
-    return path === null ? null : `${path}#${name}`;
+    return path === null ? null : keyOf(path, name);
   }
 }
 
@@ -301,9 +307,9 @@ export function swallowed(sources: readonly Source[]): string[] {
     files.set(path, file);
     return file;
   };
-  /** The file and the name a key stands for; the name of a private method holds a `#` itself (`this.#save`). */
+  /** The file and the name a key stands for. */
   const partsOf = (key: string): readonly [file: File, name: string] => {
-    const at = key.indexOf('#');
+    const at = key.indexOf(BETWEEN);
     return [fileOf(key.slice(0, at)), key.slice(at + 1)];
   };
   const functionsOf = (key: string): readonly Fn[] => {
@@ -314,8 +320,8 @@ export function swallowed(sources: readonly Source[]): string[] {
   const resolve = (key: string, seen: ReadonlySet<string> = new Set()): string => {
     if (functionsOf(key).length > 0 || seen.has(key)) return key;
     const [file, name] = partsOf(key);
-    if (name.startsWith('this.')) return key; // no file exports a method
-    const next = [file.again.get(key), ...file.all.map((from) => `${from}#${name}`)].filter((one) => one !== undefined);
+    if (name.startsWith('this.#')) return key; // no class inherits a private method
+    const next = [file.again.get(key), ...file.all.map((from) => keyOf(from, name))].filter((one) => one !== undefined);
     const further = new Set([...seen, key]);
     for (const one of next) {
       const found = resolve(one, further);
