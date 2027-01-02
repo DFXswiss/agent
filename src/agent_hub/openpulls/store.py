@@ -212,11 +212,11 @@ session is given beyond "The next step" and "The limit", other than one of a ref
 wait for an outdated stored step either (the switch-off itself changes that step); its notice then names none. For the
 same reason it is not retired while its task is the responsible one, and stays on offer whoever has the step
 (`_word`, `on_offer`), so its device is told of it again also while something runs ("Told again"). Only one that names
-another model for Review 2 than the head needs now is on offer no more, so every pass retires it first
-(`_retire_words`). Once another task is responsible it is retired as every other order ("Retired"). In both cases it
-told nobody, and the word is still owed. A new session never believed that the hub leads, so its start is only due
-without the hour: "The next step", an outdated one too, and "The limit" hold for it as for every start. No first order
-waits for rule 6. "Waiting" and "Stopped" hold first.
+another model for Review 2 than the head needs now is on offer no more, so every pass retires it first, also one that
+came with a start (`_retire_words`). Once another task is responsible it is retired as every other order ("Retired").
+In both cases it told nobody, and the word is still owed. A new session never believed that the hub leads, so its start
+is only due without the hour: "The next step", an outdated one too, and "The limit" hold for it as for every start. No
+first order waits for rule 6. "Waiting" and "Stopped" hold first.
 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the
@@ -394,14 +394,15 @@ def _left(*, repo: str, repo_id: str, number: str, key: str) -> str:
     )
 
 
-def _word(*, order: str, repo: str) -> str:
+def _word(*, order: str, repo: str, started: bool = False) -> str:
     """The SQL condition that the row `order` of `hub.core_pull_order` carries the word to a resting session that the
     hub stopped leading (module docstring, "Left by the hub"): the first notice or start of its pull request since the
     mode `coordinator` of its task went off while the machine drove it (`_left`, whose end this order is), when it is
-    a notice; `repo` the SQL expression of the repository's name. By the primary key of `hub.task_mode` and the index
-    `core_pull_order_head`."""
+    a notice, with `started` also when it is a start; `repo` the SQL expression of the repository's name. By the primary
+    key of `hub.task_mode` and the index `core_pull_order_head`."""
+    kinds = f"'{NOTICE}', '{START}'" if started else f"'{NOTICE}'"
     return (
-        f"({order}.kind = '{NOTICE}' AND EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = {order}.task_id"
+        f"({order}.kind IN ({kinds}) AND EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = {order}.task_id"
         f" AND m.mode = '{COORDINATOR}' AND m.state = 'off' AND ((m.driver_state ->> 'repo' = {repo}"
         f" AND m.driver_state ->> 'number' = {order}.number::text)"
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> ({repo} || '#' || {order}.number) IS NOT NULL)"
@@ -1001,8 +1002,9 @@ _OFFERED = _ON_OFFER + "NOT " + _word(order="o", repo="r.full_name") + " ORDER B
 """The orders of the head that resting sessions of the task were not handed yet, by the index `core_pull_order_head`;
 not the word that the hub stopped leading (`_word`), which is owed whoever has the step and is therefore retired, while
 its task is the responsible one, only for the model it names (`_OFFERED_WORDS`)."""
-_OFFERED_WORDS = _ON_OFFER + "o.review2_model IS NOT NULL AND " + _word(order="o", repo="r.full_name")
-"""The word that the hub stopped leading among these orders, where it names a model for Review 2 (`_retire_words`)."""
+_OFFERED_WORDS = _ON_OFFER + "o.review2_model IS NOT NULL AND " + _word(order="o", repo="r.full_name", started=True)
+"""The word that the hub stopped leading among these orders, where it names a model for Review 2 (`_retire_words`);
+also the one that came with a start, so that its session need not rest for `GUARD_AFTER` before the right one comes."""
 _WORD_WAITS = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order o JOIN hub.core_repo r ON r.id = o.repo_id"
     " WHERE o.repo_id = %s AND o.number = %s AND o.head_sha = %s AND o.kind IN ('notice', 'start')"

@@ -133,11 +133,14 @@ def _own(ops: Ops, repo: str) -> bool:
     return found.own
 
 
-def _idle(ops: Ops, author: str = APP, name: str = REPO) -> Scene:
+def _idle(ops: Ops, author: str = APP, name: str = REPO, *, unchanged: bool = False) -> Scene:
+    """The scene; with `unchanged` the newest change of the pull request is no later than the end of the turn, so the
+    guard no longer waits for facts the hub still builds of it (ADR-1517 section 12)."""
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
-    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None, name=name), author), ended)
+    repo = _pull(ops, task, role=None, name=name, changed=ended if unchanged else None)
+    scene = Scene(task, session, _opened_by(ops, repo, author), ended)
     _head(ops, scene, "created", ended - timedelta(hours=1))
     return scene
 
@@ -1355,7 +1358,7 @@ def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops
 def test_the_first_order_after_the_hub_left_waits_for_no_base_merge(ops: Ops, reader: str) -> None:
     """While the hub takes the base in (ADR-1517 section 11) nothing is ordered, but the first order after the hub
     stopped leading is given all the same (section 13): the notice, or the start for a task without a session."""
-    scene = _idle(ops)
+    scene = _idle(ops, unchanged=True)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     _asked(ops, "base_taking")
