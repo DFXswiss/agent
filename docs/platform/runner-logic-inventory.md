@@ -142,6 +142,7 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
+On 2027-01-02 #5835 (ADR-5806 step 4, the final archive of every subagent) added the module lines of `src/agent_runner/contexts/final_archive.py` and `src/agent_guest/control_routes/release.py`, neither of which names an item, and a sentence each to CT-01 and to the item of the guest's cleanup; the line numbers of those two sentences refer to the head of that pull request: 609 items, 1103 module lines, of which 576 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1716,6 +1717,7 @@ covers that.
     For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal` and `attaches`) and the hub decides the close.
     The device itself decides that only the newest main session of a task is reported, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
+    Since #5835 (ADR-5806 step 4) a subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state._due`, 63; `contexts/final_archive.py`): the hub or its parent ordered that end, the device takes the export as its consequence and reports what became of it (`session.archive`).
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
@@ -2365,6 +2367,7 @@ covers that.
   - Kind: schedule, threshold, measure-decide, local-state
   - Where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (76-111)
   - Decides: when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute.
+    Since #5835 (ADR-5806 step 4) "a subagent at once" holds for one whose start ordered no final archive; one whose start ordered it is kept like a main session and leaves without the hour when the runner releases it (`SessionManager.release`, 3035; `let_go`, 3063; `released_at`, 3074; `cleanup`, 3102).
   - Package: WP-10
 - ID: GU-22
   - Risk: medium
@@ -5066,6 +5069,8 @@ covers that.
   - Items: none - carries out the runner's `purge` of an ended session; `503` while journal records are not acknowledged protects data the runner still needs
 - Module: `src/agent_guest/control_routes/reference.py`
   - Items: none - names the session's role and switches to the API process
+- Module: `src/agent_guest/control_routes/release.py`
+  - Items: none - carries out the runner's `release` of an ended subagent
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
 - Module: `src/agent_guest/control_routes/skills.py`
@@ -5477,6 +5482,8 @@ covers that.
   - Items: CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13, DW-05
 - Module: `src/agent_runner/contexts/env.py`
   - Items: CT-01, CT-03, CT-13, CT-14, DW-05
+- Module: `src/agent_runner/contexts/final_archive.py`
+  - Items: none - names the order of a subagent's final archive to the guest, releases the guest's copy and reports the outcome; the end that makes it due is the hub's or the parent's (CT-01)
 - Module: `src/agent_runner/contexts/gitpart.py`
   - Items: CT-08, CT-09
 - Module: `src/agent_runner/contexts/gittree.py`

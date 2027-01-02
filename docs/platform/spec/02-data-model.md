@@ -980,6 +980,13 @@ What a device proved about a main session at rest (ADR-4681 section 8, hub migra
 A report from before the session's newest `working` transition says nothing about its present rest.
 `session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
 While the first is greater, or the report names none (an older runner), the hub closes no task on it.
+
+What became of the final archive of a subagent's session (ADR-5806 step 4, hub migration `20270102132700_session_archive`, outbox audit `session.archive {state, reason?, unsaved?, object_id?}` and the commit of the upload, `agent_hub.contexts.archives`):
+`session.archive_state` text NULL is `taken` (the device sealed the archive and sends it), `complete` (the hub committed it), `none` (no archive was taken) or `refused` (the hub refused the sealed archive for good).
+`session.archive_reason` text NULL is the device's reason of `none` or `refused`, one token of codes of at most 200 characters, `archive_unsaved` bigint NULL the number of files git did not hold at the export, `archive_object_id` uuid NULL the object of `hub.context_object` the state is about, and `archive_at` timestamptz NULL when the hub wrote the state.
+All five are NULL for a main session and for a subagent no device reported about; none has a default, a CHECK or a foreign key, and the migration only adds them.
+The archive itself is the row of `hub.context_object` with the subagent's `session_id`: one task holds the checkpoints of its main sessions, kept per task, and beside them `AGENT_HUB_CONTEXT_KEEP` complete archives per subagent session.
+On the runner, `runner.context_object.child` boolean NOT NULL DEFAULT false (runner migration `20270102132600_archive_object`) marks the sealed object of a subagent.
 On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).

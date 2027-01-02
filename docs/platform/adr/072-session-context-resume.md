@@ -11,6 +11,8 @@ the device holds no default of its own.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §§1, 4 and 6: every agent gets a final archive at the hub, a subagent included, and the archive is kept per conversation and no longer one per task.
 The fast path of an idle or suspended session on its own VM falls away, because no agent rests.
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
+Step 4 is built with pull request #5835 (amendment of 2027-01-02 below): a subagent that ends gets a final archive at the hub, kept per conversation.
+For main sessions §§1, 4 and 6 still describe the built state.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -152,6 +154,7 @@ Subagent sessions are not checkpointed: they end
 with their parent, and the parent's transcript holds their reports (decisions/KOR-33).
 (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) the sentence "Subagent sessions are not checkpointed: they end with their parent" is replaced for the target design.
 Every subagent gets a final archive at the hub before its device removes anything of it, and a child no longer ends with its parent.
+Built with pull request #5835 (amendment of 2027-01-02 below): the final checkpoint of a subagent is taken when it ends, and none while it lives.
 
 ### 5. Hub storage and API
 - Tables `hub.context_object` (object ID, task, session, org, wg, author device, epoch, chunk count, size, digest,
@@ -205,6 +208,7 @@ loudly as `held_upload` a day after the close), uploads without a new
 chunk for 6 h are removed by a job.
 (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) "default 1 complete checkpoint per task" is replaced for the target design by one complete archive per conversation.
 The archive of the main session and the archive of each child of a task then stand side by side; how long the archives of children stay is an open point of ADR-5806.
+Built for subagents with pull request #5835 (amendment of 2027-01-02 below): the hub keeps `AGENT_HUB_CONTEXT_KEEP` complete archives per subagent session beside the checkpoints of the task's main sessions, which are kept per task as before.
 Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the chunks
 of a removed checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; the last
 checkpoint of each session keeps its chunks in `hub.context_chunk_removed`, and every removed object its row in
@@ -619,6 +623,62 @@ Since the addendum "a checkpoint holds no workspace" of the same day
      It drops only what a sync brought
      back, but needs a new field of the import with its compatibility path for older guests on both runner targets
      (work VM and Mac).
+
+## Amendment (2027-01-02, pull request #5835): the final archive of a subagent
+
+This amendment is step 4 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (rule [E-109](../KONZEPT.md#e-109)).
+It replaces the sentence of §4 that subagent sessions are not checkpointed, and for subagents the sentence of §6 that one checkpoint is kept per task.
+Nothing restores from such an archive yet; that is step 5.
+
+1. **What it is.**
+   The final archive of a subagent is a checkpoint of its own session, with the content of §2 as the addenda of 2026-12-08 and 2026-12-12 left it: the conversation, `context.json` and `git.json`, no workspace, no file history and no picture.
+   It is sealed as §3 says, with `k_ctx` under the current epoch of the workgroup of its task, and the hub holds no key for it.
+   No new key and no new key holder exist.
+2. **Its key** is the subagent's own session ID (`hub.context_object.session_id`).
+   A parent names its child by that ID, so step 5 finds the archive a successor continues from by it.
+   Each attempt of a chain of the hub's attempts (`hub.session.retry_of`) is a session with an archive of its own.
+3. **When it is taken.**
+   The runner marks a subagent due when its guest reports `stopped` or `failed`, and at no other moment: not at the end of a turn, not every interval and not before its VM stops.
+   That covers every end: a stop its parent ordered, a stop the hub ordered for a finished job, the end of its parent, and a failure after which the guest still answers.
+   The end is the hub's or the parent's order, so the device decides nothing about the moment ([E-76](../KONZEPT.md#e-76)).
+   The export runs on the device the subagent ran on, which may be another one than its parent's, and that device uploads it.
+4. **What holds the removal on the device.**
+   A runner orders with the start of a subagent that the guest keeps its directories after its end (`final_archive`, guest change `SUBAGENT-FINAL-ARCHIVE`).
+   The runner releases them (`release`) once the archive is sealed in its cache, or once it is settled that none is taken; the guest then removes them at its next cleanup.
+   Until then the guest keeps the subagent by the rules of a main session (ADR-539): one hour after an export handed out to its last byte, 15 minutes while its disk is short, 7 days after its end in any case.
+   The sealed copy stays in the runner's cache until the hub committed it, as a main session's does, and is removed right after.
+   A copy the hub refused for good is never evicted for room and holds the wipe of its closed task, which fails loudly as `held_upload` (ADR-776).
+   Those are the rules that already bound a main session's only copy, and no other rule lets the device delete one.
+5. **Never a silent skip.**
+   For every export request of an ended subagent the runner reports once what became of it, as the outbox audit `session.archive`: `taken` with the files git did not hold, `none` with its reason, or later `refused` with the hub's code.
+   Reasons of `none` are, among others, a guest that exports nothing for its agent program or no longer holds the subagent (`export_refused:error=…:cause=…`), a VM that is gone (`vm_gone`), an export above the transcript limit (`export_refused:error=size_exceeded:…`) and attempts that ran out (`export_failed:error=…:attempts=8`).
+   A request that waits, such as one for a workgroup key the device does not hold yet, is reported when it is settled.
+   The hub keeps the newest state on the session's row, and the audit rows keep every report.
+6. **At the hub.**
+   The routes of §5 take a subagent's session.
+   The limit of one object (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB) and the quota of the organization hold unchanged.
+   An archive above the limit is refused at its first chunk with `413 quota_exceeded` of scope `object` and stores nothing; it stays on its device as `refused`, and the read shows that state with its reason.
+   A commit keeps the newest `AGENT_HUB_CONTEXT_KEEP` complete archives of that subagent and removes only older ones of the same session, which move to `context_object_removed` ([E-66](../KONZEPT.md#e-66)).
+   An archive is no checkpoint of its task: the order of §5, the device state's `context` and the pruning of a main session's commit read main sessions only.
+   An interrupted upload expires after 6 h, and the objects of a closed task leave after its retention, both as for a checkpoint.
+   How long the archives of children stay beyond that remains the open point of ADR-5806.
+7. **The read.**
+   `GET /v1/tasks/{task}/contexts` answers `archives`: every subagent of the task that ended or was reported about, with `state` (`taken`, `complete`, `none`, `refused` or null), `reason`, `unsaved`, `object_id`, `at` and `retry_of`.
+   The share of ended subagents with a complete archive and the count of unsaved files are read from it.
+8. **Every program and access alike.**
+   Nothing of this reads the agent program, the kind of model access or the rights profile of a subagent ([E-100](../KONZEPT.md#e-100)).
+   A program whose guest cannot export its conversation yet gets `none` with the guest's refusal as reason; that is a defect to be closed, as ADR-5806 section 7 says.
+9. **No feature switch.**
+   The archive is taken wherever hub, runner and guest image carry this state.
+   A hub announces it with `contexts.api` 5; a runner takes no export of a subagent for an older hub.
+   An older guest image keeps a subagent one hour after its end, as before, and the export is taken in that time.
+
+Consequences:
+
+- The uploads of the fleet grow by one object per ended subagent.
+  They go through the upload loop of §4, one object at a time and at most eight per round, checkpoints of main sessions first, on the HTTP lane of large bodies; the outbox carries one audit item per archive.
+- The quota of an organization counts the archives; an organization with many subagents reaches it sooner, and a refused archive then stays on its device.
+- Known gaps, each a defect to be closed: a release the guest did not take is not sent again, so the guest's own bounds remove that subagent; a subagent whose VM was deleted before its export has no archive (`vm_gone`).
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

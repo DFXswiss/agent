@@ -6,6 +6,7 @@
 `src/agent_runner/contexts/archive.py` | CT-07, CT-20
 `src/agent_runner/contexts/cache.py` | none - file I/O only
 `src/agent_runner/contexts/env.py` | CT-01, CT-03, CT-13, CT-14, DW-05
+`src/agent_runner/contexts/final_archive.py` | none - names the order of a subagent's final archive to the guest, releases the guest's copy and reports the outcome
 `src/agent_runner/contexts/checkpoint.py` | CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13, DW-05
 `src/agent_runner/contexts/gittree.py` | CT-24
 `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09
