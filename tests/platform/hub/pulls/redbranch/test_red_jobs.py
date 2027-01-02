@@ -24,11 +24,13 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.redbranch import jobs as red_jobs
 from agent_hub.pulls.redbranch import store, told
+from agent_hub.redrepair import store as repairs
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.mirror.support import as_the_mirror
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, World, sha
 from tests.platform.hub.pulls.test_core_handoff import ORG, double, pull
+from tests.platform.hub.test_volume_cache import Director, script
 
 
 @pytest.fixture
@@ -103,6 +105,43 @@ def test_a_delivery_announces_the_repository_after_its_commit(world: World, woke
     assert (woken, told.TOLD.take()) == ([red_jobs.JOB.name], {repo})
     handoff.enqueue(handoff.Reads(), queue=DirtyQueue(clock=lambda: 0.0))
     assert woken == [red_jobs.JOB.name]
+
+
+@pytest.mark.parametrize(
+    ("list_rows", "count", "named"), [(0, 12, None), (1, 0, None), (1, 12, 12), (1, 250, 200)], ids=str
+)
+def test_the_red_branch_of_the_volume_seed_stays_red(
+    world: World,
+    context: Any,
+    pool: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    list_rows: int,
+    count: int,
+    named: int | None,
+) -> None:
+    """`Seeder.red_branch` of `scripts/hub_test_volume.py`: the list page of the branches has its rows in the volume
+    gate, also when the judge looked at the branch before and after, and the hub orders no repair there."""
+    volume: Any = script("hub_test_volume")
+    monkeypatch.setattr(volume, "now", world.clock)
+    seeder, org = volume.Seeder(Director(pool)), SimpleNamespace(id=ORG)
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 3, list_rows=list_rows)
+    red_jobs.Passes().run(context)
+    seeder.red_branch(org, count)
+    world.clock.advance(3600)
+    red_jobs.Passes().run(context)
+    due = repairs.due(world.writer)
+    hub: Any = None  # a decision that asked for anything of the hub would fail here
+    assert {repairs.step(world.writer, cause, repo, world.clock(), hub).kind for cause, repo, _new in due} <= {"left"}
+    assert len(due) == (named is not None)
+    found = [light for light in store.lights(world.writer, world.org) if light.branch == "main"]
+    if named is None:
+        assert found == []
+        return
+    [light] = found
+    assert light.red is not None
+    [cause] = light.red.causes
+    assert (light.state, light.red.checks_total, cause.kind, cause.pulls_total) == ("red", 12, "code", named)
 
 
 def test_a_push_and_a_result_of_a_listed_branch_name_its_repository(world: World, monkeypatch: Any) -> None:
