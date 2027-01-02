@@ -510,6 +510,7 @@ def test_sink_stores_rounds_while_disconnected_and_drops_after_48_h(store_dsn: s
 
 def test_sink_moves_a_bounded_number_of_samples_per_round(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(outbox, "MOVE_SAMPLES", 7)
+    monkeypatch.setattr(outbox, "HELD_SAMPLES", 1)
     monkeypatch.setattr(outbox, "MAX_SAMPLES", 2)
     sink, sync = outbox.OutboxSink(), sync_runtime()
     rounds = [[sample(3 * index + offset) for offset in range(3)] for index in range(4)]
