@@ -853,9 +853,14 @@ def ordered_before(
     connection: Connection, session: UUID, seq: int, at: datetime | None = None
 ) -> tuple[str | None, datetime, bool] | None:
     """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
-    access."""
-    values = {"session": session, "seq": seq, "settled": None if at is None else at - GRACE}
-    row = connection.execute(_ORDERED, values).fetchone()
+    access. A time so early that `GRACE` cannot be taken from it is read without a cutoff, as the whole log."""
+    settled: datetime | None = None
+    if at is not None:
+        try:
+            settled = at - GRACE
+        except OverflowError:
+            settled = None
+    row = connection.execute(_ORDERED, {"session": session, "seq": seq, "settled": settled}).fetchone()
     return None if row is None else (row[0], row[1], bool(row[2]))
 
 

@@ -470,6 +470,31 @@ def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
     assert _on(keys, child) == [None]
 
 
+@each_kind()
+def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The time of an observation is the device's word, and the earliest one a body can name is a valid one. No grace
+    can be taken from it, so the read has no cutoff and takes the whole log: the `429` is kept as one made before the
+    order and marks nothing, and the next observation of the device is judged as every other. Red before: taking the
+    grace from that time failed, so the item was never kept and its part failed again at every retry."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session, other = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    body = {"session_id": session, "seq": 1, "status": "429", "at": "0001-01-01T00:00:00.000Z"}
+    assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, only) == []
+    with keys.hub.pool.connection() as connection:
+        found = limits.ordered_before(connection, UUID(session), 1, datetime.min.replace(tzinfo=_now(keys).tzinfo))
+        assert found == limits.ordered_before(connection, UUID(session), 1)
+    # the outbox goes on: the next item of the same device is kept with the effect it has
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, only)] == ["deferred"]
+
+
 STEP = timedelta(seconds=50)
 """The time between two orders of `_histories`: two of them are within `limits.GRACE`, three are not."""
 OFF = (60, 59, 0, -130, -700)
