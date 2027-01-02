@@ -13,8 +13,9 @@ module names the sessions of each occasion:
   sessions;
 - `credential_sessions(...)` - a record of an owner's model access was stored (a new record or a new version) or
   removed: the
-  owner's live sessions (an own record serves nobody else), and for a further subscription the sessions on that
-  record and - because a record that works again or a new one may serve them - the sessions that wait or have no
+  owner's live sessions (an own record serves nobody else) - for a further subscription without the subagents that rest
+  on another access (`_RESTS`): every renewal of a login stores the record, and the review moves them in its time -,
+  and for a further subscription the sessions on that record and - because a record that works again or a new one may serve them - the sessions that wait or have no
   access in an organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to
   `review`) - with the switch `admin_private_accesses` also in an admin's private organization served for such an
   organization (ADR-1907, `shared.admin_orgs_of` and `shared.admin_private_of`; the same for `unserved`).
@@ -149,6 +150,8 @@ _RESTS = (
 )
 """A subagent whose turn ended, that nothing continues by itself and whose order names an access without a wait. A main
 session is none of them: the hold by urgency is judged for it in every pass (ADR-1148 section 4)."""
+_OF_OWNER_BUT_RESTING = _ORDERED + "s.owner_id = %s AND NOT (" + _RESTS + ") ORDER BY s.id"
+"""The owner's live sessions with an order but the resting subagents (`credential_sessions`)."""
 _DUE = (
     "SELECT s.id, " + _RESTS + " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
     " WHERE s.state NOT IN ('stopped', 'failed') AND ((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
@@ -243,7 +246,7 @@ def credential_sessions(
     key here, in the caller's transaction, before any of the sessions is decided."""
     bound.bind(config)
     # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
-    found = set(_sessions(connection, _OF_OWNER, owner))
+    found = set(_sessions(connection, _OF_OWNER if record is None else _OF_OWNER_BUT_RESTING, owner))
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))

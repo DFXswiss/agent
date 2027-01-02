@@ -981,6 +981,48 @@ def test_a_pass_takes_a_share_of_the_resting_subagents_and_every_other_session(
     assert rounds[9][0] in passed()
 
 
+def test_a_stored_further_subscription_asks_no_subagent_that_rests_on_another_one(keys: Keys) -> None:
+    """A renewal of a login stores the record. It asked every live session of the owner, most of them subagents whose
+    turn ended; now of these only the ones on the record."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    first, second = _further(keys, writer, 20), _further(keys, writer, 30)
+    sessions = [_placed(keys)[0] for _ in range(6)]
+    on = {session: _current(keys, session)[3] for session in sessions}
+    assert set(on.values()) == {first, second}
+    parent = sessions[0]
+    stored = second if on[parent] == first else first
+    children = [session for session in sessions if session != parent]
+    keys.execute(
+        "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1', state = 'idle'"
+        " WHERE id = ANY(%s::uuid[])",
+        parent,
+        children,
+    )
+
+    def asked(kind: str, record: str | None) -> set[str]:
+        now = _now(keys)
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            found = occasions.credential_sessions(
+                connection,
+                UUID(str(writer)),
+                kind,
+                now,
+                config=keys.hub.config,
+                record=None if record is None else UUID(record),
+                stored=now,
+            )
+        return {str(session) for session in found}
+
+    resting = [session for session in children if on[session] != stored]
+    assert resting
+    assert asked(SUBSCRIPTION, stored) == set(sessions) - set(resting)
+    # one that works again is asked, and an own record asks every session of its owner
+    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", resting[0])
+    assert asked(SUBSCRIPTION, stored) == set(sessions) - set(resting[1:])
+    assert asked(API_KEY, None) == set(sessions)
+
+
 def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
