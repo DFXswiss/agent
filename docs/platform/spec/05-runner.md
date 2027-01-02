@@ -7211,6 +7211,7 @@ It enforces the effective profile three times:
   the child's profile against the ceiling without the computed profile and answers the child's own effective profile
   as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
   field, never by the profile's name (rule E-76).
+  The hub also marks every profile that may open or change a pull request, so such a session's `review` child reaches the hub's check (ADR-094 §1).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -7228,7 +7229,7 @@ carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
-`task_orchestrator` only, so never for a child of the orchestrator session).
+`task_orchestrator` all three, for a profile that may open or change a pull request `children_at_hub` alone).
 The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
 guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
 golden was built.

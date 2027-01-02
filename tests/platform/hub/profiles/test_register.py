@@ -1,12 +1,13 @@
 """U-HUB-profiles: check H2b of the registration (ADR-094 sections 1 and 3) - no profile keeps every right (A1, E-11),
 a profile limits the types of a session, a child is started with a profile within its parent's and never more, a
-child without one has its parent's rights, a restriction on the task reaches children started before it, and the
+child without one has its parent's rights, a session that changes pull requests orders their reviews, a restriction on the task reaches children started before it, and the
 section `agent_profiles` of the device state."""
 
 from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
@@ -118,6 +119,78 @@ def test_a_child_inherits_and_never_exceeds_its_parent(ops: Ops) -> None:
     assert ops.decide(grandchild, "github.push")[1] == {"state": "denied", "error_code": "rights_denied"}
     assert ops.decide(grandchild, "github.get_issue")[1] == {"state": "accepted"}
     assert _child(ops, session, "unknown") == {"state": "denied", "error_code": "rights_denied"}
+
+
+DENIED = {"state": "denied", "error_code": "rights_denied"}
+
+
+def _own_profile(ops: Ops, name: str, operations: list[str], reads: str) -> dict[str, Any]:
+    """A profile of the workgroup; its snapshot."""
+    ops.desk.execute(
+        "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by, updated_at)"
+        " VALUES ('wg', %s, %s, %s, %s, %s, %s, now())",
+        ops.desk.wg,
+        ops.desk.org,
+        name,
+        operations,
+        reads,
+        ops.scene.writer.id,
+    )
+    return {"name": name, "operations": sorted(operations), "reads": reads}
+
+
+def test_a_session_that_changes_pull_requests_orders_their_reviews(ops: Ops) -> None:
+    """Red before: a task with the profile `development` opened pull requests and was refused every reviewer, because
+    `review` holds the verdict its own profile lacks. The reviewer gets that verdict and nothing else beyond it; the
+    session that ordered it gives none itself."""
+    task, session = ops.session()
+    _task_profile(ops, task, "development")
+    for _review in ("Review 1", "Review 2"):
+        reviewer = _child(ops, session, "review")
+        assert reviewer["state"] == "accepted"
+        assert reviewer["child_profile"] == BUILTIN["review"].as_json()
+    child = reviewer["child_session_id"]
+    assert ops.decide(child, "review.verdict")[1] == {"state": "accepted"}
+    for op_type in ("github.push", "github.commit", "github.merge", "security.report"):
+        assert ops.decide(child, op_type)[1] == DENIED, op_type
+    assert ops.decide(session, "review.verdict")[1] == DENIED
+    # below the reviewer nobody regains what it lacks; a subagent that writes orders reviews like its main session
+    assert _child(ops, child, "development") == DENIED
+    writer = _child(ops, session, "development")["child_session_id"]
+    assert _child(ops, writer, "review")["child_profile"] == BUILTIN["review"].as_json()
+    # every other role beyond its own stays refused
+    for name in ("merge", "security"):
+        assert _child(ops, session, name) == DENIED, name
+
+
+@pytest.mark.parametrize("name", ["read_only", "security", "merge", "analysis"])
+def test_a_profile_that_changes_no_pull_request_orders_no_review(ops: Ops, name: str) -> None:
+    task, session = ops.session()
+    _task_profile(ops, task, name)
+    assert _child(ops, session, "review") == DENIED
+
+
+def test_a_reviewer_of_a_narrower_profile_gets_only_the_verdict_beyond_it(ops: Ops) -> None:
+    """A workgroup's own profile that pushes: its reviewer has what both allow, the verdict and the narrower reach."""
+    task, session = ops.session()
+    own = _own_profile(ops, "writer", ["github.get_issue", "github.push", SUBAGENT], "task")
+    ops.desk.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", Jsonb(own), task)
+    reviewer = _child(ops, session, "review")
+    assert reviewer["child_profile"] == {
+        "name": "review",
+        "operations": ["github.get_issue", "review.verdict", SUBAGENT],
+        "reads": "task",
+    }
+    assert ops.decide(reviewer["child_session_id"], "test.run")[1] == DENIED
+
+
+def test_narrowing_the_task_takes_the_verdict_from_its_reviewer(ops: Ops) -> None:
+    task, session = ops.session()
+    _task_profile(ops, task, "development")
+    child = _child(ops, session, "review")["child_session_id"]
+    _task_profile(ops, task, "read_only")
+    assert ops.decide(child, "review.verdict")[1] == DENIED
+    assert ops.decide(child, "github.get_pull_request")[1] == {"state": "accepted"}
 
 
 def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
