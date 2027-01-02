@@ -2557,6 +2557,9 @@ terms of the former order of the devices (CPU over its bound, the headroom step,
 
 #### 4.6.3 Follow-up prompts
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): a follow-up to an agent whose job is done starts a successor from the archive at the hub, and the branch for a `suspended` session below falls away.
+> This section changes with the pull requests of steps 5, 8 and 9 of ADR-5806 and describes today's state until each of them is merged.
+
 The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
