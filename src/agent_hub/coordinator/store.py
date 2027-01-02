@@ -2598,8 +2598,10 @@ Kept = dict[str, dict[str, Any]]
 
 def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
     """The driver state's `others`, taken out of `stored`: all of them, the machine's other pull requests by `key_of`,
-    and the hand-backs by `hand_key` (the addendum "The hand-back")."""
-    found = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
+    and the hand-backs by `hand_key` (the addendum "The hand-back"). `others` that are no object hold none."""
+    others_kept = stored.pop(OTHERS, None)
+    entries = others_kept if isinstance(others_kept, dict) else {}
+    found = {key: value for key, value in entries.items() if isinstance(value, dict)}
     handed = {key: value for key, value in found.items() if key.startswith(HANDED)}
     return found, {key: value for key, value in found.items() if key not in handed}, handed
 
@@ -2625,17 +2627,30 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {**(again(own) if own else own), **({OTHERS: kept} if kept else {})}
 
 
-def _kept_pulls(stored: dict[str, Any]) -> list[tuple[dict[str, int], machine.State]]:
+_HEAD = re.compile(r"[0-9a-f]{40}")
+
+
+def _nameable(state: machine.State) -> bool:
+    """Whether an audit row can name the pull request of the kept `state`: a head and a number of the form the contract
+    of `task.mode_driver` asks for. `machine.State.of` takes both as they are stored, and the audit refuses a row of
+    another form, which would undo the whole switch."""
+    head: object = state.head
+    number: object = state.number
+    return isinstance(head, str) and _HEAD.fullmatch(head) is not None and type(number) is int and number > 0
+
+
+def _kept_pulls(stored: object) -> list[tuple[dict[str, int], machine.State]]:
     """The pull requests the machine drives by the driver state `stored`, each with the `extra` of its audit rows
     (`_rows`): the number of every one but the task's newest, as the contract of the rows has it. Left out are a task
-    without facts (`start`), a closed one, the hand-backs and a state the machine cannot read, which stops no mode."""
-    own = {key: value for key, value in stored.items() if key != FAILED}
+    without facts (`start`), a closed one, the hand-backs, a state the machine cannot read and one no row can name
+    (`_nameable`): none of them stops the switch of the mode, and the others keep their rows."""
+    own = {key: value for key, value in stored.items() if key != FAILED} if isinstance(stored, dict) else {}
     _all, pulls, _handed_backs = _others_of(own)
     kept = [(False, failing.readable(own)), *((True, failing.readable(pulls[key])) for key in sorted(pulls))]
     return [
         ({"number": state.number} if beside else {}, state)
         for beside, state in kept
-        if state is not None and state.head and state.number and state.step not in (machine.START, machine.CLOSED)
+        if state is not None and _nameable(state) and state.step not in (machine.START, machine.CLOSED)
     ]
 
 
@@ -2657,7 +2672,7 @@ def end_rows(task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> lis
             now,
             detail={"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra},
         )
-        for extra, state in _kept_pulls(stored or {})
+        for extra, state in _kept_pulls(stored)
     ]
 
 

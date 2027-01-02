@@ -891,6 +891,35 @@ def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
     assert _reason(ops, task)[:3] == ("off", "hub", "hub_leads_off")
 
 
+@pytest.mark.parametrize("reason", [modes.HUB_LEADS_OFF, modes.PERSON, modes.SESSION])
+@pytest.mark.parametrize("others", ["no object", ["a", "list"], 7, {"a": "no state"}, {"b": None}])
+def test_malformed_others_stop_no_end_and_hide_no_other_row(ops: Ops, others: object, reason: str) -> None:
+    """Red before: `others` of another form than an object raised while the rows of the end were made, so the whole
+    switch-off was undone. The state that can be read has its row, and the end of the mode its own."""
+    task, _session_id, _repo, _at = _driven(ops)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{others}', %s) WHERE task_id = %s",
+        Jsonb(others),
+        task,
+    )
+    _hub_ends(ops, task, reason)
+    assert _ends(ops) == [("hub", {"mode": store.MODE, "step": machine.OBSERVE, "head": HEAD})]
+    last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")
+    assert last == [("task.mode_off", reason)]
+
+
+@pytest.mark.parametrize("state", ["no object", ["a", "list"], {"head": ["x"]}, {"head": "no\u00b7sha"}])
+def test_a_driver_state_no_row_can_name_stops_no_end(ops: Ops, state: object) -> None:
+    """Red before: a driver state that is no object, or a head of another form, raised or was refused by the audit."""
+    task, _session_id, _repo, _at = _driven(ops)
+    change = "driver_state || %s" if isinstance(state, dict) else "%s"
+    ops.desk.execute(f"UPDATE hub.task_mode SET driver_state = {change} WHERE task_id = %s", Jsonb(state), task)
+    _hub_ends(ops, task, modes.PERSON)
+    assert _ends(ops) == []
+    last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")
+    assert last == [("task.mode_off", modes.PERSON)]
+
+
 @WAYS
 def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops, way: str) -> None:
     """Red on the old state: the job counted as lost, and its row named the standstill, so no wait was counted."""
