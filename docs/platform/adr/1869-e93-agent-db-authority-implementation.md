@@ -68,7 +68,9 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Names go before every step but the step back, also before each decision of what the looks found, which may have no end, and right after a look that ran alone.
    The finds have no end either, so the end of a sweep leaves them after the one during which the batch became due or more were named than are kept (`decide._At.TAIL`).
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
-   A find that an event named and the pass decided since is not decided a second time.
+   A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find or by its name since the walk began (`decide._Pass.turn`).
+   The walk over every pull request reads all keys first and then decides them, so what is opened meanwhile, which is named itself, does not prolong it.
+   When a page of it fails, what was read has its turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
    The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
@@ -83,11 +85,13 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    - Assumed: that no step and no look takes longer than 0.45 s and no hand-over longer than 0.25 s; nothing ends one that does, and then the mark is later and logged.
      A view nobody told the process of is not measured.
    After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
-   The first read of the ages is repeated in the same way, and a pass that ends with an error still asks for its next one.
-   No event brings either forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
+   What such a look marked before one of its statements failed is kept, so the pull requests with newer facts among them are decided at once (`decide.Unfinished`).
+   The first read of the ages and the walk over every pull request are repeated in the same way, and a pass that ends with an error still asks for its next one and tells the pages what it stored.
+   No event brings one of them forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
    A pass that ends before that begins the next one for it, also when the repeated look ran before a decision of its own (`decide._Snapshot.rests_until`).
    Only the batch looks all the same, once in 60 s, and uses up what was kept.
-   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
+   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of such events costs no walk over the live decisions each.
+   An event that names a pull request and outdates facts, such as a change of its checks, begins a pass with that step at once: the 0.25 s hold only between passes that outdated facts alone begin.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
    When a repository can be read again, the step back (`decide._readable`) stores each view of the very same facts as before its mark, 100 per transaction, so all its pages follow within a second; the decisions follow one after the other.

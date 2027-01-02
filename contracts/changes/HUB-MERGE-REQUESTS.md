@@ -42,7 +42,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
   The hub knows when the facts of each view reach 600 s: it reads these times before the first step of its process, and every later view adds its own when it is stored.
   After each single step, a look, a decision or a statement, it compares them with the clock, and when a view reached its time meanwhile, the look that marks it begins before the next step, or together with that step when a look ran right before it, at the earliest 0.05 s after the last look began.
-  These 0.05 s hold within a pass alone: a pass that an event begins while a view is past its time looks at once.
+  These 0.05 s hold within a pass alone and only for views that reached their time: a pass that an event begins while a view is past its time looks at once, and so does a running one when an event outdated facts during its last look and the pass began at least 0.25 s ago.
   So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
   The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
   What an event names while a pass runs waits for the step or look that runs and one look more, and for what other events named before it, however many views reach their time.
@@ -50,7 +50,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The same holds for an event that comes during the look of the pass over the open pull requests, once in 60 s.
   After a change, a failed build or an unreadable repository the look begins at most 0.25 s later, or, while a pass runs, before its next decision that no event named, or right after its last step.
   Between decisions that events named it begins once the last look is 0.5 s ago.
-  A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times likewise, and no event brings either forward.
+  A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times and the walk over every pull request, which follows when events named more than the hub keeps, likewise, and no event brings one of them forward.
   After a lost wake it begins within 60 s, and after a restart of the hub with the first pass of its process.
   Until then the answer may still call these facts current, while the merge itself refuses them at once.
   A reconciliation that finds a repository readable again or a moved base begins it right after the commit of its first page, whatever its other pages take and also when they fail.
