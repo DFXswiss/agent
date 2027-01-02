@@ -116,10 +116,11 @@ def pr_watch_untold(context: Any) -> int:
 
 def pr_watch_outcomes(context: Any) -> int:
     """One pass of the outcomes the watch settles (`completion.watched_outcomes`): each link in its own transaction
-    (`completion.settle_watched`, which locks the task first like `POST /v1/device/pr-outcomes`); the number booked
-    (logged when there were some). First, in a transaction of its own that holds only its one statement's row locks,
-    the state the hub's reader keeps of closed tasks' links (`watch.reader_ended`, ADR-608 amendment of 2026-12-22);
-    their frames are read after that commit and sent then (`watch.reader_frames`)."""
+    (`completion.settle_watched`, which locks the row of the link, then the audit lock, then the task, like `POST
+    /v1/device/pr-outcomes`); the number booked (logged when there were some). First, in a transaction of its own that
+    holds only its one statement's row locks, the state the hub's reader keeps of closed tasks' links
+    (`watch.reader_ended`, ADR-608 amendment of 2026-12-22); their frames are read after that commit and sent then
+    (`watch.reader_frames`)."""
     now = context.clock()
     with transaction(context.pool) as connection:
         settled = watch.reader_ended(connection, now=now)

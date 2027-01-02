@@ -474,7 +474,8 @@ SPEC_ATTENTION = {
     "pending": (
         "since_desc",
         "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
-        " urgency_hold device",
+        " urgency_hold device"
+        " repair_place",  # ADR-5456 (contracts/changes/ADR-5456.md)
     ),
     "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
