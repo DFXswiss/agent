@@ -7,8 +7,8 @@ notices for the sessions it runs, hands each one's text unchanged to its session
 - **Fetch** (`fetch`, on the hint `notice_now` and with the watch's tick `events.TICK_S` for a lost hint, `run`):
   `GET /v1/device/notices` answers `{notices: [...]}`, each `{id, kind, session_id, prompt_id, text, line, covers}`
   (`notice_of`), only of sessions this device runs; one the hub marks `shared` may share its turn with others that wait
-  for the session (ADR-5761, `delivery.Notice.shared`). A malformed notice, or a hub without the route (an older one), hands
-  nothing.
+  for the session (ADR-5761, `delivery.Notice.shared`). A malformed notice, or a hub without the route (an older one),
+  hands nothing.
 - **Hand-over** (`hand`): through the wake of working modes (`agent_runner.modes.drivers.deliver`: an instruction of a
   person goes first, a paused session is resumed, the prompt is stored with the cause of its kind for nobody - a notice
   is the platform's, never a person's instruction - under the hub's prompt ID, so a notice handed twice is one).

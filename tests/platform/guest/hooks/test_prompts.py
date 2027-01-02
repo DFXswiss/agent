@@ -452,8 +452,7 @@ def test_the_notices_of_a_common_text_are_accepted_together_each_with_its_own_re
     prompts_module.keep_bundle(context.journal, session_id(), "All three.", members)
     assert prompts.decide(session_id(), "Other text.", delivering=True) == (False, None)  # kept: still to come
     told = (
-        f"{SPEAKER} (This is the sender of notice 1, 3 of 3.)\n\n"
-        f"{OTHER_SPEAKER} (This is the sender of notice 2 of 3.)"
+        f"{SPEAKER} (This is the sender of notice 1, 3 of 3.)\n\n{OTHER_SPEAKER} (This is the sender of notice 2 of 3.)"
     )
     assert prompts.decide(session_id(), "All three.", delivering=True) == (True, told)
     taken = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
