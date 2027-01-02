@@ -736,12 +736,14 @@ Steps (each idempotent):
   A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
   Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
   A fourth one is the running time of a Mac that moved because the hub was restored to before it: a push still under way under its former number that reaches the hub right when it expects that number is charged as well.
-  Two more come from an event that waits for its key or its seal, when the store has no range open, the hub still has the receipt under the event's number, and the conflict it answers is repaired:
-  - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number and meets a conflict, and the running time behind it, which the hub has one number lower, is repaired like a lost tail and charged twice.
-  - The store loses only the sealed bytes of an event the hub has: sealed anew they differ, so the event meets a conflict as a foreign one, and the items behind it that the hub has as well get new numbers with it; without the key the event leaves its number to them, with the same end.
-  Once that receipt is gone, the event is `replayed`, and an item behind it that is `replayed` as well is not charged again.
-  In the first case a later item may still meet a conflict that is repaired, or go under a number the hub does not have yet, and is charged twice then.
-  With a range open in the store, an event of the range moves without the running time of the range, which keeps its number and is charged once.
+  Two more come from an event that waits for its key or its seal, when the store has no range open:
+  - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number, and the items behind it, which the hub has under lower ones, go under theirs.
+  - The store loses only the sealed bytes of an event the hub has: sealed anew they differ; without the key the event leaves its number to the items behind it, which then go under lower ones than the hub has them.
+  In both the hub's answer to each number decides what follows, for the event as well as for every item behind it:
+  - The receipt is gone: the item is `replayed` and not charged again.
+  - The receipt is there, and the hub has another body: that is a conflict, and when it is repaired like a lost tail, the item and all behind it get new numbers, and the running time among them that the hub has is charged twice.
+  - The hub does not have the number yet: it takes the item, which is charged twice when it is running time the hub has under another number.
+  With a range open in the store, an event of the range is settled as in the table: it moves only when the hub proves to have a foreign item there, and no running time moves with it.
   Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
   When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all up to there counts as acknowledged.
   Only running time whose old number lies behind that position goes again under it and is charged twice: that is the last of it, which need not be the one right behind the event.
@@ -759,7 +761,7 @@ Steps (each idempotent):
   When only the confirmation of the commit that divides an item is lost, the store says whether it happened: the item goes on as a divided one, or is asked for again.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   The log names the item (`runtime_undivided`).
-  When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless it is one of an open range or of a conflict of several items that is not settled yet.
+  When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless the store still has an open range, a conflict of several items or a question (`outbox_unproven`, `outbox_narrowed`, `outbox_asked`) that covers it.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
