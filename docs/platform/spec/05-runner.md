@@ -4279,6 +4279,17 @@ For `platform`: `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the catalog when the model's max output < 32 000.
 
+**Earlier compaction** ([ADR-5798](../adr/5798-sessions-compact-their-context-earlier.md)): the hub names at how many tokens a session compacts its conversation, as `compact_tokens` of its entry of the device state or, for a child this device starts, as `child_compact_tokens` of the registration answer.
+The runner hands the number on as `model.compact_tokens` of every start and resume (`agent_runner.sessions.start.model_body`), only to a guest with the change `EARLY-COMPACTION`; for an older guest it leaves it out and logs `early_compaction_unsupported`.
+The guest sets it for the program it starts:
+
+- the first program: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`;
+- the second: `model_auto_compact_token_limit` in its `config.toml`;
+- the third: `AGY_CLI_AUTO_COMPACT_OVERRIDE`.
+
+Without the number nothing is set, and the program compacts when the window of its model is full.
+A running program keeps the value it started with; a changed decision of the hub takes effect with the next start or resume the runner orders.
+
 ### 10.4 Usage, cost, context
 
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
