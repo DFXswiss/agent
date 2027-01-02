@@ -1024,10 +1024,12 @@ It is posted only once every one of these runs has its row: while a run is still
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
 Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
-Such a test runs in the required job `check` of `platform-pr-check`, which every merge the platform makes into develop requires, so the platform does not merge a pull request that breaks one.
+Such a test runs in a part of `platform-pr-check` whose token only reads: a platform test in `platform consistency tests 1 of 2`, `2 of 2` or `platform tests`, a web test in `web checks and release build`.
+The job `check` runs no test itself; it is red unless every part is green, and every merge the platform makes into develop requires it, so the platform does not merge a pull request that breaks one.
 `tests/platform/light-consistency.json` lists them for the platform suite and the web client, `scripts/light_consistency.py` runs them, and `tests/platform/test_light_consistency.py` keeps the list, the script and the job in step; a new test of that kind belongs on the list.
-That test file also bounds the planned seconds of the platform part (`PLANNED_SECONDS`), so the list does not grow into the time limit of the two jobs that share it.
-Run the platform part outside the job, for an agent with `test.run` in a test VM, the way the job runs it: in a git clone of the head (in a test VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`), with a Python 3.12 virtual environment whose `bin` is first in `PATH`:
+That test file also bounds the planned seconds of all listed platform test files together (`PLANNED_SECONDS`), the one that runs with the guards included, so the list does not grow into the time limit of the jobs that share it; no job has a bound of its own.
+The jobs run the list in three pieces, `platform guards`, `platform 1/2` and `platform 2/2` of that script, and install the extra `login` too; the argument `platform` alone runs all three in one run.
+Run that one run outside the jobs, for an agent with `test.run` in a test VM, with the setup the jobs have: in a git clone of the head (in a test VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`), with a Python 3.12 virtual environment whose `bin` is first in `PATH`:
 `python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install -e ".[platform,platform-test]" && python3 -I scripts/light_consistency.py platform`, all inside that clone.
 Before any test runs, the script ends with exit 2 and names the remedy when a test would fail for the setup alone: no `.git`, a platform package imported from outside the clone's `src` (an editable install of another checkout), or a console script of the interpreter that `PATH` does not find first.
 `tests/platform/light-consistency-inventory.md` names the consistency tests that the scans of the test files kept heavy although they pass without PostgreSQL, each with the point of the rule it misses, and the counts of those scans, which cover most but not every test file.
@@ -1042,23 +1044,25 @@ A dispatch on staging runs none of them, like the push run of staging (the amend
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On merge groups `check` always runs them, with the web consistency and UI tests.
-On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+On merge groups the part `web checks and release build` always runs them, with the web consistency and UI tests.
+On a feature PR it runs them, with the web consistency tests, only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
-Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
+Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; when that comparison fails, it runs these checks.
+Where they run on a feature PR, the two UI test files run only when `web/` of the branch differs from the newest `develop`, which the step fetches, or when that second comparison fails; a change of `contracts/` alone need not run them.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
-So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event.
+So no push run of develop, staging or main runs the web checks; `platform tests` runs the same Python lint, format, migration, Markdown and type checks on every event.
+The job `static` of `platform-static` only checks its event and head, so a failed static check stands in the log of `platform tests`.
 In `platform-pr-check` the part `web checks and release build` still starts on a push, and its step `need` answers `needed=no` there, as on a dispatch on `staging`.
 So every later step of that part, from the checkout and the setup of Python and Node to the web and release build checks and the time of the part, is skipped by its condition, and the part ends green within seconds.
-The push run keeps the JSON, Markdown and static checks of the part `platform tests` and the platform consistency checks of the two parts beside it.
-They also run in three heavy runs outside the CI: `web/build lint and types` runs ESLint, Prettier and tsc of `web/`, `web/unit test coverage` every Vitest file including the web consistency and UI tests, and `web/static checks of the end-to-end tests` the static checks of `e2e/platform`.
+The push run keeps all of the three platform parts: `platform tests` and the two parts of the consistency tests beside it.
+The web checks also run in three heavy runs outside the CI: `web/build lint and types` runs ESLint, Prettier and tsc of `web/`, `web/unit test coverage` every Vitest file including the web consistency and UI tests, and `web/static checks of the end-to-end tests` the static checks of `e2e/platform`.
 Each of the three has a row in the result file, which the release into `main` needs fresh ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) runs in no workflow: not on a feature PR, not on merge groups, not on a push ([ADR-4554](docs/platform/adr/4554-no-workflow-runs-a-heavy-suite.md)).
 So a broken launcher is no longer seen on a pull request.
 The heavy run `web/static checks of the end-to-end tests` runs it and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`); `tests/platform/heavy-suites.json` lists both commands for it.
 Its row in `docs/platform/test-results.csv` documents the last result of the check.
 The platform tests of every light run skip that guard (`LAUNCHER_CHECK=skipped`), since no light job builds the launcher.
-A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web checks and the release build checks.
+A manual run of `check` on staging runs what the push run of staging runs: the three platform parts, static checks included, without the web checks and the release build checks.
 A person starts it for a staging head whose push run did not end green, and the release gate counts it as that head's `check`; the parts left out are covered by the required rows of the three heavy web runs.
 A manual run of `check` on develop or main still runs every part.
 
@@ -1134,6 +1138,7 @@ What exists only here:
 - `scripts/last_test_results.py` enters the reports of real runs; three runs of the web client have commands of their own, and their rows come from those.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`.
 - `platform-pr-check` judges both lists early with `scripts/list_checks.py`, by the code and with the message of the release gate, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
+  On `staging` and `main` it judges neither list and posts neither status: the release gate judges them there, so a green light check of these branches says nothing about the lists.
   On `develop` every row that would hold the release turns `check` red, and so holds `develop` -> `staging`.
   On a pull request only what the change itself brings holds it, such as a new endpoint without a row or a test in no run; every other reason is only named.
   The rows of the heavy runs hold it by `heavy test rows` alone.
@@ -1168,13 +1173,15 @@ It sums the running time of the jobs of its run, the static checks included, the
 Where the run of `platform-static` cannot be read, the figure of its job for that event counts; the merge queue, which is off and so unmeasured, takes the figure of a dispatch.
 It warns when that total passes the limit the document names; the warning never fails or cancels a job.
 The light jobs that install the platform's Python packages keep that environment in a cache, and `platform tests` also keeps mypy's results ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch, under its own ref and after every check of `platform tests` passed, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
+A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch and under its own ref, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
+Only `platform tests` saves these caches, after its checks up to the guards passed and before it judges the two lists, whatever the jobs beside it do; so a run that a list turns red can have saved them.
 A cache that does not fit costs time and never hides an error: the install command runs on every run and checks the restored environment, and mypy checks every cached result against the bytes of the files.
 
 - `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests`, `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2` on every event, and `web checks and release build`.
-  `platform tests` runs the JSON and Markdown checks, the static checks of the platform's Python, the guards of what the change touches and the two lists of the release gate.
-  The two parts of the consistency tests share the platform consistency tests by file and by measured seconds.
-  `web checks and release build` runs the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`.
+  `platform tests` runs the JSON and Markdown checks, the static checks of the platform's Python, the guards of what the change touches and, except on `staging` and `main`, the two lists of the release gate.
+  With the guards it runs the one platform consistency test file that reads the history of `develop`, `tests/platform/test_runner_raises_guard.py` (`HISTORY_TESTS` of `scripts/light_consistency.py`).
+  The two parts of the consistency tests share all other platform consistency tests by file and by measured seconds.
+  Where it has work, `web checks and release build` runs the web and E2E static checks, the web consistency tests and, under their own condition above, the UI tests, then the release build checks, on one runner with one setup and one `npm ci`.
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.
   A push and a dispatch on `staging` have the work of the three platform parts alone: `web checks and release build` still starts, since the release gate judges every job of the run and a skipped job fails it, decides in its second step that the run does not need its work and ends green within seconds.
 - Its first job `earlier results` starts beside the parts, takes an earlier result of the same commit off ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md) point 6) and ends within seconds.
