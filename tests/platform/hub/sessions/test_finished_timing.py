@@ -1,0 +1,241 @@
+"""U-HUB-sessions (timing, ADR-1191 sections 2 and 6): the reads of the job `sessions.end_finished`
+(`agent_hub.sessions.finished`) are measured in every single run at a volume beyond production's, and none scans a table
+that grows with the hub's history.
+
+- `finished._RESTING`, the next resting subagents after the cursor, once per pass;
+- `finished._FINISHED`, the judgement of a batch, once per pass, and of one subagent, once more under the locks before
+  each end.
+
+All are figures of the row `WORK sessions.end_finished`, and the rows of the response times alone judge them
+(ADR-3753). The volume: `MAINS` working main sessions with `CHILDREN` subagents each, one of them resting with its job
+done and the others ended; `OPERATIONS` ended operations of each main session, one in `INSTRUCT_EVERY` an instruction to
+a subagent; `AUDITS` audit rows, one in `TUNNEL_EVERY` the beginning of a terminal tunnel to a resting subagent and the
+row after it the end of that tunnel; `PINGS` delivered pings of ends of subagents; a work VM of every subagent that
+carries no job.
+
+The rows are written by the database's superuser with `session_replication_role = replica`, as
+`tests/platform/hub/operations/test_step_wake_search_timing.py` seeds its rows."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from functools import partial
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_hub.requests.store import TTL_BY_KIND
+from agent_hub.sessions import finished
+from agent_hub.supervision.rules import DELIVERY_BOUND
+from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.measured import measured as figure
+from tests.platform.hub.quiet import quiet
+
+Pool = ConnectionPool[psycopg.Connection[Any]]
+WORK = "sessions.end_finished"
+"""The row `WORK <name>` of the response times (`measured-work.csv`): it takes the slowest of the figures."""
+TRIES = 20
+MAINS = 200
+CHILDREN = 100
+OPERATIONS = 1_000
+INSTRUCT_EVERY = 20
+AUDITS = 200_001
+"""One more than a multiple of `TUNNEL_EVERY`, so the last tunnel has its end as well."""
+TUNNEL_EVERY = 100
+PINGS = 100_000
+SEEDED = (
+    "hub.audit",
+    "hub.task",
+    "hub.session",
+    "hub.session_transition",
+    "hub.session_ping",
+    "hub.operation",
+    "hub.workvm_assignment",
+)
+SCANNED = (
+    "Seq Scan on session_transition",
+    "Seq Scan on session_ping",
+    "Seq Scan on audit",
+    "Seq Scan on operation",
+    "Seq Scan on workvm_assignment",
+)
+"""What the plans never hold: a scan of a table that grows with the hub's history."""
+PROFILE = json.dumps({"name": "review", "operations": [], "reads": "all"})
+
+_TASKS = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+    " status_at, rank)"
+    " SELECT md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s, n, %(now)s,"
+    " 'a' || lpad(n::text, 8, '0') || 'i' FROM generate_series(1, %(mains)s) AS n"
+)
+_MAINS = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)"
+    " SELECT md5('main-' || n)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0, 'working',"
+    " %(now)s - interval '1 day', %(now)s - interval '1 hour' FROM generate_series(1, %(mains)s) AS n"
+)
+_MAIN_TURNS = (
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+    " SELECT md5('main-' || n)::uuid, 1, 'working', %(now)s - interval '1 hour', %(now)s - interval '1 hour',"
+    " %(device)s FROM generate_series(1, %(mains)s) AS n"
+)
+_CHILDREN = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+    " created_at, active_at, agent_path, agent_profile)"
+    " SELECT md5('child-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s,"
+    " md5('main-' || n)::uuid, 1, CASE WHEN k = 1 THEN 'idle' ELSE 'stopped' END, %(now)s - interval '1 day',"
+    " %(now)s - interval '30 minutes', k::text, %(profile)s::jsonb"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(children)s) AS k"
+)
+"""The first subagent of each main session rests with its job done; the others ended."""
+_CHILD_TURNS = (
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+    " SELECT c.id, v.seq, CASE WHEN v.seq = 1 THEN 'working' ELSE c.state END,"
+    " c.active_at - make_interval(secs => v.before), c.active_at - make_interval(secs => v.before), c.device_id"
+    " FROM hub.session c CROSS JOIN (VALUES (1, 600), (2, 0)) AS v (seq, before) WHERE c.parent_session_id IS NOT NULL"
+)
+_OPERATIONS = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at, finished_at)"
+    " SELECT md5('op-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s,"
+    " %(device)s, %(owner)s, CASE WHEN k %% %(instruct_every)s = 0 THEN 'subagent.instruct' ELSE 'github.push' END,"
+    " 'succeeded', %(now)s - make_interval(secs => 7200 + k * 5), %(now)s - make_interval(secs => 7200 + k * 5),"
+    " %(now)s - make_interval(secs => 7200 + k * 5)"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(operations)s) AS k"
+)
+"""The ended operations of each main session, the instructions among them all older than the bound."""
+_PINGS = (
+    "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, delivered_at)"
+    " SELECT md5('ping-' || n)::uuid, md5('main-' || 1 + n %% %(mains)s)::uuid, 'subagent.finished', NULL,"
+    " md5('child-' || 1 + n %% %(mains)s || '-' || 1 + n %% %(children)s)::uuid::text,"
+    " %(now)s - make_interval(secs => n), 1, NULL, %(now)s::timestamptz FROM generate_series(1, %(pings)s) AS n"
+)
+_VMS = (
+    "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing)"
+    " SELECT 'vm-' || lpad(to_hex(row_number() OVER ()), 8, '0'), c.id, c.device_id, %(now)s - interval '1 minute',"
+    " 'session', false FROM hub.session c WHERE c.parent_session_id IS NOT NULL"
+)
+_AUDITS = (
+    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, session_id, target_kind, target_id, detail,"
+    " prev_hash, hash)"
+    " SELECT n, date_trunc('milliseconds', %(now)s - make_interval(secs => (%(audits)s - n) * 0.01)), 'session',"
+    " CASE n %% %(tunnel_every)s WHEN 0 THEN 'terminal.connect' WHEN 1 THEN 'terminal.close'"
+    " ELSE 'read.session.get_operation' END, 'ok',"
+    " CASE WHEN n %% %(tunnel_every)s > 1 THEN md5('main-' || 1 + n %% %(mains)s)::uuid END, 'device_request',"
+    " md5('request-' || n - n %% %(tunnel_every)s)::uuid::text,"
+    " CASE n %% %(tunnel_every)s WHEN 0 THEN jsonb_build_object('session_id',"
+    " md5('child-' || 1 + (n / %(tunnel_every)s) %% %(mains)s || '-1')::uuid::text, 'access', 'write')"
+    " WHEN 1 THEN jsonb_build_object('reason', 'client_left', 'seconds', 1, 'bytes', 0) ELSE '{}'::jsonb END,"
+    " CASE WHEN n > 1 THEN repeat('0', 64) END, encode(sha256(('row-' || n)::bytea), 'hex')"
+    " FROM generate_series(1, %(audits)s) AS n"
+)
+"""Every `TUNNEL_EVERY`th row begins a terminal tunnel to the resting subagent of a main session, and the row after it
+ends that tunnel (the same request): each resting subagent has many tunnels, all of them closed."""
+
+
+def _v7() -> UUID:
+    """A random UUID with the version digit of a UUIDv7."""
+    raw = bytearray(uuid4().bytes)
+    raw[6] = (raw[6] & 0x0F) | 0x70
+    return UUID(bytes=bytes(raw))
+
+
+def _seed(database: HubDatabase) -> None:
+    """An organization with the volume of the module docstring."""
+    org, wg, owner, device = _v7(), _v7(), _v7(), _v7()
+    values = {
+        "org": org,
+        "wg": wg,
+        "owner": owner,
+        "device": device,
+        "now": FIXED_NOW,
+        "mains": MAINS,
+        "children": CHILDREN,
+        "operations": OPERATIONS,
+        "instruct_every": INSTRUCT_EVERY,
+        "pings": PINGS,
+        "audits": AUDITS,
+        "tunnel_every": TUNNEL_EVERY,
+        "profile": PROFILE,
+    }
+    with database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute("SET LOCAL agent_hub.restoring = 'on'")
+        admin.execute(
+            "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+            " VALUES (%s, false, %s, %s, %s, 0, '')",
+            (org, wg, owner, FIXED_NOW),
+        )
+        admin.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", (wg, org))
+        admin.execute(
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at,"
+            " runner_reported) VALUES (%s, 'test', %s, %s, true)",
+            (device, FIXED_NOW, FIXED_NOW),
+        )
+        for write in (_TASKS, _MAINS, _MAIN_TURNS, _CHILDREN, _CHILD_TURNS, _OPERATIONS, _PINGS, _VMS, _AUDITS):
+            admin.execute(write, values)
+
+
+@pytest.fixture
+def seeded(migrated_db: HubDatabase) -> None:
+    """`_seed` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL; then the seed's vacuum, analyze and checkpoint (`quiet`)."""
+    with statement_budget.fixture_setup("seeded"):
+        _seed(migrated_db)
+    quiet(migrated_db, *SEEDED)
+
+
+def _slowest(call: Callable[[], object]) -> float:
+    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
+    slowest = 0.0
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        slowest = max(slowest, time.perf_counter() - started)
+    return slowest
+
+
+def _plan(connection: psycopg.Connection[Any], query: str, values: dict[str, Any]) -> str:
+    return "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN (ANALYZE) {query}", values).fetchall())
+
+
+def _resting(connection: psycopg.Connection[Any], values: dict[str, Any], *, prepare: bool = False) -> list[UUID]:
+    return [row[0] for row in connection.execute(finished._RESTING, values, prepare=prepare).fetchall()]
+
+
+@pytest.mark.timing
+def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, seeded: None) -> None:
+    now = FIXED_NOW
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        cursor = {"after": finished._FIRST, "batch": finished.BATCH}
+        plan = _plan(connection, finished._RESTING, cursor)
+        assert "session_child_rested" in plan, plan
+        batch = _resting(connection, cursor)
+        assert len(batch) == finished.BATCH
+        figure(WORK, _slowest(partial(_resting, connection, cursor)), "the next resting subagents")
+        judged = {
+            "ids": batch,
+            "rested": now - DELIVERY_BOUND,
+            "attached": now - TTL_BY_KIND[finished.TERMINAL],
+            "writes": list(finished.WRITES),
+        }
+        plan = _plan(connection, finished._FINISHED, judged)
+        assert not [scan for scan in SCANNED if scan in plan], plan
+        for index in ("operation_instruct", "audit_terminal_connect", "audit_terminal_close"):
+            assert index in plan, plan
+        assert [child for child, _task in finished.finished(connection, batch, now)] == batch
+        figure(WORK, _slowest(partial(finished.finished, connection, batch, now)), "the judgement of a batch")
+        figure(WORK, _slowest(partial(finished.finished, connection, batch[:1], now)), "the judgement of one")
+        connection.execute("SET plan_cache_mode = force_generic_plan")
+        try:
+            figure(WORK, _slowest(partial(_resting, connection, cursor, prepare=True)), "resting subagents, generic")
+            generic = partial(connection.execute, finished._FINISHED, judged, prepare=True)
+            figure(WORK, _slowest(lambda: generic().fetchall()), "the judgement of a batch, generic")
+        finally:
+            connection.execute("RESET plan_cache_mode")

@@ -760,9 +760,6 @@
   "src/agent_hub/coordinator/finish.py": {
    "RING_MAX": "page"
   },
-  "src/agent_hub/coordinator/given.py": {
-   "LIMIT": "page"
-  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },

@@ -6,12 +6,11 @@ raises each again in a savepoint of its own. So one that raises - an unreadable 
 keeps its old state while the others go on. A pass without a failure costs two statements for each of these parts that
 has something to do, however many pull requests the task has: the decisions, what the hand-backs of the task share, the
 reads of each hand-back, the kept pull requests that are no longer open (one part for those whose delivered job may
-still run, one for their end), the turns of the delivered jobs, the closing records and, while the hub leads, the
-reviews that gave their verdict (`given`: one part to find them, one to end them). The start of a session is tried for
-one job after the other, so it costs two statements for each job that waits for its delivery.
+still run, one for their end), the turns of the delivered jobs and the closing records. The start of a session is tried
+for one job after the other, so it costs two statements for each job that waits for its delivery.
 
-What failed is counted in the driver state under `FAILED`, by the pull request's key (`store.key_of`, `store.hand_key`;
-the end of the reviews by `given.KEY`), with the class of its error, never its text, which may hold data. A pass writes
+What failed is counted in the driver state under `FAILED`, by the pull request's key (`store.key_of`,
+`store.hand_key`), with the class of its error, never its text, which may hold data. A pass writes
 only the failures it met, so the first success clears an entry by itself. From `LIMIT` failures in a row on an entry is
 shown as the pull request's next step (`nextstep`) and is audited once. The count stops there, so a failure that stays
 writes nothing more, but for the turn of the starts (`TRIED`) while several jobs of the task wait for a session.

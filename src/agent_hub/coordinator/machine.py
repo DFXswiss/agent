@@ -127,8 +127,8 @@ subagent created since the step began still runs, or, while the hub leads, a rev
 newest push (`_own_review`), at most `REVIEW_WAIT` (`_review_running`), which counts from that review's own start while
 the hub leads (`_held_from`), so a review started on another order is not started twice. A defect fixed without a new
 head (only in the pull request's text) is reviewed again the same way: the review job tells the session to give its
-subagent the run once more, or a new one when the hub ended it after its verdict (`texts.REVIEW_LOOP`, `given`), and a
-run that ends without a result is started again.
+subagent the run once more, or a new one when the hub ended it (`texts.REVIEW_LOOP`, `agent_hub.sessions.finished`),
+and a run that ends without a result is started again.
 While the hub leads (ADR-4700), a review that has no device yet is named `review_waits_device` and holds both its first
 job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
 the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit

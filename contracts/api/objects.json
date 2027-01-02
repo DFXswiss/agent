@@ -1732,6 +1732,9 @@
             },
             {
               "$ref": "../common.json#/$defs/model_stop_reason"
+            },
+            {
+              "$ref": "../common.json#/$defs/session_end_reason"
             }
           ]
         },
