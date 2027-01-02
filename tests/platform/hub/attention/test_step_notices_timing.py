@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention.derive import ASSIGNED, OCCASIONS
+from agent_hub.attention.derive import ASSIGNED, OCCASIONS, PROMPT_WAITS
 from agent_hub.http import maximum
 from agent_hub.notifications import rules
 from tests.platform.hub import statement_budget
@@ -111,7 +111,7 @@ def test_the_wait_of_an_agent_on_a_step_is_written_and_told_within_the_bound(
                 assert len(rules.attention_rule(connection, occasion, clock)) == 1
                 figures[f"attention_rule {told} (finds the notice)"] = _slowest(find)
         figures["_needs_attention"] = _slowest(
-            lambda: rules._needs_attention(connection, UUID(task), OCCASIONS, {ASSIGNED[1]})
+            lambda: rules._needs_attention(connection, UUID(task), OCCASIONS, {ASSIGNED[1]}, PROMPT_WAITS)
         )
     print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

@@ -19,8 +19,9 @@ branch. Rules:
   another owner later (`_UNTOLD`).
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
-  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
-  and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
+  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5)
+  or says that an instruction still waits for the device (`pending/device`, `PROMPT_WAITS`, ADR-4783), and no
+  `task.failed` while it is `needs_decision` for another reason than an open question or approval
   (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
   addendum 2026-12-14). A record that waits for a person by name (`assigned`) holds back neither: it was notified
   when the step was recorded and stays while an agent works on the step (ADR-2911 decision 5) - except while that agent
@@ -156,6 +157,7 @@ from agent_hub.attention.derive import (
     NAMED_PERSON,
     NEEDS_DECISION,
     OCCASIONS,
+    PROMPT_WAITS,
     QUESTION_TYPES,
     RESULT_UNREAD,
     UNPROVEN,
@@ -539,10 +541,12 @@ def _end_to_tell(
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
     # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done. An end the hub
     # cannot prove (`UNPROVEN`) starts no notice of its own, so it holds back none of a turn nobody was told of; the
-    # wake for an unread result may still come
+    # wake for an unread result may still come. An instruction no turn took yet (`PROMPT_WAITS`) goes on by itself as
+    # well: only its record is asked, since the end of that record alone says that the task rests (`attention.rested`)
     unproven = set(UNPROVEN) - {RESULT_UNREAD[1]}
     passed = {ASSIGNED[1], *(unproven if state == "idle" else ASKED_REASONS)}
-    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
+    waits = PROMPT_WAITS if state == "idle" else None
+    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed, waits):
         return None
     if state == "idle":
         at = _idle_end(connection, task_id)
@@ -576,13 +580,19 @@ def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
 
 
 def _needs_attention(
-    connection: Connection, task_id: UUID, categories: Iterable[str], passed: Iterable[str] = ()
+    connection: Connection,
+    task_id: UUID,
+    categories: Iterable[str],
+    passed: Iterable[str] = (),
+    waits: tuple[str, str] | None = None,
 ) -> bool:
-    """Whether the task's record is in one of `categories` with a reason not in `passed` or with a `need`."""
+    """Whether the task's record is in one of `categories` with a reason not in `passed` or with a `need`, or is the
+    wait `waits` (category and reason)."""
+    category, reason = waits or (None, None)  # no record equals NULL
     found = connection.execute(
-        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s)"
-        " AND (NOT reason = ANY(%s::text[]) OR need IS NOT NULL)",
-        (task_id, sorted(categories), sorted(passed)),
+        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND (category = ANY(%s)"
+        " AND (NOT reason = ANY(%s::text[]) OR need IS NOT NULL) OR category = %s::text AND reason = %s::text)",
+        (task_id, sorted(categories), sorted(passed), category, reason),
     ).fetchone()
     return found is not None
 
