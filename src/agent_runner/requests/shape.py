@@ -43,6 +43,7 @@ PROGRAM_REASONS = REASONS | {"device_code_off"}
 USER_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,32}")
 STAGES = frozenset(
     {
+        "waiting",
         "browser_started",
         "email_entered",
         "magic_link_received",

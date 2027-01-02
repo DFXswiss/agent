@@ -77,6 +77,7 @@ import re
 import shutil
 import time
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,7 @@ from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
+from agent_runner.login import slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, LoginOptions, login_env, options, resolve
@@ -345,11 +347,15 @@ async def _confirm(
 
 async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], opts: LoginOptions) -> str | None:
     """The login of a checked root body; the address the automation signed in with, None when a person confirmed."""
+    from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
+
     automatic = flow.body.get("mode") == "automatic"
+    waits = partial(requests._waits, flow, extended=target.get("extended") is True)
     plan = await _plan(flow, target) if automatic else None
-    shown = await login.start(opts.url_wait)
-    _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
-    reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
+    async with slots.place(waits, needed=plan is not None):
+        shown = await login.start(opts.url_wait)
+        _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
+        reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
     if plan is None and automatic:
         _line(flow, "automation_failed reason=disabled")
         reason = "disabled"

@@ -5296,8 +5296,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   Three more pages are recognised: `password` (the button that sends a code by mail instead is pressed, the platform holds no password of an account), `device_code` (the one-time code is typed; the consent page after it is `authorize`) and `device_off` (`device_code_off`: the account does not allow such a login, a setting only its holder or its workspace's administrator changes).
   Its mail counts from exactly `tm.openai.com` or `tm1.openai.com` and gives a code only; no link of it is opened.
   The login is through when the program ends by itself, whatever page is shown.
-- Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
-  `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
+- Progress `waiting`, `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
+  `verified`, `authorized`; `waiting`, the last three, `mail_code_received` and the `reason` only for a root with `extended`.
+- At most three automated logins run on a device at the same time (`login/slots.py`, §11.7); `waiting` says that the login waits for its turn, and its program has not started yet.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5784,7 +5785,8 @@ The primary record of either provider is logged in like a further one; its login
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
-A device runs these logins one after the other, because each holds a browser of its own; a login a person asked for does not wait for them.
+A device runs these logins one after the other, and at most three automated logins at the same time, the ones a person asked for included, because each holds a browser of its own (`login/slots.py`).
+The others wait in the order they came; a login that runs without the automation never waits.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.

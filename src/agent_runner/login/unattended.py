@@ -32,7 +32,8 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
 
 These logins run one after the other on a device (`_turn`): each one holds a browser of its own, and several records
-may be due at once. A login a person asked for never waits for them.
+may be due at once. Each also takes one of the places of all automated logins (`login.slots`), so most of them stay
+for the logins a person asked for.
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
@@ -46,13 +47,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from agent_runner import config as runner_config
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation
+from agent_runner.login import automation, slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -64,15 +66,13 @@ from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 RENEWED, HUMAN_CHECK, LOGIN_FAILED, MAILBOX_MISSING = "renewed", "human_check", "login_failed", "mailbox_missing"
-
-
-_TURNS: dict[int, asyncio.Lock] = {}
-"""The turn of the device's own logins (`_turn`), per event loop as `automation.mail_lock`."""
+_TURNS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+"""The turn of the device's own logins (`_turn`), per event loop."""
 
 
 def _turn() -> asyncio.Lock:
     """Held by the one login of its own the device runs."""
-    return _TURNS.setdefault(id(asyncio.get_running_loop()), asyncio.Lock())
+    return _TURNS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
 class Job:
@@ -135,7 +135,11 @@ async def login(context: Any, item: Subscription) -> str:
     if not context.config.login_automation:
         _line(context, f"failed id={item.id} reason=disabled")
         return LOGIN_FAILED
-    async with _turn():
+
+    async def waits() -> None:
+        _line(context, f"waits_for_a_place id={item.id}")
+
+    async with _turn(), slots.place(waits):
         outcome = await _run(context, item, plan)
     _line(context, f"renewed id={item.id}" if outcome == RENEWED else f"failed id={item.id} reason={outcome}")
     return RENEWED if outcome == RENEWED else HUMAN_CHECK if outcome == HUMAN_CHECK else LOGIN_FAILED

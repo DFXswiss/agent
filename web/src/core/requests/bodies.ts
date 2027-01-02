@@ -73,6 +73,7 @@ export type FailureCode = (typeof FAILURE_CODES)[number];
 export const REQUEST_FAILED = 'request_failed';
 
 export const PROGRESS_STAGES = [
+  'waiting',
   'browser_started',
   'email_entered',
   'magic_link_received',

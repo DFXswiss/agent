@@ -52,6 +52,7 @@
         "stage": {
           "type": "string",
           "enum": [
+            "waiting",
             "browser_started",
             "email_entered",
             "magic_link_received",

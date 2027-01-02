@@ -1,4 +1,5 @@
-"""U-RUN-login (KOR-73, ADR-100 sections 1-3, 8): five subscriptions logged in at once in one run, each with its own
+"""U-RUN-login (KOR-73, ADR-100 sections 1-3, 8): five subscriptions logged in at once in one run, as many at a
+time as there are places (`login.slots`), each with its own
 record, its own mailbox and its own browser sandbox - the real platform browser helper of the login VM
 (`workvm-browser call`, one state directory and socket per login, as one VM per login), driven through
 `HelperSandbox`; then a new login of one of them reads its own mailbox again.
@@ -32,7 +33,7 @@ from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.testca import DoubleCA
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import program_login
+from agent_runner.login import program_login, slots
 from agent_runner.login.sandbox import HelperSandbox
 from agent_runner.workvm.jobs import ShellResult
 
@@ -190,7 +191,7 @@ def test_five_subscriptions_log_in_at_once_each_with_its_own_mailbox_and_sandbox
         await run.settle()
         for request_id, address in zip(requests, world.addresses, strict=True):
             assert run.bodies(request_id)[-1] == {"step": "done", "email": address}, run.bodies(request_id)
-        assert vms.most >= 2, "the logins ran one after the other"
+        assert 2 <= vms.most <= slots.AT_ONCE, "one after the other, or more at once than there are places"
         assert sorted(vms.started) == sorted(requests)
         assert vms.open == 0
         for record_id, address in zip(records, world.addresses, strict=True):

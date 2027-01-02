@@ -98,7 +98,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, container, program_login
+from agent_runner.login import automation, container, program_login, slots
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -477,6 +477,13 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
     return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text))
 
 
+async def _waits(flow: Flow, *, extended: bool) -> None:
+    """Say that the login waits for its place (`slots`); a client that asked for the stages shows it."""
+    _line(flow, "waits_for_a_place")
+    if extended:
+        await flow.respond({"step": "progress", "stage": "waiting"})
+
+
 async def _automate(
     flow: Flow,
     url: str,
@@ -640,16 +647,17 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     if reason is not None:
         _line(flow, f"automation_failed reason={reason}")
     known = await _address(flow, session, wanted, stored, plan)
-    url = await session.start(opts)
-    _line(flow, f"started mode={mode}")
     code: str | None = None
-    if plan is not None:
-        try:
-            vnc = wanted.get("vnc") is True
-            code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
-        except AutomationFailed as failed:
-            _line(flow, f"automation_failed reason={failed.reason}")
-            reason = failed.answer
+    async with slots.place(partial(_waits, flow, extended=extended), needed=plan is not None):
+        url = await session.start(opts)
+        _line(flow, f"started mode={mode}")
+        if plan is not None:
+            try:
+                vnc = wanted.get("vnc") is True
+                code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
+            except AutomationFailed as failed:
+                _line(flow, f"automation_failed reason={failed.reason}")
+                reason = failed.answer
     target: FollowUp | None = None
     email: str | None = None
     if code is None:

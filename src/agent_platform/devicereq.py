@@ -111,6 +111,7 @@ without the former says that a login program is missing there (`agent_runner.syn
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
+        "waiting",
         "browser_started",
         "email_entered",
         "magic_link_received",
