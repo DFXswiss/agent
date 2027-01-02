@@ -560,6 +560,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
   in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
   ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
+  **Geändert durch [E-112](#e-112)** (2027-01-02): A work VM that has done its work is deleted completely; only one its session expressly ordered kept is stored centrally at the hub and can be opened again on any device.
 
 <a id="e-09"></a>
 
@@ -2939,6 +2940,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
   Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
+  **Geändert durch [E-112](#e-112)** (2027-01-02): The local files of a session are stored centrally, each once; what git holds is kept as a reference and not as a second copy, and git data lies in the Git mirror.
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -5057,6 +5059,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     The conversation history is archived at the hub before the device removes it.
     The agent itself saves the work in its workspace by committing and pushing, because the hub stores no copies of code ([E-67](#e-67)).
     The end names what was not saved and never drops it silently.
+    **Geändert durch [E-112](#e-112)** (2027-01-02): The platform stores the local files of a session centrally, so the work no longer depends on the agent committing and pushing.
   - **"The device looks as before"** means that the agent's user, its directories, its unit, its token, its journal rows and its own VMs are gone.
     A session VM that a workgroup shares stays only while another live agent needs it, and it is deleted afterwards.
   - **Removing remains is no deletion of received data.**
@@ -5085,6 +5088,74 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
 - **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
   The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+
+<a id="e-112"></a>
+
+### E-112 – A VM leaves nothing on its device, and everything of an agent session lies centrally, stored once
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **A test VM leaves nothing.**
+     When a test run has ended, everything of its VM is deleted completely.
+  2. **A work VM leaves nothing, unless its session ordered it kept.**
+     When a work VM has done its work, everything of it is deleted completely.
+     The one exception is a work VM that its session expressly ordered to be kept.
+  3. **A kept work VM is stored centrally.**
+     Once a kept work VM works no more, it is stored centrally at the hub.
+     The runner device is clean afterwards, and the VM can be opened again on any device.
+  4. **Everything of an agent session is stored.**
+     The context, the conversation history and the local files of an agent session are synchronized to the central store.
+     That happens fully automatically and always, without an order of the session.
+  5. **Git data lies in the Git mirror.**
+     What is git data is kept as git data in the central Git mirror and not in another store.
+  6. **Nothing is stored twice.**
+     Each piece of data is stored centrally once.
+- **How it is read:**
+  - **A test VM** is the VM of a test run of `test.run` ([Idee 27](#k-idee-27)).
+    The results, logs and exit codes of the run are stored centrally before the VM goes; they are the output of the run and no part of the VM.
+    The VM goes after a failed run as well.
+  - **A work VM** is the separate Ubuntu VM a session asks for ([E-08](#e-08)), the browser VM included.
+    It has done its work when the agent it belongs to has ended ([E-109](#e-109)) or has released it.
+  - **An express order** is an operation of the platform the session calls for that one VM.
+    No default, no setting of a workgroup or an organization and no inference from what the VM holds keeps a work VM.
+  - **Stored centrally** means the state that is needed to open the VM again: its disk.
+    The device deletes its copy only after the central store has confirmed that it holds the VM completely.
+    Until then the VM stays where it is, and a failed transfer is reported and never ends in a loss.
+  - **Clean** has the meaning of [E-109](#e-109): the device looks as it did before the VM started.
+  - **On any device** follows [E-78](#e-78) and [E-92](#e-92): a kept work VM belongs to no device, and the hub decides where it is opened ([E-76](#e-76)).
+  - **An agent session** is every agent, a main session and a subagent alike, of every agent program ([E-100](#e-100)).
+  - **Always** means during the work and not only at its end.
+    What a failing device can cost is at most what changed since the last completed synchronization ([Idee 44](#k-idee-44)).
+  - **The local files** are the files the session created or changed in its workspace and its home directory.
+    The platform stores them; the session does not have to commit or push for that.
+  - **Nothing twice** decides what is transferred.
+    A file whose content git already holds is not stored again: the central store keeps its reference (repository, commit, path).
+    Commits and other git objects a session made go to the Git mirror.
+    What is no git data is stored once in the central store.
+    A kept work VM is stored as what differs from the image it started from, and the image is not stored again with each VM.
+  - **Deleting a VM is no deletion of received data.**
+    What a VM holds on a device is not data the hub received, so removing it is no deletion in the sense of [E-66](#e-66).
+    What the central store holds is received data, and the software does not delete it of its own accord; a person may delete it.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - How the Git mirror takes git data that is not on GitHub: today it only reads from GitHub ([E-93](#e-93) point 12), and whether it is switched on is not decided.
+  - Where the central store for local files and kept work VMs lies, and which bounds it has.
+  - How often the synchronization runs, and therefore how much a failing device can cost at most.
+  - Whether files a command can rebuild (installed dependencies, build output) are synchronized or only named as rebuildable.
+  - Whether a kept work VM keeps only its disk or also its running processes.
+  - How long a kept work VM stays in the central store, how large it may be, and who pays for it.
+  - What measures that a kept work VM works no more.
+  - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
+  - How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
+- **Bezug:** Keeps [Idee 27](#k-idee-27): a test VM is removed after its run, also after a failure, and the results stay.
+  Changes [E-08](#e-08) for the lifetime of a work VM: it no longer stays stopped on its device after an idle time, it is deleted or, on an express order, stored centrally.
+  Changes the sharpening of [E-67](#e-67) of 2026-12-12: the local files of a session are stored centrally, each once; git stays the holder of git data, and the central store keeps a reference and no second copy of what git holds.
+  Changes the reading of [E-109](#e-109) that the agent itself saves its work by committing and pushing: the platform stores the local files, so an end no longer reports unsaved files, and the first open point of E-109 falls away with the step that builds it.
+  Carries [Idee 39](#k-idee-39), [Idee 40](#k-idee-40) and [Idee 44](#k-idee-44) further: a session is restored with its local files and not only with its context.
+  Carries [E-50](#e-50) further: the work of a session lies centrally as well and on no single device.
+  Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
+- **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+  The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5515,6 +5586,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The hub ends only a finished review subagent, and only where it leads the pull requests.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
+  - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
+    A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.
+    The hub stores the conversation of a session as checkpoints and no local files; what git does not hold is lost with the VM and is named to the continued session.
+    The Git mirror is built and not switched on, and it only reads from GitHub.
+  - Schließt: the steps 2 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.

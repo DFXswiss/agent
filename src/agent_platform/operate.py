@@ -76,7 +76,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 from agent_runner.vnc.messages import Channel, ChannelEnded
-from agent_runner.vnc.tunnel import CLIENT, Connect, SocketClosed, Tunnel, TunnelBroken
+from agent_runner.vnc.tunnel import CLIENT, SocketClosed, Tunnel, TunnelBroken
 from agent_runner.workvm.browser_rules import SEALED, step_valid
 
 FEATURE = "browser.operate"
@@ -327,7 +327,7 @@ def seal_secret(key: str, secret: Secret) -> str:
 class Options:
     """The seams of a conversation (tests replace them)."""
 
-    connect: Connect = websocket_connect
+    connect: Callable[..., contextlib.AbstractAsyncContextManager[Any]] = websocket_connect
     poll: float = POLL_SECONDS
     answer: float = ANSWER_SECONDS
     sleep: Sleep = time.sleep
@@ -469,18 +469,20 @@ def converse(
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
     path = f"/v1/vnc/{segment(prepared['id'])}"
 
-    def reach(url: str, headers: Mapping[str, str]) -> Any:
-        if late():  # also before a further try of `steady`
+    def begin() -> None:
+        if late():
             raise Ended(False)
-        return opts.connect(url, headers)
+
+    def reach(url: str, headers: Mapping[str, str]) -> Any:
+        begin()  # also before a further try of `steady`
+        return opts.connect(url, headers, start=begin)
 
     connect = steady(lambda: account.upgrade(path), reach)
     url, headers = account.upgrade(path)
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
-        if late():
-            raise Ended(False)
+        begin()
         async with contextlib.AsyncExitStack() as stack:
             async with asyncio.timeout(None if deadline is None else max(0.0, deadline - opts.clock())):
                 socket = await stack.enter_async_context(connect(url, headers))
@@ -609,7 +611,12 @@ def _await_session(account: Account, session: str, deadline: float, options: Opt
     the session's state and the hub's reason when it ends or does not get one in time. No read starts after it."""
     answer: dict[str, Any] = {"session": {}}
     while options.clock() < deadline:
-        answer = session_row(account, session)
+        try:
+            answer = session_row(account, session)
+        except PlatformError as error:
+            if error.fields.get("reason") != "not_offered":
+                raise
+            break  # the time ended while the read was prepared (`_in_time`): what the last one said stands
         if answer["session"].get("state") in FINAL:
             break
         if isinstance(answer["session"].get("device_id"), str) and options.clock() < deadline:
