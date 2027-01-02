@@ -401,9 +401,12 @@ def pool(migrated_db: HubDatabase) -> Iterator[Any]:
 def warm(pool: Any) -> None:
     """Every connection of the hub's pool opened and warmed (`configure_warm`), as the served hub opens and warms every
     connection of its lanes before it serves (`agent_hub.db.pool.open_served_pool`); the pool of the tests opens them
-    cold, during its first requests."""
+    cold, during its first requests. What the requests of the seed prepared is dropped first: the served hub warms new
+    connections."""
     opened = [pool.getconn() for _ in range(pool.max_size)]
     for connection in opened:
+        with connection.transaction():
+            connection.execute("DEALLOCATE ALL", prepare=False)
         configure_warm(connection)
     for connection in opened:
         pool.putconn(connection)

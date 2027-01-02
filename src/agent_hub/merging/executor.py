@@ -1151,9 +1151,7 @@ _BASE_MOVED = (
 """The other open pull requests of a base that just moved, but, unless `every`, those whose head changes no migration:
 their facts are older than their newest change now, so no decision takes them before the next build
 (`hubfacts.fresh`)."""
-_MERGED_INTO: LiteralString = (
-    "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s ORDER BY id"
-)
+_MERGED_INTO: LiteralString = "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s ORDER BY id"
 """The rows of the merged request's repository, listed or not, none for one the hub does not keep; in the order every
 writer of several takes them (`agent_hub.pulls.locks`, point 2)."""
 

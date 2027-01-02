@@ -1011,9 +1011,7 @@ def test_a_push_while_the_repository_was_not_listed_leaves_no_merge_state_curren
     assert scene.pull(11, STATE) == ("clean", False, True)
 
 
-def test_a_merge_of_the_hub_s_own_keeps_an_older_merge_state_out(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_merge_of_the_hub_s_own_keeps_an_older_merge_state_out(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #4884, finding D: the hub merges another pull request into the base while GitHub's answer for this one
     is under way, and the delivery of that push comes later. The merge counts as a move of its base, in this repository
     alone, so the answer is kept out and GitHub is asked again. Red while the merge made only the facts old."""

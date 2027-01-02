@@ -236,9 +236,7 @@ def test_the_writers_of_several_branches_lock_them_in_the_order_of_their_names(r
             core = handoff.Repo(UUID(repo), rows.org, "main", frozenset(names))
             handoff.recompute_head(connection, core, HEAD, 1, FIXED_NOW)
         elif writes == "a page":
-            kept = store.Repo(
-                UUID(repo), rows.org, "example-org/core", None, None, None, "ok", 60, None, names
-            )
+            kept = store.Repo(UUID(repo), rows.org, "example-org/core", None, None, None, "ok", 60, None, names)
             store.lock_pulls(connection, kept, [Branch(name, SHA_B, None, ()) for name in names])
         elif writes == "the list":
             sync._list_branches(connection, str(rows.org), repo, (), FIXED_NOW)
