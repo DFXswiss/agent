@@ -10,8 +10,9 @@
 - `value`: the few figures shown beside the state, stable while nothing changed (no duration, no time of the pass);
 - `measured_at`, `stale_at`: when the state was measured and until when it holds. Both are required for every colour but
   grey (`Item` and the table refuse a row without them);
-- `changed_at`: since when the item has this state and colour without a gap, kept by `write`: a row that ended before it
-  was measured again begins anew, for nobody knows what was in between.
+- `changed_at`: since when the item has this state and colour as they are shown, without a gap (`_since`): a row that
+  ended is grey since its `stale_at`, whenever a pass finds it, and one measured again after that begins anew, for
+  nobody knows what was in between.
 
 **Writing.** Every writer takes its `turn` - a transaction that holds the one advisory lock of the writers from before
 its first read -, reads what its items say, calls `write` with all items of the kinds it owns, and `announce` with the
@@ -24,13 +25,14 @@ keeps the row `summary` (the number of items per colour) in the same transaction
 passes that follow each other quickly announce nothing new; of a later measurement from outside the turn only its time
 is stored, without an event.
 
-**Reading.** A colour holds until `stale_at`, which every writer and reader compares with the clock; a clock that is set
-back is not provided for (08-monitoring.md section 8.5). `read` serves a row that has ended grey and orders it among the
-grey ones, and the summary not at all. That compares a stored time with the clock, as the fleet does for its stored
-answer (`outdated`); it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the
-same moment without asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the cut
-takes what the text names exactly (`EXACT_SQL`) last. The summary
-and the items are two statements: the caller reads both from one snapshot (`agent_hub.db.snapshot.read`).
+**Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the clock
+(`holds`). A measurement dated more than `AHEAD_SECONDS` after now (`ahead`) is no current one: the clock was set back
+since (08-monitoring.md section 8.5). `read` serves a row that does not hold grey and orders it among the grey ones, and
+the summary not at all. That compares stored times with the clock, as the fleet does for its stored answer (`outdated`);
+it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without
+asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the cut takes what the text
+names exactly (`EXACT_SQL`) last. The summary and the items are two statements: the caller reads both from one snapshot
+(`agent_hub.db.snapshot.read`).
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
 read the page (`agent_hub.platform.fleet.ADMIN_ROLES`), when the pass wrote anything: an item appeared, left or changed,
@@ -70,13 +72,16 @@ FRESH_SECONDS = 60
 RENEW_SECONDS = 10
 """The least time by which a renewed measurement moves the end of an unchanged row (module docstring): below the
 interval of `ops.collect`, so its regular passes renew, and those an event woke in between add no frame of their own."""
+AHEAD_SECONDS = 1
+"""How far after now a measurement may be dated and still count: a writer has PostgreSQL's time and a reader that of its
+hub process, which are less than a second apart."""
 WRITE_LOCK = 4753
 """The advisory lock of the writers of `hub.ops_item`, held to the end of their transaction."""
 LISTED_MAX = 500
 QUIET = "quiet"
 """What a search calls the state `ok` of the evaluation of the alert rules: the page has a word of its own for it."""
-_RANK = "CASE WHEN stale_at <= %(now)s THEN 2 ELSE rank END"
-"""The stored rank of the colour, that of grey (2) once the row has ended: it stands where it is shown."""
+_RANK = "CASE WHEN stale_at <= %(now)s OR measured_at > %(ahead)s THEN 2 ELSE rank END"
+"""The stored rank of the colour, that of grey (2) where the row does not hold: it stands where it is shown."""
 ORDERS: Mapping[str, str] = {
     "state": f"{_RANK}, kind, lower(name), key",
     "kind": f"kind, {_RANK}, lower(name), key",
@@ -125,20 +130,19 @@ class Search:
 
 
 LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
-STORED_SQL = "SELECT key, kind, ref, name, state, colour, value, stale_at, measured_at FROM hub.ops_item"
+STORED_SQL = "SELECT key, kind, ref, name, state, colour, value, stale_at, measured_at, changed_at FROM hub.ops_item"
 WRITE_SQL = (
-    "INSERT INTO hub.ops_item AS i (key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at)"
-    " SELECT n.key, n.kind, n.ref, n.name, n.state, n.colour, n.value, n.measured_at, n.stale_at, %s"
-    " FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::jsonb[],"
-    " %s::timestamptz[], %s::timestamptz[])"
-    " AS n (key, kind, ref, name, state, colour, value, measured_at, stale_at)"
+    "INSERT INTO hub.ops_item (key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at)"
+    " SELECT * FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::jsonb[],"
+    " %s::timestamptz[], %s::timestamptz[], %s::timestamptz[])"
     " ON CONFLICT (key) DO UPDATE SET kind = EXCLUDED.kind, ref = EXCLUDED.ref, name = EXCLUDED.name,"
     " state = EXCLUDED.state, colour = EXCLUDED.colour, value = EXCLUDED.value, measured_at = EXCLUDED.measured_at,"
-    " stale_at = EXCLUDED.stale_at, changed_at = CASE WHEN i.state = EXCLUDED.state AND i.colour = EXCLUDED.colour"
-    " AND (i.colour = 'grey' OR i.stale_at > EXCLUDED.changed_at)"
-    " THEN i.changed_at ELSE EXCLUDED.changed_at END"
+    " stale_at = EXCLUDED.stale_at, changed_at = EXCLUDED.changed_at"
 )
-GREY_SQL = "UPDATE hub.ops_item SET colour = 'grey', changed_at = %s WHERE key = ANY(%s)"
+GREY_SQL = (
+    "UPDATE hub.ops_item i SET colour = 'grey', changed_at = e.since"
+    " FROM unnest(%s::text[], %s::timestamptz[]) AS e (key, since) WHERE i.key = e.key"
+)
 GONE_SQL = "DELETE FROM hub.ops_item WHERE key = ANY(%s)"
 PEOPLE_SQL = (
     "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id"
@@ -202,11 +206,10 @@ def turn(context: Any) -> Iterator[tuple[Connection, datetime]]:
         yield connection, clock(connection)
 
 
-def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
+def _put(connection: Connection, items: Sequence[Item], since: Sequence[datetime]) -> None:
     connection.execute(
         WRITE_SQL,
         (
-            now,
             [item.key for item in items],
             [item.kind for item in items],
             [item.ref for item in items],
@@ -216,18 +219,38 @@ def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
             [Jsonb(dict(item.value)) for item in items],
             [item.measured_at for item in items],
             [item.stale_at for item in items],
+            since,
         ),
     )
 
 
-def holds(stale_at: datetime | None, now: datetime) -> bool:
-    """Whether a measurement has not ended at `now`; one dated after `now` counts as new."""
-    return stale_at is not None and now < stale_at
+def ahead(measured_at: datetime | None, now: datetime) -> bool:
+    """Whether a measurement is dated later than any clock of the hub may be (`AHEAD_SECONDS`): the clock was set back
+    after it, so nobody knows how old it is."""
+    return measured_at is not None and measured_at > now + timedelta(seconds=AHEAD_SECONDS)
+
+
+def holds(measured_at: datetime | None, stale_at: datetime | None, now: datetime) -> bool:
+    """Whether a measurement counts at `now`: it has not ended and does not lie in the future."""
+    return stale_at is not None and now < stale_at and not ahead(measured_at, now)
 
 
 def _current(row: tuple[Any, ...], now: datetime) -> bool:
     """`holds` of a stored `row` (`STORED_SQL` without its key)."""
-    return holds(row[6], now)
+    return holds(row[7], row[6], now)
+
+
+def _since(row: tuple[Any, ...] | None, item: Item, now: datetime) -> datetime:
+    """`changed_at` of an `item` that replaces `row`. Once a row has ended nothing is known of its item: a coloured one
+    is grey from its end on, which stays the begin of whatever grey state is stored without a new measurement."""
+    if row is None:
+        return now
+    since, same = min(row[8], now), row[3] == item.state
+    if row[6] is None or _current(row, now):
+        return since if same and row[4] == item.colour else now
+    if holds(item.measured_at, item.stale_at, now):
+        return now
+    return since if same and row[4] == GREY else max(since, min(row[6], now))
 
 
 def _says(row: tuple[Any, ...], item: Item) -> bool:
@@ -236,7 +259,7 @@ def _says(row: tuple[Any, ...], item: Item) -> bool:
 
 def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
     """Whether the stored `row` says what `item` says and holds nearly as long."""
-    if row is None or not _says(row, item):
+    if row is None or not _says(row, item) or (ahead(row[7], now) and not ahead(item.measured_at, now)):
         return False
     end = row[6]
     if item.colour == GREY and end == item.stale_at:  # never measured, or a measurement that has ended for good
@@ -248,18 +271,20 @@ def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
 
 def _superseded(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
     """Whether `item` was found outside the turn and before the stored measurement, the one place where an older one is
-    dropped: also when the newer one has ended. One that was never measured waits while the stored one holds."""
+    dropped: also when the newer one has ended. One without a time that counts - never measured, or dated in the future
+    (`ahead`) - waits while the stored one holds. A stored one dated in the future holds nothing back."""
     if not item.outside or row is None:
         return False
-    if item.measured_at is None:
+    if item.measured_at is None or ahead(item.measured_at, now):
         return _current(row, now)
-    return row[7] is not None and item.measured_at < row[7]
+    return row[7] is not None and not ahead(row[7], now) and item.measured_at < row[7]
 
 
-def _dated(row: tuple[Any, ...] | None, item: Item) -> Item:
+def _dated(row: tuple[Any, ...] | None, item: Item, now: datetime) -> Item:
     """An item found outside the turn that was never measured, with the time of the last measurement in its `row`: what
-    was measured before that one still counts no more (`_superseded`) when nothing is known in between."""
-    if not item.outside or item.measured_at is not None or row is None:
+    was measured before that one still counts no more (`_superseded`) when nothing is known in between. A time in the
+    future says nothing of the kind."""
+    if not item.outside or item.measured_at is not None or row is None or ahead(row[7], now):
         return item
     return replace(item, measured_at=row[7])
 
@@ -274,12 +299,16 @@ def _confirmed(row: tuple[Any, ...], item: Item) -> Item | None:
 
 
 def _shown(item: Item, now: datetime) -> Item:
-    """The item as it stands now: grey once its measurement has ended."""
-    return item if item.colour == GREY or holds(item.stale_at, now) else replace(item, colour=GREY)
+    """The item as it stands now: grey where its measurement does not hold."""
+    shown = item.colour == GREY or holds(item.measured_at, item.stale_at, now)
+    return item if shown else replace(item, colour=GREY)
 
 
-def summary_of(colours: Collection[str], ends: Collection[datetime], now: datetime) -> Item:
-    """The row `summary` over the colours of all items; it holds no longer than the first coloured item (`ends`)."""
+def summary_of(
+    colours: Collection[str], dated: Collection[datetime], ends: Collection[datetime], now: datetime
+) -> Item:
+    """The row `summary` over the colours of all items. It holds no longer than the first coloured item (`ends`) and is
+    as new as the newest one (`dated`), so after the clock was set back it never counts a colour that is not shown."""
     counts = Counter(colours)
     return Item(
         key=SUMMARY,
@@ -287,7 +316,7 @@ def summary_of(colours: Collection[str], ends: Collection[datetime], now: dateti
         state=COUNTED,
         colour=GREY,
         value={"total": len(colours), **{colour: counts[colour] for colour in COLOURS}},
-        measured_at=now,
+        measured_at=max([now, *dated]),
         stale_at=min([*ends, now + timedelta(seconds=FRESH_SECONDS)]),
     )
 
@@ -317,7 +346,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     stored = {row[0]: row[1:] for row in connection.execute(STORED_SQL).fetchall()}
     counted = stored.pop(SUMMARY, None)
     kept = frozenset(item.key for item in items if _superseded(stored.get(item.key), item, now))
-    items = [_shown(_dated(stored.get(item.key), item), now) for item in items if item.key not in kept]
+    items = [_shown(_dated(stored.get(item.key), item, now), now) for item in items if item.key not in kept]
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
     moved = _moved(stored, items, gone, now)
@@ -336,18 +365,24 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         if item.colour != GREY and item.stale_at is not None
     ]
     ends += [row[6] for row in lasting]
+    fresh = {item.key: item.measured_at for item in [*puts, *confirmed]}
+    dated = [fresh.get(item.key) or stored[item.key][7] for item in items if item.colour != GREY]
+    dated += [row[7] for row in lasting]
     if colours:
-        summary = summary_of(colours, ends, now)
-        if not _lasts(counted, summary, now):
+        summary = summary_of(colours, dated, ends, now)
+        if counted is None or not _lasts(counted, summary, now):
             puts.append(summary)
+        elif dated and counted[7] < max(dated):  # a later measurement alone is no news, as for an item (`_confirmed`)
+            confirmed.append(replace(summary, stale_at=counted[6]))
     elif counted is not None:  # no item, no summary: the page shows its empty state
         gone.append(SUMMARY)
     if gone:
         connection.execute(GONE_SQL, (gone,))
     if expired:
-        connection.execute(GREY_SQL, (now, expired))
-    if puts or confirmed:
-        _put(connection, [*puts, *confirmed], now)
+        connection.execute(GREY_SQL, (expired, [min(others[key][6], now) for key in expired]))
+    if later := [*puts, *confirmed]:
+        rows = {**stored, SUMMARY: counted}
+        _put(connection, later, [_since(rows.get(item.key), item, now) for item in later])
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
     return Written(changed, tuple(people), min(ends, default=None), moved, kept)
@@ -373,11 +408,13 @@ def read(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/platform/operations` and of its search (module docstring), in the caller's one snapshot:
     the summary of all items, and at most `limit` of those asked for."""
+    latest = now + timedelta(seconds=AHEAD_SECONDS)
     found = connection.execute(
-        "SELECT value, measured_at, stale_at FROM hub.ops_item WHERE key = %(key)s AND stale_at > %(now)s",
-        {"key": SUMMARY, "now": now},
+        "SELECT value, measured_at, stale_at FROM hub.ops_item"
+        " WHERE key = %(key)s AND stale_at > %(now)s AND measured_at <= %(ahead)s",
+        {"key": SUMMARY, "now": now, "ahead": latest},
     ).fetchone()
-    values: dict[str, Any] = {"summary": SUMMARY, "now": now, "limit": limit + 1}
+    values: dict[str, Any] = {"summary": SUMMARY, "now": now, "ahead": latest, "limit": limit + 1}
     if search is not None:
         named = {"kinds": list(search.kinds), "states": list(search.states), "rules": list(search.rules)}
         values |= {"text": search.text, "numbered": search.numbered, **named}
@@ -401,16 +438,22 @@ def read(
 
 
 def _item(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
+    """A row as it is shown. One that does not hold is grey since its end; one dated in the future (`ahead`) counts as
+    ended now, so its reader shows it as the last known one."""
     key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at = row
+    if stale_at is not None and ahead(measured_at, now):
+        stale_at = min(stale_at, now)
+    if colour != GREY and not holds(measured_at, stale_at, now):
+        colour, changed_at = GREY, stale_at
     return {
         "key": key,
         "kind": kind,
         "ref": ref,
         "name": name,
         "state": state,
-        "colour": colour if holds(stale_at, now) else GREY,
+        "colour": colour,
         "value": value,
         "measured_at": None if measured_at is None else format_time(measured_at),
         "stale_at": None if stale_at is None else format_time(stale_at),
-        "changed_at": format_time(changed_at),
+        "changed_at": format_time(min(changed_at, now)),
     }

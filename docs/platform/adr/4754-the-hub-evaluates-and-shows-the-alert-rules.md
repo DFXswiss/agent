@@ -83,7 +83,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     This happens when the loss by its stored times begins later than the release before assumed, for example after a clock was set back or after a new loss that release did not see, and it lasts until ten minutes after that begin.
     If PostgreSQL's own clock is set back, the passes stand at the newest stored time until it has caught up: an alert that fires goes on, a pending one fires later, and after 150 s by the hub's clock the evaluation counts as unknown.
     If the hub's clock, which stamps the loss, is set back by more than ten minutes, a device lost after that can fire at once, because the time of the pass does not go back with it.
-    The operations page asks the age of an evaluation only to know whether it is too old: one dated after the clock of its process is fresh and counts as made now.
+    The operations page asks the age of an evaluation only to know whether it is too old: one dated up to a second after its own clock is fresh and counts as made now, and one dated later is unknown (ADR-4753 decision 3).
     So with PostgreSQL's clock ahead it notices a stopped evaluation that much later.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
     After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.
