@@ -67,6 +67,8 @@ from tests.platform.hub.tasks.support import audit_rows
 NEXT_HEAD = "d" * 40
 LATER = guard.GUARD_AFTER + timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
+TICKS = [0.0]
+"""The monotonic time of the withdrawal, which stands still until a test moves it."""
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +77,8 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     guard_jobs._after[0] = guard.FIRST
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(withdraw, "STATE", withdraw.State())
+    TICKS[0] = 0.0
+    monkeypatch.setattr(withdraw, "monotonic", lambda: TICKS[0])
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
     monkeypatch.setattr(jobs, "_alarm", [math.inf])
@@ -337,7 +341,7 @@ def _lost_tasks(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def _next_pass(ops: Ops) -> int:
     """A pass late enough to judge what an earlier one ended without a signal."""
-    ops.hub.clock.advance(withdraw.SIGNAL_SECONDS)
+    TICKS[0] += 1.0
     return _withdraw(ops)
 
 
@@ -401,7 +405,48 @@ def test_a_pass_between_the_commit_and_its_signal_loses_nothing(
     assert _next_pass(ops) == 0
     assert _next_pass(ops) == 0
     assert _lost_tasks(caplog) == []
-    assert withdraw.STATE.doubted == {}
+    assert withdraw.STATE.doubted == []
+
+
+@pytest.mark.parametrize("gap", [0.0, 1.0])
+def test_two_ends_of_one_task_without_a_signal_are_two_losses(
+    ops: Ops, caplog: pytest.LogCaptureFixture, gap: float
+) -> None:
+    """The task is enrolled and withdrawn again before or in the pass that judges its first end. Red before: one doubt
+    was kept for each task, so the second end replaced the first."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    assert _withdraw(ops) == 0  # the first pass after a start
+    for _ in range(2):
+        lead(ops.desk)
+        assert _enrol(ops) == 1
+        lead(ops.desk, enabled=False)
+        TICKS[0] += gap
+        assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
+    assert sum(named.count(task) for named in _lost_tasks(caplog)) == 2
+    assert _next_pass(ops) == 0
+    assert _lost_tasks(caplog) == []
+
+
+@pytest.mark.parametrize(("after", "losses"), [(0.5, 0), (1.0, 1), (20.0, 1)])
+def test_only_a_signal_within_a_second_clears_a_doubt(
+    ops: Ops, caplog: pytest.LogCaptureFixture, after: float, losses: int
+) -> None:
+    """The signal of the first switch-off is lost, and somebody repeats it later. Red before: any later signal of the
+    workgroup cleared the doubt, so the loss was never logged."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    lead(ops.desk, enabled=False)
+    assert _withdraw(ops) == 1
+    TICKS[0] += after
+    assert _put(ops, False)[0] == 200
+    assert _withdraw(ops) == 0
+    assert _next_pass(ops) == 0
+    assert [task in named for named in _lost_tasks(caplog)] == [True] * losses
 
 
 @pytest.mark.parametrize("announced", ["never", "by a signal", "by a signal whose pass had to leave them"])
