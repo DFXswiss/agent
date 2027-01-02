@@ -7,18 +7,21 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from agent_guest import bundles, journalseal
 from agent_guest import prompts as prompts_module
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.policy import BLOCK_REASON
 from agent_guest.prompts import PromptRegistry, normalise, prompt_sha256
 from agent_guest.schema import SchemaSet
-from agent_guest.state import Session, StateError
-from tests.platform.guest.conftest import ControlClient, make_session
+from agent_guest.state import Session, State, StateError
+from tests.platform.guest.conftest import ControlClient, FakeClock, make_session
 from tests.platform.guest.hooks.conftest import OTHER_SESSION_ID, OTHER_TOKEN, bodies
 
 PROMPT_ID = "01a1ee56-6000-7003-8f1b-340691d99f10"
@@ -436,6 +439,373 @@ def test_a_registration_once_more_without_the_mark_never_brings_back_an_accepted
         assert prompts_module.withdraw(db, session_id(), later) is True  # the delivery's refusal at the same count
     prompts.register(session_id(), later, "Later.", None, 5)  # registered anew, as a new hand-over is
     assert prompts.decide(session_id(), "Later.") == (True, None)
+
+
+def joined(context: ControlContext, *texts: str, ids: Sequence[str] = (PROMPT_ID, PROMPT_ID_2)) -> str:
+    """The common text the guest writes for these notices of the session."""
+    return prompts_module.joined(context.journal, session_id(), list(zip(ids, texts, strict=True)))
+
+
+def sent(context: ControlContext, *notices: tuple[str, str], shared: bool = True) -> str:
+    """The text the guest types and submits for these registered prompts, moved on as its delivery does."""
+    text = prompts_module.prepare(context.journal, session_id(), notices, shared=shared)
+    assert text is not None
+    ids = [prompt_id for prompt_id, _text in notices]
+    assert prompts_module.submitted(context.journal, session_id(), text, ids, shared=shared)
+    return text
+
+
+def kept(context: ControlContext) -> list[tuple[str, list[str]]]:
+    """The common texts of the session the guest keeps: state and notices."""
+    with context.journal.transaction() as db:
+        return [(entry["state"], entry["prompts"]) for entry in prompts_module._bundles(db, session_id())]
+
+
+def left(context: ControlContext) -> list[str]:
+    """The notices the guest keeps to deliver them again."""
+    return [prompt_id for prompt_id, _text, _alone in prompts_module.held(context.journal, session_id())[0]]
+
+
+def stored(context: ControlContext) -> list[str]:
+    """Every key the guest keeps for common texts and notices of the session."""
+    with context.journal.transaction() as db:
+        rows = db.execute("SELECT key FROM guest_meta WHERE key LIKE ? ORDER BY key", (f"%:{session_id()}%",))
+        return [str(row[0]) for row in rows if str(row[0]).partition(":")[0] in ("bundle", "notice", "late")]
+
+
+def test_the_notices_of_a_common_text_are_accepted_together_each_with_its_own_record(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """ADR-5761: one decision, one record per notice with its own attempt, each counted; each different sender line once
+    with the numbers of its notices."""
+    _start(context, 3)
+    later = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), PROMPT_ID, "One.", SPEAKER, attempt=ATTEMPT)
+    prompts.register(session_id(), PROMPT_ID_2, "Two.", OTHER_SPEAKER)
+    prompts.register(session_id(), later, "Three.", SPEAKER)
+    common = sent(context, (PROMPT_ID, "One."), (PROMPT_ID_2, "Two."), (later, "Three."))
+    assert prompts.decide(session_id(), "Other text.", delivering=True) == (False, None)  # kept: still to come
+    told = (
+        f"{SPEAKER} (This is the sender of notice 1, 3 of 3.)\n\n{OTHER_SPEAKER} (This is the sender of notice 2 of 3.)"
+    )
+    assert prompts.decide(session_id(), common, delivering=True) == (True, told)
+    taken = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert [(body["prompt_id"], body.get("attempt")) for body in taken] == [
+        (PROMPT_ID, ATTEMPT),
+        (PROMPT_ID_2, None),
+        (later, None),
+    ]
+    assert [body["decision"] for body in bodies(context, "session.hook")] == ["block", "allow"]
+    prompts.register(session_id(), "01a1ee56-6000-7003-8f1b-340691d99f15", "Go on.", None, 6)  # three more turns
+    assert prompts.decide(session_id(), common, delivering=True) == (False, None)  # once
+
+
+def test_a_common_text_is_accepted_whole_or_not_at_all(context: ControlContext, prompts: PromptRegistry) -> None:
+    prompts.register(session_id(), PROMPT_ID, "One.")
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    members, both = [PROMPT_ID, PROMPT_ID_2], sent(context, (PROMPT_ID, "One."), (PROMPT_ID_2, "Two."))
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+    assert prompts.decide(session_id(), both, delivering=True) == (False, None)
+    assert prompts.decide(session_id(), both, members=members) == (False, None)
+    assert prompts_module.waits(context.journal, session_id(), PROMPT_ID) is True
+    assert prompts_module.waits(context.journal, session_id(), PROMPT_ID_2) is False
+    assert (kept(context), left(context)) == ([], [PROMPT_ID])  # the text is over, the notice still to be delivered
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    for _twice in range(2):
+        sent(context, (PROMPT_ID_2, "Two."))
+    assert prompts.decide(session_id(), "Two.") == (True, None)
+    sent(context, (PROMPT_ID, "One."))
+    assert stored(context) == [f"late:{session_id()}", f"notice:{session_id()}:{PROMPT_ID}"]
+    with context.journal.transaction() as db:
+        prompts_module.forget(db, session_id())
+    assert stored(context) == []
+
+
+def test_what_is_kept_of_common_texts_is_bounded_by_the_notices_that_wait(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #5761 at 9664e928, finding 1: a common text is kept until one of its notices is settled or submitted
+    in another one, each notice in one submitted text at most, and nothing stays behind them."""
+    ids = [f"01a1ee56-6000-7003-8f1b-340691d9a{number:03x}" for number in range(6)]
+    for prompt_id in ids:
+        prompts.register(session_id(), prompt_id, f"Notice {prompt_id}.")
+
+    def notices(members: Sequence[str]) -> list[tuple[str, str]]:
+        return [(prompt_id, f"Notice {prompt_id}.") for prompt_id in members]
+
+    first, second = sent(context, *notices(ids[:2])), sent(context, *notices(ids[2:4]))
+    for members in (ids[3:5], ids[3:], ids[3:]):  # prepared only, whatever became of the attempt: one of them is kept
+        assert prompts_module.prepare(context.journal, session_id(), notices(members), shared=True) is not None
+        before = [("submitted", ids[:2]), ("submitted", ids[2:4]), ("prepared", members)]
+        assert kept(context) == before
+    for _attempt in range(3):
+        third = sent(context, *notices(ids[3:]))  # holds a notice of the second, which ends with it
+        assert kept(context) == [("submitted", ids[:2]), ("submitted", ids[3:])]
+    assert prompts.decide(session_id(), second) == (False, None)
+    for text in (third, first):  # in whatever order their hooks come
+        assert prompts.decide(session_id(), text) == (True, None)
+    assert (kept(context), left(context)) == ([], ids[2:3])
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), ids[2]) is True
+    assert stored(context) == []
+
+
+def test_only_what_settles_a_notice_ends_keeping_it(context: ControlContext, prompts: PromptRegistry) -> None:
+    """Review 2 of #5761 at 7d9fffc9, the merge blocker: red before, preparing another text for a notice took it out of
+    what is delivered again, so a retry that failed after a late hook lost it. Its text is kept as it was registered."""
+    texts = ["One.\n", 'See <pasted_content id="1"> there.']
+    notices = list(zip((PROMPT_ID, PROMPT_ID_2), texts, strict=True))
+    for prompt_id, text in reversed(notices):  # the order of arrival counts, not that of the text
+        prompts.register(session_id(), prompt_id, text)
+    both = sent(context, *notices)
+    journal = context.journal
+    whole = [(PROMPT_ID_2, texts[1], False), (PROMPT_ID, texts[0], False)]
+    assert prompts_module.held(journal, session_id()) == (whole, [PROMPT_ID_2, PROMPT_ID])
+    assert prompts_module.prepare(journal, session_id(), notices[:1], shared=True) == texts[0]  # alone, and not sent
+    assert prompts_module.held(journal, session_id())[0] == whole
+    assert kept(context) == [("submitted", [PROMPT_ID, PROMPT_ID_2])]  # its late hook still runs it
+    assert prompts_module.submitted(journal, session_id(), texts[0], [PROMPT_ID], shared=True)
+    assert prompts.decide(session_id(), both) == (False, None)
+    assert prompts_module.held(journal, session_id())[0] == [whole[0], (PROMPT_ID, texts[0], True)]
+    assert prompts.decide(session_id(), texts[0]) == (True, None)
+    prompts_module.part(journal, session_id(), [PROMPT_ID, PROMPT_ID_2])  # a settled one comes back by nothing
+    assert prompts_module.held(journal, session_id())[0] == [(PROMPT_ID_2, texts[1], True)]
+    with journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+    assert stored(context) == []
+
+
+@pytest.mark.parametrize("step", ["prepared", "submitted"])
+def test_a_late_acceptance_between_two_steps_stops_the_next_one(
+    context: ControlContext, prompts: PromptRegistry, step: str
+) -> None:
+    """Review 2 of #5761 at 7d9fffc9, the second defect: red before, an acceptance between the look and the storing put
+    settled IDs back into what is kept. Each step looks again in its own transaction."""
+    prompts.register(session_id(), PROMPT_ID, "One.")
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    notices = [(PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")]
+    both = sent(context, *notices)
+    if step == "submitted":
+        assert prompts_module.prepare(context.journal, session_id(), notices[:1], shared=True) == "One."
+    assert prompts.decide(session_id(), both) == (True, None)
+    if step == "prepared":
+        assert prompts_module.prepare(context.journal, session_id(), notices[:1], shared=True) is None
+    assert not prompts_module.submitted(context.journal, session_id(), "One.", [PROMPT_ID], shared=True)
+    assert stored(context) == []
+
+
+def test_a_text_prepared_for_a_notice_registered_anew_is_not_submitted(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    for prompt_id, text in ((PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")):
+        prompts.register(session_id(), prompt_id, text)
+    notices = [(PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")]
+    for together in (notices, notices[1:]):
+        prepared = prompts_module.prepare(context.journal, session_id(), together, shared=True)
+        assert prepared is not None
+        with context.journal.transaction() as db:
+            assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+        prompts.register(session_id(), PROMPT_ID_2, "Two.")
+        ids = [prompt_id for prompt_id, _text in together]
+        assert not prompts_module.submitted(context.journal, session_id(), prepared, ids, shared=True)
+
+
+def test_a_notice_submitted_alone_twice_never_runs_as_typed_text(
+    context: ControlContext, prompts: PromptRegistry, clock: FakeClock
+) -> None:
+    """Alone it has no reference. The guest knows how many submissions of it are still out and refuses exactly those,
+    for a bounded time; a notice submitted once leaves every later text to the person who types it."""
+    for prompt_id in (PROMPT_ID, PROMPT_ID_2):
+        prompts.register(session_id(), prompt_id, f"Notice {prompt_id}.")
+    once, twice = f"Notice {PROMPT_ID}.", f"Notice {PROMPT_ID_2}."
+    sent(context, (PROMPT_ID, once))
+    assert [prompts.decide(session_id(), once)[0] for _hook in range(2)] == [True, True]
+    for _restart in range(3):
+        sent(context, (PROMPT_ID_2, twice))
+    assert [prompts.decide(session_id(), twice)[0] for _hook in range(3)] == [True, False, False]
+    assert stored(context) == []
+    assert prompts.decide(session_id(), twice)[0] is True
+    later = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), later, "Later.")
+    for _restart in range(2):
+        sent(context, (later, "Later."))
+    assert prompts.decide(session_id(), "Later.")[0] is True
+    clock.advance(prompts_module.LATE_SECONDS)
+    assert prompts.decide(session_id(), "Later.")[0] is True  # forgotten: text a person types
+    assert stored(context) == []
+
+
+def test_the_kept_text_of_a_notice_is_sealed_under_the_key_of_its_session(
+    context: ControlContext, prompts: PromptRegistry, tmp_path: Path
+) -> None:
+    """As the sender line of its registration (``journalseal``, ADR-776 section 4)."""
+    context.journal.sealer = journalseal.Sealer(lambda _session: str(tmp_path), lambda _base: True)
+    assert context.journal.sealer.put(session_id(), b"k" * 32) is not None
+    prompts.register(session_id(), PROMPT_ID, "One secret.")
+    sent(context, (PROMPT_ID, "One secret."))
+    with context.journal.transaction() as db:
+        values = [str(row[0]) for row in db.execute("SELECT value FROM guest_meta")]
+    assert not [value for value in values if "secret" in value]
+    assert prompts_module.held(context.journal, session_id())[0] == [(PROMPT_ID, "One secret.", True)]
+    context.journal.sealer.forget(session_id())
+    (tmp_path / journalseal.KEY_FILE).unlink()
+    assert prompts_module.held(context.journal, session_id()) == ([], [PROMPT_ID])  # locked: not readable
+
+
+def test_a_common_text_is_never_taken_for_a_waiting_prompt_of_a_person_with_the_same_text(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 1: red before, the person's prompt was accepted for the notices the guest
+    had typed. What the guest typed decides, and the person's prompt is accepted once the guest types it."""
+    person = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    both = joined(context, "One.", "Two.")
+    prompts.register(session_id(), person, both, SPEAKER)
+    notices = [(PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")]
+    for notice, text in notices:
+        prompts.register(session_id(), notice, text, OTHER_SPEAKER)
+    assert sent(context, *notices) == both
+    told = f"{OTHER_SPEAKER} (This is the sender of notice 1, 2 of 2.)"
+    assert prompts.decide(session_id(), both, delivering=True) == (True, told)
+    assert prompts.decide(session_id(), both) == (False, None)  # a late hook: neither the person's nor typed text
+    assert prompts_module.waits(context.journal, session_id(), person) is True
+    assert sent(context, (person, both), shared=False) == both
+    assert prompts.decide(session_id(), both, delivering=True) == (True, SPEAKER)
+    taken = [body["prompt_id"] for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert taken == [PROMPT_ID, PROMPT_ID_2, person]
+
+
+@pytest.mark.parametrize("meanwhile", ["another delivery", "another common text", "typed into the pane"])
+def test_a_late_hook_runs_a_common_text_none_of_whose_notices_was_settled(
+    context: ControlContext, prompts: PromptRegistry, meanwhile: str
+) -> None:
+    """Review 2 of #5761 at 9664e928, finding 1: red before, whatever was typed or accepted meanwhile ended the common
+    text, so its late hook was refused. Only what becomes of its own notices ends it."""
+    prompts.register(session_id(), PROMPT_ID, "One.", SPEAKER)
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    both = sent(context, (PROMPT_ID, "One."), (PROMPT_ID_2, "Two."))
+    later = PromptRegistry(context.journal, State(context.journal))  # the next control process, from the same journal
+    others = [f"01a1ee56-6000-7003-8f1b-340691d99f{number:02x}" for number in range(0x20, 0x22)]
+    texts = {"another delivery": ["Three."], "another common text": ["Three.", "Four."]}.get(meanwhile, [])
+    notices = list(zip(others, texts, strict=False))
+    for prompt_id, text in notices:
+        later.register(session_id(), prompt_id, text)
+    other = sent(context, *notices) if notices else "Typed."
+    assert later.decide(session_id(), other) == (True, None)
+    told = f"{SPEAKER} (This is the sender of notice 1 of 2.)"
+    assert later.decide(session_id(), both) == (True, told)
+    assert later.decide(session_id(), both) == (False, None)
+    taken = [body["prompt_id"] for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert taken[-2:] == [PROMPT_ID, PROMPT_ID_2]
+    assert len(taken) == max(1, len(texts)) + 2
+
+
+@pytest.mark.parametrize("meanwhile", ["withdrawn", "registered again", "delivered alone"])
+def test_a_late_hook_never_runs_a_common_text_that_counts_no_more(
+    context: ControlContext, prompts: PromptRegistry, meanwhile: str
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 2: a hook that comes after a restart of the control process, when no
+    delivery writes. Red before: the common text ran as typed text, and its notices ran again after it."""
+    prompts.register(session_id(), PROMPT_ID, "One.")
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    both = sent(context, (PROMPT_ID, "One."), (PROMPT_ID_2, "Two."))
+    waiting = PROMPT_ID
+    if meanwhile in ("withdrawn", "registered again"):
+        with context.journal.transaction() as db:
+            assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+        if meanwhile == "registered again":
+            prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    else:
+        sent(context, (PROMPT_ID, "One."))
+        assert prompts.decide(session_id(), "One.", delivering=True) == (True, None)
+        waiting = PROMPT_ID_2
+    before = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    for _hook in range(2):
+        assert prompts.decide(session_id(), both) == (False, None)
+    after = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert after == before
+    assert prompts_module.waits(context.journal, session_id(), waiting) is True
+
+
+def test_a_common_text_is_refused_whatever_its_age(context: ControlContext, prompts: PromptRegistry) -> None:
+    """Review 2 of #5761 at 570c4e3c, finding 2: red before, the guest knew the 20 newest ended texts only, so an older
+    one ran as typed text or was taken for a person's waiting prompt. Its reference proves it, and no ended text is
+    stored; a control process that starts since knows it as well, as the key stays."""
+    person = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    both = joined(context, "One.", "Two.")
+    prompts.register(session_id(), person, both, SPEAKER)
+    texts = []
+    for first in ("One.", *(f"One {number}." for number in range(30))):
+        for prompt_id, text in ((PROMPT_ID, first), (PROMPT_ID_2, "Two.")):
+            prompts.register(session_id(), prompt_id, text)
+        texts.append(sent(context, (PROMPT_ID, first), (PROMPT_ID_2, "Two.")))
+        with context.journal.transaction() as db:
+            assert all(prompts_module.withdraw(db, session_id(), notice) for notice in (PROMPT_ID, PROMPT_ID_2))
+    assert (texts[0], stored(context)) == (both, [])
+    later = PromptRegistry(context.journal, State(context.journal))  # the next control process, from the same journal
+    for registry in (prompts, later):
+        for text in (*texts, f"  {both}\n", WRAP.format(id="1", text=both)):
+            assert registry.decide(session_id(), text) == (False, None)
+    assert prompts_module.waits(context.journal, session_id(), person) is True
+    assert prompts.decide(session_id(), f"What does this mean?\n{both}") == (True, None)  # a question about one
+
+
+def test_a_prompt_that_only_begins_like_a_common_text_is_every_other_prompt(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #5761 at 7bc66b01: red before, a text a person types or pastes was refused when it began with the
+    head line, also in a session that never had a common text (E-52). The form alone says nothing."""
+    forged = bundles.text(["One.", "Two."], "a" * 12, "b" * 20)
+    head = forged.partition("\n")[0]
+    genuine = [forged, head, f"{head}\nWhat is this?", head.partition(" (")[0] + "\nWhat is this?"]
+    for text in genuine:  # a fresh session: the guest wrote no common text yet
+        assert prompts.decide(session_id(), text) == (True, None)
+    for prompt_id, text in ((PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")):
+        prompts.register(session_id(), prompt_id, text)
+    common = sent(context, (PROMPT_ID, "One."), (PROMPT_ID_2, "Two."))
+    for text in (*genuine, f"{common}\nWhat does the second one mean?"):
+        assert prompts.decide(session_id(), text, delivering=True) == (False, None)  # as all other text meanwhile
+        assert prompts.decide(session_id(), text) == (True, None)
+    later = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), later, forged, SPEAKER)  # a person's instruction, or a notice that forges one
+    sent(context, (later, forged), shared=False)
+    assert kept(context) == [("submitted", [PROMPT_ID, PROMPT_ID_2])]  # the forged one is kept as no common text
+    assert prompts.decide(session_id(), forged, delivering=True) == (True, SPEAKER)
+
+
+def test_nobody_but_the_guest_makes_the_reference_of_a_common_text(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """The agent and a notice see references, and each holds for its text, its notices and its session alone."""
+    common = joined(context, "One.", "Two.")
+    assert common == joined(context, "One.", "Two.")  # typed again, it is the same text
+    assert common != joined(context, "One.", "Two.", ids=[PROMPT_ID, OTHER_SESSION_ID])
+    other = joined(context, "One.", "Else.")
+    swapped = common.partition("\n")[0] + "\n" + other.partition("\n")[2]  # the reference of one over another text
+    notices = [(PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")]
+    elsewhere = prompts_module.joined(context.journal, OTHER_SESSION_ID, notices)
+    for text in (swapped, elsewhere, common.replace("2 notices", "3 notices", 1)):
+        assert prompts.decide(session_id(), text) == (True, None)  # proves nothing here: typed text
+    assert prompts.decide(session_id(), common) == (False, None)
+    with context.journal.transaction() as db:
+        (key,) = db.execute("SELECT value FROM guest_meta WHERE key = 'bundle_proof_key'").fetchone()
+    records, _ = context.journal.read(after=0, limit=1000)
+    assert key.strip('"') not in common + str(records)
+
+
+def test_the_block_text_names_the_copy_of_joined_notices_and_what_to_do(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 1 of #5761 at 7bc66b01: red before, the text named three cases and said to send the text again once the
+    session is idle, which is refused for a copy of joined notices at any time."""
+    common = joined(context, "One.", "Two.")
+    assert prompts.decide(session_id(), common) == (False, None)
+    (told,) = [body["reason"] for body in bodies(context, "session.hook")]
+    assert "an exact copy of joined notices the platform wrote itself" in told
+    assert "Do not send joined notices again" in told
+    assert "begin with your own words" in told
+    assert "Send it again once the session is idle" not in told
+    assert prompts.decide(session_id(), f"About these:\n{common}") == (True, None)  # what the text says to do
 
 
 ATTEMPT = "01a1ee56-6000-7003-8f1b-340691d99f16"

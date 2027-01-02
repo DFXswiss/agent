@@ -7,7 +7,8 @@ One route for every kind of notice (`routes`, `03-api.md` section 6.1, `contract
   `{id, kind, session_id, prompt_id, text, line, covers}`: `text` is the hub's text of the prompt, `line` the hub's
   sender line shown with it, `prompt_id` the prompt's ID (the same for every hand-over of the same notice to the same
   session, so the guest takes it once), `covers` the IDs of the stored notices the one prompt carries, for the kind
-  `pull` followed by the marks of the refused rows its text names or counts (`pull`). The device writes no text and
+  `pull` followed by the marks of the refused rows its text names or counts (`pull`). `shared` true marks a notice that
+  may share its turn with others (`routes._shared`, ADR-5761). The device writes no text and
   decides nothing: it hands `text` unchanged and reports the outcome.
 - `POST /v1/device/notices/{id}` (`device:any`): `{kind, outcome, session_id, covers}` with `outcome` `delivered`,
   `held` (the session cannot take a prompt now: nothing changes, the notice is listed again) or `refused` (the guest

@@ -46,6 +46,7 @@ def test_the_order_reaches_a_session_that_waits_for_its_first_prompt(red: Red) -
     red.started(task)
     [notice] = red.notices()
     assert (notice["kind"], notice["session_id"], notice["line"]) == ("note", session, notices.LINE)
+    assert "shared" not in notice  # an order has a turn of its own, also as the kind `note` (ADR-5761 no. 4)
     assert red.report(notice, session, "held") == (200, {"state": "open"})
     assert len(red.notices()) == 1
     red.move(session, "working")

@@ -107,20 +107,25 @@ EMPTY_LISTS: dict[str, dict[str, Any]] = {
 """Questions of the client's start about what the platform's configuration switches off."""
 
 
+Answer = dict[str, Any] | str | None
+"""What becomes of something typed: the program's answer, the reason of a refusal in words of its own, or None for
+everything else that was not carried out (``BUSY``)."""
+
+
 @dataclass(frozen=True)
 class Typed:
     """What a person asked for in the terminal, for the session's one worker: ``prompt`` (``text``), ``compact`` or
-    ``renew``. ``done`` takes the program's answer, None when it was not carried out; only the first one counts, as a
-    suspend may refuse what the worker has just taken."""
+    ``renew``. ``done`` takes the ``Answer``; only the first one counts, as a suspend may refuse what the worker has
+    just taken."""
 
     kind: str
     text: str
-    done: Callable[[dict[str, Any] | None], None]
+    done: Callable[[Answer], None]
 
     def __post_init__(self) -> None:
         answer, answered = self.done, threading.Lock()
 
-        def once(found: dict[str, Any] | None) -> None:
+        def once(found: Answer) -> None:
             if answered.acquire(blocking=False):
                 answer(found)
 
@@ -724,9 +729,9 @@ class Endpoint:
             refuse(client, request_id, REFUSED, REFUSED_CODE)
 
     def _typed(self, client: Client, request_id: Any, kind: str, text: str) -> None:
-        def done(answer: dict[str, Any] | None) -> None:
-            if answer is None:
-                refuse(client, request_id, BUSY)
+        def done(answer: Answer) -> None:
+            if answer is None or isinstance(answer, str):
+                refuse(client, request_id, answer or BUSY)
             else:
                 reply(client, request_id, answer)
 

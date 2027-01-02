@@ -186,7 +186,8 @@ Decided, not a point to confirm.
 - **Kept, and why.**
   Only while the guest itself writes a registered prompt into that pane (`Delivery.writing`) is other text refused: the TUI may put back an interrupted or refused text, and a delivery mixed with it must not run but be typed again (this guard is about the guest's own delivery, not about who may type).
   For the same reason the text of a prompt whose delivery was refused is refused for 600 s (`Delivery.withdrawn`): a hook Claude Code calls late for text left in the TUI must not run that failed prompt as a turn after the runner was told `delivery_failed`.
-  The one block text names all three causes ("a platform prompt is being delivered into this session, the delivery of this same text just failed, or the check could not be made") and says when the text is taken again.
+  The one block text names each of the four causes: a platform prompt is being delivered into this session, the delivery of this same text just failed, this is an exact copy of joined notices the platform wrote itself ([ADR-5761](5761-notices-that-wait-together-arrive-in-one-turn.md)), or the check could not be made.
+  It says when a text is taken again, and what to do instead with a copy of joined notices, which is not.
   Failing closed (ADR-064): with the hooks down nothing is accepted.
   A platform prompt that is a bash or slash command (`!…`, `/name …`) is still not delivered: such a text never reaches the hook, so its delivery could not be verified.
   Also kept, as different rules: who may write to a task (rights), the signed `prompt` events as the record of who wrote what through the platform (a typed turn is no such event;

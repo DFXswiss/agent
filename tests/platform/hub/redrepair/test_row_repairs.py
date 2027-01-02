@@ -409,6 +409,7 @@ def test_the_order_reaches_the_session_and_ends_with_its_turn(red: Red, publishe
     assert [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT] == [str(ops.device.id)]
     [notice] = red.notices()
     assert (notice["id"], notice["session_id"], notice["line"]) == (session, session, row_repair.LINE)
+    assert "shared" not in notice  # an order has a turn of its own, also as the kind `note` (ADR-5761 no. 4)
     data = json.loads(notice["text"].split("```json\n")[1].split("\n```\n")[0])
     rows = [{"repository": REPO, "list": "test-results", "row": RUN}]
     assert data == {"task": task, "rows": rows, "rows_total": 1}

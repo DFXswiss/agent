@@ -139,6 +139,10 @@ class Notice:
     turn: int | None = None
     """Only a notice of the kind `early_stop` whose case names it (#2310): the turn the continuation answers, in this
     runner's count of the session's turns (`records.turn_of`); None when the hub names none."""
+    shared: bool = False
+    """The hub marked it as a notice that may share its turn with others that wait for the session (ADR-5761,
+    `speaker.register`). One without the mark has a turn of its own, as every notice of a hub that sets none: the kind
+    does not tell, since an order and a continuation travel as `note` and `supervision` too."""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -287,8 +291,8 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(value, kind):
         return None
-    turn = value.get("turn")
-    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
+    turn, shared = value.get("turn"), value.get("shared") is True
+    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn, shared)
 
 
 async def fetch(context: Any) -> list[Notice] | None:
@@ -396,6 +400,8 @@ async def hand(context: Any, notice: Notice) -> str:
         return HELD
     elif notice.kind in COVERS_KEPT:
         extra.update(_keeping(context, notice))
+    if notice.shared:
+        extra["shared"] = True
     line = speaker.check(speaker.PLATFORM + notice.line)
     try:
         handed = await drivers.deliver(

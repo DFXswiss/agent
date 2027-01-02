@@ -17,9 +17,11 @@ Every request:
    - ``PreToolUse``: ``hook.pre_tool_use`` (policy as root, journal) -> allow / deny with the fixed reason
    - ``UserPromptSubmit``: ``prompt.check`` (registry, journal, ``prompt_accepted`` / ``prompt_refused``) -> ``{}`` or
      the block; an accepted prompt whose registration carries a sender line (ADR-083 section 1) answers it as
-     ``hookSpecificOutput.additionalContext`` - part of the decision, not an addon: it comes first, addon texts
-     follow after a blank line (``mcp/objects.json#/$defs/speaker_context``), and an addon text that would break the
-     answer is dropped without touching the line
+     ``hookSpecificOutput.additionalContext`` - part of the decision, not an addon: it comes first (notices of the
+     platform that share the turn bring their different lines, each with the numbers of its notices, ADR-5761), addon
+     texts follow after a blank line
+     (``mcp/objects.json#/$defs/speaker_context``), and an addon text that would break the answer is dropped without
+     touching the line
    - every other event: journal ``session.hook {event, tool?, decision: "none"}`` and answer ``{}``;
      ``SubagentStart`` also ``guest.error subagent_hook_seen``; ``PostToolUse`` for ``Write``/``Edit`` also
      ``session.tool`` (``hook.post_tool_use``) and the file hint ``file_changed(session, path)``. ``Stop`` and

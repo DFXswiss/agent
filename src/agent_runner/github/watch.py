@@ -246,7 +246,7 @@ from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.keys import load_scope_key
-from agent_runner.prompts import queue, speaker
+from agent_runner.prompts import inorder, queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
 from agent_runner.prompts.resume import vm_running
 from agent_runner.prompts.wake import wake_aside
@@ -795,10 +795,17 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
     takes it once `idle`, in a later round), or one in `HELD`, whose guest holds it until the agent can take it. False
     when it must wait for a later round: the session was only resumed now, a prompt of a person waits - also one that
     arrived while the session was resumed (checked again before and inside the lock) -, a pause holds the session, the
-    deliverer's lock is taken, the guest refused."""
-    env: SessionEnv = deliverer.env
+    deliverer's lock is taken, the guest refused. The notices of one session follow one another, so those of one moment
+    reach its guest together and share a turn (ADR-5761, `prompts.inorder`); each asks for all of this only when its
+    turn comes, as a pause or a refused turn may have begun while it waited behind the others."""
+    return await inorder.hand(deliverer, session_id, lambda: _hand_now(deliverer, session_id, prompt_id, text, actor))
+
+
+async def _hand_now(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
+    """`_hand` once the notices before it are handed over."""
     if not await _ready(deliverer, session_id) or (lock := deliverer.lock(session_id)).locked():
         return False
+    env: SessionEnv = deliverer.env
     # a prompt that arrived while `_ready` resumed the session comes first; the lock and the deliverer's wish are read
     # again with no await before the acquire: a delivery that took or queued for the lock meanwhile comes first
     if await _waits(deliverer, session_id) or lock.locked() or session_id in deliverer.wanted:
@@ -819,7 +826,14 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
                 await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
-                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=prompt_id, text=text, line=LINE
+                    env,
+                    guest,
+                    vm_id=row.id,
+                    session_id=session_id,
+                    prompt_id=prompt_id,
+                    text=text,
+                    line=LINE,
+                    shared=True,
                 )
     except (GuestError, RunnerError) as exc:
         _line(env, f"notice_failed session_id={session_id} code={exc.code}")

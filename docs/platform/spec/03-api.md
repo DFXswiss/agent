@@ -7938,7 +7938,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Audited `pr.ci_start {event, state, reason, checks}` (actor the device); while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
   - Right: device:any
-  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers,shared?}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+    `shared` true marks a notice that may share its turn with others that wait for the session ([ADR-5761](../adr/5761-notices-that-wait-together-arrive-in-one-turn.md)): a `pull`, a wake of the supervision, notes of other tasks; never an order of a repair, a continuation or any other notice, whatever its `kind`.
     `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
     They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
     `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
@@ -8714,7 +8715,7 @@ JSON bodies except tar streams.
     `subscription_id` names the subscription record of the credential (null: it has none), which the `usage` record of each request it serves repeats (guest change `USAGE-SERVED-BY`).
     `wire` (`openai-responses`) names the program wire of Codex's direct form, which only that program's route forwards (`05-runner.md` §10.2b)
 - Endpoint: `POST /v1/sessions/{id}/prompts`
-  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
+  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?,shared?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
     `first` true (ADR-1088 §6, guest change `ADR-1088-first`): queued behind the prompt in delivery and ahead of the other waiting ones; an older guest answers `400 request_invalid`
     `turn` (ADR-2194, guest change `WORK-THROUGH-HANDOVER`): the number of the turn the continuation answers.
     The guest registers it only while its count of the session's accepted prompts equals it, else `409 state_conflict`; the count starts at the start's `accepted_turns`.
@@ -8729,6 +8730,8 @@ JSON bodies except tar streams.
     The runner sends a new one with every registration that may create the row and the bound one with `again`, and a refusal settles the continuation `held` only when it names the bound one or none (Review 2 of #2335 at 25f020d, finding 3).
     So the refusal of an earlier registration that the runner reads after the row was created anew settles nothing.
     Without `turn` it goes with every registration of a prompt with jobs of the coordinator, and once such an attempt is bound only the refusal that names it releases those jobs (#4786).
+    `shared` true (ADR-5761, guest change `NOTICES-ONE-TURN`, an older guest answers `400 request_invalid`): a notice of the platform that may share its turn.
+    The guest hands it over with the shared ones waiting directly behind it as one text and accepts each with its own `prompt_id`; with `first` or `turn` it says nothing.
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
@@ -9091,7 +9094,10 @@ then the key the value of `reason` names when the detail has it, then the others
 `POST http://127.0.0.1:7700/hooks/<Event>` with the Claude Code hook JSON body.
 Responses:
 PreToolUse → `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"|"deny","permissionDecisionReason":…}}`;
-UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":"Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed prompt is taken again 10 minutes after its failure."}`;
+UserPromptSubmit → `{}` (accepted) or `{"decision":"block","reason":…}`, whose one reason is these three sentences with one space between two of them:
+`Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same text just failed, this is an exact copy of joined notices the platform wrote itself, or the check could not be made.`
+`Do not send joined notices again: the platform hands over what is still open; to ask about them, begin with your own words.`
+`Send any other text again once the session is idle; the text of a failed prompt is taken again 10 minutes after its failure.`;
 PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) → additionally
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting

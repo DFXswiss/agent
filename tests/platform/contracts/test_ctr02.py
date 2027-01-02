@@ -90,8 +90,9 @@ SPEC_GUEST = {
     ),
     # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
     # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); attempt without turn:
-    # src/agent_guest/contract_changes/COORDINATOR-ATTEMPT.json (#4786)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
+    # src/agent_guest/contract_changes/COORDINATOR-ATTEMPT.json (#4786); shared:
+    # src/agent_guest/contract_changes/NOTICES-ONE-TURN.json (ADR-5761)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt shared", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
@@ -697,11 +698,13 @@ SPEC_HOOK_EVENTS = (
     " PermissionDenied Notification Stop StopFailure SubagentStart SubagentStop PreCompact PostCompact ConfigChange"
     " InstructionsLoaded CwdChanged"
 )
-# 03-api.md section 8.2, verbatim.
+# 03-api.md section 8.2, which gives each sentence on a line of its own (test_the_specification_gives_the_block_text).
 SPEC_PROMPT_BLOCK = (
     "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same"
-    " text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed"
-    " prompt is taken again 10 minutes after its failure."
+    " text just failed, this is an exact copy of joined notices the platform wrote itself, or the check could not be"
+    " made. Do not send joined notices again: the platform hands over what is still open; to ask about them, begin with"
+    " your own words. Send any other text again once the session is idle; the text of a failed prompt is taken again 10"
+    " minutes after its failure."
 )
 SPEC_NOTICE = (
     "agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."
@@ -719,6 +722,13 @@ PING_KINDS = ["whiteboard.entry", "subagent.finished", "operation.finished"]
 def deny() -> dict[str, Any]:
     document: dict[str, Any] = load_json(CONTRACTS / "mcp" / "hook-deny-reasons.json")
     return document
+
+
+def test_the_specification_gives_the_block_text() -> None:
+    sentences = re.split(r"(?<=\.) (?=[A-Z])", SPEC_PROMPT_BLOCK)
+    assert len(sentences) == 3
+    text = (CONTRACTS.parent / "docs" / "platform" / "spec" / "03-api.md").read_text(encoding="utf-8")
+    assert "\n" + "\n".join(f"`{sentence}`" for sentence in sentences) + ";\n" in text
 
 
 def test_hook_events(mcp_index: dict[str, Any], contracts: Contracts) -> None:

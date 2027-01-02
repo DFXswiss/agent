@@ -2707,6 +2707,7 @@ The worker of the second program holds and drops its waiting prompts the same wa
 A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
+Notices of the platform that the guest holds one behind the other reach the session together in one turn ([ADR-5761](../adr/5761-notices-that-wait-together-arrive-in-one-turn.md), `agent_guest.bundles`): the runner marks them `shared`, the guest hands them over as one text and accepts each with its own record, and any other prompt between two of them parts them.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
 A `typed` row of a `resuming` session is the one its resume has just handed over and is not handed over again at
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
@@ -5672,6 +5673,7 @@ A new conflict - a base tip without a row, a row of another outcome, or a confli
 The notice (`watch._notice`, sender line `PLATFORM_BRANCH`) names the pull request, its branch, the base and the base tip, and asks for a signed merge commit into the pull request's branch (also the branch in a fork) with `github.merge_base`, which names the conflicting files;
 it names no files, no fork and no migration note, and depends only on what its prompt ID binds, so one prompt ID carries one text.
 Every live session is told by the watch itself: an idle or suspended one at once (resumed), a session in a turn (`working`, `agent_starting`, `prompt_delivering`) through its guest, which holds the notice until the turn ends and tells the agent at its next tool answer (#498);
+several held notices arrive in one turn, and the watch hands those of one round over one after the other (ADR-5761);
 for a `failed` or `stopped` session the notice is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of the open task where ADR-608 §3 allows it.
 The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this device are handed over the same way, under the row's prompt ID with the row's text.
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
@@ -5812,6 +5814,7 @@ the conflict watch's tick (`events.TICK_S`).
 The answer is `{notices: [{id, kind, session_id, prompt_id, text, line, covers}]}`, only of sessions this device runs:
 `text` the hub's prompt, handed unchanged; `line` the hub's sender line, shown after the platform's mark; `prompt_id`
 the same for every hand-over of the notice to its session; `covers` the stored notices the one prompt carries.
+An item with `shared` true may share its turn with others that wait for the session (ADR-5761); the hub alone decides that, and the device hands every other one in a turn of its own.
 A notice that is malformed, or of a kind the device does not know, hands nothing and is logged with its ID only; a hub
 without the route (an older one) is logged once.
 The notice goes through the wake of working modes (an instruction of a person goes first, a paused session is resumed),

@@ -10,25 +10,31 @@
   delivery again only while the unused row of exactly that prompt still holds that turn, else ``409 state_conflict``.
   ``attempt`` (the runner's identity of that registration; without ``turn`` since the guest change
   ``COORDINATOR-ATTEMPT``) is kept with the row and named in its ``prompt_accepted`` and ``prompt_refused``.
+  ``shared`` true (guest change ``NOTICES-ONE-TURN``, ADR-5761) lets a notice of the platform go into one turn with
+  the shared ones beside it (``bundles``); with ``first`` or ``turn`` it says nothing.
   Unknown session ``404 not_found``; stopped or failed session, or a ``prompt_id`` that was already accepted,
   ``409 state_conflict``; the same ``prompt_id`` with another text ``409 id_conflict``. The registered prompt is then
   queued for the explicitly selected Codex lifecycle or for delivery into the Claude TUI (``delivery.py``, GST-06);
   the result arrives through the journal (``session.state`` ``prompt_accepted`` / ``prompt_refused``).
 * op ``prompt.check {session_id, prompt: string | null} -> {accepted, speaker}`` - the UserPromptSubmit decision of
   the API process (``prompts.PromptRegistry.decide``) with the sender line of exactly the row it accepted, read in
-  the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
+  the same transaction (``null``: refused, or a row without one; for notices that share the turn their different lines,
+  a blank line between two of them); ``prompt`` ``null`` stands for a hook body that
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
-  (``turns.close``): the turn it starts is confirmed. For a session started with the hub's early-stop rule an accepted
-  prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
-  pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere, only the
-  word of its scope is.
+  and its delivery goes on as after any refusal. After a refusal, also one without a text, every notice the guest keeps
+  that waits in no queue is queued again (``delivery.recover``, ADR-5761). An accepted prompt closes the session's
+  compaction window (``turns.close``): the turn it starts is confirmed. For a session started with the hub's
+  early-stop rule an accepted prompt that is not the platform's sets the scope of its last instruction of a person
+  (``turn_rules.prompt_accepted``, pull request #2194, the same for the piped programs' worker): the text is read
+  there and kept nowhere, only the word of its scope is.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
   started again (KOR-02). Queued prompts are lost with the process; the runner sends a prompt that was handed over but
-  has no result again (RUN-05 decision 9), and the registry's ``prompt_id`` keying makes that safe.
+  has no result again (RUN-05 decision 9), and the registry's ``prompt_id`` keying makes that safe. The notices the
+  journal keeps are queued again here for every session that takes input (``delivery.recover``, ADR-5761); those of a
+  session whose agent starts or rests follow once its TUI is ready.
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ from typing import Any
 from agent_guest import delivery, sessions, turn_rules
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.prompts import AGAIN, ATTEMPT, TURN, PromptRegistry, normalise
+from agent_guest.prompts import AGAIN, ATTEMPT, SHARED, TURN, PromptRegistry, normalise
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
 
@@ -60,14 +66,17 @@ def register(context: ControlContext, request: Request) -> Response:
         )
     except StateError as error:
         raise HttpError(error.code) from None
+    first = request.data.get("first") is True
+    # a continuation answers one turn and a `first` prompt is an order of its own: neither ever shares a turn
+    shared = request.data.get(SHARED) is True and not first and TURN not in request.data
     manager = sessions.manager(context)
     try:
-        codex = manager.submit_codex(request.params["id"], request.data["prompt_id"], request.data["text"])
+        codex = manager.submit_codex(request.params["id"], request.data["prompt_id"], request.data["text"], shared)
     except sessions.SessionError as error:
         raise HttpError(error.code) from None
     if not codex:
         delivery.manager(context).submit(
-            request.params["id"], request.data["prompt_id"], request.data["text"], request.data.get("first") is True
+            request.params["id"], request.data["prompt_id"], request.data["text"], first, shared
         )
     return json_response({"state": "registered"})
 
@@ -98,6 +107,8 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     if accepted:
         turns.close(context, session_id)  # a confirmed turn needs no compaction window (`turns`)
         _note(context, session_id, prompt, speaker)
+    else:
+        delivery.recover(context, session_id)  # no notice is stranded, whatever text was refused and also without one
     return {"accepted": accepted, "speaker": speaker}
 
 
@@ -135,6 +146,8 @@ def startup(context: ControlContext) -> None:
     for session in context.state.sessions():
         if session.state == "agent_starting" and sessions.manager(context).agent_kind(session.id) == "claude":
             delivery.manager(context).agent_starting(session.id)
+        elif session.state in delivery.READY_STATES | {"working"}:
+            delivery.recover(context, session.id)
 
 
 STARTUP = startup

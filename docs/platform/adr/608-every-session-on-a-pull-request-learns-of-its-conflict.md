@@ -32,6 +32,7 @@ Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work pa
 section 2 and the texts below say "through the keeper" or "the keeper's tick"; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): a report of `POST /v1/device/pr-watch` starts at most one task (five until #2638, two until #3005), the first in the order of its items among those whose start the conditions of this decision allow.
 The report decides them before its locks and again under the task's lock, and a refused task takes no place; it creates the sessions waiting for the scheduler's worker, and the notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports.
+Amended by [ADR-5761](5761-notices-that-wait-together-arrive-in-one-turn.md) (2027-01-02): the notices the guest holds for a session reach it together in one turn, each settled on its own, and the watch hands its notices of one session over one after the other within a round (§2).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

@@ -200,6 +200,7 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
         "text": pull.text("notice", REPO, NUMBER, HEAD, recorded=True),  # the test hub: every feature on
         "line": pull.LINE,
         "covers": [str(order)],
+        "shared": True,  # it may share its turn (ADR-5761)
     }
     assert _records(ops) == [("notice", HEAD, None, ["told"], None)]
     assert pull.ALONE in notice["text"]

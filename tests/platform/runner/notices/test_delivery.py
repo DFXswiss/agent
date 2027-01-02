@@ -153,6 +153,56 @@ async def rest(_context: Any, _session_id: str) -> bool:
 
 
 RESULTS: list[bool] = []
+PROVIDER_REFUSED = "your last turn ended because the model provider refused a request, and the work continues."
+"""The hub's sender line of a continuation (`agent_hub.notices.model_wake`), which travels as `supervision`."""
+
+
+@pytest.mark.parametrize(
+    ("item", "shared"),
+    [
+        ({"kind": "pull", "shared": True}, True),
+        ({"kind": "supervision", "shared": True}, True),
+        ({"kind": "note", "shared": True}, True),
+        # an order and a continuation under the same kinds, as the hub lists them: without the mark
+        ({"kind": "note", "line": "a branch of a repository is red and this task repairs it."}, False),
+        ({"kind": "note", "line": "this task repairs an ignored row of a repository's lists."}, False),
+        ({"kind": "supervision", "line": PROVIDER_REFUSED}, False),
+        ({"kind": "note", "shared": False}, False),
+        ({"kind": "note", "shared": "true"}, False),
+        ({"kind": "monitor"}, False),
+        ({"kind": "moved_target"}, False),
+    ],
+)
+def test_only_a_notice_the_hub_marks_may_share_its_turn(
+    monkeypatch: pytest.MonkeyPatch, item: dict[str, Any], shared: bool
+) -> None:
+    """ADR-5761 no. 4: red before for the orders of a repair and the continuation after a refusal of the model provider,
+    because the runner went by the kind. A hub from before the mark sets none, so its notices go alone."""
+    marked: list[bool] = []
+
+    async def deliver(*_args: Any, **given: Any) -> bool:
+        marked.append(given.get("shared", False))
+        return True
+
+    monkeypatch.setattr(drivers, "deliver", deliver)
+    monkeypatch.setattr(delivery, "rests", rest)
+    notice = delivery.notice_of({**NOTICE, **item})
+    assert notice is not None
+    asyncio.run(delivery.hand(context(), notice))
+    assert marked == [shared]
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_mark_changes_nothing_of_when_a_notice_is_reported(hub: Hub, handed: list[Any], shared: bool) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 4: a notice the guest registered is reported `delivered`, marked or not,
+    as every notice was before the mark."""
+    RESULTS[:] = [True]
+    hub.listed += [{"notices": [{**NOTICE, "kind": "supervision", "shared": shared}]}]
+    hub.posted += [{"state": "delivered"}]
+    asyncio.run(delivery.run_once(context()))
+    report = {"kind": "supervision", "outcome": "delivered", "session_id": SESSION, "covers": [OLDER, KEY]}
+    assert [call[2] for call in hub.calls if call[0] == "POST"] == [report]
+    assert len(handed) == 1
 
 
 def test_a_notice_is_read_only_in_its_form() -> None:

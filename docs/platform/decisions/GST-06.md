@@ -63,6 +63,7 @@ Small decisions of the delivery package (05-runner.md §5.4, §5.5, §6.1 steps 
    the runner always gets an outcome and the row can never be matched by a later prompt with the same text.
    Then the
    next prompt is taken; it sees `working` and waits for `idle`.
+   Notices of the platform that wait one behind the other are typed together as one text and accepted together, each with its own record ([ADR-5761](../adr/5761-notices-that-wait-together-arrive-in-one-turn.md)).
 
 ## TUI ready (05 §6.1 step 6, ADR-029)
 9. Claude Code 2.1.330 sends no `SessionStart` hook.

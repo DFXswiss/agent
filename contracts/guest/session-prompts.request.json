@@ -30,6 +30,10 @@
     "attempt": {
       "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's identity of this registration of a continuation, and since the guest change COORDINATOR-ATTEMPT (contracts/changes/COORDINATOR-ATTEMPT.md) also of a prompt without turn (a guest before it answers that 400 request_invalid); the guest keeps the one of the newest registration the row took and names it as attempt in the prompt_accepted and prompt_refused records of that row. The runner sends a new one with every registration that may create the row and the bound one with again; it lets a refusal settle the continuation only when it names the bound one. The runner's attempts of one prompt ascend in the time that opens the UUIDv7; the guest keeps the newest it took after the row went, until the session is forgotten, and answers a registration with an older one 409 state_conflict without creating or journalling anything (Review 2 of #2335 at 217e299, point 2)",
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "shared": {
+      "description": "ADR-5761 (contracts/changes/NOTICES-ONE-TURN.md): true marks a notice of the platform that may share its turn: the guest types it together with the shared ones that wait directly behind it and accepts each of them with its own prompt_id; with first or turn it says nothing; absent or false: the prompt has a turn of its own",
+      "type": "boolean"
     }
   },
   "required": [

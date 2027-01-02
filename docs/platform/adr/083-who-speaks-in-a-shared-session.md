@@ -5,6 +5,7 @@ names the sender for the conversation and the audit; what the turn may do follow
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): GitHub operations act with an identity of the task or of the task owner, never with the instructing person's own account (the Context below describes the state before).
 Amended after that by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) (2026-12-09): the sender line of a
 Telegram text of the hosted orchestrator (`VIA_TELEGRAM`, §1).
+Amended by [ADR-5761](5761-notices-that-wait-together-arrive-in-one-turn.md) (2027-01-02): notices of the platform that share a turn bring the sender line of each, every different one once with the numbers of its notices at its end (§1).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 36](../KONZEPT.md#k-idee-36), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 46](../KONZEPT.md#k-idee-46), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no

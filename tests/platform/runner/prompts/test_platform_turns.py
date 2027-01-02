@@ -16,12 +16,14 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import obligations
+from agent_runner.credentials import session_state as acting_state
 from agent_runner.github import watch
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.modes import drivers
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import queue, wake
+from agent_runner.prompts import queue, session_state, wake
 from agent_runner.sessions import journal, records
+from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.start import StartFailed
 
 from ..reconcile.rig import Rig
@@ -73,6 +75,40 @@ def test_an_instruction_wakes_a_paused_session_while_the_platform_hands_a_notice
         await pk.journal(sid, state="idle", at=AT)
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [event_id, NOTICE]
+
+    run(rig, body)
+
+
+def test_each_notice_of_one_turn_is_settled_for_itself(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5761: the guest accepts two notices in one turn and journals one `prompt_accepted` for each. Each is settled
+    by its own record, also when the runner started again in between (every record here meets a new reader), a third
+    one stays open, and the hub is told of one turn."""
+    other, third = session_id(71), session_id(72)
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        # the observer that settles a prompt of the platform runs before the delivery's, as in the daemon
+        observers = [*acting_state.OBSERVERS, *session_state.OBSERVERS]
+        monkeypatch.setattr(
+            pk,
+            "reader",
+            lambda row: VmJournal(pk.kit.session_env, row, handlers=journal.HANDLERS, observers=observers),
+        )
+        sid = await pk.add_session(state="idle")
+        for notice in (NOTICE, other, third):
+            assert await watch._hand(pk.deliverer, sid, notice, CONFLICT, None)
+        assert pk.guest.sent() == [NOTICE, other, third]
+
+        async def settled() -> dict[str, bool]:
+            found = await env.rows("SELECT prompt_id::text, accepted_at IS NOT NULL FROM runner.platform_prompt")
+            return {str(prompt_id): bool(done) for prompt_id, done in found}
+
+        await pk.journal(sid, state="prompt_accepted", prompt_id=NOTICE, at=AT)
+        assert await settled() == {NOTICE: True, other: False, third: False}
+        await pk.journal(sid, state="prompt_accepted", prompt_id=other, at=AT)
+        assert await settled() == {NOTICE: True, other: True, third: False}
+        working = [item for item in await pk.kit.transitions(sid) if item[0] == "working"]
+        assert working == [("working", journal.PLATFORM_TURN)]
 
     run(rig, body)
 

@@ -218,7 +218,9 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     stores the wake for nobody (`acting.continuation` clears the person of a wake an earlier pass stored but could not
     hand over, and stores the chooser again once they write again), leaves the session as it is and hands nothing
     over."""
-    return await deliver(context, session_id, wake_id(ref), WAKE.format(ref=ref), line=WAKE_LINE, actor=actor)
+    return await deliver(
+        context, session_id, wake_id(ref), WAKE.format(ref=ref), line=WAKE_LINE, actor=actor, shared=True
+    )
 
 
 async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
@@ -252,6 +254,7 @@ async def deliver(
     sending: Callable[[AsyncConnection[Any], str], Awaitable[str | None]] | None = None,
     sent: Callable[[], None] | None = None,
     answered: Callable[[str | None], Awaitable[None]] | None = None,
+    shared: bool = False,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -263,7 +266,8 @@ async def deliver(
     answer, also when storing that answer fails (#5236). `answered`
     runs once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of the refusal,
     which tells the caller whether the guest holds this text or an earlier one; never while the answer is unknown. It
-    gets no transaction: the caller remembers the answer before it opens one, as that can fail too.
+    gets no transaction: the caller remembers the answer before it opens one, as that can fail too. `shared`: the
+    prompt may share its turn with the notices that wait beside it (`speaker.register`, ADR-5761).
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -326,6 +330,7 @@ async def deliver(
                     turn=turn,
                     again=again,
                     attempt=named,
+                    shared=shared,
                 )
         except (GuestError, RunnerError) as failed:
             if answered is not None and _refused(failed):

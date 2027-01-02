@@ -5227,7 +5227,7 @@ the live `runner.operation` rows) and added columns are listed in
   - Columns: `seq` INTEGER PK AUTOINCREMENT, `ts` text, `session_id`, `kind`, `body` text (JSON; sealed for a session with a journal key)
   - Notes: append-only by code; rows acked by the runner (`POST /v1/journal/ack`) and older than 24 h are pruned (at start and every 10 min).
     For a session that got a folder key (`fs_key`) the `body` of a kind with content (all but `session.state`, `guest.error`, `usage`, `session.tools_ready`, `session.pr_missing`, `ping.delivered`, `metrics`) is `{"sealed": …}` under the session's journal key, `pending.request`,
-    `pending.answer` and `prompt_registry.speaker` are sealed the same way and `prompt_registry.sha256` is keyed with it (`agent_guest.journalseal`, ADR-776 §4): the key lies in the session's encrypted folder (`journal.key`) and comes from the task's key, so the wipe leaves only ciphertext of them
+    `pending.answer`, `prompt_registry.speaker` and the text of a kept notice (`guest_meta` `notice:<session>:<prompt>`, ADR-5761) are sealed the same way and `prompt_registry.sha256` is keyed with it (`agent_guest.journalseal`, ADR-776 §4): the key lies in the session's encrypted folder (`journal.key`) and comes from the task's key, so the wipe leaves only ciphertext of them
 - Table: `session`
   - Columns: `id` PK, `uid`, `token_sha256`, `state`, `workspace`, `claude_session_id`, `created_at`
   - Notes: token compared constant-time against the hash

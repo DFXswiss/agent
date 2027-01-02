@@ -37,6 +37,9 @@
    "LIMIT": "page",
    "MAX_KEYS": "answer"
   },
+  "src/agent_guest/bundles.py": {
+   "MAX_CHARS": "size"
+  },
   "src/agent_guest/codex_stdio.py": {
    "MAX_LINE": "size",
    "MAX_MESSAGES": "open",

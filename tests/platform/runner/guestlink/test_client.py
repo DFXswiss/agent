@@ -801,6 +801,26 @@ def test_a_prompt_registered_with_a_turn_names_it_and_no_other_does() -> None:
     assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}
 
 
+def test_a_notice_that_may_share_its_turn_names_it_and_no_other_prompt_does() -> None:
+    """ADR-5761: `shared` goes only with such a notice; both bodies are requests of the guest's contract."""
+    seen, client = recorder()
+    notice, plain = "01a1ee56-5e00-7005-8f1b-340691d99f05", "01a1ee56-5e00-7005-8f1b-340691d99f06"
+
+    async def body() -> None:
+        async with client:
+            await client.register_prompt(SESSION, notice, "It conflicts.", shared=True)
+            await client.register_prompt(SESSION, plain, "plain", shared=False)
+
+    run(body())
+    sent = [json.loads(request.content) for request in seen]
+    assert sent == [
+        {"prompt_id": notice, "text": "It conflicts.", "shared": True},
+        {"prompt_id": plain, "text": "plain"},
+    ]
+    schemas = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+    assert [schemas.errors("guest/session-prompts.request.json", request) for request in sent] == [[], []]
+
+
 def test_a_registration_again_names_its_mark_and_no_other_does() -> None:
     """Review 1 of #2335 at 820195a, finding 1: the runner's registration again of a continuation goes to the guest
     with its `turn` and `again`; a registration without the mark sends no `again` field. Both bodies are requests of

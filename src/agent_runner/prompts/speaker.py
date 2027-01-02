@@ -57,6 +57,14 @@ produce it.
   that an escaped character breaks up stands there with the visible escape and, as a rule, is no look-alike any more,
   unlike the same sequence in a person's text (the letters of an escape can form one by chance, which only adds the
   note).
+- **Notices that may share a turn** (`register` with `shared`, ADR-5761): the guest hands a shared notice and the shared
+  ones waiting directly behind it over in one turn, each complete, and the session gets their sender lines, each
+  different one once with the numbers of its notices. Shared are the notices that are nobody's instruction and whose
+  turn nothing reads: those of the conflict watch (`github.watch`), the wakes of a finished subagent, operation or step
+  (`pings.wake`) and of a working mode's driver (`modes.drivers.wake`), and the hub's notices that the hub marks
+  (`notices.delivery.Notice.shared`). Every other prompt has a turn of its own: an instruction of a person, a job of
+  the coordinator, the answer to the end of one turn, a continuation, the owed reviews of a merged pull request, the
+  priority-1 order, the order of a repair and what a monitor found.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -77,6 +85,7 @@ from psycopg import AsyncConnection
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.orchestrator import gate
 from agent_runner.sessions import profiles
+from agent_runner.subagents.guest_features import SHARED_TURN, current_guest
 from agent_runner.telegram.forms import CHANNEL
 
 PREFIX = "agent.dfx.swiss instruction from: "
@@ -379,13 +388,15 @@ async def register(
     turn: int | None = None,
     again: bool = False,
     attempt: str | None = None,
+    shared: bool = False,
 ) -> None:
     """`POST /v1/sessions/{id}/prompts` with the sender line (a platform line with `IMITATION` when the text holds a
     look-alike, `platform_line`); once more without it for an older guest. `turn` (#2335) only for a guest that knows
     it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` only with `turn`, `attempt`
-    also without it to a guest of `guest_features.JOBS_ATTEMPT`. A prompt of a hosted orchestrator whose tools are not
-    back in its VM is held (`RunnerError`, the sender tries again) or, once the hold ended, goes with a sentence that
-    names it (`orchestrator.gate.passed`)."""
+    also without it to a guest of `guest_features.JOBS_ATTEMPT`. `shared`: a notice that may share its turn with the
+    notices waiting beside it (module docstring), marked only for a guest of `guest_features.SHARED_TURN`. A prompt of a
+    hosted orchestrator whose tools are not back in its VM is held (`RunnerError`, the sender tries again) or, once the
+    hold ended, goes with a sentence that names it (`orchestrator.gate.passed`)."""
     if line is not None and line.startswith(PLATFORM):
         line = platform_line(line, text)
     line = await gate.passed(env, session_id, vm_id, prompt_id, line, limit=MAX_LENGTH)
@@ -394,6 +405,10 @@ async def register(
         bound["again"] = True
     if attempt is not None:
         bound["attempt"] = attempt
+    if shared:
+        async with env.transaction() as conn:
+            if await current_guest(conn, vm_id, SHARED_TURN):
+                bound["shared"] = True
     try:
         await guest.register_prompt(session_id, prompt_id, text, line, **bound)
     except GuestRefused as refused:
