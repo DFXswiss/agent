@@ -61,6 +61,7 @@ class Reconciler(reader.Reader):
         request. A hold from before says nothing of now: one that still lasts is seen by the next pass."""
         self.before = {} if self.was_held else {**self.before, **self.due}
         self.due, self.was_held = {}, False
+        self.recalled.clear()  # what the other process waited for meanwhile (`_recall`)
 
     async def _pass(self, context: Any) -> set[UUID]:
         """One pass: the due reconciliations, then what they found and the changed lists. A hold ends it as it ends the

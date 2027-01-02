@@ -46,6 +46,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["agent", "gen"],
     },
     "agent.pairing": {"properties": {}, "required": []},
+    "agent.proof": {
+        "properties": {
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "act": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
+            "step": [{"type": "string", "enum": ["issued", "signed", "acted"]}],
+        },
+        "required": ["proof", "agent", "act", "step"],
+    },
     "agent.register": {
         "properties": {
             "agent": [
@@ -1349,6 +1360,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq"],
     },
     "log.admit": {
+        "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
+        "required": ["seq"],
+    },
+    "log.agent_access": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
@@ -3977,6 +3992,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.approval_passkeys": {"properties": {}, "required": []},
+    "read.me.attention.organizations": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},

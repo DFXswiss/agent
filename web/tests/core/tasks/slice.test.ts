@@ -263,6 +263,21 @@ describe('stale rows', () => {
     expect(entry.row.device_id).not.toBeNull();
     expect(entry.row.estimate_ms).toBe(3000);
   });
+
+  it('keeps the VM when the frame of the step arrives after the one of its copy (ADR-048)', () => {
+    const t2 = { seq: 2, state: 'vm_ready', reason: null, at: 'a', received_at: 'b' };
+    const named = sessionRow(T, { state: 'vm_ready', vm_id: 'vm-0000e001' }) as never;
+    const unnamed = sessionRow(T, { state: 'vm_ready', vm_id: null }) as never;
+    const shown = (rows: readonly never[]) => {
+      const store = createStore();
+      rows.forEach((each, at) => putSession(store, each, [t2], at));
+      return store.getState().tasks.sessions[sessionRow(T).session_id as string]!.row.vm_id;
+    };
+    expect(shown([unnamed, named])).toBe('vm-0000e001');
+    expect(shown([named, unnamed])).toBe('vm-0000e001');
+    // another VM still takes its place, and an older hub names none at all
+    expect(shown([named, sessionRow(T, { state: 'vm_ready', vm_id: 'vm-0000e002' }) as never])).toBe('vm-0000e002');
+  });
 });
 
 describe('sessions and launches', () => {

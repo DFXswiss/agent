@@ -26,6 +26,7 @@ from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
 from agent_hub.pulls import course, every, overview, sync, tasks
+from agent_hub.pulls import frames as pulls_frames
 from agent_hub.pulls import shown as pulls_shown
 from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
@@ -286,14 +287,17 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
 
 
 def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
-    desk: Desk, core_org: None, published: publish.MemoryPublisher
+    desk: Desk, core_org: None, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 V51: the save writes no list; the answer says `list_pending` until a pass of `pulls.sync_overview`
     writes it, and a repository the save removes is out of effect at its commit (`github_access.IN_EFFECT`)."""
     del core_org
     hub = desk.hub.app.state.hub
-    sync.sync_repos(hub)  # the file's repositories, as at the hub's start
-    assert len(frames(published)) == 1  # their branches are listed now
+    told: list[UUID] = []
+    with monkeypatch.context() as patched:
+        patched.setattr(pulls_frames, "tell_org", lambda _connection, org: told.append(org))
+        sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    assert told == [UUID(str(desk.scene.org))]  # their branches are listed now: the frame goes out with that commit
     published.clear()
     assert put(desk, ["example-org/extra", "DFXswiss/agent"], counted=False)["list_pending"] is True
     assert get(desk, setting_path(desk))["list_pending"] is True
