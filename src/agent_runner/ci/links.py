@@ -25,9 +25,11 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted or, where an
    older hub answered beside a newer one (a rolling start), another answer says that it did not create it. In the same
    way `created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`)
-   counts only where no answer of one that does names the session. The adopted mark does not veto the link of another
-   session that created the pull request (after a key rotation the creator's link and an adopter's link lie under
-   different epochs). A link without a body (registered by an older runner) authenticates no task and does not count;
+   counts only where no answer of one that does names the session; where that alone decides, the lookup ends as one
+   the hub did not answer (below) and is asked again until the newer hub answers both links. The adopted mark does not
+   veto the link of another session that created the pull request (after a key rotation the creator's link and an
+   adopter's link lie under different epochs). A link without a body (registered by an older runner) authenticates no
+   task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -189,6 +191,15 @@ class HubPulls:
             return silent and owner.session_id not in adopted
 
         first = next((owner for epoch, owner, silent in owners if creates(epoch, owner, silent=silent)), None)
+        # a creation only such an older hub names, against the answer of a newer one: the links may be of one pull
+        # request, whose creator it is, or of an older one of the number; once the newer hub answers both, it says which
+        contested = {session for session, opened_as, _by_id in said if opened_as == "created"} - created
+        if (first is None or first.session_id not in created) and any(
+            owner.session_id in contested and epoch > adopted.get(owner.session_id, 0)
+            for epoch, owner, _silent in owners
+        ):
+            self.log("runner.ci pull_link_undecided")
+            raise LinkRefused("hub_unavailable")
         if first is not None:
             self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
         elif owners:

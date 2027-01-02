@@ -3069,6 +3069,8 @@ answer a link counts unless its session has one sealed as adopted, or another an
 session where an older hub process gave this one.
 `created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`) counts only
 where no answer of one that does names the session.
+Where that alone decides, the lookup ends as one the hub did not answer, so the head is neither attributed nor refused
+until the newer hub answers both links.
 The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the

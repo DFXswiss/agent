@@ -265,28 +265,61 @@ def test_the_answers_of_two_hub_versions_are_read_together(
 @pytest.mark.parametrize(
     ("older", "newer", "counts"),
     [
-        ("created", "adopted", False),  # the older hub names the creation of an older pull request of the number
-        ("created", "worked", False),
+        ("created", "adopted", None),  # the older hub may name the creation of an older pull request of the number
+        ("created", "worked", None),
         ("created", "created", True),
         ("created", None, True),
         ("adopted", "created", True),
     ],
 )
 def test_a_hub_that_regards_the_pull_request_s_id_outweighs_one_that_does_not(
-    world: World, older: str, newer: str | None, *, counts: bool, older_first: bool
+    world: World, older: str, newer: str | None, *, counts: bool | None, older_first: bool
 ) -> None:
     """A rolling start: the session's link sealed as adopted and its newer one are answered by two hub versions, of
-    which only one says that it regards GitHub's ID of the pull request (`opened_as_by_id`). Its answer decides,
-    whichever link it is of; where it knows nothing of the session, the other's does."""
+    which only one says that it regards GitHub's ID of the pull request (`opened_as_by_id`). A creation it names
+    counts, whichever link it is of; where it knows nothing of the session, the other's answer does. A creation only the
+    other names against it (`counts` None) is undecided: the lookup is asked again, and once the newer hub answers both
+    links, its answer decides."""
 
     async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
         answers: list[dict[str, Any]] = [{"opened_as": older}, {"opened_as": newer, "opened_as_by_id": True}]
         newest, oldest = answers if older_first else reversed(answers)
         hub.link(NEW_KEY, WG, 2, **newest)
         hub.link(OLD_KEY, WG, 1, adopted=True, **oldest)
+        if counts is None:
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await pulls.find(REPO, 7)
+            hub.link(NEW_KEY, WG, 2, **answers[1])
+            hub.link(OLD_KEY, WG, 1, adopted=True, **answers[1])
         assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
 
     _run(world, body, (ORG, WG))
+
+
+def test_a_creation_two_hub_versions_disagree_on_waits_for_the_newer_one(world: World) -> None:
+    """The session created the pull request and worked on it after a rotation; the hub does not know the two links as
+    one pull request's. The older hub names the creation by the one link, the newer one the later work by the other:
+    nothing is decided, not even for another session whose link says nothing, until the newer hub answers both. A
+    creation of another session the newer hub names is the pull request's all the same."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        sure: dict[str, Any] = {"opened_as_by_id": True}
+        hub.link(OLD_KEY, WG, 1, opened_as="created")
+        hub.link(NEW_KEY, WG, 2, opened_as="worked", **sure)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        assert logs == ["runner.ci pull_link_undecided"]
+        hub.link(OTHER_KEY, OTHER_WG, 1, session=OTHER_SESSION, opened_as=None, **sure)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(OTHER_KEY, OTHER_WG, 1, session=OTHER_SESSION, opened_as="created", **sure)
+        assert await pulls.find(REPO, 7) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, OTHER_SESSION)
+        hub.rows.clear()
+        hub.link(OLD_KEY, WG, 1, opened_as="created", **sure)
+        hub.link(NEW_KEY, WG, 2, opened_as="worked", **sure)
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body)
 
 
 def test_a_link_from_before_the_rows_counts_beside_later_work(world: World) -> None:
