@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -962,7 +963,7 @@ def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_
 ) -> None:
     """The stop committed `stopping`, or never began, and the read of the row after it gives no answer: the sessions
     below the child start no job meanwhile, and the slot pass of the work VMs reads the row (`_settle_unsure`)."""
-    from agent_runner.sessions import records  # noqa: PLC0415
+    from agent_runner.workvm import records  # noqa: PLC0415
     from agent_runner.workvm.manager import SESSION_ENDING, CallFailed  # noqa: PLC0415
 
     async def body(env: Any) -> None:
@@ -972,18 +973,20 @@ def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_
         grand = await grandchild(found, child)
         below = await found.stored(grand)
         work = _Vms(env, monkeypatch)
-        get, asked = records.get, asyncio.Event()
+        staying, asked = records.staying, asyncio.Event()
 
-        async def unread(*_args: Any, **_kwargs: Any) -> Any:
+        @asynccontextmanager
+        async def unread(*_args: Any, **_kwargs: Any) -> AsyncIterator[Any]:
             asked.set()
             if reread == "fails":
                 raise RuntimeError("store")
             await asyncio.sleep(3600)
+            yield None
 
         async def stop(_env: Any, session_id: str) -> bool:
             if not stays:
                 await set_state(found, session_id, "stopping")
-            monkeypatch.setattr(records, "get", unread)
+            monkeypatch.setattr(records, "staying", unread)
             return False
 
         monkeypatch.setattr(turns, "stop_session", stop)
@@ -993,7 +996,7 @@ def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_
             release.cancel()
         with pytest.raises(RuntimeError if reread == "fails" else asyncio.CancelledError):
             await release
-        monkeypatch.setattr(records, "get", get)
+        monkeypatch.setattr(records, "staying", staying)
 
         both = {child: row.task_id, grand: row.task_id}
         assert work.vms.ending == both
@@ -1002,6 +1005,46 @@ def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_
         assert (failed.value.error, failed.value.message) == ("unavailable", SESSION_ENDING)
         await work.vms._settle_unsure()
         assert work.vms.ending == ({} if stays else both)
+        assert work.vms.unsure == {}
+
+    run(rig, body)
+
+
+def test_an_end_under_way_is_waited_for_before_jobs_may_start_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stop answers while the child's change to `stopping` is not committed yet: the release waits for it, and the
+    sessions that end with the child start no job."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        stopped, commit = asyncio.Event(), asyncio.Event()
+
+        async def ends() -> None:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (child,))
+                stopped.set()
+                await commit.wait()
+
+        ending = asyncio.ensure_future(ends())
+
+        async def stop(_env: Any, _session_id: str) -> bool:
+            await stopped.wait()
+            return False
+
+        monkeypatch.setattr(turns, "stop_session", stop)
+        going = {child, grand}
+        end = asyncio.ensure_future(found.controller.turns._end(row, going))
+        await stopped.wait()
+        await asyncio.sleep(0.3)
+        waited = not end.done()
+        commit.set()
+        await ending
+        assert await asyncio.wait_for(end, 5) is False
+        assert waited
+        assert work.vms.ending == dict.fromkeys(going, row.task_id)
         assert work.vms.unsure == {}
 
     run(rig, body)

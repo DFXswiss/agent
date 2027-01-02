@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1214,6 +1214,91 @@ def test_an_end_under_way_is_waited_for_before_the_mark_goes(world: World) -> No
 
     assert world.run(body) is False
     assert reasons_of(world) == [("running", "session_ended")]
+
+
+async def while_held[T](world: World, session_id: str, state: str, asked: Coroutine[Any, Any, T]) -> T:
+    """`asked` while another transaction holds the change of the session to `state` open: it waits for the commit."""
+    with psycopg.connect(world.dsn) as conn:
+        conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, session_id))
+        answer = asyncio.ensure_future(asked)
+        await asyncio.sleep(0.3)
+        waited = not answer.done()
+    found = await asyncio.wait_for(answer, 5)
+    assert waited
+    return found
+
+
+def test_the_slot_pass_waits_for_an_end_under_way_before_it_drops_a_hold(world: World) -> None:
+    """The last other session of the task becomes `stopping` in an open transaction. The hold of the child stays, and
+    the teardown of that session leaves the VM with its job."""
+    add_session(world, CHILD, TASK, "stopped")
+    add_session(world, SESSION, TASK, "idle")
+
+    async def body(vms: WorkVms) -> None:
+        _ident, job = await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        await while_held(world, SESSION, "stopping", vms._forget_ended([CHILD]))
+        assert vms.ending == {CHILD: TASK}
+        set_session(world, SESSION, "stopped")
+        await vms.session_ended(session())
+        assert reasons_of(world) == [("running", "session_ended")]
+        assert world.helper.jobs[job].state == "running"
+
+    world.run(body)
+
+
+def test_an_end_nobody_could_read_waits_for_the_end_under_way(world: World) -> None:
+    """The child becomes `stopping` in an open transaction: the sessions that end with it stay in `ending`."""
+    add_session(world, CHILD, TASK, "suspended")
+    add_session(world, SESSION, TASK, "suspended")
+
+    async def body(vms: WorkVms) -> None:
+        vms.end_begins(TASK, {CHILD, SESSION})
+        vms.end_unsure(CHILD, {CHILD, SESSION})
+        await while_held(world, CHILD, "stopping", vms._settle_unsure())
+        assert vms.ending == {CHILD: TASK, SESSION: TASK}
+        assert vms.unsure == {}
+
+    world.run(body)
+
+
+def test_the_task_vm_is_asked_when_the_last_other_session_is_ending_under_way(world: World) -> None:
+    add_session(world, CHILD, TASK, "suspended")
+    add_session(world, SESSION, TASK, "idle")
+
+    async def body(vms: WorkVms) -> None:
+        ident = (await vms.request(session(), {"cpus": 4}))["workvm_id"]
+        found = await while_held(world, SESSION, "stopping", vms.ending_with(session(CHILD)))
+        assert [vm.id for vm in found] == [ident]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("scope", ["task", "session"])
+def test_a_vm_whose_last_session_ends_under_way_is_needed_no_more(world: World, scope: str) -> None:
+    add_session(world, CHILD, TASK, "stopping")
+
+    async def body(vms: WorkVms) -> bool:
+        ident = (await vms.request(session(CHILD), {"cpus": 4, "scope": scope}))["workvm_id"]
+        vm = await records.get(vms.deps.db, ident)
+        assert vm is not None
+        assert await vms._needed(vm) is True
+        return await while_held(world, CHILD, "stopped", vms._needed(vm))
+
+    assert world.run(body) is False
+
+
+def test_a_teardown_waits_for_the_end_of_the_last_other_session_under_way(world: World) -> None:
+    """Both sessions of the task end at once: the teardown of the first sees the end of the other and is the last."""
+    add_session(world, CHILD, TASK, "stopped")
+    add_session(world, SESSION, TASK, "stopping")
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        await while_held(world, SESSION, "stopped", vms.session_ended(session(CHILD)))
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
 
 
 @pytest.mark.parametrize(("state", "stays"), [("suspended", True), ("stopping", False), ("stopped", False)])
