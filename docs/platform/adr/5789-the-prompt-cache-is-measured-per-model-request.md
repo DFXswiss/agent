@@ -57,7 +57,8 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 
 - `GET /v1/sessions/{session}/cache` answers the sums of one session to everybody who may read its task.
 - `GET /v1/orgs/{org}/usage/cache` answers those of an organization's sessions per model over at most seven days to its members.
-- Each is one statement over one range of an index and has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
+- The sum of each is one statement whose filter fits the primary key or the index `cache_usage_org`; the planner may still read the table whole when the filter takes a large part of it.
+  Each has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
   The range of a session is its own rows, one per hour and class; the range of an organization is bounded by the seven days, and its answer by 2000 rows.
   With six times the rows of a week in production for the organization, on a table with 953,496 rows, the slowest request took 169.5 ms, and that of a session with a year of hours 28.5 ms ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.

@@ -5,7 +5,7 @@
   "complete": false,
   "rows": [
     {
-      "model_id": "claude-opus-5-5",
+      "model_id": "m",
       "gap": "lt5m",
       "subscription_changed": false,
       "cache_ttl": "5m",

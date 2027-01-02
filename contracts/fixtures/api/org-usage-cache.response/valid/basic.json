@@ -16,7 +16,7 @@
       "cache_write_1h_tokens": 0
     },
     {
-      "model_id": "claude-opus-5-5",
+      "model_id": "m",
       "gap": "gt60m",
       "subscription_changed": true,
       "cache_ttl": "1h",
@@ -27,7 +27,7 @@
       "cache_write_1h_tokens": 18000
     },
     {
-      "model_id": "claude-opus-5-5",
+      "model_id": "m",
       "gap": "lt5m",
       "subscription_changed": false,
       "cache_ttl": "5m",

@@ -13,7 +13,6 @@ from agent_guest.control import ControlContext
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID, ControlClient
 from tests.platform.guest.gateway.conftest import (
-    OPUS,
     PROGRAM_ROUTE,
     Api,
     credential_body,
@@ -26,11 +25,12 @@ from tests.platform.kind_cases import each_kind
 
 SERVED_A = "01a269d0-0000-7000-8000-0000000000a1"
 SERVED_B = "01a269d0-0000-7000-8000-0000000000b2"
-GUEST_SIDE: dict[str, tuple[str, str, Callable[[str], dict[str, Any]], str]] = {
-    "claude_subscription": ("subscription", "/model/v1/messages?beta=true", messages, OPUS),
-    "openai_subscription": ("openai_subscription", PROGRAM_ROUTE, responses_body, "gpt-5.2-codex"),
+MODEL, SIDE = "m", "m-side"
+GUEST_SIDE: dict[str, tuple[str, str, Callable[[str], dict[str, Any]]]] = {
+    "claude_subscription": ("subscription", "/model/v1/messages?beta=true", messages),
+    "openai_subscription": ("openai_subscription", PROGRAM_ROUTE, responses_body),
 }
-"""Per kind: its provisioning (``credential_body``), its program's route, a request of a model, and the model."""
+"""Per kind: its provisioning (``credential_body``), its program's route, and a request of a model."""
 
 
 def usage_of(context: ControlContext, count: int) -> list[dict[str, Any]]:
@@ -70,19 +70,18 @@ def test_every_program_measures_its_accepted_requests_alike(
     the first accepted one of each model has nothing to compare with; the next ones name the time since the one before
     of their model and whether another subscription record served it. None of these bodies asks for a cache
     lifetime."""
-    provisioning, route, request_of, model = GUEST_SIDE[subscription_kind]
-    side = f"{model}-side"
+    provisioning, route, request_of = GUEST_SIDE[subscription_kind]
     url = provider(subscription_kind)
 
     def put(record: str) -> None:
-        allowed = credential_body(provisioning, url, models={model: 400_000, side: 400_000})
+        allowed = credential_body(provisioning, url, models={MODEL: 400_000, SIDE: 400_000})
         body = allowed | {"subscription_id": record}
         reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
         assert (reply.status, reply.json()) == (200, {}), reply.body
 
     put(SERVED_A)
     assert api.request("POST", route, request_of("not-allowed")).status == 400
-    sent = ((SERVED_A, model), (SERVED_A, side), (SERVED_A, model), (SERVED_B, model), (SERVED_B, side))
+    sent = ((SERVED_A, MODEL), (SERVED_A, SIDE), (SERVED_A, MODEL), (SERVED_B, MODEL), (SERVED_B, SIDE))
     for count, (record, asked) in enumerate(sent, start=2):
         put(record)
         assert api.request("POST", route, request_of(asked)).status == 200
@@ -90,9 +89,9 @@ def test_every_program_measures_its_accepted_requests_alike(
     measured = ("model", "cache_ttl", "gap", "subscription_changed")
     assert [[usage.get(name) for name in measured] for usage in usage_of(context, 6)] == [
         ["not-allowed", None, None, None],
-        [model, "none", "first", None],
-        [side, "none", "first", None],
-        [model, "none", "lt5m", False],
-        [model, "none", "lt5m", True],
-        [side, "none", "lt5m", True],
+        [MODEL, "none", "first", None],
+        [SIDE, "none", "first", None],
+        [MODEL, "none", "lt5m", False],
+        [MODEL, "none", "lt5m", True],
+        [SIDE, "none", "lt5m", True],
     ]

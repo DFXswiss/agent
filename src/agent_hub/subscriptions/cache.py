@@ -14,10 +14,10 @@ or counter reads them, and the item's other counters are written as before.
 The rule is one for every subscription kind (KONZEPT E-100): a row names no kind of record and no record, and no kind
 decides whether a row is written.
 
-**The answers.** `of_session`: the sums of one session per gap, change and lifetime, over the rows of the primary
-key's prefix. `of_org`: the sums of an organization's sessions over a span of at most seven days (`SPAN`) per model,
-gap, change and lifetime, over the rows of the index `cache_usage_org`. Each is one statement that reads one bounded
-range and sums in the database; a row of the table is one session's hour, so a span holds few rows.
+**The answers.** `of_session`: the sums of one session per gap, change and lifetime. `of_org`: the sums of an
+organization's sessions over a span of at most seven days (`SPAN`) per model, gap, change and lifetime. The sum of each
+is one statement whose filter fits the primary key or the index `cache_usage_org`; the planner may still read the table
+whole when the filter takes a large part of it.
 """
 
 from __future__ import annotations
@@ -53,14 +53,14 @@ UPSERT = (
 """Every row of a push in one statement, in the order of the arrays (`add`)."""
 _SUMS = ", ".join(f"sum({name})::bigint" for name in COUNTS)
 SESSION = f"SELECT gap, changed, ttl, {_SUMS} FROM hub.cache_usage WHERE session_id = %s GROUP BY 1, 2, 3"
-"""The sums of one session, by the prefix of the primary key: at most 48 rows."""
+"""The sums of one session, whose filter fits the primary key: at most 48 rows."""
 ORG = (
     f"SELECT model_id, gap, changed, ttl, {_SUMS} FROM hub.cache_usage"
     " WHERE org_id = %s AND slot >= %s AND slot < %s GROUP BY 1, 2, 3, 4"
     ' ORDER BY model_id COLLATE "C", gap COLLATE "C", changed COLLATE "C", ttl COLLATE "C" LIMIT %s'
 )
-"""The sums of an organization's sessions over a span, by the index `cache_usage_org`, in the order of their texts as
-bytes, the order `of_session` gives its rows."""
+"""The sums of an organization's sessions over a span, whose filter fits the index `cache_usage_org`, in the order of
+their texts as bytes, the order `of_session` gives its rows."""
 
 Key = tuple[UUID, datetime, str, str, str, str, UUID, UUID]
 """The session, hour, model, gap, change and lifetime of a row of `hub.cache_usage`, then its organization and task,
