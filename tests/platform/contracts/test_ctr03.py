@@ -51,6 +51,7 @@ SPEC_SSE_FRAMES = (
     " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
+    " attention_orgs"  # contracts/changes/LISTS-ELSEWHERE.md: the numbers of the person's organizations changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
     " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed
 )
@@ -58,6 +59,7 @@ SPEC_SSE_FRAMES = (
 SPEC_MEMBERSHIP_TYPES = (
     "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
     " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
+    " agent_access"  # ADR-4880
 )
 SPEC_PLATFORM_TYPES = (
     "root device_invite device_certify device_decertify role_grant role_revoke user_invite org_platform_access"

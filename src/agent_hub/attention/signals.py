@@ -14,6 +14,9 @@ an interval (KONZEPT E-105). The attempt of a placed test is a part of the task,
 - `attention.timed`: a record began to wait until a time (`store.TIMED`). The subscriber wakes the job `attention.waits`
   (`follow_times`), which derives the records whose time has passed, each with the state of its task (`settle`), and
   begins again at the next such time.
+- `attention.moved`: records came or changed their category or reason (`store.MOVED`). The subscriber wakes the job
+  `attention.organizations`, which counts what the start page names of the other organizations
+  (`agent_hub.attention.organizations`).
 - `terminal.held` (`task_id`, `agent_hub.terminal.routes`): a person's terminal holds the task open from now on, which
   the join of its tunnel stores without a look at the record. The device's report of the rest ends the hold and derives
   the record itself (`agent_hub.contexts.outbox`).
@@ -40,7 +43,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
-from agent_hub.attention import store
+from agent_hub.attention import organizations, store
 from agent_hub.attention.derive import HUB_CONTINUES, HUB_UNKNOWN, MODEL_RETRY
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.jobs.runner import wake
@@ -212,9 +215,15 @@ def on_timed(_name: str, _ids: Mapping[str, Any]) -> None:
     wake(WAITS)
 
 
+def on_moved(_name: str, _ids: Mapping[str, Any]) -> None:
+    """`attention.moved`: the job of the organizations counts what moved."""
+    wake(organizations.JOB)
+
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "log.appended": [on_log],
     "device.retired": [on_retired],
     store.TIMED: [on_timed],
+    store.MOVED: [on_moved],
     "terminal.held": [on_terminal],
 }

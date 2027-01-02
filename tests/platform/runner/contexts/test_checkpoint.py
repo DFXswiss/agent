@@ -634,7 +634,7 @@ def test_a_hub_without_the_route_gets_no_uploads_and_the_newest_copy_stays_local
     run(rig, body)
 
 
-def _expire_after_first_chunk(ck: CKit) -> None:
+def expire_after_first_chunk(ck: CKit) -> None:
     original = ck.store.route
 
     def route(method: str, path: str, body: Any) -> Any:
@@ -654,7 +654,7 @@ def test_an_upload_the_hub_expired_starts_again_with_a_new_object(rig: Rig, wher
         noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
         ck, sid = await prepared(env, data=bulky(noise))
         if where == "chunk":
-            _expire_after_first_chunk(ck)
+            expire_after_first_chunk(ck)
         elif where == "commit":
             ck.store.refuse["commit"] = (404, "not_found")
         else:

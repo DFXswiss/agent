@@ -874,6 +874,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
         # never deleted
         "step_confirmation": (Kept(_user(), ("id",)),),
+        # the agent's own proofs (ADR-4880, 20261231210000_agent_proof): signed, acted on or voided, never deleted
+        "agent_proof": (Kept(_user(), ("id",)),),
         # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
@@ -1514,6 +1516,25 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "attention_org_total": (
+            "3c",
+            "the open tasks of each person per organization and situation, counted from task_attention, org_member and"
+            " wg_access by the job attention.organizations (20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "3c",
+            "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "3c",
+            "the tasks that took part in a pull request with their newest time, written by the triggers of"
+            " pr_involvement and pr_link from the two (20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "3c",
+            "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
         ),
         "release_total": (
             "3c",
