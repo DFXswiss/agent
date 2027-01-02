@@ -85,6 +85,8 @@ def _tell_step(context: Any, due: UUID, step: list[UUID], orgs: int) -> int:
     except Exception:
         if len(step) > 1:
             half = len(step) // 2
+            text = "support.tell_people row %s: a step of %d organizations failed, each half is told by itself"
+            LOG.warning(text, due, len(step), exc_info=True)
             return _tell_step(context, due, step[:half], orgs) + _tell_step(context, due, step[half:], orgs)
         LOG.exception("support.tell_people row %s organization %s failed", due, step[0])
         _report_lost(due, orgs)

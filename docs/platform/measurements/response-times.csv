@@ -1967,6 +1967,8 @@ WORK stream.heartbeat,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
 
+WORK support.tell_people,0,0,,500,
+
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,

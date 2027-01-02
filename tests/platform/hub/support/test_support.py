@@ -13,6 +13,7 @@ from agent_hub.audit.chain import append_audits
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.jobs import runner
+from agent_hub.log.verify import verify_log
 from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import logs, rights
 from agent_hub.support import jobs, notify, people, projections, store
@@ -323,15 +324,15 @@ def test_the_logs_are_verified_before_an_organization_is_locked(
     drafts = released_orgs(world, 3, [person])
     roots.leave(person)
     logs.ORG_LOGS.clear()
-    verify, verified = logs.verify_log, []
+    verified = []
 
     def watched(*given: Any, **options: Any) -> Any:
         with world.hub.pool.connection() as other, other.transaction():
             other.execute("SELECT 1 FROM hub.org FOR UPDATE NOWAIT")
         verified.append(given)
-        return verify(*given, **options)
+        return verify_log(*given, **options)
 
-    monkeypatch.setattr(logs, "verify_log", watched)
+    monkeypatch.setattr("agent_hub.orgs.logs.verify_log", watched)
     assert jobs.tell_people(world.hub.app.state.hub) == 3
     assert len(verified) == 3
     assert told_orgs(world) == [draft.id for draft in drafts]
@@ -391,6 +392,8 @@ def test_a_step_that_fails_is_halved_down_to_the_organization_that_fails(
     failed = [line for line in caplog.messages if line.endswith("failed")]
     assert len(failed) == 1
     assert str(bad) in failed[0]
+    halved = [record for record in caplog.records if record.getMessage().endswith("each half is told by itself")]
+    assert [record.exc_info is not None for record in halved] == [True] * 3  # the steps of five, three and two
     assert world.rows("SELECT org_ids FROM hub.support_people_due") == [([bad],)]
     assert told_orgs(world) == [draft.id for draft in drafts if draft.id != str(bad)]
     assert jobs.tell_people(world.hub.app.state.hub) == 1
