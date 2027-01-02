@@ -81,6 +81,7 @@ def test_the_agent_that_holds_the_identity_states_full_access_in_the_form_the_lo
     assert result == {
         "access": "full",
         "agents": [{"agent_id": v.pid("bot6"), "stated": [v.ORG], "already": [v.ORG_B], "missing": False}],
+        "unread": [],
     }
     [(org, body)] = hub.sent  # one batch, in the one organization that owed it
     assert org == v.ORG
@@ -137,6 +138,47 @@ def test_a_refusal_of_the_hub_is_named_and_counts_as_nothing_stated() -> None:
     ]
     closed = ledger.close(result)
     assert (closed["ok"], closed["error"]) == (False, "partly_refused")
+
+
+@pytest.mark.parametrize("code", ["hub_unreachable", "hub_timeout"])
+def test_a_hub_that_does_not_answer_a_read_is_no_missing_agent(code: str) -> None:
+    """A log that was not read says nothing about an agent: the answer names the lost read, never `not_found`."""
+    hub = Hub(logs())
+    held = account(hub)
+
+    def lost(org: str) -> object:
+        raise PlatformError(code)
+
+    held.org_log = lost  # type: ignore[method-assign, assignment]
+    with refusals.running() as ledger:
+        result = stateaccess.state_full(held, [v.pid("bot6")])
+    assert result["agents"] == [{"agent_id": v.pid("bot6"), "stated": [], "already": [], "missing": False}]
+    assert result["unread"] == sorted([v.ORG, v.ORG_B])
+    assert sorted((item["step"], item["error"], item["org_id"]) for item in ledger.refused) == sorted(
+        ("agent_access", code, org) for org in (v.ORG, v.ORG_B)
+    )
+    assert hub.sent == []
+    assert ledger.close(result)["ok"] is False
+
+
+def test_a_hub_that_does_not_answer_a_write_is_no_missing_agent() -> None:
+    """The agent stands in the log that was read; the batch that got no answer is named as it came."""
+    held_logs = logs()
+    del held_logs[v.ORG_B]
+    hub = Hub(held_logs)
+    held = account(hub)
+
+    def lost(method: str, path: str, body: Json | None = None) -> Json:
+        raise PlatformError("hub_timeout")
+
+    held.call = lost  # type: ignore[method-assign, assignment]
+    with refusals.running() as ledger:
+        result = stateaccess.state_full(held, [v.pid("bot6")])
+    assert result["agents"] == [{"agent_id": v.pid("bot6"), "stated": [], "already": [], "missing": False}]
+    assert result["unread"] == []
+    assert [(item["step"], item["error"], item["org_id"]) for item in ledger.refused] == [
+        ("agent_access", "hub_timeout", v.ORG)
+    ]
 
 
 def test_every_agent_is_named_by_its_id() -> None:

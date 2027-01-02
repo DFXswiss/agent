@@ -15,7 +15,11 @@ orchestrator.
 - The result names, per agent, the organizations in which the statement was written (`stated`) and those whose log
   named it with full access already (`already`). An agent no log names as an active agent of this user is `missing`:
   nothing was written for it, and the command does not answer success (`refused`, step `agent_access`). So does an
-  organization whose log could not be read or whose hub refused the batch.
+  organization whose log could not be read or whose hub refused the batch, named with the error as it came.
+- Only logs that were read say that an agent is `missing`. An organization whose log was not read - the hub did not
+  answer, or refused the read - is named in `unread`, and an agent found in no other log is then not `missing`: the
+  command does not know it, and says so with the error of that organization (`hub_unreachable`, `hub_timeout`), never
+  with `not_found`.
 
 An agent that signs with a key of its own holds no identity and writes nothing (`not_own_account`, reason
 `identity_not_held`).
@@ -79,9 +83,17 @@ def state_full(account: Account, agents: Sequence[str]) -> dict[str, Any]:
         raise PlatformError("not_own_account", reason="identity_not_held")
     stated: dict[str, list[str]] = {agent: [] for agent in named}
     already: dict[str, list[str]] = {agent: [] for agent in named}
+    seen: set[str] = set()
+    unread: list[str] = []
     for org in _orgs(account):
         try:
             before = _named(account.org_log(org), account.user_id, named)
+        except PlatformError as error:
+            refusals.refuse(STEP, error, org_id=org)
+            unread.append(org)
+            continue
+        seen.update(before)
+        try:
             built = None if all(before.values()) else membership.submit(account, org, _plan(named))
         except PlatformError as error:
             refusals.refuse(STEP, error, org_id=org)
@@ -94,11 +106,12 @@ def state_full(account: Account, agents: Sequence[str]) -> dict[str, Any]:
                 already[agent].append(org)
     rows = []
     for agent in named:
-        missing = not stated[agent] and not already[agent]
+        # only logs that were read say that an agent stands in none: a log that was not read says nothing about it
+        missing = agent not in seen and not unread
         if missing:
             refusals.refuse(STEP, PlatformError("not_found"), agent_id=agent)
         rows.append({"agent_id": agent, "stated": stated[agent], "already": already[agent], "missing": missing})
-    return {"access": ACCESS_FULL, "agents": rows}
+    return {"access": ACCESS_FULL, "agents": rows, "unread": unread}
 
 
 def _access(account: Account, args: Any, context: Context) -> dict[str, Any]:
