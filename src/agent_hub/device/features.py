@@ -621,10 +621,6 @@ Since `hold.files` (ADR-4767) every runner announces one more, so the largest va
 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `run.relay` (ADR-4674) and `log.agent_access` (ADR-4880) every runner announces one more for each, so the largest
-valid announcement is 78 tokens and 80 leaves room for two. `log.agent_access` sorts early and stays; a hub of 72 or
-less cuts one more token for each, only of a fully configured central executor.
-
 Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
 announcement is 77 tokens and 80 leaves room for three. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
