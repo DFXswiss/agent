@@ -20,6 +20,10 @@ grouped in a ``namespace`` of them only, ``RESPONSES_NAMESPACE``; ``GEMINI_LOCAL
 web search, code execution, a remote MCP server - would act outside the session sandbox and is refused
 (``_local_tools``; ATK-04/05/08 of the program's attack-suite gate, ``agent_doubles.atk.programs``).
 
+The body is read strictly (``routing.parse_json``), as the first program's gateway reads its own: one that is no JSON
+object in UTF-8, or that repeats a field at any depth, is ``400 request_invalid``. It is forwarded as it came, so what
+is checked here has exactly one meaning.
+
 Interface:
 
 * ``WIRES`` - family -> ``Wire``; ``wire_for(family)``
@@ -33,10 +37,11 @@ Pure module, standard library only.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+
+from agent_guest.routing import parse_json
 
 
 class WireRefused(ValueError):
@@ -62,7 +67,7 @@ class Wire:
 
     def request(self, path: str, raw: bytes) -> WireRequest:
         try:
-            body = json.loads(raw)
+            body = parse_json(raw)
         except ValueError:
             body = None
         if not isinstance(body, dict):

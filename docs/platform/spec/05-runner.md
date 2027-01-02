@@ -2460,7 +2460,9 @@ A row without it gets no line.
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
   The same two facts come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
-  A conversation a person shortens in the second program's terminal is journaled as `PreCompact` and, once finished, `PostCompact`.
+  Each shortening of the second program's conversation is journaled as `PreCompact` and, once finished, `PostCompact`: one a person types in its terminal by the guest that starts it, one the program makes by itself inside a turn from the program's own notification (`codex_stdio.COMPACTION_ITEM`).
+  While the guest has that program shorten the conversation a person asked to shorten, its request for a summary goes out without a confirmed turn, and its answer reaches the program only whole and without a tool call (ADR-064 section 1b).
+  A refusal of that request as too long is no overflow fact.
   A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
@@ -4199,6 +4201,7 @@ Otherwise the runner provisions the direct form:
   Each direct request holds one of the VM's model-request slots of Claude Code's gateway until its answer
   ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
   turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
+  The one exception is the request for a summary while a person's shortening of the conversation runs (ADR-064 section 1b).
   The relay form of Codex passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as Claude Code's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
   The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the family
   makes the check of production logs as on the direct path (`model.ordered._relay`).

@@ -68,6 +68,18 @@ REMEMBERED_PROMPTS = 256
 """Outcomes kept for the replay of a repeated prompt ID: a bound of memory, not of the session - the oldest outcome is
 forgotten for a new one, and no prompt is ever refused for the count."""
 MAX_REQUEST_ID = 9007199254740991
+COMPACTION_ITEM = "contextCompaction"
+"""The ``type`` of the thread item the program announces a shortening of the conversation with: ``item/started`` when it
+begins and ``item/completed`` with the same item ID when the conversation is shorter. Source:
+``ContextCompactionThreadItem`` in ``v2/ItemStartedNotification.json`` and ``v2/ItemCompletedNotification.json`` of the
+schema the pinned 0.166.0 writes with ``app-server generate-json-schema``, which marks ``thread/compacted`` as
+deprecated. Run against a stand-in provider, that version announced no end of one that failed or was interrupted."""
+MAX_COMPACTIONS = 256
+"""The shortenings of one turn ``on_compaction`` is told of, and the ends of shortenings that wait for the guest at once
+(``codex_terminal.Tap``): a bound of memory and of the journal. What goes beyond it is left out without an error."""
+COMPACTION_SECONDS = 600.0
+"""How long after its start a shortening may ask the model (``CodexStdioSession.shortening``): as long as the gateway
+waits for one answer (``relay_gateway.READ_TIMEOUT``)."""
 DEFAULT_TIMEOUT = 30.0
 UNSUPPORTED_CODE = -32601
 UNSUPPORTED_MESSAGE = "Unsupported"
@@ -80,6 +92,45 @@ _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
 def prompt_size(text: str) -> int:
     """The bytes ``text`` takes in a line to the program, escapes included."""
     return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+
+
+@dataclass(frozen=True)
+class Compaction:
+    """A shortening the program announces as an item of a turn."""
+
+    thread_id: str
+    turn_id: str
+    item_id: str
+
+    @classmethod
+    def of(cls, params: object) -> Compaction | None:
+        """The shortening a notification is about; None for every other item."""
+        item = params.get("item") if isinstance(params, dict) else None
+        if not isinstance(params, dict) or not isinstance(item, dict) or item.get("type") != COMPACTION_ITEM:
+            return None
+        ids = (params.get("threadId"), params.get("turnId"), item.get("id"))
+        found = [value for value in ids if isinstance(value, str) and _PROTOCOL_ID_RE.fullmatch(value)]
+        return cls(*found) if len(found) == len(ids) else None
+
+
+@dataclass
+class CompactionEnds:
+    """Tells the end of an announced shortening from every other message. It is charged to no limit of a turn's
+    messages, bytes or time, and that gives the program no way around one: each belongs to one beginning, which is
+    charged."""
+
+    _begun: Compaction | None = None
+
+    def ended(self, message: Mapping[str, Any]) -> Compaction | None:
+        """The shortening ``message`` ends, if it is the one that began last; every message is shown once, in order."""
+        method = message.get("method")
+        if "id" in message or method not in ("item/started", "item/completed"):
+            return None
+        found = Compaction.of(message.get("params"))
+        if found is None or (method == "item/completed" and found != self._begun):
+            return None
+        self._begun = found if method == "item/started" else None
+        return None if method == "item/started" else found
 
 
 class FailureCode(StrEnum):
@@ -256,6 +307,17 @@ class _ActiveTurn:
     turn_index: int
     turn_id: str | None = None
     interrupt_request_id: int | None = None
+    asked: bool = False
+    """The exchange is the shortening ``compact`` asked for."""
+    asks_until: float | None = None
+    """Until when this exchange may ask the model for the shorter conversation (``CodexStdioSession.shortening``); None
+    for a turn, and from the first interrupt on."""
+    compaction: Compaction | None = None
+    """The shortening the program began inside this turn and has not completed (``_note_compaction``)."""
+    compactions: int = 0
+    """The shortenings of this turn ``on_compaction`` was told of, at most ``MAX_COMPACTIONS``."""
+    telling: float = 0.0
+    """Seconds ``on_compaction`` took in this turn: they are not the program's and move its deadline."""
 
 
 @dataclass
@@ -271,6 +333,9 @@ class CodexStdioSession:
     turn_timeout: float | None = None
     paths: PathCheck | None = None
     """The session policy's check of a file change's locations; None refuses every file change (fail closed)."""
+    on_compaction: Callable[[bool], None] | None = None
+    """Told of a shortening the program makes by itself inside a turn: False when it begins, True when it is done. The
+    caller of ``compact`` knows both of the one it asked for."""
     initialized: dict[str, Any] | None = field(default=None, init=False)
     """The program's answer to ``initialize``: the session's terminal client gets it for its own."""
     opened: dict[str, Any] | None = field(default=None, init=False)
@@ -283,6 +348,7 @@ class CodexStdioSession:
     _call_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _write_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _buffer: bytearray = field(default_factory=bytearray, init=False)
+    _ends: CompactionEnds = field(default_factory=CompactionEnds, init=False)
     _next_request_id: int = field(default=1, init=False)
     _thread_id: str | None = field(default=None, init=False)
     _opened: OpenResult | None = field(default=None, init=False)
@@ -387,7 +453,8 @@ class CodexStdioSession:
                 if failure is not None or self._thread_id is None:
                     return TurnResult(prompt_id=prompt_id, failure=failure)
                 self._turns += 1
-                active = _ActiveTurn(self._thread_id, prompt_id, self._turns)
+                asks_until = self.clock() + COMPACTION_SECONDS
+                active = _ActiveTurn(self._thread_id, prompt_id, self._turns, asked=True, asks_until=asks_until)
                 self._active = active
                 self._started_turn = None
                 self._remember(prompt_id, ("", TurnResult(prompt_id=prompt_id, thread_id=self._thread_id)))
@@ -401,6 +468,17 @@ class CodexStdioSession:
                 self._turn_ids.add(turn_id)
             turn_timeout = self.timeout if self.turn_timeout is None else self.turn_timeout
             return self._run_turn(active, None, self.clock() + turn_timeout)
+
+    @property
+    def shortening(self) -> bool:
+        """Whether the exchange ``compact`` began may ask the model now: the only time at which the gateway forwards
+        the program's request for a summary outside a turn (``sessions.SessionManager.shortening``). It is read from
+        the exchange itself, so its end, its failure and the end of the connection close it without a further step;
+        an interrupt, whether the program takes it or not, and ``COMPACTION_SECONDS`` close it as well. Nothing the
+        program sends opens it."""
+        with self._state_lock:
+            until = None if self._active is None or self._unavailable() is not None else self._active.asks_until
+            return until is not None and self.clock() < until
 
     def _start_compaction(
         self, active: _ActiveTurn, deadline: float, on_started: Callable[[dict[str, Any]], None] | None
@@ -551,6 +629,7 @@ class CodexStdioSession:
             active = self._active
             if active is None:
                 return InterruptResult(failure=ProtocolFailure(FailureCode.NO_ACTIVE_TURN))
+            active.asks_until = None
             if active.turn_id is None:
                 return InterruptResult(
                     thread_id=active.thread_id,
@@ -647,6 +726,8 @@ class CodexStdioSession:
                             failure = ProtocolFailure(FailureCode.CALLBACK_FAILED)
                             return self._finish_turn(active, failure, truncated=truncated, terminal=True)
                 continue
+            if method == "item/started":
+                self._note_compaction(active, Compaction.of(params), done=False)
             if method == "turn/completed":
                 if not self._matches(params, active):
                     continue
@@ -669,6 +750,24 @@ class CodexStdioSession:
             # notification are data for another exchange and have no effect on this turn.
         failure = ProtocolFailure(FailureCode.MESSAGE_LIMIT)
         return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+
+    def _note_compaction(self, active: _ActiveTurn | None, found: Compaction | None, *, done: bool) -> None:
+        """Tell ``on_compaction`` of a shortening inside the turn ``active``, each beginning and each end once: an end
+        counts only for the one that began last, so one that failed has none."""
+        if active is None or active.asked or self.on_compaction is None or found is None:
+            return
+        if (found.thread_id, found.turn_id) != (active.thread_id, active.turn_id):
+            return
+        if (active.compaction == found) is not done:
+            return  # begun already, or the end of one that is not the last
+        if not done:
+            if active.compactions >= MAX_COMPACTIONS:
+                return
+            active.compactions += 1
+        active.compaction = None if done else found
+        began = self.clock()
+        self.on_compaction(done)
+        active.telling += self.clock() - began
 
     def _finish_turn(
         self,
@@ -733,6 +832,9 @@ class CodexStdioSession:
         return ProtocolFailure(FailureCode.MESSAGE_LIMIT)
 
     def _read_message(self, deadline: float) -> dict[str, Any] | ProtocolFailure:  # noqa: PLR0911, PLR0912
+        """The next message. The end of a shortening is noted here and never returned, so no count of messages has it
+        (``CompactionEnds``)."""
+        active = self._active
         while True:
             newline = self._buffer.find(b"\n")
             if newline >= 0:
@@ -752,10 +854,14 @@ class CodexStdioSession:
                     return ProtocolFailure(FailureCode.INVALID_MESSAGE)
                 if not isinstance(value, dict):
                     return ProtocolFailure(FailureCode.INVALID_MESSAGE)
+                ended = self._ends.ended(value)
+                if ended is not None:
+                    self._note_compaction(active, ended, done=True)
+                    continue
                 return value
             if len(self._buffer) > MAX_LINE:
                 return ProtocolFailure(FailureCode.LINE_TOO_LARGE)
-            remaining = deadline - self.clock()
+            remaining = deadline + (0.0 if active is None else active.telling) - self.clock()
             if remaining <= 0:
                 return ProtocolFailure(FailureCode.TIMEOUT)
             try:

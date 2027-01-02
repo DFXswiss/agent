@@ -4345,6 +4345,7 @@ covers that.
   - Decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed;
     no new decision).
     The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
+    The second program's route (`relay_gateway._in_window`) holds the same gate; there only the program's request for a summary passes, while the guest itself runs the shortening a person asked for (ADR-064 section 1b).
   - Package: -
 - ID: GU-14
   - Risk: low
@@ -5005,7 +5006,7 @@ covers that.
 - Module: `src/agent_guest/codex_runtime.py`
   - Items: none - fixed configuration of the second agent program and its stdio transport (ADR-1027)
 - Module: `src/agent_guest/codex_stdio.py`
-  - Items: GU-04
+  - Items: GU-04, GU-09
 - Module: `src/agent_guest/codex_terminal.py`
   - Items: none - carries the second agent program's terminal client to the running conversation over a local socket (ADR-544)
 - Module: `src/agent_guest/config.py`

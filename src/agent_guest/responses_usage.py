@@ -31,15 +31,20 @@ whole answer, so both have one bound). An answer whose usage was not read has ze
 Reading never interrupts the answer: data that is no JSON, is nested too deeply or has another shape names no usage,
 and whoever feeds the meter ends its reading (``lose``) should it fail in any other way (``gateway.guarded``).
 
+``WindowMeter`` reads the same way the answer that reaches the program only when it holds no tool call.
+
 Pure module, standard library only.
 """
 
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from agent_guest.answers import AnswerReader, Event
+from agent_guest.routing import parse_json
 
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
 COUNT_MAX = 9007199254740991
@@ -174,3 +179,72 @@ class ResponsesMeter:
             "cache_write_tokens": 0,
             "thinking_tokens": reasoning,
         }
+
+
+EVENT_TYPE_RE = re.compile(r"[a-z][a-z0-9_.]{0,127}")
+"""The ``type`` of an event the gateway writes again (``gateway.window_stream``)."""
+SPOKEN_ITEMS = frozenset({"message", "reasoning"})
+"""The output items that are only text. Every other one, also one not known here, may make the program act."""
+
+
+def _output(body: Mapping[str, Any]) -> Iterator[object]:
+    """The output items ``body`` names: the one of an event, those of a response."""
+    if "item" in body:
+        yield body["item"]
+    output = body.get("output")
+    yield from output if isinstance(output, list) else ([] if output is None else [output])
+
+
+def calls_a_tool(body: Mapping[str, Any]) -> bool:
+    """Whether an event or a JSON answer holds anything but text and reasoning: an output item outside
+    ``SPOKEN_ITEMS``, in itself or in the response it carries, or the event of a part of a call."""
+    kind, response = body.get("type"), body.get("response")
+    items = [*_output(body), *(_output(response) if isinstance(response, dict) else ())]
+    spoken = all(isinstance(item, dict) and item.get("type") in SPOKEN_ITEMS for item in items)
+    return not spoken or (isinstance(kind, str) and ("_call" in kind or ".mcp_" in kind))
+
+
+class WindowMeter(ResponsesMeter):
+    """Reads the answer to a request forwarded outside a confirmed turn (``relay_gateway._window_answer``): every event
+    or the JSON object is kept as parsed, for the program gets nothing but these, and checked for a tool call. What
+    cannot be read, or may be cut off, is ``unread``, by the rules of the first program's (``gateway.UsageMeter``); so
+    is a stream without an event that ends the response (``END_EVENTS``), also when its last event is whole."""
+
+    def __init__(self, *, status: int) -> None:
+        super().__init__(status=status)
+        self.events: list[dict[str, Any]] = []
+        self.answer: dict[str, Any] | None = None
+        self.tool_call = False
+
+    def _parse(self, data: bytes | None) -> dict[str, Any]:
+        """Read strictly, as the first program's window answer (``routing.parse_json``): one that repeats a field is not
+        readable, so ``unread``."""
+        try:
+            found = parse_json(data) if data else None
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _read(self, events: list[Event]) -> None:
+        super()._read(events)
+        for _name, data in events:
+            if data is None:
+                continue
+            event = self._parse(data)
+            kind = event.get("type")
+            if not isinstance(kind, str) or not EVENT_TYPE_RE.fullmatch(kind):
+                self.unread = True
+                continue
+            self.events.append(event)
+            self.tool_call = self.tool_call or calls_a_tool(event)
+
+    def finish(self) -> None:
+        if self._reader.json:
+            self.answer = self._parse(self._reader.text)
+            self.tool_call = self.tool_call or calls_a_tool(self.answer)
+            self.unread = self.unread or not self.answer or self._reader.marked or self._reader.unread
+        else:
+            ended = any(event["type"] in END_EVENTS for event in self.events)
+            bare_error = self.status >= 400 and not self.events  # an error answer without a body keeps its status
+            self.unread = self.unread or self._reader.unfinished or not (ended or bare_error)
+        super().finish()

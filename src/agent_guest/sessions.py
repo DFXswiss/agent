@@ -156,6 +156,7 @@ import queue
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1538,6 +1539,7 @@ class SessionManager:
                 ThreadConfig(model_id, session.workspace, instructions, resume_thread_id=running.start.resume),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
                 paths=antigravity_runtime.path_check(rules),
+                on_compaction=partial(self._shortened, session_id),
             )
         running.protocol = protocol
         opened = protocol.start()
@@ -1647,9 +1649,9 @@ class SessionManager:
     def _typed(self, session_id: str, protocol: PipedSession, typed: Typed, running: _CodexRunning) -> None:
         """What a person asked for in the terminal of the second program: a text runs as a turn like the first
         program's typed one (``_codex_turn``), a shorter or a new conversation as the program's own exchange between
-        two turns. ``typed.done`` is always called unless the session ends with it. A conversation that was shortened is
-        journaled as the first program's hooks journal it: the hub then leaves a session alone whose last turn was
-        refused as too long (``agent_hub.sessions.overflow``)."""
+        two turns. ``typed.done`` is always called unless the session ends with it. Each shortening is journaled as the
+        first program's hooks journal it (``_shortened``), this one here and one inside a turn from the program's own
+        notification; while this one runs, the gateway lets the program's request for a summary out (``shortening``)."""
         if typed.kind == "prompt":
             self._codex_turn(session_id, protocol, (f"typed-{secrets.token_hex(16)}", typed.text), running, typed)
             return
@@ -1657,12 +1659,11 @@ class SessionManager:
             typed.done(None)
             return
         if typed.kind == "compact":
-            self._hooked(session_id, "PreCompact")
+            self._shortened(session_id, False)
             result = protocol.compact(f"compact-{secrets.token_hex(16)}", typed.done)
             code = None if result.failure is None else result.failure.code
             if code is None:
-                self._hooked(session_id, "PostCompact")
-                self.compacted(session_id)
+                self._shortened(session_id, True)
             elif code == FailureCode.RESPONSE_FAILED and result.turn_id is None:
                 typed.done(None)  # refused; with a turn it was answered already, and the failure ended the protocol
             elif code not in (FailureCode.INTERRUPTED, FailureCode.TURN_FAILED):
@@ -1676,10 +1677,41 @@ class SessionManager:
             running.terminal.follow(opened.thread_id)
         typed.done(protocol.opened)
 
-    def _hooked(self, session_id: str, event: str) -> None:
-        """Journal an event of the second program, which has no hooks, as the first program's hook does."""
-        with contextlib.suppress(JournalError):
-            self.context.journal.append("session.hook", {"event": event, "decision": "none"}, session_id)
+    def _shortened(self, session_id: str, done: bool) -> None:
+        """A shortening of the second program's conversation begins or, ``done``, made it shorter: journaled as the
+        first program's hooks do it, which the second has not. The hub then leaves a session alone whose last turn was
+        refused as too long (``agent_hub.sessions.overflow``), and a conversation on old rules gets the current ones
+        again (``compacted``). One that failed or was interrupted has only its beginning. Nothing here ends the turn,
+        also no journal that is full or busy just then."""
+        body = {"event": "PostCompact" if done else "PreCompact", "decision": "none"}
+        with contextlib.suppress(JournalError, sqlite3.Error):
+            self.context.journal.append("session.hook", body, session_id)
+        if done:
+            try:
+                self.compacted(session_id)
+            except OSError:
+                sys.stderr.write(f"agent-guest-control: session {session_id} keeps its old rules after a shortening\n")
+
+    def shortening(self, session_id: str) -> bool:
+        """Whether the session's program may ask for a summary outside a turn now (op ``turn.check``): only while the
+        session's one worker runs the shortening it began itself (``_typed``, ``CodexStdioSession.shortening``). A
+        suspend, a stop, a failure and a reload take the worker away or tell it to stop under this lock, so they close
+        it at once; a new control process knows no such exchange."""
+        with self._lock:
+            running = self._codex.get(session_id)
+            if running is None or running.stop.is_set() or session_id in self._stopping:
+                return False
+            return isinstance(running.protocol, CodexStdioSession) and running.protocol.shortening
+
+    def sends_hooks(self, session_id: str) -> bool:
+        """Whether the session runs the first program, the one whose hooks report to the platform. One with a worker
+        runs another, also when its record cannot be read."""
+        if session_id in self._codex:
+            return False
+        try:
+            return relay.program_of(self._meta(session_id).get("program")) is relay.program_of(None)
+        except relay.RelayError:
+            return False
 
     def _piped_end(self, session_id: str, running: _CodexRunning) -> _End:
         """``_how_ended`` of a piped program that ended or broke its protocol. The end of its output comes a moment

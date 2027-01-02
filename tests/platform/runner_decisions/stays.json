@@ -13,6 +13,7 @@
       "GIT_TIMEOUT_S": "MQ-55"
     },
     "agent_guest.codex_stdio": {
+      "COMPACTION_SECONDS": "GU-09",
       "CodexStdioSession._file_change_decision": "GU-04"
     },
     "agent_guest.config": {

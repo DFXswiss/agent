@@ -15,7 +15,12 @@
   also closed when a prompt is accepted (the turn is confirmed then anyway, ``control_routes/prompts.py``) and at the
   end of a turn (``session.turn_ended``; a compaction after it sends its own ``PreCompact``). Only ``PostCompact`` says
   that a compaction finished: a conversation on an old system prompt then gets the current rules again
-  (``sessions.SessionManager.compacted``, ADR-3132).
+  (``sessions.SessionManager.compacted``, ADR-3132). Only the first program sends hooks, so the op opens a window for no
+  other one (``state_conflict``): a hook any other program sends with its session token opens nothing.
+* The second program's window is no state of its own and no op opens it: ``turn.check`` answers ``compaction`` while the
+  session's worker runs the shortening a person asked for in the terminal
+  (``sessions.SessionManager.shortening``, which names what closes it). Its gateway route forwards only the request for
+  a summary in it (``relay_gateway._summary``).
 * op ``session.hook_failed {session_id, event} -> {ended: bool}`` - the API process saw a decision hook
   (``DECISION_EVENTS``) fail: the session ends ``failed`` with reason ``hook_unavailable`` (unit stopped, pane
   closed; ``sessions.SessionManager.fail_running``). ``ended`` is false for a session that has ended already.
@@ -28,8 +33,8 @@ the runner forwards these facts (audit ``session.context_fact``), and the hub en
 With the fault switch ``open`` of a TEST_MODE golden (``fault.guard_suppressed``) every turn counts as confirmed and no
 session is ended: the attack suite proves the sandbox alone.
 
-The window lives in the control process only (``Windows``): a restart of it closes every window (a compaction outside
-a turn is then refused as before).
+Either window lives in the control process only (``Windows``, the worker's exchange): a restart of it closes every
+window (a compaction outside a turn is then refused as before).
 """
 
 from __future__ import annotations
@@ -88,8 +93,12 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     if guard_suppressed(context.config):
         return {"confirmed": True, "compaction": False}
     session = context.state.session(session_id)
-    confirmed = session is not None and session.state == "working"
-    return {"confirmed": confirmed, "compaction": session is not None and compacting(context, session_id)}
+    if session is None:
+        return {"confirmed": False, "compaction": False}
+    confirmed = session.state == "working"
+    # the second program's own window only matters, and is only asked for, outside a turn
+    opened = compacting(context, session_id) or (not confirmed and sessions.manager(context).shortening(session_id))
+    return {"confirmed": confirmed, "compaction": opened}
 
 
 def compaction(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -99,6 +108,8 @@ def compaction(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         raise StateError("request_invalid")
     if context.state.session(session_id) is None:
         raise StateError("not_found")
+    if opened and not sessions.manager(context).sends_hooks(session_id):
+        raise StateError("state_conflict")
     found = windows(context)
     with _lock:
         if opened:

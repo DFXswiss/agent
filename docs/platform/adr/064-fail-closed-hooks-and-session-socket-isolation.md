@@ -5,6 +5,7 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane i
 Failing closed stays: with the hooks down nothing is accepted.
 The text below is the decision as it was.
 Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` hook the gateway forwards a request outside a confirmed turn with `tool_choice` `none` instead of refusing it and passes its answer on only without a tool call; the hub ends a session whose conversation stays too long `context_overflow` from the facts the device reports and starts it again with a new conversation.
+Changed 2027-01-02 by section 1b: the second agent program has a window of its own for a shortening a person types in its terminal.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -150,6 +151,35 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   nothing else is left it starts a new conversation (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7) instead of the too-long one.
   That new conversation starts with an empty workspace: what the old session did not commit or push is not carried
   over (the guest restores a workspace only together with its conversation).
+
+### 1b. The second agent program's window (added 2027-01-02)
+- The gateway route of the second agent program (`relay_gateway`) holds the gate of section 1: outside a confirmed turn a request that offers tools or names a `tool_choice` other than `none` is refused (`403`, `turn_unconfirmed`).
+  The program's request for a summary offers no tools but names `tool_choice` `auto`.
+  So a shortening a person typed in its terminal between two turns was refused, and a conversation that was too long could not be shortened.
+- That program sends no hooks, and the guest starts such a shortening itself (`SessionManager._typed`, `CodexStdioSession.compact`).
+  The window is therefore no state that something opens: `turn.check` answers `compaction` while exactly this exchange runs in the session's worker (`SessionManager.shortening`).
+- It ends with the exchange: at its end, its failure, the end of the program, a suspend, a stop and a reload.
+  The first interrupt closes it, also one the program refuses, and so do 600 s (`COMPACTION_SECONDS`).
+  A restarted control process knows no exchange and so no window.
+- Nothing the program or a prompt sends opens it.
+  The op `turn.compaction` opens a window only for a session of the first program (`state_conflict` for any other), so a hook forged with the session token opens none.
+  A shortening the program makes by itself happens inside a confirmed turn and needs none.
+- In the window only the request for a summary passes: no tools, no stored `prompt` and `tool_choice` `auto`.
+  Every other acting request stays refused.
+  It goes out unchanged, because `tool_choice` `none` without tools is a form the pinned program never sends.
+- The gateway reads a request body strictly, in and outside the window and in both forms of the route: one that repeats a field at any depth is refused like an unreadable one (`400`, `request_invalid`) before anything is forwarded.
+  The answer in the window is read the same way.
+- Its answer is checked like one of section 1a: read whole, refused (`502`, `turn_unconfirmed`) when it is compressed, too large, cut off or not readable, and else passed on only as the gateway's own serialization.
+  Only the output items `message` and `reasoning` pass; any other item, also one not known here, counts as a tool call.
+- A request for a summary that the provider refuses as too long is no `context_overflow` fact of section 1a: the gateway reports none for a request in the window.
+  The turn that was too long reported its own before.
+  Without one, the refused shortening would be the overflow of a conversation no turn found too long, and an older turn that failed for another reason would let the hub end the session.
+- Each shortening is journaled as `PreCompact` and, once finished, `PostCompact`: the typed one by the guest, one inside a turn from the program's item `contextCompaction` (`item/started`, `item/completed`).
+  The source is the schema the pinned 0.166.0 writes with `app-server generate-json-schema`.
+  One that failed or was interrupted has no `PostCompact`, so the hub does not take the conversation for one that fits again.
+- The end of a shortening is a notification the guest did not read before, so it uses up no limit of a turn: neither the number of messages (`MAX_MESSAGES`) nor the bytes that may wait for the guest (`MAX_GUEST_PENDING`), and the time the guest needs to note it is not the turn's.
+  The program gets no way around a limit by it: only the end of the shortening that began last is exempt, once, and its beginning counts.
+  At most 256 ends wait for the guest and at most 256 shortenings of one turn are journaled (`MAX_COMPACTIONS`); what goes beyond is left out without an error.
 
 ### 2. A failing hook path ends the session visibly
 - The decision hooks are `UserPromptSubmit`, `PreToolUse`, `Stop` and `StopFailure`.
