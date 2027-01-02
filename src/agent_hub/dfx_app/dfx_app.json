@@ -19,6 +19,13 @@
         "issues": "read"
       }
     },
+    "actions.settings": {
+      "role": "reader",
+      "permissions": {
+        "metadata": "read",
+        "administration": "read"
+      }
+    },
     "heads.read": {
       "role": "reader",
       "permissions": {

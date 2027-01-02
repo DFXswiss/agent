@@ -18,7 +18,7 @@ partial index `pull_record_pull_changed`) - and that read is older than `READ_SE
 it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
 minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
 `PENDING_SECONDS` while the checks of its head are
-pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
+pending or it waits for an earlier pull request only GitHub answers for, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
 
@@ -48,6 +48,12 @@ holds the others up. A repository outside the installation and one the organizat
 the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
 changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
 own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+
+**Further reads.** Two facts of an open pull request need more than that query, over the same client, rate guard and
+pass: where its head has no check, whether GitHub can show one at all (`outside_ci.KEY`: at most one GraphQL query and
+two REST reads, kept for five minutes per head and base), and where its text names an earlier pull request no row of the
+hub answers for, whether that one is open (`holds.AFTER_UNMERGED`, `outside_order`: one query per repository named).
+While such a one is open the next read is `PENDING_SECONDS` away.
 
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
@@ -91,7 +97,7 @@ from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
 from agent_hub.pulls import told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside, outside_hold
+from agent_hub.records import outside, outside_ci, outside_hold, outside_order
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -177,7 +183,8 @@ WRITE: LiteralString = (
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
     " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
-    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' OR %(facts)s::jsonb ->> 'after_unmerged' = 'true'"
+    " THEN %(now)s + %(pending)s::interval"
     " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
@@ -254,7 +261,8 @@ def _get(value: object, key: str) -> Any:
 
 def _checks(pull: Mapping[str, Any], head: str) -> str:
     """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit): `none` when GitHub names
-    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`) -
+    no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`; whether
+    GitHub can show one at all is a fact of its own, `outside_ci`) -
     and `unknown` when the newest commit is not the head or the state is out of form."""
     nodes = _get(pull.get("commits"), "nodes")
     commit = _get(nodes[-1], "commit") if isinstance(nodes, list) and nodes else None
@@ -385,7 +393,24 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
     return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
 
 
-async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
+async def _beside(
+    context: Any, client: Any, org: UUID, repo: str, number: int, data: Mapping[str, Any], facts: dict[str, Any]
+) -> dict[str, Any]:
+    """The facts an open pull request needs further reads for (module docstring, "Further reads"): whether GitHub can
+    show a check for a head that has none, and whether an earlier pull request its text names is open where no row of
+    the hub says it."""
+    found: dict[str, Any] = {}
+    if facts["checks"] == "none":
+        found[outside_ci.KEY] = await outside_ci.verdict(client, repo, facts, context.clock())
+    body = _get(_get(_get(data, "repository"), "pullRequest"), "body")
+    if await outside_order.unmerged(context.pool, client, org, repo, number, body):
+        found[holds.AFTER_UNMERGED] = True
+    return found
+
+
+async def _read(
+    context: Any, client: Any, scope: Any, repo: str, number: int
+) -> tuple[str | None, dict[str, Any] | None]:
     """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
     here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
@@ -399,7 +424,11 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
             raise
         LOG.warning("records.outside_read repo=%s number=%d failed: %s", repo, number, error.code)
         return None, None
-    return facts_of(answer.data, repo, number)
+    state, facts = facts_of(answer.data, repo, number)
+    if state == "open" and facts is not None:
+        org = UUID(str(scope.org_id))
+        facts |= await _beside(context, client, org, repo, number, answer.data, facts)
+    return state, facts
 
 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
@@ -463,11 +492,13 @@ async def read_due(
     for row in rows:
         budget.spend(now)
         began = context.clock()
-        state, facts = await _read(client, scope, str(row[1]), int(row[2]))
+        state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
         with outside_hold.announced(context.pool) as connection:
             connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
         if state == "merged":
             told.announce(())
+        if state in ("merged", "closed"):
+            outside_hold.wake()  # it may be the earlier pull request another one waits for
         if after is not None:
             after(context, row[0])
     return len(rows)

@@ -68,7 +68,10 @@
     "(org_id, id) WHERE ((hold IS NOT NULL) AND ((merge_by = 'hub'::text) OR (refused_by = 'hub'::text)))",
     "(org_id, id) WHERE ((hold IS NOT NULL) AND (\nCASE\n    WHEN (hold = ANY (ARRAY['held:ready_refused'::text, 'held:light_refused'::text])) THEN refused_by\n    ELSE merge_by\nEND IS NULL))",
     "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:not_admin'::text))",
-    "(org_id, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'none'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))"
+    "(org_id, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'none'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
+    "(org_id, merge_built_at NULLS FIRST, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND (((facts ->> 'checks'::text) = 'success'::text) OR (((facts ->> 'checks'::text) = 'none'::text) AND ((facts ->> 'no_ci'::text) = ANY (ARRAY['actions_off'::text, 'no_workflow'::text])))) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
+    "(org_id, id) WHERE ((state = 'open'::text) AND ((facts ->> 'checks'::text) = 'none'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
+    "(org_id, id) WHERE ((state = 'open'::text) AND (merge_facts = '{}'::jsonb))"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -134,7 +137,10 @@
       "the open, ready and mergeable rows whose head has no check, which the job holds once a review record finished them",
       "(pull_record_pull_no_checks, 20270101183500_pull_record_pull_no_checks);",
       "the open rows held because their head has no check, whose holds the job ends once that is no longer the reason",
-      "(pull_record_pull_no_checks_held, 20270101213000_pull_record_pull_no_checks_held)"
+      "(pull_record_pull_no_checks_held, 20270101213000_pull_record_pull_no_checks_held);",
+      "the same rows with the heads GitHub can show no check for: those the reader may build, those without a check",
+      "whether a draft or not, and those held without a build (pull_record_pull_merge_finished,",
+      "pull_record_pull_unchecked, pull_record_pull_bare, 20270102010000_pull_record_pull_no_ci)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",

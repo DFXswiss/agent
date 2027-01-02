@@ -58,6 +58,10 @@ Rules documents (`rules/`, root `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) cha
   is missing; fix that or wait for the checks, and ask again.
   After `guard_sets_ready` ask no more, the repository's guard does it; after `not_coordinated`, `no_checks`,
   `draft_hold` or `hub_writer_unavailable` it stays a draft, and your work on it is done.
+- Where GitHub can show no check (Actions is off, or no workflow runs for the pull request), both records stand in for
+  the checks, and the hub marks it ready and merges it by itself, also after `ci_unread`, once it could read that.
+- When another pull request has to merge first, name it in the line `Merge order` of `Depends on / conflicts with`, as
+  `after #12` or `after owner/name#12`: only that line holds yours back, a sentence elsewhere does not.
 - Request no merge: the hub may merge it itself, but tells you nothing when it does not.
   Say in your last answer that you did not merge it when it is still open an hour after it was ready, or its base is
   `main`, `master`, `staging` or not in `auto_merge.bases` of `.github/pr-guard.json` (default branch; none: `develop`).

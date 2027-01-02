@@ -32,7 +32,11 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `review2_defects`, `review2_missing`: the Review 2 record of the head names a merge blocker, or there is none; the
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
-- `no_checks`: the head has no check run and no status at all, which is never green: a person marks Ready and merges;
+- `no_checks`: the head has no check run and no status at all although a workflow runs for it, which is never green;
+- `ci_unread`: it has none, and GitHub did not say whether it can show one (`agent_hub.records.outside_ci`). Where GitHub
+  says that it can show none, because Actions is off or no workflow runs for the pull request, the two review records
+  stand in for the checks, and where Actions is off the guard of `guard_sets_ready`, a workflow as well, is not waited
+  for (ADR-695, addendum of 2027-01-02);
 - `checks_not_green`: the checks of the head are not `success`;
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 
@@ -58,18 +62,21 @@ from uuid import UUID
 from agent_hub import personwaits
 from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
-from agent_hub.records import outside, outside_read
+from agent_hub.records import outside, outside_ci, outside_read
 
 FRESH = timedelta(seconds=3 * outside_read.READ_SECONDS)
 """How old the hub's read of a pull request may be for a decision on it: three periods of the read."""
 FACTS_UNAVAILABLE = "facts_unavailable"
 NO_CHECKS = "no_checks"
-"""The head has no check run and no status at all (`outside_read._checks` names `none`): never counted as green, so the
-hub neither marks it ready nor merges it, and a person does, as before."""
+"""The head has no check run and no status at all (`outside_read._checks` names `none`) although a workflow runs for it:
+never counted as green. Where GitHub can show no check (`outside_ci.stands`) the review records stand in for it."""
+CI_UNREAD = "ci_unread"
+"""The head has no check, and GitHub did not say whether it can show one (`outside_ci.UNREAD`): it waits."""
 REASONS = (
     "guard_sets_ready",
     "merge_blockers",
     NO_CHECKS,
+    CI_UNREAD,
     "checks_not_green",
     "conflict",
     "mergeability_unknown",
@@ -119,6 +126,7 @@ READ_DECIDES = frozenset(
         holds.EARLIER_OPEN,
         holds.NO_CHANGE_YET,
         NO_CHECKS,
+        CI_UNREAD,
         "checks_not_green",
         "conflict",
         "mergeability_unknown",
@@ -241,7 +249,9 @@ def reason(row: Kept, *, head_sha: str, task: UUID, own: int | None, now: dateti
 
 def _guard_reason(facts: Mapping[str, Any] | None) -> str | None:
     if facts is not None and facts.get("auto_ready") is True:
-        return "guard_sets_ready"
+        # the guard is a workflow as well: where Actions is off it never sets Ready
+        off = outside_ci.stands(facts) and facts.get(outside_ci.KEY) == outside_ci.ACTIONS_OFF
+        return None if off else "guard_sets_ready"
     return FACTS_UNAVAILABLE if facts is None or facts.get("auto_ready") is not False else None
 
 
@@ -278,12 +288,19 @@ def _review_reason(review1: int | None, review2: int | None) -> str | None:
     return "review2_missing" if review2 is None else None
 
 
+def no_checks(facts: Mapping[str, Any]) -> str:
+    """Why a head without any check is not finished: `NO_CHECKS` while a check may still come, `CI_UNREAD` while GitHub
+    did not say whether it can show one."""
+    return CI_UNREAD if str(facts.get(outside_ci.KEY)).startswith(outside_ci.UNREAD) else NO_CHECKS
+
+
 def _merge_reason(blockers: int, facts: Mapping[str, Any]) -> str | None:
     if blockers > 0:
         return "merge_blockers"
-    if facts.get("checks") == "none":
-        return NO_CHECKS  # nothing is green without a check: a person marks Ready and merges
-    if facts.get("checks") != "success":
+    checks = facts.get("checks")
+    if checks == "none" and not outside_ci.stands(facts):
+        return no_checks(facts)
+    if checks not in ("success", "none"):
         return "checks_not_green"
     mergeable = facts.get("mergeable")
     if mergeable == "clean":

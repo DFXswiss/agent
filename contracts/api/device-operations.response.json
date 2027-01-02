@@ -843,6 +843,7 @@
                 "guard_sets_ready",
                 "merge_blockers",
                 "no_checks",
+                "ci_unread",
                 "checks_not_green",
                 "conflict",
                 "mergeability_unknown",

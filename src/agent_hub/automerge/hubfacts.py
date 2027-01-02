@@ -2660,7 +2660,7 @@ async def _check_facts(
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
     `checks.WORKFLOW_RED`, whether something holds `checks` red for good, where the lists of checks read,
-    and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
+    `checks.RUNNING` while a check has no result and `checks.UNSEEN` where the lists name no check at all; with `triage` (module docstring, "Triage") also `triage`, the
     view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -2763,6 +2763,7 @@ async def _check_facts(
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
+        **({} if both is None else checks.unseen(*both)),
         **(
             checks.ignored_checks(left.named, left.deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
@@ -5688,6 +5689,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIGHT_ALONE,
         checks.ROWS,
         checks.RUNNING,
+        checks.UNSEEN,
         checks.WORKFLOW_RED,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
