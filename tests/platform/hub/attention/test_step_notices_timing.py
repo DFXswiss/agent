@@ -94,21 +94,21 @@ def test_the_wait_of_an_agent_on_a_step_is_written_and_told_within_the_bound(
     figures["refresh (writes the need)"] = _slowest(refresh, forget)
     [(reason, need, seq)] = desk.rows(record, task)
     assert (reason, need) == (ASSIGNED[1], NEED)
-    now = situation.hub.clock()
+    clock = situation.hub.clock
     with situation.hub.pool.connection() as connection:
         for told in (NEED, ASSIGNED[1]):
             occasion = rules.Occasion(UUID(task), ASSIGNED[0], told, seq, "idle")
 
             def write(occasion: rules.Occasion = occasion) -> None:
                 with connection.transaction(force_rollback=True):
-                    assert len(rules.attention_rule(connection, occasion, now)) == 1
+                    assert len(rules.attention_rule(connection, occasion, clock)) == 1
 
             def find(occasion: rules.Occasion = occasion) -> None:
-                assert rules.attention_rule(connection, occasion, now) == []
+                assert rules.attention_rule(connection, occasion, clock) == []
 
             figures[f"attention_rule {told} (writes the notice)"] = _slowest(write)
             with connection.transaction(force_rollback=True):
-                assert len(rules.attention_rule(connection, occasion, now)) == 1
+                assert len(rules.attention_rule(connection, occasion, clock)) == 1
                 figures[f"attention_rule {told} (finds the notice)"] = _slowest(find)
         figures["_needs_attention"] = _slowest(
             lambda: rules._needs_attention(connection, UUID(task), OCCASIONS, {ASSIGNED[1]})

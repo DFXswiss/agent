@@ -118,7 +118,7 @@ def test_task_rules_skip_an_owner_without_access(board: Board, hub: HubHarness, 
     _emit("task.state", task_id=UUID(task), state="failed")
     assert _notifications(board, rules.TASK_FAILED) == []
     with hub.pool.connection() as connection:
-        assert rules.task_rule(connection, UUID(task), "idle") == []
+        assert rules.task_rule(connection, UUID(task), "idle", hub.clock) == []
 
 
 def _accepted_invite(board: Board, hub: HubHarness) -> str:

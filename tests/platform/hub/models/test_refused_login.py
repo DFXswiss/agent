@@ -18,6 +18,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import signals
+from agent_hub.attention.derive import MODEL_REFUSED
 from agent_hub.credentials import records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -36,6 +37,7 @@ from agent_hub.subscriptions.store import access_keys
 from tests.platform.hub.conftest import contracts_registry, real_decisions, uuid7
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.lock_waits import LIMIT
 from tests.platform.hub.models.pending_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further, _limit
@@ -1471,6 +1473,34 @@ def test_a_held_notice_lock_neither_holds_the_worker_nor_loses_the_notice(keys: 
     assert _run(keys) == {}
     assert _told(keys) == [(writer, ref)]
     assert (model_wake.LOGINS.left(), model_wake.CHILDREN.left()) == ({}, {})
+
+
+def test_a_held_notice_lock_holds_up_no_other_notice(keys: Keys) -> None:
+    """Red before: the rule of the attention record waited for the lock of this login's notices without a bound, on the
+    one thread of all notices. It is refused within a moment now and runs again until it tells."""
+    writer = keys.bill.scene.writer.id
+    [session] = _on_own(keys, keys.kind, 1)
+    assert _observe(keys, session, "401") == ("ok", None)
+    drained(keys)
+    _stopped(keys, session)
+    [(task, category, reason, seq)] = keys.rows(
+        "SELECT a.task_id, a.category, a.reason, a.seq FROM hub.task_attention a JOIN hub.session s"
+        " ON s.task_id = a.task_id WHERE s.id = %s",
+        session,
+    )
+    assert (category, reason) == MODEL_REFUSED
+    occasion = {"task_id": task, "category": category, "reason": reason, "seq": seq, "task_state": "idle"}
+    ref = f"manual:{_record_id(keys, writer)}:provider_refused"
+    other = threading.Event()
+    with real_decisions(keys.hub.app.state.hub):
+        with transaction(keys.hub.pool) as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (refused_login.NOTICE_LOCK, ref))
+            worker.on_task_attention("task.attention", occasion)
+            worker.queue(lambda _context: other.set())
+            assert other.wait(LIMIT), "the other work of the lane waits for the lock of this notice"
+            assert _told(keys) == []
+        worker.wait()
+        assert _told(keys) == [(writer, ref)]
 
 
 def test_a_held_audit_lock_leaves_the_renewed_task_to_the_next_pass(keys: Keys) -> None:

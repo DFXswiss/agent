@@ -126,7 +126,7 @@ def test_an_idle_task_that_waits_is_not_told_as_done(situation: Situation, wait:
             "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", category, reason, task
         )
         with situation.hub.pool.connection() as connection, connection.transaction():
-            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle")]
+            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle", situation.hub.clock)]
 
     assert told(*wait) == []
     assert told("done", "idle") == [rules.TASK_IDLE]
@@ -199,8 +199,10 @@ def test_a_prompt_that_goes_without_a_turn_tells_the_end_a_wait_held_back(situat
 def _told_at_rest(situation: Situation, task: str, record: tuple[str, str] = ("done", "idle")) -> list[str]:
     """Whom the rule tells of the idle task once its wait is over and its record is `record`."""
     situation.desk.execute("UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *record, task)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE task_id = %s", task)
     with situation.hub.pool.connection() as connection, connection.transaction():
-        return [str(found.recipient_id) for found in rules.task_rule(connection, UUID(task), "idle")]
+        told = rules.task_rule(connection, UUID(task), "idle", situation.hub.clock)
+    return [str(found.recipient_id) for found in told]
 
 
 @pytest.mark.parametrize("reason", sorted(set(UNPROVEN) - {RESULT_UNREAD[1]}))
@@ -347,7 +349,7 @@ def test_no_notification_when_the_owner_lost_the_workgroup_or_the_occasion_passe
     situation.desk.execute("DELETE FROM hub.notification")
     occasion = rules.Occasion(UUID(task), "needs_decision", "question", record.seq + 5, "idle")
     with situation.hub.pool.connection() as connection:
-        assert rules.attention_rule(connection, occasion, situation.hub.clock()) == []  # not the current occasion
+        assert rules.attention_rule(connection, occasion, situation.hub.clock) == []  # not the current occasion
     situation.desk.execute(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %s AND user_id = %s",
         situation.desk.wg,
@@ -355,4 +357,4 @@ def test_no_notification_when_the_owner_lost_the_workgroup_or_the_occasion_passe
     )
     current = rules.Occasion(UUID(task), "needs_decision", "question", record.seq, "idle")
     with situation.hub.pool.connection() as connection:
-        assert rules.attention_rule(connection, current, situation.hub.clock()) == []
+        assert rules.attention_rule(connection, current, situation.hub.clock) == []
