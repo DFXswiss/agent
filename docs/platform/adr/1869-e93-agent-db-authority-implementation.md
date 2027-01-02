@@ -70,17 +70,19 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    When views aged during a look, the next look runs beside the next step, on a thread and a connection of its own (`decide._beside`), so what an event named is decided and the bound stays.
    Names go before every step but the step back, also before each decision of what the looks found, which may have no end, and right after a look that ran alone.
    The finds have no end either, so the end of a sweep leaves them after the one during which the batch became due or more were named than are kept (`decide._At.TAIL`).
-   The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
+   The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, also before one that is left out, and the rest after it.
    A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
    Three keep their turn: one whose decision failed, one whose write stored nothing because its inputs moved on (`superseded`), and one the batch found ended, since the batch does not write its reviews into the view.
    The last decision alone counts: when one that wrote all it had to is followed by one that failed, was `superseded` or could not write the reviews of an ended one, the pull request has its turns again, as a find, in the batch and in the walk (`decide._Pass._count`).
+   Whether a turn is left out is decided last, when the names and the look that go before it are done (`decide._Pass._own`): a name that came meanwhile counts with what became of its decision.
+   A pull request that is named right then keeps its turn, which answers that name; the name stays when that decision did not write all it had to.
    What a look finds while it runs beside the decision of the same pull request is no find when that decision stored a view of facts that can decide (`decide._Pass.seen`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
    One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).
    Of what was decided by its name, as a find or in the batch since the walk began it keeps an open pull request until the walk over the open ones passed it and an ended one until the walk over the ended ones did, and at most 4,096 of both; one more is decided again at its turn.
    An ended one of the batch is not kept, so its turn among the ended ones comes.
    What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
-   When a page of it fails, the walk ends there, and nothing of the other statement runs in that pass; the next one begins with the first page of the open pull requests again and decides each one it lists.
+   When a page of it fails, the walk ends there, and nothing of the other statement runs in that pass; the next one begins with the first page of the open pull requests again, and each one it lists is decided in that walk, at its turn or before it.
    It goes on at no position it kept (#5758): the end of the ended decisions follows a walk in the same pass, so a walk in parts over several passes has to carry over which decisions still have to end, which ones were whole and which turns were missed; for an error that is rare, that saves only decisions that say the same again.
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.

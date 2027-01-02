@@ -146,9 +146,9 @@ Besides, a running pass looks every `LOOK_SECONDS` before a decision, whatever i
 **No stream of finds keeps a pass from its walks.** The looks can find pull requests to decide without end. The tail of
 a sweep decides them one after the other and ends after the one during which the batch became due or more were named
 than are kept. The next sweep follows on the same worker: it decides the names and what its own look finds, then it
-walks. What is left and what the looks find meanwhile goes before the turns of the walk, one before each and, over every
-pull request, one before each read of a page, whose pull requests may all have no turn. So besides what events name the
-walk takes twice as many decisions at most and one for each page, and the tail after it decides the rest.
+walks. What is left and what the looks find meanwhile goes before the turns of the walk, one before each, also before a
+turn that is left out then, and, over every pull request, one before each read of a page. So besides what events name
+the walk takes twice as many decisions at most and one for each page, and the tail after it decides the rest.
 
 **After a failure** the bound does not hold, but nothing waits for the cycle: while the last look failed, the next one
 is owed whatever is known, `SPACING_SECONDS` after the failed one began and then twice as long each time, at most
@@ -1765,27 +1765,31 @@ class _Pass:
 
     def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> None:
         """The turn of a pull request in the batch, or `named` in the walk over every one, after what happened since.
-        Not when it is among those `decided` since that began, as a find or by its name, also right before this step:
-        that decision read all that the turn stands for, unless a later one was not whole (`_count`)."""
-
-        def work() -> None:
-            if key not in decided:
-                self._decide(key, named=named)
-
-        if key not in decided:
-            self.step(work, _At.TURN)
+        Left out when it is among those `decided` since that began, as a find or by its name, also right before this
+        step: that decision read all that the turn stands for, unless a later one was not whole (`_count`)."""
+        self.step(partial(self._own, key, has=lambda: key not in decided, named=named), _At.TURN)
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
         """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
         since, also when that happened right before this step. When that decision stored nothing, this one repeats it
         once."""
+        self.step(partial(self._own, key, has=lambda: key in self.undecided, named=True, find=True), at)
 
-        def work() -> None:
-            if key in self.undecided:
-                self._decide(key, named=True, own=True)
-
-        if key in self.undecided:
-            self.step(work, at)
+    def _own(self, key: tuple[UUID, int], *, has: Callable[[], bool], named: bool, find: bool = False) -> None:
+        """The own turn of a pull request in the batch, in the walk or as a `find`, where the one decision to leave it
+        out is made: last, once all that goes before the turn has run (`step`), so a name taken there counts with what
+        became of its decision (`_count`). A name can come after that as well, during a look or the decision of another
+        one. So a pull request that is named now keeps its turn, which answers that name; the name stays when the
+        decision is not whole."""
+        with _ASKED_LOCK:
+            asked = key in _ASKED
+            _ASKED.pop(key, None)
+        if not asked and not has():
+            return
+        self._decide(key, named=named or asked, own=find)
+        if asked and key not in self.decided:
+            with _ASKED_LOCK:
+                _ASKED[key] = None
 
     def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
         """One decision, whose failure is logged and counted, and what it means for the turns still to come (`_count`).
@@ -1903,8 +1907,8 @@ class _Pass:
         self.walk, _UNWALKED[0] = None, 0
 
     def _range(self, walk: _Walk, statement: str) -> None:
-        """One statement of the `walk`. One of what the looks found goes before each read, since a page may have no
-        turn: so the first of them waits for one read at most."""
+        """One statement of the `walk`. One of what the looks found goes before each read, as before each turn: so the
+        first of them waits for one read at most."""
         while statement in walk.after:
             self.late(one=True)
             found = self.page(statement, walk.after[statement])

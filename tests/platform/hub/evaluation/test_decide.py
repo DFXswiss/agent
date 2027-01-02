@@ -483,7 +483,8 @@ def test_a_walk_decides_each_page_before_it_reads_the_next_one(monkeypatch: pyte
 
 def test_a_find_goes_before_each_page_of_a_walk_without_turns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5758. Every pull request of the walk was decided by its name since it began, so none has a turn that
-    a find could go before. Red before: each of them waited for all reads."""
+    decides it, but the step before each that is left out takes a find. Red before: each of them waited for all
+    reads."""
     monkeypatch.setattr(decide, "BATCH", 2)
     opened = [(REPO_ID, number) for number in range(41, 47)]
     order, pool = list[int | str](), FakePool(opened, {})
@@ -499,7 +500,7 @@ def test_a_find_goes_before_each_page_of_a_walk_without_turns(monkeypatch: pytes
     work.walk = decide._Walk(decided=dict.fromkeys(opened, decide._OPEN))
     work.find([(REPO_ID, number) for number in (200, 201, 202)])
     work.everything()
-    assert order == [200, "page", 201, "page", 202, "page", "page"]
+    assert order == [200, "page", 201, 202, "page", "page", "page"]
 
 
 def test_a_walk_keeps_only_what_it_did_not_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -652,6 +653,87 @@ def test_a_later_decision_that_wrote_nothing_gives_an_ended_one_its_turn_in_the_
     pool.ended_views, pool.paged, decide._EVERY[0] = [(REPO_ID, 7)], True, True
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE), batch=False)
     assert decided == [41, 7, 42, 7, 43, *([] if second in WHOLE else [7])]
+
+
+@pytest.mark.parametrize("outcome", ["whole", *NOT_WHOLE])
+@pytest.mark.parametrize(
+    "comes",
+    ["the page", "the look before it", "the look beside it", "another decision before it"],
+    ids=["at-the-page", "look-before", "look-beside", "other-decision"],
+)
+@pytest.mark.parametrize("turn", ["ended-walk", "open-walk", "batch", "find"])
+def test_a_name_that_comes_before_a_turn_is_never_left_out_with_it(
+    monkeypatch: pytest.MonkeyPatch, turn: str, comes: str, outcome: str
+) -> None:
+    """Review 2 of #5758. 7 was decided whole by its name, so its turn is to be left out. Then a new event names it
+    during whatever runs right before that turn: the read of its page, the look ahead of the turn, the one beside it or
+    the decision of 99, and the first decision after that has each outcome. 7 ends with a whole decision, and has no
+    second one when that is whole. Red before for the batch and both walks: the turn was left out before the name was
+    taken, which then went before the turn of 8, where its decision failed, and no other turn of 7 was left. One order
+    of them is that of the review: the ended 7, the read of its page and the reviews that fail."""
+    job, looks = Simulated(monkeypatch), [0]
+    job.context.config = context(job.pool, E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE).config
+    whole, ended = "ended" if turn == "ended-walk" else "wait", turn == "ended-walk"
+    answers, found = iter([whole, whole if outcome == "whole" else outcome]), [[(REPO_ID, 7)]] if turn == "find" else []
+
+    def answer(number: int) -> str:
+        job.spend(0.01)
+        if number == 99:
+            decide.again(REPO_ID, 7)
+        return next(answers, whole) if number == 7 else whole
+
+    def look(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        job.spend(0.06)
+        looks[0] = max(0, looks[0] - 1)
+        if looks[0]:  # another view ages during this look, so the next one runs beside the step
+            decide._TOLD.append(job.at - 0.01)
+        elif armed:
+            armed.clear()
+            decide.again(REPO_ID, 7)
+        return (1, found.pop()) if found else (0, [])
+
+    armed, original = list[bool](), decide._Pass.page
+    statement = decide._ENDED_VIEWS if ended else decide._OPEN
+
+    def page(work: Any, sql: str, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
+        listed = original(work, sql, after)
+        if sql == statement and after == decide.FIRST:
+            job.spend(0.1)
+            if comes == "the page":
+                decide.again(REPO_ID, 7)
+            elif comes == "another decision before it":
+                decide.again(REPO_ID, 99)
+            else:
+                armed.append(True)
+                looks[0] = 2 if comes == "the look beside it" else 1
+                decide._TOLD.append(job.at - 0.01)
+        return listed
+
+    monkeypatch.setattr(decide, "age", look)
+    monkeypatch.setattr(decide._Pass, "page", page)
+    decided = answering(monkeypatch, answer)
+    numbers = [8, 9] if turn == "find" else [7, 8]
+    job.pool.opened = [(REPO_ID, 41)] if ended else [(REPO_ID, number) for number in numbers]
+    job.pool.ended_views = [(REPO_ID, number) for number in numbers] if ended else []
+    job.pool.paged, decide._EVERY[0] = True, turn in ("ended-walk", "open-walk")
+    decide.again(REPO_ID, 7)
+    decide.sweep(job.context, batch=turn in ("batch", "find"))
+    assert decided[0] == 7
+    assert not armed, "the name came"
+    assert decided.count(7) == (2 if outcome == "whole" else 3), decided
+    assert next(answers, None) is None, "the name was decided with its outcome, and what follows is whole"
+    assert not decide._ASKED
+
+
+def test_the_turn_of_the_batch_answers_a_name_as_a_named_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758, the same class. 7 was decided and has ended, and its name comes right before its turn in the
+    batch, which else writes no reviews of an ended one: here it does, so the name is answered and not decided again."""
+    decided = answering(monkeypatch, lambda _number: "ended")
+    work = decide._Pass(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY, RECORDS_DECIDE))
+    work.decided.add((REPO_ID, 7))
+    decide._ASKED[(REPO_ID, 7)] = None
+    work._own((REPO_ID, 7), has=lambda: False, named=False)
+    assert (decided, decide._ASKED) == ([7], {})
 
 
 def failing_read(monkeypatch: pytest.MonkeyPatch, fails: list[tuple[str, int] | None]) -> list[str]:
@@ -1699,8 +1781,9 @@ def test_a_name_after_outdated_facts_waits_for_two_looks_and_the_step_back(monke
 
 def test_a_pass_over_every_pull_request_looks_before_each_page(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5392. Each step takes `LONGEST`, a page holds one pull request, and the view ages during the read of
-    the first page, whose pull request an event named, so it has no turn. Red without the look before a page
-    (`_Pass.page`): the read of the second page comes first and the mark 1.34 s after the age."""
+    the first page, whose pull request an event named. Its turn is left out, but the look goes before it all the same.
+    Red without a step there and before a page: the read of the second page comes first and the mark 1.34 s after the
+    age."""
     monkeypatch.setattr(decide, "BATCH", 1)
     job = Simulated(monkeypatch)
     late = job.late(0.56, (LONGEST,), begins=0.1, every=True, statements=LONGEST, look=LONGEST, read=LONGEST)
