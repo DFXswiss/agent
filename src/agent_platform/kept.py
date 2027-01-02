@@ -11,6 +11,12 @@ Every command is a process of its own and would read the same logs, wraps and co
 Nothing here is trusted more than an answer of the hub: a kept log is verified from its first entry on every use, a wrap
 by its signature. A file names the agent and the hub it was read for; for another pairing it does not count. A command
 that writes ends the use for its rest (`Account.call`), so a write never builds on a kept answer.
+
+What a reading command can miss for up to `KEPT_S`, and only that: a platform entry (a platform device decertified
+since is still taken as certified), a changed configuration, and a wrap made since. Wraps that lack the current key of
+a scope the user reads are read again at once (`Account.keys`), and so is a platform log that lacks what a membership
+log names (`Account._log`); a new epoch of the user's own credential key is not seen earlier, so a record sealed under
+it shows as not opened until then. Who is a member and what a member may read always follows the head the hub names.
 """
 
 from __future__ import annotations
@@ -46,7 +52,8 @@ class Kept:
     heads: dict[str, object] = field(default_factory=dict)
     """Organization -> the log head `GET /v1/me` named in this command."""
     used: set[str] = field(default_factory=set)
-    """The routes of `ANSWERS` answered from a file in this command."""
+    """The routes answered from a file in this command without asking the hub: those of `ANSWERS`, and the platform
+    log while it is fresh."""
 
     def load(self, path: str) -> dict[str, Any] | None:
         """The kept value of the route, with `fresh` (not older than `KEPT_S`; a time in the future is not fresh)."""
@@ -79,11 +86,13 @@ class Kept:
         return value
 
     def kept_log(self, path: str) -> tuple[list[object], dict[str, Any], bool] | None:
-        """The kept log of the route: its entries, its head and whether it is fresh."""
+        """The kept log of the route: its entries, its head and whether it is fresh. One without entries or without a
+        position the hub can be asked to go on from (a whole number from 0) does not count."""
         found = self.load(path)
         if found is None:
             return None
         entries, head = found["value"].get("entries"), found["value"].get("head")
         if not isinstance(entries, list) or not entries or not isinstance(head, dict):
             return None
-        return (entries, head, found["fresh"]) if type(head.get("seq")) is int else None
+        seq = head.get("seq")
+        return (entries, head, found["fresh"]) if type(seq) is int and seq >= 0 else None

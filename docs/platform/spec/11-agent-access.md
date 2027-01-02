@@ -580,7 +580,12 @@ No opened key is ever in it, a file counts only for the agent and the hub it was
 A kept membership log is the whole log while its head is the `log_head` the same command read from `GET /v1/me`; with another head the tool asks only for the entries after the kept ones.
 The platform log, the wraps and the configuration count for 60 s; the platform log is then asked for its new entries only.
 So a platform device that was decertified, or a feature switch that changed, shows in these commands at most 60 s later.
+Until then these commands still take such a device as certified, which a command that reads everything from the hub does not.
+A new epoch of the user's own credential key shows there at most 60 s later as well, and a record sealed under it is shown as not opened until then.
+Who is a member and what a member may read is never taken from an older state: a removed member, a revoked agent or a withdrawn right moves the head `GET /v1/me` names or takes the organization out of that answer, so the next command asks the hub.
 Every use verifies a kept log from its first entry and every kept wrap by its signature (§8.3); what does not verify is dropped and read from the hub again, and wraps that lack the current key of a scope the user reads are read again at once.
+A kept platform log that lacks an entry a membership log names is dropped and read from the hub again at once.
+A link in the place of `kept/` is refused like every other (`state_damaged`) and removed with the state, never followed.
 Every other command reads all of this from the hub, and a command stops using kept answers with its first write.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected

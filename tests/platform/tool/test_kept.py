@@ -25,6 +25,8 @@ from .test_tasks import default_wg
 
 CONFIG = "/v1/config"
 TITLE = "Ship the change"
+AFTER = "after"
+"""The query of a log read that goes on from a position; a read of the whole log has none."""
 
 
 def asked(hub: HubFake, run: Callable[[], object]) -> list[tuple[str, dict[str, str]]]:
@@ -118,19 +120,107 @@ def test_a_longer_log_is_read_from_the_kept_entries_on(shown: Shown, hub: HubFak
 
 
 def test_a_kept_log_that_does_not_verify_is_read_again(shown: Shown, hub: HubFake) -> None:
-    path = shown.log_path()
-
     def forge(data: dict[str, Any]) -> None:
         data["value"]["entries"][0]["sig"] = "A" * 86
+
+    shown.change(shown.log_path(), forge)
+    found = logs(asked(hub, shown.show))
+    assert [AFTER in query for query in found] == [False]  # the whole log, in one read
+    assert logs(asked(hub, shown.show)) == []
+
+
+def position(seq: object) -> Callable[[dict[str, Any]], None]:
+    """An edit of a kept log that names another position of its head."""
+
+    def edit(data: dict[str, Any]) -> None:
+        data["value"]["head"]["seq"] = seq
+
+    return edit
+
+
+def longer_log(shown: Shown, hub: HubFake) -> Any:
+    """The organization of the task after one more entry of its log, which `task show` kept."""
+    org = next(org for org in hub.orgs.values() if shown.wg in org.log.state.workgroups)
+    code, made = shown.tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org.id, "--name", "Second")
+    assert code == 0, made
+    shown.show()
+    return org
+
+
+def test_a_kept_head_that_is_not_the_hubs_is_asked_for_what_follows_it(shown: Shown, hub: HubFake) -> None:
+    seq = int(longer_log(shown, hub).log.head.seq)
+    path = shown.log_path()
 
     def cut(data: dict[str, Any]) -> None:
         data["value"]["head"]["hash"] = "A" * 43
 
-    for edit in (forge, cut):
-        shown.change(path, edit)
-        found = logs(asked(hub, shown.show))
-        assert found[-1]["after"] == "0"  # the whole log
-        assert logs(asked(hub, shown.show)) == []
+    # another hash at the same position: nothing follows, and the kept entries verify to the head the hub names
+    shown.change(path, cut)
+    assert [query.get(AFTER) for query in logs(asked(hub, shown.show))] == [str(seq)]
+    assert logs(asked(hub, shown.show)) == []
+    # a position before the last kept entry: the hub answers an entry the kept ones hold, so the whole log is read
+    shown.change(path, position(seq - 1))
+    assert [query.get(AFTER) for query in logs(asked(hub, shown.show))] == [str(seq - 1), None]
+    assert logs(asked(hub, shown.show)) == []
+    # no position the hub could be asked to go on from
+    for unsound in (-1, True, "1", None):
+        shown.change(path, position(unsound))
+        assert [query.get(AFTER) for query in logs(asked(hub, shown.show))] == [None]
+
+
+def test_a_kept_log_that_is_longer_than_the_hubs_is_read_again(shown: Shown, hub: HubFake) -> None:
+    org = next(org for org in hub.orgs.values() if shown.wg in org.log.state.workgroups)
+    shorter = org.log
+    longer = int(longer_log(shown, hub).log.head.seq)
+    org.log = shorter  # the hub answers an older log than the kept one, as after a restore
+    assert [query.get(AFTER) for query in logs(asked(hub, shown.show))] == [str(longer), None]
+    assert logs(asked(hub, shown.show)) == []
+
+
+def test_a_refusal_of_the_hub_leaves_the_kept_log(shown: Shown, hub: HubFake) -> None:
+    seq = int(longer_log(shown, hub).log.head.seq)
+    path = shown.log_path()
+    shown.change(path, position(seq + 1))  # not the head the hub names: the hub is asked
+    hub.hooks[("GET", path)] = lambda body, request: (403, {"error": "forbidden"})
+    code, refused = shown.tool.run("task", "show", "--task", shown.task)
+    assert (code, refused["error"], refused["hub_error"]) == (1, "hub_refused", "forbidden")
+    del hub.hooks[("GET", path)]
+    # the kept entries were not dropped: the next command goes on from them
+    assert [query.get(AFTER) for query in logs(asked(hub, shown.show))] == [str(seq + 1)]
+
+
+def test_a_kept_platform_log_that_lacks_what_a_membership_log_names_is_read_again(shown: Shown, hub: HubFake) -> None:
+    def assign() -> None:
+        """A platform device certified and assigned since the platform log was kept."""
+        device, seq = hub.certify_device()
+        hub.candidates[shown.wg] = [{"device_id": device, "platform_seq": seq}]
+        code, assigned = shown.tool.run("device", "assign", "--wg", shown.wg)
+        assert code == 0, assigned
+
+    def platform(found: list[tuple[str, dict[str, str]]]) -> int:
+        return [path for path, _query in found].count(PLATFORM_LOG)
+
+    assign()
+    shown.show()  # the membership log names a platform device from here on, so the platform log is kept with it
+    # the kept membership log goes on with an entry that names a platform entry the kept platform log lacks
+    assign()
+    found = asked(hub, shown.show)
+    assert platform(found) == 1
+    assert [AFTER in query for query in logs(found)] == [True, False]
+    again = asked(hub, shown.show)
+    assert (platform(again), logs(again)) == (0, [])
+    # and so does a membership log the hub answers whole
+    assign()
+    shown.file(shown.log_path()).unlink()
+    found = asked(hub, shown.show)
+    assert platform(found) == 1
+    assert [AFTER in query for query in logs(found)] == [False]
+    # a membership log that does not verify against the platform log the hub itself answers stays refused
+    shown.file(shown.log_path()).unlink()
+    shown.file(PLATFORM_LOG).unlink()
+    hub.platform_entries[-1:] = []
+    code, refused = shown.tool.run("task", "show", "--task", shown.task)
+    assert (code, refused["error"]) == (1, "hub_refused")
 
 
 @pytest.mark.parametrize(
@@ -160,13 +250,26 @@ def test_kept_wraps_without_a_current_key_are_read_again(shown: Shown, hub: HubF
     assert kept.WRAPS not in [path for path, _query in asked(hub, shown.show)]
 
 
+def test_a_list_reads_kept_wraps_without_a_current_key_again(shown: Shown, hub: HubFake) -> None:
+    def listed() -> None:
+        code, found = shown.tool.run("task", "list", "--wg", shown.wg)
+        assert code == 0, found
+        assert [row["title"] for row in found["tasks"]] == [TITLE]
+
+    listed()
+    shown.change(kept.WRAPS, lambda data: data["value"].update(wraps=[]))
+    # the list answers a repeated read from its first answer: the wraps it reads again must come from the hub
+    assert [path for path, _query in asked(hub, listed)].count(kept.WRAPS) == 1
+    assert kept.WRAPS not in [path for path, _query in asked(hub, listed)]
+
+
 def test_a_writing_command_takes_nothing_kept(shown: Shown, hub: HubFake) -> None:
     def write() -> None:
         code, written = shown.tool.run("task", "prompt", "--task", shown.task, "--text", "Next")
         assert code == 0, written
 
     found = asked(hub, write)
-    assert [query["after"] for query in logs(found)][:1] == ["0"]
+    assert [AFTER in query for query in logs(found)][:1] == [False]  # the whole log
     assert kept.WRAPS in [path for path, _query in found]
 
 
@@ -188,8 +291,25 @@ def test_a_kept_file_that_is_unsound_is_named_and_one_that_cannot_be_written_is_
     assert not file.exists()
 
 
-def test_the_kept_answers_go_with_the_state(shown: Shown) -> None:
+def test_the_kept_answers_go_with_the_state(shown: Shown, tmp_path: Path) -> None:
     home = state.Home(shown.tool.home, "", keychain=False)
     assert home.kept_dir.is_dir()
     home.delete(None, state.FILE)
     assert not home.kept_dir.exists()
+    # a link in its place goes as well, and what it points to stays
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "file").write_text("not the state's")
+    home.kept_dir.symlink_to(elsewhere)
+    home.delete(None, state.FILE)
+    assert not home.kept_dir.is_symlink()
+    assert (elsewhere / "file").exists()
+
+
+def test_a_link_in_the_place_of_the_kept_answers_is_named(shown: Shown, tmp_path: Path) -> None:
+    directory, elsewhere = shown.tool.home / state.KEPT_DIR, tmp_path / "linked"
+    elsewhere.mkdir(mode=0o700)
+    shutil.rmtree(directory)
+    directory.symlink_to(elsewhere)
+    assert shown.tool.run("task", "show", "--task", shown.task)[1]["error"] == "state_damaged"
+    assert list(elsewhere.iterdir()) == []  # nothing was written through it

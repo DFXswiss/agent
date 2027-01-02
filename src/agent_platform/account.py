@@ -83,6 +83,12 @@ def unverified(reason: str) -> PlatformError:
     return PlatformError("hub_refused", reason=reason)
 
 
+def _unverified(error: PlatformError) -> bool:
+    """The failure is an answer or a kept log that does not verify (`unverified`, `LogUnverifiable`), not a refusal of
+    the hub, which names its `hub_error`, and not an unreachable hub."""
+    return error.code == "hub_refused" and "hub_error" not in error.fields
+
+
 class LogUnverifiable(PlatformError):
     """An org log whose entries the hub served but that does not verify (the web's blocked org), as opposed to a
     refusal or an unreachable hub, which says nothing about the log."""
@@ -569,7 +575,9 @@ class Account:
         """The verified log of the route. Within `kept_reads` it starts from the kept entries: they are the whole log
         while their head is the one `GET /v1/me` named for `org` (the platform log, `org` None: while they are fresh),
         else the hub is asked only for the entries after them. A kept log that does not verify to the head is dropped
-        with the kept platform log it was checked against, and everything is read from the hub."""
+        and everything is read from the hub. A membership log is verified against the platform log: when that was a
+        kept one the hub was not asked about in this command, it may lack what the membership log names, so it is
+        dropped too and the membership log is verified once more against the platform log the hub answers."""
         kept = self._kept
         known = None if kept is None else kept.kept_log(path)
         if kept is not None and known is not None:
@@ -577,23 +585,38 @@ class Account:
             current = fresh if org is None else kept.heads.get(org) == head
             try:
                 if current:
-                    return verify(entries, head)
+                    found = verify(entries, head)
+                    kept.used.add(path)
+                    return found
                 more, head = self._pages(path, cast(int, head["seq"]))
                 found = verify([*entries, *more], head)
                 kept.keep_read(path, {"entries": [*entries, *more], "head": head})
                 return found
             except PlatformError as error:
-                if error.code != "hub_refused" or "hub_error" in error.fields:
+                if not _unverified(error):
                     raise  # the hub refused the read: nothing is wrong with the kept entries
                 kept.drop_read(path)
-                if org is not None:
-                    kept.drop_read(PLATFORM_LOG)
-                    self._platform = None
+                self._drop_kept_platform(org)
         entries, head = self._pages(path)
-        found = verify(entries, head)
+        try:
+            found = verify(entries, head)
+        except PlatformError as error:
+            if not _unverified(error) or not self._drop_kept_platform(org):
+                raise
+            found = verify(entries, head)
         if kept is not None:
             kept.keep_read(path, {"entries": entries, "head": head})
         return found
+
+    def _drop_kept_platform(self, org: str | None) -> bool:
+        """Drop the platform log the membership log of `org` was verified against when it was a kept one the hub was
+        not asked about in this command (`Kept.used`), so its next use reads it from the hub; whether it was."""
+        kept = self._kept
+        if org is None or kept is None or PLATFORM_LOG not in kept.used:
+            return False
+        kept.drop_read(PLATFORM_LOG)
+        self._platform = None
+        return True
 
     def org_log(self, org: str) -> VerifiedLog:
         """The org's membership log, verified (module docstring)."""
@@ -657,8 +680,11 @@ class Account:
         self._learned.update(keys)
 
     def refresh_wraps(self) -> None:
-        """Read the wraps again on next use (after the user's own `CK` changed)."""
+        """Read the wraps again on next use (after the user's own `CK` changed, or when kept ones lack a key): neither
+        the answer of this command (`cached_reads`) nor a kept one (`kept_reads`) counts any more."""
         self._wraps = None
+        if self._reads is not None:
+            self._reads.pop(WRAPS, None)
         if self._kept is not None:
             self._kept.drop_read(WRAPS)
 

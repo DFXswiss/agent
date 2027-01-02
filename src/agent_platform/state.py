@@ -451,5 +451,9 @@ class Home:
         for path in (self.key_file, self.state_file):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
-        if not self.kept_dir.is_symlink():
+        if self.kept_dir.is_symlink():
+            # a link in its place is never followed: it goes, what it points to is not the state's
+            with contextlib.suppress(FileNotFoundError):
+                self.kept_dir.unlink()
+        else:
             shutil.rmtree(self.kept_dir, ignore_errors=True)
