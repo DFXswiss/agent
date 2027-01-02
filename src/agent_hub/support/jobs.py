@@ -10,11 +10,13 @@
   notifications after each commit. The append that changed the roster wakes it after its commit (`agent_hub.jobs.wake`),
   so its interval is only the safety net.
 
-What fails is logged and left for the next pass; the others are told all the same."""
+What fails is logged and left for the next pass; the others are told all the same. A pass of `support.tell_people` reads
+every waiting row, so rows that keep failing hold up no later one."""
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -70,10 +72,17 @@ def _tell_orgs(context: Any, due: UUID, orgs: list[UUID]) -> int:
 
 
 def tell_people(context: Any) -> int:
-    """One pass; the number of organizations told (logged when there were some)."""
-    with transaction(context.pool) as connection:
-        waiting = people.waiting(connection)
-    told = sum(_tell_orgs(context, due, orgs) for due, orgs in waiting)
+    """One pass over every waiting row, so one that fails again holds up no later one; the number of organizations told
+    (logged when there were some)."""
+    told = 0
+    after: tuple[datetime, UUID] | None = None
+    while True:
+        with transaction(context.pool) as connection:
+            page = people.waiting(connection, after)
+        if not page:
+            break
+        told += sum(_tell_orgs(context, due, orgs) for _at, due, orgs in page)
+        after = page[-1][:2]
     if told:
         LOG.info("support.tell_people organizations=%d", told)
     return told

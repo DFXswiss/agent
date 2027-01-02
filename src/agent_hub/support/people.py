@@ -27,8 +27,8 @@ from agent_hub.support import notify, store
 Connection = psycopg.Connection[Any]
 JOB = "support.tell_people"
 """The job that tells the organizations (`agent_hub.support.jobs`), woken by the append after its commit."""
-PASS_ROWS = 100
-"""How many waiting rows one pass of the job takes, the oldest first; the next pass takes the others."""
+PAGE_ROWS = 100
+"""How many waiting rows one statement of the job reads, the oldest first; a pass reads page by page to the last one."""
 
 
 def note(connection: Connection, joined: Sequence[str], left: Sequence[str], at: datetime) -> bool:
@@ -45,10 +45,14 @@ def note(connection: Connection, joined: Sequence[str], left: Sequence[str], at:
     return stored.rowcount > 0
 
 
-def waiting(connection: Connection) -> list[tuple[UUID, list[UUID]]]:
-    """The rows one pass of the job takes, each with the organizations it still names."""
+def waiting(connection: Connection, after: tuple[datetime, UUID] | None) -> list[tuple[datetime, UUID, list[UUID]]]:
+    """The next `PAGE_ROWS` waiting rows behind the row `after` (its time and ID; None: from the oldest on), each with
+    the organizations it still names."""
+    at, due = after or (None, None)
     return connection.execute(
-        "SELECT id, org_ids FROM hub.support_people_due ORDER BY at, id LIMIT %s", (PASS_ROWS,)
+        "SELECT at, id, org_ids FROM hub.support_people_due"
+        " WHERE %s::timestamptz IS NULL OR (at, id) > (%s::timestamptz, %s::uuid) ORDER BY at, id LIMIT %s",
+        (at, at, due, PAGE_ROWS),
     ).fetchall()
 
 
