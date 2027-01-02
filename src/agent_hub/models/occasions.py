@@ -42,7 +42,10 @@ module names the sessions of each occasion:
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
-  device's key eligibility, which no single write announces. It looks at every live session without an access as
+  device's key eligibility, which no single write announces. A subagent that rests on its access without a wait uses
+  no subscription until it works again, and most live sessions are such subagents: they are looked at every
+  `RESTING_SECONDS`, a share of them per pass (`Resting`), and in every pass again once they work. The review looks at
+  every live session without an access as
   well: what left it without one - a limit without a release time, a refusal of its runner, a record that does not
   open - ends without an event that names the session. It also asks for the sessions whose order names an
   access with a limit that is not older than the order (`limits.undecided`): the decision that follows a reported
@@ -70,8 +73,9 @@ go to `notices`, which the caller publishes after its commit.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -104,6 +108,8 @@ PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
+RESTING_SECONDS = 900.0
+"""How often the review looks at a subagent that rests on its access without a wait (`Resting`)."""
 REVIEWED: turns.Turns[UUID] = turns.Turns("models.access_review")
 """The sessions of the review another transaction's lock left over (`agent_hub.jobs.turns`)."""
 TOLD: turns.Turns[UUID] = turns.Turns("models.access_review")
@@ -137,12 +143,19 @@ _WITHOUT_ORGS = (
 )
 """The live sessions without an access in some organizations and of some owners, and the organizations that have
 one."""
+_RESTS = (
+    "s.depth > 0 AND s.state IN ('idle', 'suspended') AND s.wait_until IS NULL AND s.retry_wait_until IS NULL"
+    " AND a.wait IS NULL AND a.kind IS NOT NULL"
+)
+"""A subagent whose turn ended, that nothing continues by itself and whose order names an access without a wait. A main
+session is none of them: the hold by urgency is judged for it in every pass (ADR-1148 section 4)."""
 _DUE = (
-    _ORDERED + "((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
+    "SELECT s.id, " + _RESTS + " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND ((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
     " OR (a.applied AND a.source IN ('shared', 'file')) OR a.kind IS NULL) ORDER BY s.id"
 )
 """The live sessions whose wait has ended, those on a subscription of the organization and those without an access
-(only live sessions: the answer is bounded by the sessions the devices run)."""
+(only live sessions: the answer is bounded by the sessions the devices run), each with whether it rests (`_RESTS`)."""
 _RENEWED = (
     "SELECT s.id, s.task_id, s.device_id, s.model_id FROM hub.session s JOIN hub.session_access a"
     " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.owner_id = %s AND s.state NOT IN ('stopped', 'failed')"
@@ -339,6 +352,39 @@ def unserved(
     return sorted(found)
 
 
+class Resting:
+    """When the review looked at each resting subagent (`_RESTS`), kept in the process only: after a restart every one
+    is due, in the order of the IDs. A pass takes at most the share that covers all of them within `RESTING_SECONDS`, so
+    they are spread over its passes also then."""
+
+    def __init__(self) -> None:
+        self._looked: dict[UUID, datetime] = {}
+
+    def due(self, resting: Sequence[UUID], now: datetime) -> list[UUID]:
+        """The ones of `resting` (every resting subagent now) this pass looks at, the longest not looked at first."""
+        self._looked = {session: self._looked[session] for session in resting if session in self._looked}
+        before = now - timedelta(seconds=RESTING_SECONDS)
+        new = [session for session in resting if session not in self._looked]
+        old = sorted((at, session) for session, at in self._looked.items() if at <= before)
+        share = math.ceil(len(resting) * REVIEW_SECONDS / RESTING_SECONDS)
+        return [*new, *(session for _at, session in old)][:share]
+
+    def looked(self, session: UUID, now: datetime) -> None:
+        """The pass found at `now` looked at the session."""
+        self._looked[session] = now
+
+
+RESTING = Resting()
+
+
+def _due(connection: Connection, now: datetime) -> tuple[list[UUID], frozenset[UUID]]:
+    """The sessions a pass looks at, by ID, and the resting subagents among them."""
+    found = connection.execute(_DUE, (now,)).fetchall()
+    every = {*(UUID(str(session)) for session, rests in found if not rests), *limits.undecided(connection, now)}
+    resting = frozenset(RESTING.due([UUID(str(session)) for session, rests in found if rests], now))
+    return sorted(every | resting), resting
+
+
 def review(context: Any) -> int:
     """One pass of the periodic job (module docstring); the sessions looked at."""
     bound.bind(context.config)
@@ -346,14 +392,15 @@ def review(context: Any) -> int:
     with context.pool.connection() as connection:
         with connection.transaction():
             now = context.clock()
-            due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
+            due, resting = _due(connection, now)
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
         looks = Looks(verified, now)
         with REVIEWED.round() as pass_:
             for session in pass_.turns(due):
                 with pass_.step(session) as wait_ms:
-                    _review_session(context, connection, session, looks, wait_ms)
+                    if _review_session(context, connection, session, looks, wait_ms) and session in resting:
+                        RESTING.looked(session, now)
         with connection.transaction():
             orgs = waiting_orgs(connection)
         with TOLD.round() as pass_:
@@ -384,15 +431,15 @@ class Looks:
             self.verified.shared = None
 
 
-def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> None:
-    """Decide one session of the review again when its order would change (`looks`); a failure is logged and stops no
-    other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
+def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> bool:
+    """Decide one session of the review again when its order would change (`looks`). False when that failed: a failure
+    is logged and stops no other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
     effects, notices = Effects(), list[Notification]()
     try:
         with connection.transaction():
             # a look without locks first: a session whose order stays holds up no placement
             if not looks.change(connection, session):
-                return
+                return True
         with connection.transaction():
             turns.bound(connection, wait_ms)
             access.decide_again(
@@ -410,9 +457,10 @@ def _review_session(context: Any, connection: Connection, session: UUID, looks: 
         raise
     except Exception as error:
         LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
-        return
+        return False
     effects.flush()
     publish_rows(notices, context.pool)
+    return True
 
 
 def _review_outage(context: Any, connection: Connection, org: UUID, verified: access.Pass, wait_ms: int) -> None:

@@ -929,6 +929,58 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
     assert (job.interval_seconds, job.run) == (60.0, occasions.review)
 
 
+def test_a_pass_takes_a_share_of_the_resting_subagents_and_every_other_session(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Most live sessions are subagents whose turn ended: they use no subscription until they work again, and a pass that
+    judged all of them took a large part of the hub's interpreter. Each is looked at once in `RESTING_SECONDS`; what
+    works, and a main session, is looked at in every pass."""
+    _settings(keys, "subscription")
+    _further(keys, keys.bill.scene.reader.id, 20)
+    parent, _order = _placed(keys)
+    children = [_placed(keys)[0] for _ in range(30)]
+    below = (
+        "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1', state = %s"
+        " WHERE id = ANY(%s::uuid[])"
+    )
+    keys.execute(below, parent, "suspended", children[:15])
+    keys.execute(below, parent, "idle", children[15:])
+    looked: list[str] = []
+    changes = access.changes
+
+    def counted(connection: Any, session: Any, *args: Any) -> bool:
+        looked.append(str(session))
+        if str(session) in failing:
+            raise RuntimeError("the look failed")
+        return changes(connection, session, *args)
+
+    failing: list[str] = []
+    monkeypatch.setattr(access, "changes", counted)
+    monkeypatch.setattr(occasions, "RESTING", occasions.Resting())
+
+    def passed() -> list[str]:
+        """The subagents one pass looked at; the main session is looked at in each."""
+        looked.clear()
+        assert occasions.review(keys.hub) == len(looked)
+        assert looked.count(parent) == 1
+        _wait(keys, occasions.REVIEW_SECONDS)
+        return [session for session in looked if session != parent]
+
+    # a round of 15 minutes: two in every pass, each of them once
+    rounds = [passed() for _ in range(15)]
+    assert [len(found) for found in rounds] == [2] * 15
+    assert sorted(session for found in rounds for session in found) == sorted(children)
+    # the next round goes in the same order, and a failed look leaves its subagent due
+    failing.append(rounds[0][0])
+    assert sorted(passed()) == sorted(rounds[0])
+    again = failing.pop()
+    assert again in passed()
+    # one that works again is looked at in every pass
+    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", rounds[9][0])
+    assert rounds[9][0] in passed()
+    assert rounds[9][0] in passed()
+
+
 def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:

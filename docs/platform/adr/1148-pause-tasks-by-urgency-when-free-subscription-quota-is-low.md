@@ -28,7 +28,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
   The second were the token files of a granted organization (ADR-081 §6), which ended on 2026-12-27.
   `agent_hub.models.access._shared` reads exactly the first as the candidates of a session.
 - The hub decides the access of every session and sends it as an order; a main session whose order waits is suspended by the runner, holds every prompt and is continued with a sentence once the order names an access without a wait (ADR-818 §5 to §7, `agent_runner.model.fallback`, `agent_runner.billing.pause.deferred`).
-  The periodic job `models.access_review` looks every 60 s at every live session on a subscription of the organization (`agent_hub.models.occasions.review`).
+  The periodic job `models.access_review` looks every 60 s at every live session on a subscription of the organization (`agent_hub.models.occasions.review`); since #5736 (2027-01-02) at a resting subagent without a wait every 15 minutes, which this rule holds in no case.
 
 ## Decision
 
