@@ -482,12 +482,13 @@ def without_job(conclusion: str = "failure") -> Any:
 
 
 @pytest.mark.usefixtures("rules")
-@pytest.mark.parametrize("conclusion", ["failure", "success"])
+@pytest.mark.parametrize("conclusion", ["failure", "success", "skipped", "startup_failure"])
 def test_a_failed_workflow_is_told_while_the_runs_of_the_merge_commit_do_not_read(
     checkpoints: Checkpoints, conclusion: str
 ) -> None:
     """Red on the old state (#5397): without the runs of the merge commit those of the head were dropped as well, so
-    the task was told that nobody knows. A workflow that passed proves no failure, and the head stays unread."""
+    the task was told that nobody knows. A workflow that passed proves no failure, and the head stays unread. Nor does
+    one whose only run on the head had no job, red before for `skipped` and `startup_failure` (#5589)."""
     moved(checkpoints, handed(checkpoints))
     lost = without_job(conclusion)
     items = lost.items
@@ -508,12 +509,13 @@ def test_a_failed_workflow_is_told_while_the_runs_of_the_merge_commit_do_not_rea
     assert tells == [None if red else told("checks"), None]
 
 
-@pytest.mark.parametrize("conclusion", ["failure", "success"])
+@pytest.mark.parametrize("conclusion", ["failure", "success", "skipped", "startup_failure"])
 def test_the_light_check_rule_names_a_failed_workflow_beside_an_unread_list(
     checkpoints: Checkpoints, rules: Rules, monkeypatch: pytest.MonkeyPatch, conclusion: str
 ) -> None:
     """Without the checks of the merge commit the build asks for no workflow runs, but the light-check rule reads those
-    of the head. Red on the old state (#5397): its yes or no lost that a workflow failed."""
+    of the head. Red on the old state (#5397): its yes or no lost that a workflow failed. One whose only run had no job
+    holds the head and proves no failure, red before for `skipped` and `startup_failure` (#5589)."""
     modules = rules.modules()
     modules["gate"].light_passes = gate.light_passes
     monkeypatch.setattr(hubfacts, "_rules", lambda: modules)

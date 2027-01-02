@@ -2653,8 +2653,8 @@ async def _runs_of(
     links only to other pull requests (`_commit_runs`, which notes a cut list in `cut`); None, None and none when one
     does not read, and for no `shas`, a build that needs none of them. The rows of the heavy runs belong to the head
     alone, so a run of the merge commit owes no verdict on them. `alone`: only a skipped check run needs them
-    (`_only_here`). `known` gets the runs of the head that read while those of the merge commit did not, for the notice
-    to the task alone."""
+    (`_only_here`). `known` gets the runs of the head that read while those of the merge commit did not, without those
+    no job of which ran (`checks.without_job`), for the notice to the task alone."""
     if not shas:
         return None, None, []
     listed: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
@@ -2665,7 +2665,8 @@ async def _runs_of(
                 listed.append(found)
     except GitHubAppError as error:
         _swallow(error)
-        known += listed[0][0] if listed else []
+        # a run without a job proves no failure: one of the merge commit may have checked what it did not
+        known += [run for run in listed[0][0] if not checks.without_job(run)] if listed else []
         return None, None, []
     return listed[0][0], [run for own, _ in listed for run in own], [run for _, others in listed for run in others]
 
