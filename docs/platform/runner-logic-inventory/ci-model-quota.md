@@ -700,7 +700,7 @@
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
-- two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried once more there.
+- two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone, also a stop after a check for humans, and the login gets new tries there.
 - verdict: moves
 - why: needs the opened record, so the central executor judges.
 - adr538: P2

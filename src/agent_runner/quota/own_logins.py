@@ -7,9 +7,10 @@ take this class.
 
 - after a check for humans (`human_check`) never again for that record. A person logs it in with their own browser, and
   a further version alone, for example another name, changes nothing;
+- after a login whose outcome nobody knows, because the daemon ended during it or could not write it before it ended,
+  never again either: it may have met a check for humans. It is reported as `login_failed` and given up;
 - after another failure (`login_failed`) again after each time of `RETRY_S`, so three tries in a row at most, then
-  never; a login that worked and whose token the usage endpoint refuses is such a failure, and so is one a restart of
-  the daemon broke off;
+  never; a login that worked and whose token the usage endpoint refuses is such a failure;
 - without a mailbox (`mailbox_missing`) no login was made: that blocker holds for its version, and the mailbox is looked
   for again after the first time of `RETRY_S`;
 - while `CHECKS` records of this device wait behind a check for humans, no own login of any record: each one is held
@@ -18,10 +19,10 @@ take this class.
   start of the daemon lifts this bound: the provider then lets this device in.
 
 A failure is over, and the next own login is free again, once the usage endpoint takes another login of the record that
-needs none (`reading_settled`: a person logged the record in), and when another record takes its place, while the daemon
-runs (`replaced`) or while it did not (`restore`). A person who starts an automatic login of the record (`claude.login`,
-`program.login`) asks for a try of their own: it does not run here and nothing here holds it back. The renewal with a
-refresh token is no login and has no such bound.
+needs none (`reading_settled`: a person logged the record in; neither a new name nor a renewal with the refresh token
+is another login), and when another record takes its place (`restore`). A person who starts an automatic login of the
+record (`claude.login`, `program.login`) asks for a try of their own: it does not run here and nothing here holds it
+back. The renewal with a refresh token is no login and has no such bound.
 
 - `can_sign_in`: the platform holds a mailbox to sign the record in with (read once per version and `POLL_S`);
 - `start`: a login in the background, one per record at a time, none that the bounds above hold back, and none for a
@@ -33,7 +34,8 @@ refresh token is no login and has no such bound.
 - `ended`: the outcome of a login that ended is taken once: renewed, or the blocker of the version it started for;
 - `login_refused`: the usage endpoint refused the login right after an own one worked: that is a failure of it;
 - `restore`: what the store keeps of the last login (`runner.login_refusal`, `refusals`), read once per record after a
-  start of the daemon, so a restart brings no login forward and gives no new tries;
+  start of the daemon, so a restart brings no login forward and gives no new tries, and looked at again with every
+  other version: one stored in the place of the record it is of starts anew, whatever its version (`Known.former`);
 - `blocker`, `gave_up`: the blocker of the record's last own login, and since when the platform tries none any more;
 - `stop`: cancels every running login (daemon shutdown).
 """
@@ -73,7 +75,7 @@ HELD = "held"
 class Ended:
     """How an own login of the platform ended (`OwnLogins.own_login`)."""
 
-    login: subscriptions.Login
+    login: refusals.Held
     """The login it was to replace."""
     outcome: str
     """One of `unattended`, or `GONE` or `HELD`."""
@@ -123,8 +125,8 @@ class OwnLogins:
     relogged: dict[str, int]
     """Record ID -> the version its last own login started for, while the endpoint has not taken the new token yet; kept
     through a restart as well (`refusals.Known.worked`)."""
-    restored: dict[str, bool]
-    """Record ID -> what the store keeps of it was read since the start of the daemon."""
+    restored: dict[str, subscriptions.Login]
+    """Record ID -> the login for which what the store keeps of the record was last looked at (`restore`)."""
     login: Any
     """The platform's own login (`login.unattended.login`; tests replace it)."""
     clock: Callable[[], float]
@@ -157,7 +159,7 @@ class OwnLogins:
         if blocker is None or (blocker != unattended.HUMAN_CHECK and now >= self.failed[item.id][2]):
             task = asyncio.create_task(self.own_login(item, now, self.began))
             self.logins[item.id] = (item.version, task)
-            task.add_done_callback(functools.partial(self.login_ended, item.login, now, self.began))
+            task.add_done_callback(functools.partial(self.login_ended, refusals.held(item, None), now, self.began))
 
     def again_at(self, record_id: str, blocker: str, ended: float) -> float:
         """When the own login of the record that failed at `ended` may be tried again (module docstring)."""
@@ -194,36 +196,42 @@ class OwnLogins:
             return HELD
         return None
 
+    async def holds(self, item: subscriptions.Subscription) -> refusals.Held:
+        """The login the record holds; `CredentialUnavailable` when it does not open."""
+        async with subscriptions.opened(self.context, item) as body:
+            return refusals.held(item, refusals.hash_of(body))
+
     async def own_login(self, item: subscriptions.Subscription, now: float, began: float) -> Ended:
         """The platform's own login of the record, started in the round of `now`, which began at `began` of `clock`. Its
         outcome is kept before the task ends, so a restart before the next round (`ended`) starts no second login. The
-        next try counts from the end of this one and is set once: here, or by `login_ended` without an outcome. That it
-        starts is kept before it does, as a failure: whatever ends the daemon during it, the try is used."""
+        next try counts from the end of this one and is set once. That it starts is kept before it does, as a login
+        after which no other one follows: only its outcome permits one, so whatever ends the daemon before the outcome
+        is written, a check for humans it may have met is never followed by another login."""
 
         def moment() -> float:
             return now + self.clock() - began
 
-        failed = unattended.LOGIN_FAILED
+        failed, login = unattended.LOGIN_FAILED, refusals.held(item, None)
         shared = device(self.context)
         async with shared.turn:
             try:
                 withheld = await self.withheld(item)
                 if withheld is None:
-                    at = moment()
-                    begins = self.failure(item.id, failed, at, self.again_at(item.id, failed, at))
-                    await refusals.own_login_begins(self.context, item.login, begins)
+                    login = await self.holds(item)
+                    begins = self.failure(item.id, failed, moment(), NEVER)
+                    await refusals.own_login_begins(self.context, login, begins)
             except Exception as exc:  # a login that could not be counted is not made
                 self.line(f"own_login_not_started id={item.id} error={type(exc).__name__}")
                 withheld = GONE
             if withheld is not None:
-                return Ended(item.login, withheld, moment(), moment() + POLL_S, kept=True)
+                return Ended(login, withheld, moment(), moment() + POLL_S, kept=True)
             try:
                 outcome = str(await self.login(self.context, item))
             except Exception:
                 outcome = failed
             at = moment()
             shared.worked = shared.worked or outcome == unattended.RENEWED
-            found = Ended(item.login, outcome, at, self.again_at(item.id, outcome, at), kept=True)
+            found = Ended(login, outcome, at, self.again_at(item.id, outcome, at), kept=True)
             try:
                 await self.keep(found)
             except Exception as exc:  # `ended` writes the same again
@@ -233,39 +241,51 @@ class OwnLogins:
 
     async def keep(self, found: Ended) -> None:
         """Store the outcome of an own login that was made."""
-        record_id = found.login[0]
+        record_id = found.login.id
         if found.outcome == unattended.RENEWED:
             await refusals.own_login_worked(self.context, found.login, self.failures.get(record_id, 0))
             return
         failure = self.failure(record_id, found.outcome, found.at, found.retry_at)
         await refusals.own_login_failed(self.context, found.login, failure)
 
-    def login_ended(self, login: subscriptions.Login, now: float, began: float, task: asyncio.Task[Ended]) -> None:
-        """The end of an own login that gave no result, because it was cancelled or broke: it counts as failed, and its
-        next try from now, whenever a round takes the outcome and however often the write of it fails."""
-        running = self.logins.get(login[0])
+    def login_ended(self, login: refusals.Held, now: float, began: float, task: asyncio.Task[Ended]) -> None:
+        """The end of an own login that gave no result, because it was cancelled or broke: nobody knows whether it met a
+        check for humans, so it counts as failed and no other one follows, however often the write of it fails."""
+        running = self.logins.get(login.id)
         if running is None or running[1] is not task or not (task.cancelled() or task.exception() is not None):
             return
-        failed, at = unattended.LOGIN_FAILED, now + self.clock() - began
-        self.broken[login[0]] = Ended(login, failed, at, self.again_at(login[0], failed, at), kept=False)
+        at = now + self.clock() - began
+        self.broken[login.id] = Ended(login, unattended.LOGIN_FAILED, at, NEVER, kept=False)
 
     async def restore(self, item: subscriptions.Subscription) -> None:
-        """What the store keeps of the platform's last own login, read once per record after a start. What it keeps of
-        another login, in whose place this one was stored while the daemon did not run, is forgotten."""
-        if item.id in self.restored:
+        """What the store keeps of the platform's last own login, read once per record after a start. Whether it is of a
+        former login, in whose place this record was stored, is asked with every login the record holds: then it is
+        forgotten, and a login that still runs for the former one is cancelled."""
+        if self.restored.get(item.id) == item.login:
             return
-        known = await refusals.known(self.context, item.id)
-        if known.of_former(item.login):
-            await refusals.forget(self.context, item.id)
-            self.line(f"stored_again id={item.id}")
-            known = refusals.Known()
-        if item.id not in self.failed:
+        known, first = await refusals.known(self.context, item.id), item.id not in self.restored
+        if known.former:
+            await refusals.forget_own_logins(self.context, item.id)
+            self.line(f"own_login_of_former id={item.id}")
+            self.disown(item.id)
+            known, first = refusals.Known(), True
+        if first and item.id not in self.failed:
             await self.remember(item, known)
-        self.restored[item.id] = True
+        self.restored[item.id] = item.login
+
+    def disown(self, record_id: str) -> None:
+        """Forget what is known of the own logins of the record; one that still runs is cancelled."""
+        running = self.logins.pop(record_id, None)
+        if running is not None:
+            running[1].cancel()
+        kept: tuple[dict[str, Any], ...] = (self.broken, self.failed, self.failures, self.given_up, self.relogged)
+        for per_record in kept:
+            per_record.pop(record_id, None)
 
     async def remember(self, item: subscriptions.Subscription, known: refusals.Known) -> None:
         """Take over what the store keeps (`restore`). A row of an older release has no count: a failure of it that may
-        be tried again gets one try more, never a new row of them."""
+        be tried again gets one try more, never a new row of them. It names no login either, so it is taken to be of
+        the one the record holds now: the stop ends with the next login after it."""
         if known.failures is not None:
             self.failures[item.id] = known.failures
         if known.worked is not None:
@@ -277,6 +297,9 @@ class OwnLogins:
             at = known.failed_at if known.failed_at is not None else retry_at
             if at < NEVER and (retry_at >= NEVER or blocker == unattended.HUMAN_CHECK):
                 self.given_up[item.id] = at
+            if known.tokens is None:
+                with contextlib.suppress(CredentialUnavailable):  # the stop stays, and the next start adopts it
+                    await refusals.adopt(self.context, await self.holds(item))
         elif known.worked is None and not device(self.context).worked and await refusals.checks(self.context) >= CHECKS:
             self.failed[item.id] = (item.version, MANUAL, 0.0)  # held back before the restart as well: told so at once
 
@@ -326,20 +349,26 @@ class OwnLogins:
         blocker = unattended.LOGIN_FAILED
         failure = self.failure(item.id, blocker, now, self.again_at(item.id, blocker, now))
         self.note_failed(item.id, item.version, failure)
-        await refusals.own_login_failed(self.context, item.login, failure)
+        try:
+            login = await self.holds(item)
+        except CredentialUnavailable:
+            login = refusals.held(item, None)
+        await refusals.own_login_failed(self.context, login, failure)
         self.line(f"own_login_refused id={item.id}")
 
     async def reading_settled(
-        self, login: subscriptions.Login, found: need.Facts | None, now: float, *, refused: bool
+        self, login: subscriptions.Login, found: need.Facts | None, now: float, *, refused: bool, read: bool = False
     ) -> None:
         """A reading of `login` settled (`refusals.settled`). The failure of an own login for another login of the
-        record is over when the endpoint did not refuse this one and it needs none (`found`), but not by an answer that
-        says nothing about an own login that worked (a `403`). What the store still keeps then decides."""
+        record is over only when the endpoint took this one (`read`) and it needs none (`found`). A `403` proves
+        nothing: a record that was only renamed may get it with the token the own login was to replace. What the store
+        still keeps then decides."""
         record_id = login[0]
         taken = record_id not in self.relogged
-        over = not refused and taken and (found is None or need.cause(found, now, refused=False) is None)
-        await refusals.settled(self.context, login, now, refused=refused, over=over, taken=taken)
-        if not over or not (record_id in self.failed or record_id in self.failures):
+        fine = read and not refused and found is not None and need.cause(found, now, refused=False) is None
+        proven = found.login if fine and found is not None else None
+        await refusals.settled(self.context, login, now, refused=refused, proven=proven, taken=taken)
+        if proven is None or not (record_id in self.failed or record_id in self.failures):
             return
         if (await refusals.known(self.context, record_id)).failed is None:
             self.failed.pop(record_id, None)
@@ -354,10 +383,17 @@ class OwnLogins:
             return None
         return known[1]
 
-    def gave_up(self, item: subscriptions.Subscription) -> float | None:
+    def gave_up(self, item: subscriptions.Subscription, now: float) -> float | None:
         """Since when the platform makes no own login of the record any more, towards a hub that takes it; None while it
-        still does, and while the device bound alone holds it back."""
-        return self.given_up.get(item.id) if need.takes_given_up(self.desired) else None
+        still does, and while the device bound alone holds it back. Never after `now`: a row of an older release names
+        only when the next login was to follow, and the clock may have been set back. Then it is `now`, for good, so
+        the same need is not told anew with every round."""
+        since = self.given_up.get(item.id)
+        if since is None or not need.takes_given_up(self.desired):
+            return None
+        if since > now:
+            since = self.given_up[item.id] = now
+        return since
 
     async def stop(self) -> None:
         """Cancel every running own login (daemon shutdown)."""

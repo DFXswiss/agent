@@ -37,7 +37,7 @@ The platform logs a subscription in by itself only a few times ([05-runner.md §
 
 - "the provider asks for a check for humans, so the platform no longer logs it in by itself" (`human_check`): it does not try again, however long you wait.
 - "a person has to log it in" (`manual`): stands at once at every further subscription that needs a login while three of them wait behind such a check, and the platform tries it again by itself once fewer wait.
-- "the automatic login failed, the platform tries it three times at most" (`login_failed`): the second try comes after 1 h, the third after 6 h.
+- "the automatic login failed, the platform tries it three times at most" (`login_failed`): the second try comes after 1 h, the third after 6 h; a login cut off by a restart of the measuring device is the last one.
 
 Each row says since when it waits, and "given up … ago" once the platform makes no login of its own for it any more; without these words it still tries.
 Every active admin gets a notification with the first subscription, and one for all of them when several need a login, which opens this page.

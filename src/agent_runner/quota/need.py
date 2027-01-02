@@ -57,13 +57,13 @@ only its failure is a cause.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
-from agent_runner.quota import renewal
+from agent_runner.quota import refusals, renewal
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -132,6 +132,8 @@ class Facts:
     """The record is still its first version and holds no login and nothing a login left (`LEFT`). A later version
     proves nothing: its writer may have taken a completed login away (`relay.secrets.import_pool` of a withdrawn
     secret)."""
+    login: str | None = field(default=None, compare=False, repr=False)
+    """Which login the record holds (`refusals.hash_of`), None without a token."""
 
 
 def _time(value: object) -> float | None:
@@ -150,8 +152,10 @@ def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> F
     first = isinstance(header, Mapping) and header.get("version") == 1
     empty = first and body.get("kind", FULL_LOGIN) == FULL_LOGIN and not any(name in body for name in LEFT)
     box = body.get("mailbox")
+    held = isinstance(token, str) and bool(token)
     return Facts(
-        token=isinstance(token, str) and bool(token),
+        token=held,
+        login=refusals.hash_of(body) if held else None,
         expires=expires,
         renewable=renewal.expires(body) is not None,
         relogin=body.get("relogin") == renewal.RELOGIN,

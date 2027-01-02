@@ -320,6 +320,32 @@ def test_since_when_the_platform_gave_a_record_up_is_told_to_a_hub_that_takes_it
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("ended", [None, 3600], ids=["older-release", "clock-set-back"])
+def test_since_when_the_platform_gave_a_record_up_is_never_after_now(store_dsn: str, ended: int | None) -> None:
+    """A row of an older release knows only when the next login was to follow, and a clock may have been set back."""
+    takes = {**DESIRED, "subscriptions": {"api": need.API, "given_up": True}}
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        refused = {"email": None, "kind": "oauth_login", "relogin": "renewal_refused", "mailbox": MAILBOX}
+        record = hub.add(refused, owner=ALICE)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.login_refusal (id, failed_version, failed_blocker, retry_at, failed_at)"
+                " VALUES (%s, 1, 'human_check', to_timestamp(%s), to_timestamp(%s))",
+                (record, NOW + 86_400, None if ended is None else NOW + ended),
+            )
+        polls = poller(env, double, Logins())
+        for at in (NOW, NOW + 30, NOW + POLL_S):
+            await polls.tick(takes, at)
+            assert (await quota_items(env))[-1]["need"] == {
+                "cause": "renewal_failed",
+                "blocker": unattended.HUMAN_CHECK,
+                "given_up_at": time_text(NOW),
+            }
+
+    run(store_dsn, body)
+
+
 def hub_item(hub: SubscriptionHub, record: str) -> Subscription:
     served = hub.served[record]
     return Subscription(record, served.owner_id, False, int(served.record["header"]["version"]), served.record)
@@ -625,15 +651,18 @@ def test_a_broken_or_cancelled_login_counts_as_failed_and_stops_with_the_daemon(
         logins.gate.clear()
         await polls.tick(DESIRED, NOW + 30 + RETRY_S[0])
         [(_version, task)] = polls.logins.values()
+        async with asyncio.timeout(10):
+            while len(logins.asked) < 2:
+                await asyncio.sleep(0.01)
         await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 40 + RETRY_S[0])
         await asyncio.wait([task])
         assert task.cancelled()
         assert polls.logins == {}
-        # back on the list (its failure forgotten) with a second record: both log in, until the daemon stops
+        # back on the list with a second record: nobody knows how the cancelled one went, so the second alone logs in
         second = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
         polls.listed.clear()
         await polls.tick(DESIRED, NOW + 100_000)
-        assert sorted(polls.logins) == sorted([record, second])
+        assert list(polls.logins) == [second]
         await polls.stop()
         assert all(task.cancelled() for _version, task in polls.logins.values())
 

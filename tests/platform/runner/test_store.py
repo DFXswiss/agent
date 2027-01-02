@@ -789,7 +789,8 @@ TABLES = {
         "failed_at",
         "login_failures",
         "worked_version",
-        "login_sig",
+        "login_ts",
+        "login_hash",
     ],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [

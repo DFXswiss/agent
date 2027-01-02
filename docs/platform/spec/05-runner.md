@@ -4778,6 +4778,7 @@ A waiting renewal counts as written only when the record at the hub holds both i
 It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
 A document without windows ends no mark, for both programs.
 A failed own login is kept when it ends, not only with the next round; a write that fails is caught up by the next round.
+Until it is written, the store holds what was written before the login started: no further own login (§11.7).
 Its next try counts from the end of the failed one and is set once, so neither the next round nor a restart moves it.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
@@ -5847,10 +5848,15 @@ The primary record of either provider is logged in like a further one; its login
 **The platform's own logins are bounded** (`quota/own_logins.py` states the bounds, for every subscription of either provider):
 
 - After a check for humans (`human_check`) the platform never logs that record in by itself again, in no later round and after no restart.
-  The bound ends when the usage endpoint takes another login of the record: a person logged it in.
-  A record stored in its place is another one and starts without it, also when it was stored while the daemon did not run: it is told by its lower version or its other signature.
+  The bound ends when the usage endpoint answers another login of the record with its windows: a person logged it in.
+  Another name of the record, a `403`, a logout and a renewal with the refresh token end nothing.
+  A record stored in its place is another one and starts without it, whatever its version by the time the device reads it: the device's cache tells the two by the generation of the record.
+  Where the cache learnt of no new generation, because it saw the new record only at a higher version than the former one, the bound ends as above.
+  The store of one device keeps this, and the count below: another device that measures the record later starts without them.
 - A login that fails otherwise (`login_failed`) is tried three times in a row, the second time after 1 h and the third after 6 h; then it waits for a person like the one above.
-  The count is stored before a login starts, so a restart of the daemon gives no new try, and one during a login costs that try; a login that cannot be counted is not made.
+  A restart of the daemon gives no new try.
+  That a login starts is stored before it does, as one after which no other follows; only its outcome permits the next one, and a login that cannot be stored so is not made.
+  So a login that the end of the daemon cuts off, or whose outcome could not be written before, is the last one: it may have met a check for humans.
 - Without a mailbox (`mailbox_missing`) no login is made; the platform looks again after 1 h and with every new version of the record.
 - While three records of a device wait behind a check for humans, the device starts no own login at all: each record that needs one is reported as `manual` at once, so its people hear of it without another try at the provider.
   Nothing is stored of it, as it was not tried; the device looks at it again every 900 s, so it gets its own tries once the bound is over.

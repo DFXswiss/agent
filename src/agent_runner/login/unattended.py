@@ -69,6 +69,8 @@ class Job:
         self.context = context
         self.id = uuid7()
         self.user = owner
+        self.checked = False
+        """A check for humans was met."""
 
 
 def _line(context: Any, text: str) -> None:
@@ -100,8 +102,9 @@ async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
     return Plan(mailbox, hint or address)
 
 
-async def _refuse(_sandbox: Sandbox, _page: Page) -> None:
+async def _refuse(job: Job, _sandbox: Sandbox, _page: Page) -> None:
     """A check for humans: only the owner passes it (module docstring)."""
+    job.checked = True
     raise AutomationFailed(HUMAN_CHECK)
 
 
@@ -150,7 +153,7 @@ async def _drive(
             sandbox=sandbox,
             opts=opts,
             progress=_quiet,
-            human=_refuse,
+            human=partial(_refuse, job),
             budget=opts.mail_wait,
             clock=time.time,
         )
@@ -208,9 +211,21 @@ LOGINS = {"claude": _first, "openai": _second}
 
 
 async def _run(context: Any, item: Subscription, plan: Plan) -> str:
-    """The login itself; `renewed` or the short reason of its failure."""
+    """The login itself; `renewed` or the short reason of its failure. A check for humans stays the reason whatever
+    fails after it, for example the end of the program: after it no other login follows (`quota.own_logins`)."""
     job = Job(context, item.owner)
     _line(context, f"started id={item.id}")
+    try:
+        found = await _outcome(context, item, job, plan)
+    except Exception:
+        if not job.checked:
+            raise
+        return HUMAN_CHECK
+    return HUMAN_CHECK if job.checked and found != RENEWED else found
+
+
+async def _outcome(context: Any, item: Subscription, job: Job, plan: Plan) -> str:
+    """`_run` without the check for humans."""
     try:
         await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:

@@ -7,6 +7,7 @@ The blocker `login_failed` stands both for a login the platform still tries agai
 
 - `outbox/objects.json`: the optional `given_up_at` of `quota.need`: when the platform's last own login of the record ended, once the device makes none any more.
   It never stands beside `login_incomplete`.
+  A time after the hub received the report counts as the time it received it.
 - `api/objects.json`: the optional `given_up_at` of `subscription_need`, wherever the hub names a need.
 - `api/device-state.response.json`: `subscriptions.given_up`, the constant `true` of every hub of this change.
 

@@ -272,10 +272,16 @@ async def _unfile(conn: Any, owner: str) -> None:
     await conn.execute(UNFILE_PRIMARY, (owner, subscriptions.KIND))
 
 
-async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
+Tokens = tuple[str, str]
+"""The tokens before and after a renewal (`refusals.hash_of`)."""
+
+
+async def _keep(
+    context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False, tokens: Tokens | None = None
+) -> None:
     """Store the row, one of a further record in the table of its kind. `instead_of`: the version it was to write before
     it was merged into a newer one (`refusals`). `moved`: it stood as the one of the owner's primary record until now
-    (`_further`)."""
+    (`_further`). `tokens`: what the renewal changed, for a stop of the platform's own logins (`renewed_login`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:
@@ -296,6 +302,8 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, m
             await _unfile(conn, item.owner)
         if instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.base_version + 1)
+        if tokens is not None:
+            await refusals.renewed_login(conn, item.id, *tokens)
 
 
 async def _further(context: Any, item: Pending) -> Pending:
@@ -651,7 +659,9 @@ class Renewer:
                     return response.status_code, None
                 fields.update(found)
                 renewed = _renewed(current, body, fields, seal)
-                await _keep(self.context, renewed)  # store first: the row is the only copy of the new login
+                tokens = refusals.hash_of(body), refusals.hash_of({**body, **fields})
+                # store first: the row is the only copy of the new login
+                await _keep(self.context, renewed, tokens=tokens)
                 return response.status_code, renewed
 
         try:

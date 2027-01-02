@@ -145,7 +145,7 @@ class FurtherPoller(OwnLogins):
     """Record ID -> when its last own login ended, while the platform tries none any more (`own_logins`)."""
     relogged: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version its last own login started for, while the endpoint has not taken the new token yet."""
-    restored: dict[str, bool] = field(default_factory=dict)
+    restored: dict[str, subscriptions.Login] = field(default_factory=dict)
     sent: dict[str, need.Told] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it without a token, when)."""
     polled: dict[str, int] = field(default_factory=dict)
@@ -335,7 +335,7 @@ class FurtherPoller(OwnLogins):
         if found is None or need.cause(found, now, refused=refused) is None:
             return None
         mailbox = await self.can_sign_in(item, now)
-        failed, given_up = self.blocker(item), self.gave_up(item)
+        failed, given_up = self.blocker(item), self.gave_up(item, now)
         return need.judge(found, now, refused=refused, mailbox=mailbox, failed=failed, given_up=given_up)
 
     async def reported(self, item: subscriptions.Subscription, wanted: need.Need | None) -> need.Need | None:
@@ -520,7 +520,7 @@ class FurtherPoller(OwnLogins):
             self.again(item, state, now)
             return
         self.over(item)  # settled: a reading
-        await self.reading_settled(item.login, await self.facts_of(item), now, refused=False)
+        await self.reading_settled(item.login, await self.facts_of(item), now, refused=False, read=True)
         state.settled_at, state.refused_version = now, None
         reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)

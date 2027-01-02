@@ -106,6 +106,10 @@ def test_a_login_the_platform_gave_up_is_told_apart_from_one_it_still_tries(mete
         assert _unavailable(meter, writer, at, sent, subscription_id=record) == ("ok", None)
         assert _needs(writer)[record] == told
     assert len(_notices(writer)) == 1  # the same blocker and cause: nobody is asked again
+    # the clock of a device may be ahead: nothing was given up after the hub got the report
+    ahead = {**failed, "given_up_at": meter.time(3600)}
+    assert _unavailable(meter, writer, meter.time(-5), ahead, subscription_id=record) == ("ok", None)
+    assert _needs(writer)[record] == {**shown, "given_up_at": meter.time(0)}
     # a login that never completed is none the platform makes
     incomplete = {"cause": "login_incomplete", "blocker": "manual", "version": 1}
     assert QuotaNeed.model_validate(incomplete).given_up_at is None

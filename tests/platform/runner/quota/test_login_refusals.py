@@ -15,8 +15,8 @@ import pytest
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login import unattended
 from agent_runner.quota import program_renewal, refusals
+from agent_runner.quota.own_logins import NEVER, device
 from agent_runner.quota.own_logins import RETRY_S as RETRY_AFTER
-from agent_runner.quota.own_logins import device
 from agent_runner.quota.program_quota import RECORDS_API
 from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RELOGIN, RENEW_BEFORE_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S
@@ -1013,9 +1013,9 @@ def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_w
 ) -> None:
     """Each look at the record took the round 40 s before it started the login, and the login 500 s. The time of the
     next try is set once: a write that failed is caught up by a later round with the same time, and a restart changes
-    nothing. Until then the store holds what was written at the start of the login, 500 s earlier. A step of the second
-    program that breaks stops no other one and waits `RETRY_S`; that program's round starts the login as soon as it read
-    the refusal, the first program's with the next round."""
+    nothing. Until then the store holds what was written at the start of the login: no other one follows. A step of the
+    second program that breaks stops no other one and waits `RETRY_S`; that program's round starts the login as soon as
+    it read the refusal, the first program's with the next round."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         poller, elapsed, writes = own_logins(scene), [0.0], [0]
@@ -1053,12 +1053,12 @@ def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_w
             assert elapsed[0] in (540, 580)
             end = started + elapsed[0]
             retry_at = end + RETRY_AFTER[0]
-            assert await kept() == [retry_at - 500 if lost else retry_at]
+            assert await kept() == [NEVER if lost else retry_at]
             assert ("own_login_not_kept" in scene.env.log()) == (lost > 0)
             if lost == 2:
                 with contextlib.suppress(RuntimeError):  # what the first program's poller lets through
                     await scene.tick(end + 30)
-                assert (writes[0], await kept()) == (2, [retry_at - 500])
+                assert (writes[0], await kept()) == (2, [NEVER])
             await scene.tick(end + 30 + RETRY_S)
         assert (await kept(), poller.failed[scene.id][2]) == ([retry_at], retry_at)
         assert writes[0] == lost + 1  # what is stored is not written again
@@ -1112,13 +1112,92 @@ def test_an_own_login_that_waited_uses_nothing_of_a_record_that_changed_meanwhil
 
 
 @OWN_LOGIN
-@pytest.mark.parametrize("version", [1, 2], ids=["lower", "same"])
+def test_no_own_login_follows_a_check_for_humans_whose_outcome_was_never_written(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The store is away when the login ends, and the daemon restarts before a round catches the write up. What was
+    written before the login started allows no other one."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        async def away(*_args: Any) -> None:
+            raise RuntimeError("the store is away")
+
+        poller, provider.broken = own_logins(scene), DENIED
+        started = own_login(scene, [unattended.HUMAN_CHECK])
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(refusals, "own_login_failed", away)
+            for after in (0, 30):
+                if not poller.logins:  # the round that starts the login is the last one
+                    await scene.tick(NOW + after)
+            await settled(poller)
+        assert (started, f"own_login_not_kept id={scene.id}" in scene.env.log()) == ([scene.id], True)
+        assert await scene.env.rows(FAILED) == [(1, unattended.LOGIN_FAILED)]
+        scene.start()
+        again = own_login(scene, [unattended.RENEWED])
+        for at in (300, RETRY_AFTER[0] + 300, RETRY_AFTER[1] + 300, DAY, 7 * DAY):
+            await login_ticks(scene, NOW + at, 60)
+        assert again == []
+        assert await named_need(scene) == {"cause": "renewal_failed", "blocker": unattended.LOGIN_FAILED}
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
+
+
+@OWN_LOGIN
+@pytest.mark.parametrize("change", ["renamed", "another", "renewed", "logged-out"])
+def test_only_a_proven_new_login_ends_the_stop_after_a_check_for_humans(
+    store_dsn: str, kind: str, owner: str, change: str
+) -> None:
+    """None of these proves a login a person made: a new name or another login whose reading gets a `403`, a renewal
+    with the refresh token whose reading gives windows, and a logout, after which the record holds the former login
+    again."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.broken, login = DENIED, {**login_of(kind, "0"), "mailbox": MAILBOX}
+        started = own_login(scene, [unattended.HUMAN_CHECK])
+        await login_ticks(scene, NOW, 120)
+        stopped = [(1, unattended.HUMAN_CHECK)]
+        assert (started, await scene.env.rows(FAILED)) == ([scene.id], stopped)
+        out = {name: value for name, value in login.items() if name not in ("token", "refresh_token", "expires_at")}
+        other = {**login_of(kind, "new"), "mailbox": MAILBOX}
+        scene.store_login({**{"logged-out": out, "another": other}.get(change, login), "email": EDITED}, 2)
+        await scene.notice()
+        if change in ("renamed", "another"):
+            provider.refused, provider.forbidden = set(), {"access-0", "access-new"}
+        elif change == "renewed":
+            provider.broken = None
+        again, read = own_login(scene, [unattended.RENEWED]), len(provider.reads)
+        await login_ticks(scene, NOW + 200, 120)
+        if change == "logged-out":
+            scene.store_login(login, 3)
+            await scene.notice()
+            await login_ticks(scene, NOW + 400, 60)
+        assert len(provider.reads) > read
+        assert provider.reads[-1] == {"renewed": "access-1", "another": "access-new"}.get(change, "access-0")
+        assert (again, await scene.env.rows(FAILED)) == ([], stopped)
+        # the endpoint refuses the login it has now, and the daemon restarts
+        provider.refused, provider.forbidden = {"access-0", "access-1", "access-new"}, set()
+        provider.broken = DENIED
+        scene.start()
+        again = own_login(scene, [unattended.RENEWED])
+        for day in (1, 2, 7):
+            await login_ticks(scene, NOW + day * DAY, 60)
+        assert (again, await scene.env.rows(FAILED)) == ([], stopped)
+        assert await named_need(scene) == {"cause": "renewal_failed", "blocker": unattended.HUMAN_CHECK}
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
+
+
+@OWN_LOGIN
+@RESTART
+@pytest.mark.parametrize("version", [1, 2, 3], ids=["lower", "same", "higher"])
 @pytest.mark.parametrize("works", [False, True], ids=["refused", "works"])
-def test_a_login_stored_while_the_daemon_did_not_run_does_not_inherit_the_end_of_the_tries(
-    store_dsn: str, kind: str, owner: str, version: int, works: bool
+def test_a_login_stored_in_the_place_of_another_one_does_not_inherit_the_end_of_its_tries(
+    store_dsn: str, kind: str, owner: str, *, restart: bool, version: int, works: bool
 ) -> None:
     """The record was removed and another login stored under its ID: what the platform's login of the former one ended
-    with says nothing about it, whether the endpoint takes it or not."""
+    with says nothing about it, whether the endpoint takes it or not. Before the first round that sees it the owner may
+    have edited it beyond the version of the former one: the generation of the record tells them apart, not the
+    version."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.broken = DENIED
@@ -1127,34 +1206,38 @@ def test_a_login_stored_while_the_daemon_did_not_run_does_not_inherit_the_end_of
         started = own_login(scene, [unattended.HUMAN_CHECK])
         await login_ticks(scene, NOW, 120)
         assert (started, await scene.env.rows(FAILED)) == ([scene.id], [(2, unattended.HUMAN_CHECK)])
-        scene.hub.add(
-            {**login_of(kind, "new"), "mailbox": MAILBOX},
-            owner=owner,
-            kind=scene.record_kind,
-            primary=scene.primary,
-            version=version,
-            record_id=scene.id,
-            ts=WALL + 60,
-        )
-        await scene.notice()
-        scene.start()
+        for stored in (2, 3) if version == 3 else (version,):
+            scene.hub.add(
+                {**login_of(kind, "new"), "mailbox": MAILBOX, **({"email": EDITED} if stored == 3 else {})},
+                owner=owner,
+                kind=scene.record_kind,
+                primary=scene.primary,
+                version=stored,
+                record_id=scene.id,
+                ts=WALL + 60 * stored,
+            )
+            await scene.notice()
+        if restart:
+            scene.start()
         again = own_login(scene, [unattended.LOGIN_FAILED])
         if not works:
             provider.refused.add("access-new")
         await login_ticks(scene, NOW + 300, 120)
         assert provider.reads[-1] == "access-new"
         assert again == ([] if works else [scene.id])
-        assert await scene.env.rows(FAILED) == ([] if works else [(version, unattended.LOGIN_FAILED)])
+        kept = [row for row in await scene.env.rows(FAILED) if row != (None, None)]  # a refusal alone may be kept
+        assert kept == ([] if works else [(version, unattended.LOGIN_FAILED)])
         assert await last_need(scene) == (None if works else "renewal_failed")
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
 
 
 @OWN_LOGIN
-def test_a_login_of_an_older_release_is_over_once_another_one_at_its_version_is_taken(
+def test_a_stop_of_an_older_release_ends_with_the_next_login_the_endpoint_takes(
     store_dsn: str, kind: str, owner: str
 ) -> None:
-    """Its row does not name the login it is of: only a reading that needs nothing tells that it holds no more."""
+    """Its row does not name the login it is of: it is taken to be of the one the record holds at the first start, so
+    windows of that one end nothing."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         async with scene.env.pool.connection() as conn:
@@ -1165,6 +1248,13 @@ def test_a_login_of_an_older_release_is_over_once_another_one_at_its_version_is_
             )
         provider.refused = set()
         await login_ticks(scene, NOW, 60)
+        assert provider.reads[-1] == "access-0"
+        assert await scene.env.rows(FAILED) == [(1, unattended.HUMAN_CHECK)]
+        scene.start()
+        scene.store_login({**login_of(kind, "new"), "mailbox": MAILBOX}, 2)
+        await scene.notice()
+        await login_ticks(scene, NOW + 120, 60)
+        assert provider.reads[-1] == "access-new"
         assert (await scene.env.rows(FAILED), own_logins(scene).failed) == ([], {})
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
@@ -1173,8 +1263,9 @@ def test_a_login_of_an_older_release_is_over_once_another_one_at_its_version_is_
 @OWN_LOGIN
 @pytest.mark.parametrize("at", ["during", "after"])
 def test_restarts_give_an_own_login_no_new_tries(store_dsn: str, kind: str, owner: str, at: str) -> None:
-    """The daemon restarts while the login runs, or after it worked and before the endpoint refused its token: each of
-    them is a failure of the three that are allowed in a row."""
+    """The daemon restarts while the login runs: nobody knows whether it met a check for humans, so it is the last one.
+    Or after it worked and before the endpoint refused its token: that is a failure of the three that are allowed in a
+    row."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.broken, version = DENIED, 1
@@ -1206,11 +1297,12 @@ def test_restarts_give_an_own_login_no_new_tries(store_dsn: str, kind: str, owne
                     await poller.stop()
                 else:
                     await settled(poller)
-        assert started == 3
+        tries = 1 if at == "during" else 3
+        assert started == tries
         [(count, gave_up)] = await scene.env.rows(
             "SELECT login_failures, retry_at > '2999-01-01' FROM runner.login_refusal"
         )
-        assert (count, gave_up) == (3, True)
+        assert (count, gave_up) == (tries, True)
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
 
@@ -1500,7 +1592,7 @@ def test_a_reading_is_not_sent_for_the_login_that_takes_its_place_while_it_settl
         provider.forbidden = {"access-0"} if answer == "403" else set()
         provider.renewals.append(DENIED)
 
-        async def replaced(context: Any, login: subscriptions.Login, now: float, **said: bool) -> None:
+        async def replaced(context: Any, login: subscriptions.Login, now: float, **said: Any) -> None:
             if scene.id == old:
                 await replace_login(scene)
                 await stores(context, (scene.id, 1, None), now, refused=True)  # what the new login's own reading said

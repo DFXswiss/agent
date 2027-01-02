@@ -118,6 +118,13 @@ class World:
         self.reported: str | None = None
         """The address the program reports for its login; None: the one the automation signed in with."""
         self.job: Any = None
+        self.close_error: Exception | None = None
+
+    def ended(self) -> None:
+        """The program of the login was closed."""
+        self.closed += 1
+        if self.close_error is not None:
+            raise self.close_error
 
     def session(self, tmp_dir: Path, job_id: str, argv: tuple[str, ...], path: str, *, full: bool) -> Any:
         """A `LoginSession` whose program is replaced; it reads the login with its own `finish_full`."""
@@ -144,7 +151,7 @@ class World:
 
             def close(self) -> None:
                 super().close()
-                world.closed += 1
+                world.ended()
 
         return Session(tmp_dir, job_id, argv, path, full=full)
 
@@ -175,7 +182,7 @@ class World:
 
             def close(self) -> None:
                 super().close()
-                world.closed += 1
+                world.ended()
 
         return Program(tmp_dir, job_id, argv, path)
 
@@ -299,6 +306,33 @@ def test_a_check_for_humans_is_never_answered_by_the_platform(
         assert hub.puts == []
         assert world.sandbox.closed
         assert world.closed == 1
+        assert f"runner.unattended failed id={item.id} reason=human_check" in env.log()
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+@pytest.mark.parametrize("fails", ["page", "program"])
+def test_a_check_for_humans_stays_the_outcome_whatever_fails_after_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, fails: str
+) -> None:
+    """Another outcome would allow the platform another login."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, mailbox=MAILBOX)
+
+        async def challenge(kwargs: Any) -> str:
+            try:
+                await kwargs["human"](kwargs["sandbox"], parse('{"kind": "challenge"}'))
+            finally:
+                if fails == "page":
+                    raise AutomationFailed("page_unknown")
+            return CODE  # never reached
+
+        world.pages = challenge
+        if fails == "program":
+            world.close_error = OSError("the program did not end")
+        assert await unattended.login(env.context, item) == unattended.HUMAN_CHECK
         assert f"runner.unattended failed id={item.id} reason=human_check" in env.log()
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
