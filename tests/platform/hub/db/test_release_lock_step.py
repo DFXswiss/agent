@@ -102,6 +102,16 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
     assert len(delivered) == DELIVERED, "name the new migration in PENDING, or count again after a release"
 
 
+def test_a_name_stands_for_one_waiting_migration_of_its_kind() -> None:
+    """Review 2 of #5698: a second migration of a name that is listed already counted as named, and one in a
+    transaction passed as one that runs alone, so nobody compared its locks with those of the step."""
+    waiting = [one for one in migrate.load_migrations() if _pending(one.stem, PENDING | EARLIER | ALONE)]
+    names = [one.stem.split("_", 1)[1] for one in waiting]
+    assert sorted(names) == sorted(set(names)), "give the new migration a name of its own"
+    alone = {name for name, one in zip(names, waiting, strict=True) if migrate.outside_transaction(one)}
+    assert alone == ALONE & set(names), "ALONE names exactly the migrations with `-- transaction: none`"
+
+
 @pytest.mark.parametrize(
     "tables",
     [
