@@ -16,7 +16,7 @@ import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
-from agent_hub.attention.derive import IDLE
+from agent_hub.attention import pulls as attention_pulls
 from agent_hub.audit.chain import BRIEF_WAIT, AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.models import jobs, refusals, refused_login
@@ -28,7 +28,8 @@ from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import model_wake, prompts
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.support import Situation, attention_frames
+from tests.platform.hub.attention.test_pulls import HEAD, Pulls
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -185,25 +186,73 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     assert _notices(situation) == []
 
 
+def _every_link(task: str) -> Any:
+    """What a read of every link of `task` finds its pull requests lack, as `attention_jobs._moved` hands it to the
+    pass. That job selects by the record's reason, which another writer changes between the two reads of a pass; here
+    the record still names the continuation, so the test reads the links of the task itself."""
+
+    def moved(connection: Any, now: datetime) -> dict[UUID, str]:
+        with connection.transaction():
+            return attention_pulls.lacks_sent(connection, [UUID(task)], now, every=True)()
+
+    return moved
+
+
 def test_a_task_whose_pull_requests_moved_is_settled_at_its_time_as_well(
-    situation: Situation, monkeypatch: pytest.MonkeyPatch
+    situation: Situation, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #5284: the pass that finds the passed time of a continuation also finds that the pull requests of
-    the task moved. The task is settled in that pass like every other, never left `pending` for the comparison."""
+    """Review 2 of #5284 and of #5330: the pass that finds the passed time of a continuation also finds that the pull
+    requests of the task moved. The task is settled in that pass like every other, never left `pending` for the
+    comparison, and its record is derived once, with what the pass knows of pull requests beyond the links a refresh
+    reads: here that only a person's merge is missing, so the silent device of the session no longer hides the refusal.
+    Red before: the record was first stored and sent as `blocked/pulls_unheard`, without that knowledge."""
+    context = situation.hub.app.state.hub
     task, session = _refused(situation, RATE)
     situation.hub.clock.advance(model_wake.BOUNDS[RATE].total_seconds())
     situation.step(session, "working", "platform_prompt")
     situation.step(session, "idle", RATE)
     situation.hub.clock.advance(30)
     assert _run(situation) == {"exhausted": 1}
+    # five finished pull requests of the task, of which a refresh reads two links, and a notice its device did not take
+    monkeypatch.setattr(attention_pulls, "LINKS", 1)
+    monkeypatch.setattr(attention_pulls, "PAGES", 2)
+    kept = Pulls(situation)
+    kept.task, kept.session = task, session
+    for number in range(1, 6):
+        kept.pull(number)
+        kept.decide(number, "person")
+    kept.settle()
+    for kind, since in (("notice", None), ("unheard", situation.hub.clock())):
+        situation.desk.execute(
+            "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id,"
+            " ordered_at, silent_since) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, %s)",
+            new_id(),
+            situation.desk.org,
+            kept.repo(),
+            HEAD,
+            task,
+            kind,
+            session,
+            situation.hub.clock(),
+            since,
+        )
     situation.hub.clock.advance(60)
-    moved = {UUID(task): IDLE}
-    monkeypatch.setattr(attention_jobs, "_moved", lambda _connection, _now: moved)
-    attention_jobs.recheck(situation.hub.app.state.hub)
+    assert situation.kind(task) == ("blocked", "model_retry")
+    monkeypatch.setattr(attention_jobs, "_moved", _every_link(task))
+    with context.pool.connection() as connection:
+        assert attention_jobs._moved(connection, situation.hub.clock()) == {UUID(task): "merge"}
+    published.clear()
+    attention_jobs.recheck(context)
     found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
     assert found == [("idle", RATE, [])]
     assert situation.kind(task) == ("needs_decision", "model_refused")
-    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 0
+    # one committed record, so one frame: no reader is sent a reason that was never the committed one
+    frames = [data for _wg, data in attention_frames(published) if data["task_id"] == task]
+    assert [(data["category"], data["reason"]) for data in frames] == [("needs_decision", "model_refused")]
+    assert operation_jobs.settle_lagging(context) == 0
+    # a refresh without that knowledge calls the same task unknown behind its silent device: the knowledge decided
+    situation.refresh(task)
+    assert situation.kind(task) == ("blocked", "pulls_unheard")
 
 
 def test_each_class_ends_at_its_own_bound(situation: Situation) -> None:

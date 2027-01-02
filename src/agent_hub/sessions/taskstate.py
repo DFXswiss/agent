@@ -42,7 +42,7 @@ lock serialises these writers, so the order adds no deadlock.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -559,9 +559,17 @@ def outdated(connection: Connection, task_ids: Sequence[UUID], now: datetime) ->
     return found
 
 
-def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Actor, effects: Effects) -> None:
+def settle(
+    connection: Connection,
+    task_id: UUID | str,
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    pull_known: Mapping[UUID, str] | None = None,
+) -> None:
     """`settle_all` of one task."""
-    settle_all(connection, [UUID(str(task_id))], now, actor, effects)
+    settle_all(connection, [UUID(str(task_id))], now, actor, effects, pull_known=pull_known)
 
 
 def settle_all(
@@ -574,6 +582,7 @@ def settle_all(
     touched: Collection[UUID] = (),
     recorded: Sequence[Effects] = (),
     turns_ended: Collection[UUID] = (),
+    pull_known: Mapping[UUID, str] | None = None,
 ) -> list[UUID]:
     """After something a task's state is derived from changed - an operation of each task began or ended, a test took
     or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
@@ -590,7 +599,9 @@ def settle_all(
     `touched`: those of the tasks of which a session made a transition (`agent_hub.sessions.transitions.apply`,
     `later`): such a task is written in any case, since its last activity and its `task` frame follow every transition.
     `recorded`: what these transitions have to send, whose `session` frames take the new meanings. `turns_ended`: the
-    sessions whose turn ended with the last of these transitions of their task (as in `refresh_task`)."""
+    sessions whose turn ended with the last of these transitions of their task (as in `refresh_task`). `pull_known`:
+    what the caller found of the tasks' pull requests, which the one refresh of their records takes
+    (`agent_hub.attention.store.refresh_all`), so a record is never stored and sent without it first."""
     tasks = sorted(set(task_ids))
     if not tasks:
         return []
@@ -612,7 +623,9 @@ def settle_all(
         for task, meant in sent:
             _session_frames(connection, task, meant(), effects, recorded)
             effects.org_frame(task.org_id, "task", frames.get(task.id, {}))
-        attention.refresh_all(connection, [task.id for task, _derived_now in found], now, effects)
+        attention.refresh_all(
+            connection, [task.id for task, _derived_now in found], now, effects, pull_known=pull_known
+        )
     for task, _meant in sent:
         _booked(connection, task, now, effects, turns_ended)
     return [task.id for task, _meant in sent]

@@ -107,15 +107,14 @@ def settle(
     with it, both at `now` (`taskstate.settle`), so the two never disagree until the comparison of the operations' job
     runs (`agent_hub.operations.jobs.settle_lagging`). At the last time of a continuation the task is `idle` with the
     class of its stop in the step that makes its record `needs_decision/model_refused`. Whether the record changed.
-    `pull_known`: what the caller found of the task's pull requests (`store.refresh`); the record is then derived with
-    it in the same step, after the state, so a task whose pull requests moved is settled like every other.
+    `pull_known`: what the caller found of the task's pull requests (`store.refresh`); the one refresh of the record
+    in that step takes it, so a task whose pull requests moved is settled like every other and its record is stored
+    and sent once, never first without that knowledge.
 
     The audit lock comes first, as for every writer of a task row; the caller bounded the waits (`bound`). A task whose
     stored state holds costs the one statement that locks its row and reads its parts more than `store.refresh`."""
     wait_audit_lock(connection)
-    taskstate.settle(connection, task_id, now, taskstate.HUB, effects)
-    if pull_known is not None:
-        store.refresh(connection, task_id, now, effects, pull_known=pull_known)
+    taskstate.settle(connection, task_id, now, taskstate.HUB, effects, pull_known=pull_known)
     return any(frame == store.FRAME for _audience, frame, _data, _wg in effects.frames)
 
 

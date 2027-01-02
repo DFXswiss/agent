@@ -221,7 +221,7 @@ A reader that counts the sessions that work asks the session's own columns besid
 So a skipped write never shows work where nobody works, for no time at all.
 A session at rest on a retired device has ended, but its own row does not show that the stored meaning is outdated.
 So the retirement and the comparison also look for the open sessions of retired devices whose stored meaning is not `end`, from the devices by the partial index `session_device_open` (`agent_hub.sessions.work.RETIRED_SQL`).
-A task whose time of a continuation passed is settled in the pass that finds it, also when its pull requests moved in the same pass: its record then follows its state with what that pass knows of them.
+A task whose time of a continuation passed is settled in the pass that finds it, also when its pull requests moved in the same pass: its record is then derived once, with its state and with what that pass knows of them, so it is stored and sent once.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility

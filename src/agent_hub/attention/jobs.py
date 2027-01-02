@@ -298,7 +298,7 @@ def _refreshed(
     """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring); those
     that changed. One that fails is logged and stops no other. `timed`: the tasks whose wait passed its time, each
     settled with its state in the same step, as the job of the times does (`signals.settle`), also one whose pull
-    requests moved (`known`): its record then follows its state with what is known of them."""
+    requests moved (`known`): its record is then derived once, with its state and with what is known of them."""
     changed: list[UUID] = []
     with left.round() as pass_:
         for task_id in pass_.turns(tasks):
