@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/notifications?before&limit&account&unread` | `user`: the caller's own notifications |
-| `POST /v1/notifications/read` | `user`: `{ids:[…]}` (1-200) or `{all:true, account?}` → `{unread}` |
+| `POST /v1/notifications/read` | `user`: `{ids:[…]}` (1-200) or `{all:true, account?}` → `{unread, counted_at}` |
 
 Account notifications (`agent.account_change`, no org, KOR-24; `operator.request`, ADR-079) are listed only with
 `account=1` and marked read by `{all:true}` only with `account:true`, so a web client of before KOR-24 never sees them
@@ -15,9 +15,10 @@ The list is newest first (`created_at DESC, id DESC`, at most `limit` rows, defa
 row carries the hub's `detail` and `target` (`agent_hub.notifications.view`). Marking read sets `read_at` (the hub
 clock) on the caller's unread rows among `ids` (or on all of them); IDs that are unknown, already read or of another
 user are ignored, so the answer never tells whether a foreign ID exists. The answer is the caller's unread count after
-the marking (`unread`, `agent_hub.push.store.unread`), the number `GET /v1/me` (`unread_notifications`) and every
-`notification` frame carry as well; the bell shows the latest of them. The read log `read.notifications` is written by
-the pipeline.
+the commit of the marking (`unread`), the number `GET /v1/me` (`unread_notifications`) and every `notification` frame
+carry as well, and when it was counted (`counted_at`, `agent_hub.push.store.counted`): the bell shows the one counted
+last, since a notice can commit and reach the browser while the marking is under way. The read log
+`read.notifications` is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import COLUMNS, row
-from agent_hub.push.store import unread as unread_count
+from agent_hub.push.store import counted
 
 router = HubRouter()
 LIST_DEFAULT = 50
@@ -126,28 +127,30 @@ def _scope(ids: list[str] | None, account: bool) -> str:
     return "all_account" if account else "all"
 
 
-def _read(context: HubContext, user: UUID, ids: list[str] | None, account: bool) -> int:
-    """Mark read (module docstring); the user's unread count after it."""
+def _read(context: HubContext, user: UUID, ids: list[str] | None, account: bool) -> dict[str, int]:
+    """Mark read (module docstring); the user's unread count after the commit and when it was counted."""
     now = context.clock()
-    with context.pool.connection() as connection, connection.transaction():
-        marked = mark_read(connection, user, ids, now, account=account)
-        # every marking is audited (ADR-063 section 2); the row of an agent's request names the agent (KOR-24)
-        append_audit(
-            connection,
-            AuditRow(
-                at=now,
-                actor_kind="user",
-                actor_id=user,
-                action=READ_ACTION,
-                result="ok",
-                detail={"marked": marked, "scope": _scope(ids, account)},
-            ),
-        )
-        return unread_count(connection, user)
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            marked = mark_read(connection, user, ids, now, account=account)
+            # every marking is audited (ADR-063 section 2); the row of an agent's request names the agent (KOR-24)
+            append_audit(
+                connection,
+                AuditRow(
+                    at=now,
+                    actor_kind="user",
+                    actor_id=user,
+                    action=READ_ACTION,
+                    result="ok",
+                    detail={"marked": marked, "scope": _scope(ids, account)},
+                ),
+            )
+        unread, at = counted(connection, user)
+    return {"unread": unread, "counted_at": at}
 
 
 @router.post("/v1/notifications/read", auth="browser", right="user")
 async def post_read(context: Context, principal: CurrentPrincipal, body: ReadIds | ReadAll) -> dict[str, Any]:
     ids = list(body.ids) if isinstance(body, ReadIds) else None
     account = isinstance(body, ReadAll) and body.account
-    return {"unread": await asyncio.to_thread(_read, context, cast(UUID, principal.principal_id), ids, account)}
+    return await asyncio.to_thread(_read, context, cast(UUID, principal.principal_id), ids, account)

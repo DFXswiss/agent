@@ -62,7 +62,7 @@ def test_each_frame_carries_the_recipients_unread_count(
         board.posted(scene.writer, board.entry(scene.writer), notify=[True])
         signals.wait()
         assert [item.data["unread"] for item in _frames(published, "notification")[-2:]] == [expected, expected]
-    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json()["unread"] == 0
     board.posted(scene.writer, board.entry(scene.writer), notify=[True])
     signals.wait()
     frames = {str(item.audience.id): item.data["unread"] for item in _frames(published, "notification")[-2:]}
@@ -87,7 +87,7 @@ def test_the_count_of_a_frame_is_read_after_the_commit(
         written = rules.row(found)
         assert store.unread(writing, UUID(reader.id)) == 2  # what the writing transaction sees
         # meanwhile the reader marks every row read (the row being written is not committed yet)
-        assert reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+        assert reader.browser.post("/v1/notifications/read", json={"all": True}).json()["unread"] == 0
     rules.publish_rows([written], hub.pool)
     (frame,) = _frames(published, "notification")
     assert frame.data["unread"] == 1 == reader.browser.get("/v1/me").json()["unread_notifications"]

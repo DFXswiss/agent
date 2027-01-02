@@ -30,6 +30,7 @@ from tests.platform.hub.pulls.covered.test_covered_reader import (
     Scene,
     broken_reads,
     ready,
+    taken,
 )
 from tests.platform.hub.pulls.github_double import FakeRepo
 
@@ -915,6 +916,121 @@ def test_a_timed_pass_logs_what_no_wake_announced(scene: Scene, caplog: pytest.L
     created.wake()
     assert (lost(), lost()) == ([], [])
     assert world.pull(34, "platform") == (True,)
+
+
+@pytest.mark.parametrize("woken", [False, True])
+def test_what_a_pass_committed_before_it_failed_is_judged_by_the_next_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, woken: bool
+) -> None:
+    """Review 2 of #5261 (to-do 01a2d377-82ea-7916-96c6-8f891cd4920d): a pass is several transactions. A timed pass
+    took a pull request in and ended another one, both committed, and the transaction after them failed, so the pass
+    ended before it kept what it had found. The pass that tried again found neither: the walk stood behind the first,
+    and the second was open no more. What a pass committed is kept whatever ends the pass, and the next one logs it
+    once, unless a wake came by then. Red before: no line."""
+    world, asked = scene.world, created.revived_by
+
+    def lost() -> list[str]:
+        take(world)
+        said = [record.getMessage() for record in caplog.records if created.LOST_METRIC in record.getMessage()]
+        caplog.clear()
+        return said
+
+    def failing(*_given: Any) -> Any:
+        raise RuntimeError("the transaction after the ends failed")
+
+    made(world, NONE, 31, "b")
+    assert lost() == []  # from before the start of this process
+    made(world, NONE, 33, "d")
+    outcome(world, "b", "merged")
+    monkeypatch.setattr(created, "revived_by", failing)
+    with pytest.raises(RuntimeError):
+        take(world)  # a timed pass: it takes 33 in and ends 31, and fails after both commits
+    monkeypatch.setattr(created, "revived_by", asked)
+    assert (world.pull(31, "state"), world.pull(33, "platform")) == (("merged",), (True,))
+    if woken:
+        created.wake()  # the wake of those commits was on its way
+        assert (lost(), lost()) == ([], [])
+        return
+    [said] = lost()  # the pass that tries again finds neither any more and says what the failed one committed
+    assert str(world.pull(31, "id")[0]) in said
+    assert str(world.pull(33, "id")[0]) in said
+    assert (lost(), lost()) == ([], [])
+
+
+def test_a_failed_pass_a_wake_announced_leaves_the_pass_that_tries_again_announced(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The other side of the same change: a pass a wake began fails before it took the registration in. The timed pass
+    that tries again takes it in, and that is no loss of the event path: the failed pass is not taken as begun, so the
+    wake still announces the next one."""
+    world, step = scene.world, created._step
+    made(world, NONE, 31, "b")
+    take(world)  # from before the start of this process
+    made(world, NONE, 33, "d")
+    created.wake()
+
+    def failing(*_given: Any) -> Any:
+        raise RuntimeError("the first transaction failed")
+
+    monkeypatch.setattr(created, "_step", failing)
+    with pytest.raises(RuntimeError):
+        take(world)
+    monkeypatch.setattr(created, "_step", step)
+    assert [take(world), take(world), take(world)] == [1, 0, 0]
+    assert created.LOST_METRIC not in caplog.text
+
+
+class Between:
+    """A connection that lets `then` run once, right after the statement `after` was answered: what another connection
+    commits between two statements of one transaction."""
+
+    def __init__(self, connection: Any, after: str, then: Any) -> None:
+        self.connection, self.after, self.then, self.ran = connection, after, then, False
+
+    def execute(self, query: Any, params: Any = None) -> Any:
+        found = self.connection.execute(query, params)
+        if query is not self.after:
+            return found
+        rows = found.fetchall()
+        self.then()
+        self.ran = True
+        return SimpleNamespace(fetchall=lambda: rows)
+
+
+@pytest.mark.parametrize("by_request", [False, True])
+@pytest.mark.parametrize(("later", "written"), [(0, False), (1, False), (2, True)])
+def test_a_name_given_away_between_the_look_and_the_write_keeps_no_registration_of_the_repository_before(
+    scene: Scene, by_request: bool, later: int, written: bool
+) -> None:
+    """Review 2 of #4914 (to-do 01a2d03b-ae3f-77e4-a9ee-6d5a8e39b9c2): whether a registration is taken in is read
+    without a lock (`created.KNOWN`). Between that read and the write of the row, the job `pulls.covered_repos` learned
+    on a connection of its own that another repository has the name, and ended the pull requests held under it. The
+    write then made the pull request of that number one the platform created, in the repository that has the name
+    now, from a registration judged as one of the repository before. The write is bound to the repository the read
+    answered of (`created.KEEP_PULL`), for the job's walk and for a request alike, and the request holds no row of a
+    repository for it.
+
+    `later`: the seconds from the start to the registration; the name is given away one second after the start. A
+    registration from before that, and one of the very instant, which no comparison of the times tells from either
+    repository, write nothing. Red before: `platform` on the row. One that is newer than the time the name was taken is
+    of the repository that has the name and is written, as before."""
+    world = scene.world
+    number = 12 if by_request else 11  # the request adds a row; the walk finds the row a read wrote
+    start = world.clock()
+    registered = start + timedelta(seconds=later)
+    with world.pool.connection() as own, own.transaction():
+        between = Between(own, created.KNOWN, lambda: taken(scene))
+        if by_request:
+            own.execute("SET LOCAL lock_timeout = '2s'")
+            done = created.keep(between, UUID(ORG), (NAME, number), HEAD, now=registered, home=ORG)
+        else:
+            found = [(UUID(ORG), NAME, number, registered, registered)]
+            done = bool(created._take(between, found, registered, ORG))
+    assert between.ran
+    kept_now = "SELECT github_id, name_taken_at FROM hub.covered_repo WHERE full_name = %s"
+    assert world.one(kept_now, NAME) == (75, start + timedelta(seconds=1))
+    assert done is written
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE number = %s AND platform", number) == (int(written),)
 
 
 def test_a_wake_while_a_pass_runs_counts_for_it_and_for_the_next(
