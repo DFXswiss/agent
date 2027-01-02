@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.signin.request.json",
+  "title": "device request body telegram.signin",
+  "description": "The sign-in of the owner's Telegram account for the agent vault in phases (ADR-4749 section 4, ADR-904 stage S2b). The hub stores a request of this kind, root or follow-up, only for the person's own sign-in or the person's agent with active full access. Root: the app's api_id and api_hash and the account's phone number; item is the tool's own note of the vault item the sign-in belongs to - the ID of an item, or the name, purpose, tags and collection of a new one - which the device only hands back. Follow-ups: code is the code Telegram sent to the account's own devices, password the two-step password of an account that has one. The device serves a follow-up only from the sender of its root.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "api_id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "api_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "phone": {
+          "type": "string",
+          "pattern": "^\\+[1-9][0-9]{6,15}$"
+        },
+        "item": {
+          "$ref": "#/$defs/note"
+        }
+      },
+      "required": [
+        "api_id",
+        "api_hash",
+        "phone",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{4,8}$"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "password"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "note": {
+      "description": "the vault item the sign-in belongs to: the ID of an item of kind telegram_account, or a new item without its fields (contracts/vault/telegram_account.json) in its collection",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "new": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^ *[!-~][ -~]*$",
+                  "maxLength": 120
+                },
+                "purpose": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "cred",
+                    "wg",
+                    "org"
+                  ]
+                },
+                "scope_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "org": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "name",
+                "scope",
+                "scope_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "new"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

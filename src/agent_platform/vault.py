@@ -45,7 +45,14 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   number, then the code Telegram sends and the two-step password where the account has one, one per line on stdin),
   stored as a new
   item of kind `telegram_account` or as the new fields of one (`--id`, sign in again); sessions then use it with
-  `telegram.find` and `telegram.send` once its policy allows the tool `telegram`.
+  `telegram.find` and `telegram.send` once its policy allows the tool `telegram`. In phases through a device
+  (`telegram_in_phases`: always in a session, else with `--request`, `--code-stdin`, `--password-stdin` or `--device`;
+  ADR-4749 section 4) it is the device request `telegram.signin`, every phase one call with its value on stdin: the
+  first sends api_id, api_hash and the phone number (one per line; a prompt only at a terminal) and the device asks
+  Telegram for the code; `--request <id> --code-stdin` sends the code, and for an account with a two-step password
+  `--request <id> --password-stdin` the password; the fields the device answers are sealed as above (`_phase_sealed`).
+  The hub stores such a request only for the person's own sign-in or the person's agent with active full access; that
+  Telegram sends the code to the account's own devices and asks its password stays Telegram's condition.
 - `vault send --id [--confirm]`: the owner's confirmation per message of `telegram.send` with the item, on or off
   (ADR-904 decision 8; `PUT /v1/vault/items/{id}/send`); `vault held` lists the sends the hub holds for the user -
   Telegram messages with their chat and text, and (stage S2a) mails with their recipients, subject and body (subject
@@ -76,7 +83,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import refusals
+from agent_platform import devicereq, refusals, relay
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -669,10 +676,196 @@ def telegram_sign_in(context: Context) -> dict[str, str]:
     raise PlatformError("internal")
 
 
+PHASE_REFUSALS = frozenset({"code", "password", "phone", "app", "flood", "refused"})
+"""The device's reasons of a `telegram.signin` Telegram refused: `telegram_refused` with the reason, as the sign-in in
+one process names them; `unreachable` is `telegram_unreachable`, every other failure `device_request_failed`."""
+PHASE_PROMPTS = {
+    "api_id": "api_id (my.telegram.org): ",
+    "api_hash": "api_hash: ",
+    "phone": "phone number (+<country><number>): ",
+}
+PHASE_WAITING: Mapping[str, str] = {
+    "waiting": "the device's first answer",
+    "code": "the code Telegram sends to the account's own devices: Telegram's condition of every sign-in",
+    "password": "the account's two-step password: Telegram's condition for an account that has one",
+}
+"""What a step of the sign-in in phases that has not ended waits for (`waiting_for` of the answer)."""
+PHASE_WAIT_S = 60
+
+
+def telegram_in_phases(args: Any) -> bool:
+    """Whether `vault telegram` runs through a device in phases (module docstring): in a session always - the
+    sign-in program needs a terminal that stays open -, else when an option of that form is given."""
+    if relay.relay_path() is not None or args.code_stdin or args.password_stdin:
+        return True
+    return args.request is not None or args.device is not None
+
+
+def _phase_lines(context: Context, names: Sequence[str]) -> list[str]:
+    """One line of standard input per name; a prompt on standard error only at a terminal. Fewer or more lines are
+    `invalid_argument` (`stdin`); nothing read is printed or put into an error."""
+    stream = context.stdin
+    lines: list[str] = []
+    if getattr(stream, "isatty", lambda: False)():
+        for name in names:
+            sys.stderr.write(PHASE_PROMPTS[name])
+            sys.stderr.flush()
+            lines.append(stream.readline().removesuffix("\n").removesuffix("\r"))
+        return lines
+    lines = [line.removesuffix("\r") for line in context.read_stdin().split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    if len(lines) != len(names):
+        raise PlatformError("invalid_argument", reason="stdin")
+    return lines
+
+
+def _phase_failed(prepared: dict[str, Any], found: dict[str, Any]) -> PlatformError:
+    """The failure of a `telegram.signin` the device ended (`PHASE_REFUSALS`)."""
+    reason = found.get("reason")
+    if reason in PHASE_REFUSALS:
+        return PlatformError("telegram_refused", reason=reason, request_id=prepared["id"])
+    if reason == "unreachable":
+        return PlatformError("telegram_unreachable", request_id=prepared["id"])
+    why = {} if reason is None else {"reason": reason}
+    return PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"], **why)
+
+
+def _phase_sealed(account: Account, found: dict[str, Any]) -> dict[str, Any]:
+    """Seal the fields of a finished `telegram.signin` into its item, as the sign-in in one process does: as the new
+    fields of the item the tool's note names, or as the new item it describes. A note out of form is `unverifiable`
+    (`response_invalid`) and fields out of form `invalid_argument` (`item`): nothing is stored."""
+    fields = {str(name): str(value) for name, value in found["fields"].items()}
+    forms = (
+        ("api_id", telegramform.API_ID_RE),
+        ("api_hash", telegramform.API_HASH_RE),
+        ("session", telegramform.SESSION_RE),
+    )
+    if any(pattern.fullmatch(fields.get(name, "")) is None for name, pattern in forms):
+        raise PlatformError("invalid_argument", reason="item")
+    note = found["item"]
+    if set(note) == {"id"} and isinstance(note["id"], str):
+        return _replaced(account, uuid_argument(note["id"]), fields)
+    new = note.get("new") if set(note) == {"new"} else None
+    known = {"name", "purpose", "tags", "scope", "scope_id", "org"}
+    if not isinstance(new, dict) or not {"name", "scope", "scope_id"} <= set(new) <= known:
+        raise unverified("response_invalid")
+    org = new.get("org")
+    where = Collection(str(new["scope"]), str(new["scope_id"]), None if org is None else str(org))
+    body: dict[str, Any] = {"name": new["name"], "fields": fields}
+    body |= {name: new[name] for name in ("purpose", "tags") if name in new}
+    if not valid_body(telegramform.KIND, body):
+        raise PlatformError("invalid_argument", reason="item")
+    stored = _seal_put(account, where, (uuid7(), telegramform.KIND), body, version=0, expires=None)
+    body.clear()
+    if stored is None:
+        raise PlatformError("hub_refused", hub_error="version_conflict")
+    return {**stored, "kind": telegramform.KIND, "name": new["name"], "scope": where.scope, "scope_id": where.scope_id}
+
+
+def _phase_step(prepared: dict[str, Any], root: str | None, found: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a step of the sign-in in phases that has not ended: what it waits for and the command that
+    answers it. `root` is the request phase one answered, None when this call read a follow-up alone."""
+    step = str(found["step"])
+    first = "<the request_id of the first call>" if root is None else root
+    command = f"agent-platform vault telegram --request {first}"
+    then = {
+        "code": f"{command} --code-stdin (the code on stdin)",
+        "password": f"{command} --password-stdin (the password on stdin)",
+    }.get(step, f"agent-platform vault telegram --request {prepared['id']} --wait {PHASE_WAIT_S}")
+    result = {"request_id": root or prepared["id"], "device_id": prepared["device"], "step": step}
+    if root is not None and prepared["id"] != root:
+        result["follow_up_id"] = prepared["id"]
+    return {**result, "waiting_for": PHASE_WAITING.get(step, PHASE_WAITING["waiting"]), "next": then}
+
+
+def _phase_start(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """Phase one of `vault telegram` through a device: the root of `telegram.signin` with the app and the phone number
+    from stdin; the device asks Telegram for the code."""
+    devicereq.check_wait(args.wait)
+    if (args.id is None) == (args.name is None) or (args.id is not None and (args.wg or args.org or args.tag)):
+        raise PlatformError("invalid_argument", reason="telegram")
+    note: dict[str, Any]
+    if args.id is not None:
+        item_id = uuid_argument(args.id)
+        header, stored_body = _verified(account, fetch(account, item_id))
+        stored_body.clear()
+        if str(header["kind"]) != telegramform.KIND:
+            raise PlatformError("invalid_argument", reason="kind")
+        note = {"id": item_id}
+    else:
+        where = collection(account, args)
+        new: dict[str, Any] = {"name": args.name, "scope": where.scope, "scope_id": where.scope_id}
+        new |= {} if where.org is None else {"org": where.org}
+        new |= {} if args.purpose is None else {"purpose": args.purpose}
+        new |= {"tags": list(args.tag)} if args.tag else {}
+        shown = {name: new[name] for name in ("name", "purpose", "tags") if name in new}
+        # the name, purpose and tags are checked before Telegram sends a code; the fields are placeholders of the form
+        placeholder = {"api_id": "1", "api_hash": "0" * 32, "session": "1" + "A" * 352}
+        if not valid_body(telegramform.KIND, {**shown, "fields": placeholder}):
+            raise PlatformError("invalid_argument", reason="item")
+        note = {"new": new}
+    api_id, api_hash, phone = _phase_lines(context, ("api_id", "api_hash", "phone"))
+    forms = (("api_id", api_id, telegramform.API_ID_RE), ("api_hash", api_hash, telegramform.API_HASH_RE))
+    for name, value, pattern in (*forms, ("phone", phone, telegramform.PHONE_RE)):
+        if pattern.fullmatch(value) is None:
+            raise PlatformError("invalid_argument", reason=name)
+    body = {"api_id": api_id, "api_hash": api_hash, "phone": phone, "item": note}
+    target = devicereq.choose_device(account, args.device)
+    prepared = devicereq.submit(account, target, devicereq.TELEGRAM_SIGNIN, body)
+    body.clear()
+    found = devicereq.wait(account, prepared, args.wait, frozenset({"code", "failed"}))
+    if found["step"] == "failed":
+        raise _phase_failed(prepared, found)
+    return _phase_step(prepared, prepared["id"], found)
+
+
+def _phase_resume(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """A later phase of `vault telegram` through a device: the code (`--code-stdin`) or the two-step password
+    (`--password-stdin`) from stdin goes to the device as a follow-up of the request, and the fields of a sign-in that
+    finished are sealed (`_phase_sealed`). With neither option the request is only read again."""
+    devicereq.check_wait(args.wait)
+    if args.code_stdin and args.password_stdin:
+        raise PlatformError("invalid_argument", reason="telegram")
+    prepared = devicereq.resume(account, args.request, (devicereq.TELEGRAM_SIGNIN,))
+    root: str | None = None
+    steps = frozenset({"code", "password", "done", "failed"})
+    if args.code_stdin or args.password_stdin:
+        name = "code" if args.code_stdin else "password"
+        text = context.read_stdin().removesuffix("\n").removesuffix("\r")
+        valid = (
+            telegramform.CODE_RE.fullmatch(text) is not None
+            if name == "code"
+            else 1 <= len(text) <= telegramform.MAX_PASSWORD and "\n" not in text
+        )
+        if not valid:
+            raise PlatformError("invalid_argument", reason=name)
+        root = prepared["id"]
+        target = (prepared["device"], prepared["keys"])
+        prepared = devicereq.submit(account, target, devicereq.TELEGRAM_SIGNIN, {name: text}, root)
+        steps = frozenset({"password", "done", "failed"})
+    found = devicereq.wait(account, prepared, args.wait, steps)
+    if found["step"] == "failed":
+        raise _phase_failed(prepared, found)
+    if found["step"] == "done":
+        stored = _phase_sealed(account, found)
+        found.clear()
+        return {"request_id": root or prepared["id"], **stored}
+    return _phase_step(prepared, root, found)
+
+
 def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`vault telegram`: sign in to the owner's Telegram account on this computer (`agent_platform.telegramlogin`) and
     store it as a new `telegram_account` item (`--name`, as `vault add`) or as the new fields of one (`--id`, as
-    `vault rotate`); the fields are never printed."""
+    `vault rotate`); the fields are never printed. In phases through a device (`telegram_in_phases`; ADR-4749 section
+    4) every phase is one call: the app and the phone number, then the code, then the two-step password where the
+    account has one, each from stdin."""
+    if args.request is not None:
+        return _phase_resume(account, args, context)
+    if telegram_in_phases(args):
+        if args.code_stdin or args.password_stdin:
+            raise PlatformError("invalid_argument", reason="telegram")  # a code or password belongs to a request
+        return _phase_start(account, args, context)
     if (args.id is None) == (args.name is None) or (args.id is not None and (args.wg or args.org or args.tag)):
         raise PlatformError("invalid_argument", reason="telegram")
     if args.id is not None:
@@ -919,6 +1112,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
     sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
     _collection_options(sub)
+    sub.add_argument("--request", help="continue the sign-in of this request (the ID an earlier call answered)")
+    sub.add_argument("--code-stdin", action="store_true", help="with --request: the code Telegram sent, from stdin")
+    sub.add_argument("--password-stdin", action="store_true", help="with --request: the two-step password, from stdin")
+    sub.add_argument("--device", help="the execution device that signs in (default: an online one of the user)")
+    sub.add_argument("--wait", type=int, default=PHASE_WAIT_S, help="seconds to wait for the device (0-600)")
     sub = tree.command(
         group,
         "send",

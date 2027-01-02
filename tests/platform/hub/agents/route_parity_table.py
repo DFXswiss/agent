@@ -286,7 +286,6 @@ ELSEWHERE: Mapping[str, str] = {
     "D11": "the runner alone",
     "D12": "the runner alone",
     "D14": "repaired with this guard: the case `automation_actor`",
-    "D15": "the tool alone",
 }
 """The rows of ADR-4749 section 4 no writing route of the hub shows as a kept step, and why."""
 

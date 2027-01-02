@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/mailbox.signin.response.json",
+  "title": "device response body mailbox.signin",
+  "description": "Plaintext body of a device response to mailbox.signin (ADR-4749 section 4). authorize: the provider's authorization address of this attempt; what its page asks of the account's owner is the provider's condition. done (final, to the follow-up with the redirected address): the refresh token with the client and the tool's note of the mailbox as the root carried them, so the tool seals the record in another call than the one that started the sign-in. failed (final): code with a fixed reason of the device - request (a body out of form), address (the token endpoint is no public https address), callback (not the redirect of this attempt), denied (the provider granted nothing), state (another attempt's), token_refused, no_refresh_token, unreachable, timeout. Sealed to the requester like every response; the hub never reads it.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "authorize"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]{1,2040}$"
+        }
+      },
+      "required": [
+        "step",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "refresh_token": {
+          "type": "string",
+          "pattern": "^[!-~]{1,4096}$"
+        },
+        "client": {
+          "$ref": "mailbox.signin.request.json#/$defs/client"
+        },
+        "mailbox": {
+          "$ref": "mailbox.signin.request.json#/$defs/note"
+        }
+      },
+      "required": [
+        "step",
+        "refresh_token",
+        "client",
+        "mailbox"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "request",
+            "address",
+            "callback",
+            "denied",
+            "state",
+            "token_refused",
+            "no_refresh_token",
+            "unreachable",
+            "timeout"
+          ]
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

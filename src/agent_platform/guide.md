@@ -2448,6 +2448,9 @@ agent-platform mailbox delete --id <mailbox_id>
 # a mailbox that allows only the provider's own sign-in: sign in once in your browser with your own client
 printf '%s' "$CLIENT_SECRET" | agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin --name work --email you@example.com --wg <wg_id>
 agent-platform mailbox signin --id <mailbox_id>                  # sign in again (also: replace a password by the provider's sign-in)
+# the same in two phases through a device (an agent with full access, also in a session)
+printf '%s' "$CLIENT_SECRET" | agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin --name work --email you@example.com --wg <wg_id> --out page.txt
+agent-platform mailbox signin --request <request_id> --callback-stdin < callback.txt   # the address the provider redirected to
 ```
 
 `mailbox signin` (ADR-904 stage S2c) is for a mailbox whose provider allows only its own sign-in (no IMAP password).
@@ -2477,6 +2480,14 @@ secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_
 mailbox, releases and deletes it, but has no sign-in form.
 Such a mailbox serves `mail.find`, not the automatic login of a
 subscription.
+In two phases (ADR-4749, device request `mailbox.signin`) a device of yours holds the state and the PKCE verifier instead of a listener.
+The form is taken in a session, or with `--show-page`, `--out FILE`, `--device`, `--request` or `--callback-stdin`; without them the command stays the one process above.
+Phase one answers `request_id`, `step: "authorize"`, `waiting_for` and `next`; the provider's page address is given out only with `--show-page` (in `secret_fields` of the answer) or `--out FILE` (mode `0600`), never in a text, on stderr or to a browser the tool starts.
+Whoever signs in at the provider's page ends on a loopback address that loads nothing: that whole address, one line on stdin, is phase two (`--request <request_id> --callback-stdin`).
+The device compares the state, exchanges the code and answers the refresh token sealed; the tool seals it into the mailbox and prints no token.
+Only you or your own agent with active full access may start or continue such a sign-in (`forbidden` otherwise); each start is in the audit with agent and person, and you get a notice.
+What the provider's page demands of a human (a check for humans, a second factor, a passkey) is the provider's condition, not a refusal of the platform.
+A sign-in not finished within the device's time ends with `sign_in_failed`; start phase one again.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose.
@@ -2777,7 +2788,18 @@ agent-platform vault send --id <item_id> --confirm               # optional: con
 agent-platform vault held                                        # messages that wait, with chat and text
 agent-platform vault decide --operation <operation_id>           # send it (or --deny)
 agent-platform vault telegram --id <item_id>                     # sign in again (signed out, new phone)
+# the same in phases through a device (an agent with full access, also in a session); every value comes from stdin
+agent-platform vault telegram --name telegram --device <device_id> < account.txt   # api_id, api_hash, phone: one per line
+agent-platform vault telegram --request <request_id> --code-stdin < code.txt
+agent-platform vault telegram --request <request_id> --password-stdin < password.txt   # only when the answer asks for it
 ```
+
+In phases (ADR-4749, device request `telegram.signin`) the runner of a device asks Telegram for the code and keeps the connection until the sign-in ends.
+Phase one answers `request_id`, `step: "code"`, `waiting_for` and `next`; the code Telegram sends to the account's other devices is Telegram's condition, not a refusal of the platform.
+Phase two answers the item's ID with the session sealed into the vault, or `step: "password"` when the account has a two-step password.
+A wrong code or password ends the sign-in (`telegram_refused` with the reason); start again with phase one.
+Only you or your own agent with active full access may start or continue it; a device without the Telegram client library answers `device_request_failed` with the reason `library_missing`.
+No value of the sign-in is in an answer text, on stderr, in a log or in a command-line argument.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session.

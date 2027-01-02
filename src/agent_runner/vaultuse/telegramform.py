@@ -40,6 +40,12 @@ API_ID_RE = re.compile(r"[1-9][0-9]{0,9}")
 API_HASH_RE = re.compile(r"[0-9a-f]{32}")
 SESSION_RE = re.compile(r"1[A-Za-z0-9_-]{340,380}={0,2}")
 CHAT_RE = re.compile(r"me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19}")
+PHONE_RE = re.compile(r"\+[1-9][0-9]{6,15}")
+CODE_RE = re.compile(r"[0-9]{4,8}")
+MAX_PASSWORD = 256
+"""What a sign-in of the account takes from its owner (`agent_platform.telegramlogin`, the device request
+`telegram.signin`): the phone number in international form, the code Telegram sent, and the two-step password of at
+most this many characters."""
 SESSION_BYTES = {263: 4, 275: 16}
 """The decoded length of a session and the length of its address (IPv4, IPv6): 1 + address + 2 + 256 bytes."""
 PUBLIC: Callable[[str], bool] = address.public

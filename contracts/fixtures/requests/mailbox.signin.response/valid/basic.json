@@ -1,0 +1,4 @@
+{
+  "step": "authorize",
+  "url": "https://login.example.org/oauth2/authorize?response_type=code&client_id=example-client&state=example-state"
+}

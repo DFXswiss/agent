@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/mailbox.signin.request.json",
+  "title": "device request body mailbox.signin",
+  "description": "The sign-in of a mailbox at its provider in two phases (ADR-4749 section 4, ADR-904 stage S2c). The hub stores a request of this kind, root or follow-up, only for the person's own sign-in or the person's agent with active full access. Root: client is the owner's client at the provider; mailbox is the tool's own note of where the sign-in belongs, which the device only hands back. Follow-up: callback is the address the provider sent the browser to, with its code and state. The device serves a follow-up only from the sender of its root.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/client"
+        },
+        "mailbox": {
+          "$ref": "#/$defs/note"
+        }
+      },
+      "required": [
+        "client",
+        "mailbox"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "callback": {
+          "type": "string",
+          "pattern": "^http://[!-~]{1,8185}$"
+        }
+      },
+      "required": [
+        "callback"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "client": {
+      "type": "object",
+      "description": "the owner's client at the provider: the fields of the mailbox's oauth (contracts/credentials/mailbox.json) without a refresh token, the provider's extra authorization parameters and the host of the loopback redirect the provider matches without a port",
+      "properties": {
+        "authorize_url": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[!-~]{0,1024})?$",
+          "maxLength": 1292
+        },
+        "token_url": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[!-~]{0,1024})?$",
+          "maxLength": 1292
+        },
+        "client_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,512}$"
+        },
+        "scope": {
+          "type": "string",
+          "pattern": "^[!-~]([ -~]{0,1022}[!-~])?$"
+        },
+        "client_secret": {
+          "type": "string",
+          "pattern": "^[!-~]{1,512}$"
+        },
+        "extra": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[!-~]{1,1024}$"
+          }
+        },
+        "redirect_host": {
+          "type": "string",
+          "enum": [
+            "127.0.0.1",
+            "localhost"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "microsoft",
+            "google"
+          ]
+        }
+      },
+      "required": [
+        "authorize_url",
+        "token_url",
+        "client_id",
+        "scope",
+        "redirect_host"
+      ],
+      "additionalProperties": false
+    },
+    "note": {
+      "description": "where the sign-in belongs: the ID of a mailbox, or a new mailbox without its sign-in",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "new": {
+              "$ref": "#/$defs/new_mailbox"
+            }
+          },
+          "required": [
+            "new"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "new_mailbox": {
+      "type": "object",
+      "description": "the body of a new mailbox (contracts/credentials/mailbox.json) without its sign-in",
+      "properties": {
+        "imap_host": {
+          "$ref": "../credentials/mailbox.json#/$defs/imap_host"
+        },
+        "imap_port": {
+          "$ref": "../credentials/mailbox.json#/$defs/imap_port"
+        },
+        "imap_user": {
+          "$ref": "../credentials/mailbox.json#/$defs/imap_user"
+        },
+        "email": {
+          "$ref": "../credentials/mailbox.json#/$defs/email"
+        },
+        "name": {
+          "$ref": "../credentials/mailbox.json#/$defs/name"
+        },
+        "purpose": {
+          "$ref": "../credentials/mailbox.json#/$defs/purpose"
+        },
+        "use": {
+          "$ref": "../credentials/mailbox.json#/$defs/use"
+        }
+      },
+      "required": [
+        "imap_host",
+        "imap_port",
+        "imap_user",
+        "email",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

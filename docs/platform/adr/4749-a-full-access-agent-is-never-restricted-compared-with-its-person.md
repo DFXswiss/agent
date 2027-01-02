@@ -10,6 +10,11 @@ It supersedes every earlier decision that keeps a step of the platform for the p
 
 (Numbered after its pull request, `adr/README.md`.)
 
+Amended on 2027-01-02 with pull request #5663: the entry D15 of section 4, the sign-ins `mailbox signin` and `vault telegram`, is opened and left the list.
+Both run in phases through a device for the person and for the person's agent with full access, and for nobody else: the hub stores a request of the kinds `mailbox.signin` and `telegram.signin`, root or follow-up, only after the check of section 7 inside its transaction, and the device serves a follow-up only from the sender of its root.
+No step of either sign-in asks the person's confirmation with a passkey, so none takes the agent's own proof (`agents/proof.py`).
+What their providers demand stays theirs (section 6).
+
 ## Context
 
 - The page that connects an agent tells the person that the agent gets full access and can do everything they can.
@@ -281,20 +286,6 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.
   Blocks today: nothing; before, a rule took the change of an agent for the change of nobody.
   Set by: [ADR-906](906-work-management.md), "The actor of a trigger", in its text before 2026-12-31.
-- **D15, the two sign-ins that run on the computer of the tool: not opened yet.**
-  Both are not opened yet and are opened by a following pull request; until then they stay named here as open.
-  `mailbox signin` is opened when the listener runs where the platform reaches it and its page is answered to the agent as the other sign-in pages are (`src/agent_platform/signinpage.py`).
-  `vault telegram` is opened when the agent gives phone, code and password without a terminal prompt, no plain value in a log, a text or an argument, and the session's image carries the client library.
-  Place: `src/agent_platform/mailsignin.py` with `mailboxes.py`, and `telegramlogin.py` with `vault.py`.
-  Blocks: `mailbox signin` needs a listener on the computer of the tool and names its page only on the terminal; `vault telegram` reads phone, code and password from the terminal while it runs.
-  In the session of the hosted orchestrator the tool refuses both altogether (`src/agent_platform/relay.py`): the guest has neither the listener's browser nor the client library of the Telegram sign-in.
-  Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), and `claude login` and `program login` run in a session.
-  The click into a provider's check for humans stays with a human.
-  That is the provider's condition (section 6), not a limit of the platform: the platform sets no rule of its own against the agent here.
-  The agent learns at once what the login waits for: the tool answers `not_done` with `provider_asks_human`, the state of the login and the closest ways, without waiting for the device.
-  The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
-  The device answers that request `needs_human` and does not click.
-  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
 ### 5. Superseded decisions
 
@@ -332,8 +323,13 @@ The platform then offers the closest possible way and names it.
   Closest way: a further agent or another sign-in method of the account, and an authenticator at the agent's computer where there is one.
 - **A provider's check for humans** ([E-39](../KONZEPT.md#e-39)).
   The provider asks for a human, so the platform gives a program no answer to it.
+  The platform sets no rule of its own against the agent here: the tool answers an agent's click at once `not_done` with `provider_asks_human`, the state of the login and the closest ways, and the device answers the request `needs_human` and does not click.
+  The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
   Closest way: `subscriptions check --relay`, `subscriptions login --automatic`, a login that exists already, or an API key.
 - **The sign-in at a model provider, a mailbox provider, GitHub's device page or Telegram.**
+  The provider's page asks for the account's owner, and Telegram sends its code to the owner's devices and asks the owner's two-step password.
+  The platform hands the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), takes what the provider gave back from the agent's standard input, and names in every answer what the sign-in waits for.
+  `mailbox signin` and `vault telegram` run that way in phases through a device (the device requests `mailbox.signin` and `telegram.signin`, 11-agent-access.md section 8.4), in a session as anywhere: the redirected address of the mailbox's provider, and Telegram's code and password, each arrive in a call of their own.
   Closest way: a stored login, token or key; `github connect --token` and `--from-gh` for GitHub, and `mailbox add` for a mailbox with a password.
 - **The list of keys on a device that receives a deploy.**
   Its operator writes it there by hand, for a person's key as for an agent's.

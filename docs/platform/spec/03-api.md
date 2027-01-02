@@ -4644,7 +4644,9 @@ and status only and not retried; the notification stays in the app.
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     a `telegram.link` (ADR-706 §3) differs: one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise);
-    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726)
+    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726);
+    a `mailbox.signin` and a `telegram.signin` (ADR-4749 section 4; the sign-in of a mailbox and of a Telegram account of the person's own in phases, 05-runner.md §11.9), root or follow-up, are stored only for the person's own sign-in or the person's agent that is active and has full access (`403 forbidden` otherwise, `401 key_revoked` for a revoked agent):
+    the hub asks that inside the transaction that stores the request (`agents.fullaccess.require_active_full`, ADR-4880), after the request's rows are locked and before the row and its audit row are written, and for an identical repeat as well, which then stores nothing
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)

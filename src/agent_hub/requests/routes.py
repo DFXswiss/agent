@@ -12,6 +12,12 @@
 
 `POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`).
 
+A request of `POST /v1/device-requests` that signs an account of the person's own in at its provider
+(`store.PERSON_SIGNINS`: `mailbox.signin`, `telegram.signin`; ADR-4749 section 4), root or follow-up, is stored only for
+the person's own sign-in or the person's agent that is active and has full access inside the transaction
+(`agents.fullaccess.require_active_full`, ADR-4880): `403 forbidden` for an agent of a session and every other caller,
+`401 key_revoked` for a revoked agent. The person is told at once, as of every device request of an agent.
+
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
@@ -41,6 +47,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents.fullaccess import require_active_full
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
@@ -193,6 +200,14 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
     org = None if body.org_id is None else UUID(body.org_id)
     slot = None if body.slot is None else UUID(body.slot)
 
+    def admit(connection: Any) -> None:
+        # a sign-in of the person's own account (`store.PERSON_SIGNINS`, ADR-4749 section 4): the person's own sign-in,
+        # or the person's agent that is active and has full access now, held until this transaction ends (ADR-4880)
+        if principal.kind == "agent":
+            require_active_full(connection, principal)
+        elif principal.kind != "session":
+            raise HubError("forbidden")
+
     def work(connection: Any) -> tuple[store.Created, list[Notification]]:
         sender = actor(principal)  # the user's own-identity agent signs as itself (ADR-082)
         created = store.create_request(
@@ -207,6 +222,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             kinds=store.request_kinds(context.config.features),
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
             org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
+            admit=admit,
         )
         require_computer(principal, created.row)
         if created.replayed:

@@ -357,7 +357,78 @@ def _telegram_link(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and set(body) == {"step"}
 
 
+MAILBOX_SIGNIN, TELEGRAM_SIGNIN = "mailbox.signin", "telegram.signin"
+"""The sign-ins of an account of the person's own in phases (ADR-4749 section 4): a mailbox at its provider
+(`agent_platform.mailboxes`) and the Telegram account of the vault (`agent_platform.vault`)."""
+REFRESH_TOKEN_RE = re.compile(r"[!-~]{1,4096}")
+FAILURE_REASONS: dict[str, frozenset[str]] = {
+    MAILBOX_SIGNIN: frozenset(
+        {
+            "request",
+            "address",
+            "callback",
+            "denied",
+            "state",
+            "token_refused",
+            "no_refresh_token",
+            "unreachable",
+            "timeout",
+        }
+    ),
+    TELEGRAM_SIGNIN: frozenset(
+        {
+            "request",
+            "library_missing",
+            "code",
+            "password",
+            "phone",
+            "app",
+            "flood",
+            "refused",
+            "unreachable",
+            "timeout",
+        }
+    ),
+}
+"""The kinds whose `failed` may name a `reason` beside its code, and the reasons: a fixed word of the device
+(`contracts/requests/<kind>.response.json`), never a value of the sign-in."""
+
+
+def _mailbox_signin(body: dict[str, Any]) -> bool:
+    """`contracts/requests/mailbox.signin.response.json`: the provider's page of phase one, or the refresh token of
+    phase two with the client and the tool's note of the mailbox, which the device hands back (`failed` is checked for
+    every kind). The record's own form is checked where it is sealed (`mailboxes`)."""
+    if body.get("step") == "authorize":
+        return _keys(body, {"step", "url"}) and _match(body.get("url"), PROGRAM_URL_RE)
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "refresh_token", "client", "mailbox"})
+        and _match(body["refresh_token"], REFRESH_TOKEN_RE, 4096)
+        and isinstance(body["client"], dict)
+        and isinstance(body["mailbox"], dict)
+    )
+
+
+def _telegram_signin(body: dict[str, Any]) -> bool:
+    """`contracts/requests/telegram.signin.response.json`: the device waits for the code or the two-step password, or
+    the signed-in account's fields with the tool's note of the item (`failed` is checked for every kind). The item's
+    own form is checked where it is sealed (`vault`)."""
+    if body.get("step") in ("code", "password"):
+        return _keys(body, {"step"})
+    fields = body.get("fields")
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "fields", "item"})
+        and isinstance(fields, dict)
+        and set(fields) == {"api_id", "api_hash", "session"}
+        and all(isinstance(value, str) and 1 <= len(value) <= 1024 for value in fields.values())
+        and isinstance(body["item"], dict)
+    )
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    MAILBOX_SIGNIN: _mailbox_signin,
+    TELEGRAM_SIGNIN: _telegram_signin,
     "github.connect": _github,
     "claude.login": _login,
     PROGRAM_LOGIN: _program_login,
@@ -378,7 +449,14 @@ def response_body(kind: str, body: object) -> dict[str, Any] | None:
     if not isinstance(body, dict):
         return None
     if body.get("step") == "failed":
-        return body if _keys(body, {"step", "code"}) and body.get("code") in FAILURE_CODES else None
+        reasons = FAILURE_REASONS.get(kind, frozenset())
+        named = frozenset({"reason"}) if reasons else frozenset()
+        valid = (
+            _keys(body, {"step", "code"}, named)
+            and body.get("code") in FAILURE_CODES
+            and ("reason" not in body or (isinstance(body["reason"], str) and body["reason"] in reasons))
+        )
+        return body if valid else None
     return body if CHECKS[kind](body) else None
 
 

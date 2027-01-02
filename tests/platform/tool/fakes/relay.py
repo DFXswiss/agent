@@ -47,6 +47,8 @@ KINDS = (
     "program.login",
     "credential.check",
     "mailbox.check",
+    "mailbox.signin",
+    "telegram.signin",
     "vnc.open",
     "mac.restore",
     "process.profile",

@@ -187,6 +187,14 @@ async def _post(target: web.Target, address: str, body: bytes) -> tuple[int, dic
     return status, found if isinstance(found, dict) else {}
 
 
+async def token_request(target: web.Target, form: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    """One form sent to a token endpoint under the rules of steps 1 and 2 of the module docstring - the host resolves
+    to public internet addresses only, no redirect followed, no environment proxy, the device's trust store, the answer
+    bounded, nothing logged: the status and the answer's JSON object. The sign-in of a mailbox exchanges its code this
+    way (`agent_runner.mail.requests`); `OperationFailed` as `checked` and `_post` raise it."""
+    return await _post(target, await checked(target.host, target.port), urlencode(dict(form)).encode())
+
+
 def _refusal(status: int, answer: Mapping[str, Any], record_id: str) -> OperationFailed:
     """The failure of an answer without a usable access token (module docstring, step 3)."""
     error = answer.get("error") if status in (400, 401) else None

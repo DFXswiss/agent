@@ -394,3 +394,16 @@ describe('process.profile, terminal.attach (ADR-544) and browser.operate (ADR-52
     expect(checkResponseBody('browser.operate', { step: 'failed', code: 'no_session' })).not.toBeNull();
   });
 });
+
+describe('mailbox.signin and telegram.signin (ADR-4749 D15)', () => {
+  it('are never sent by the browser, which reads no step of them', () => {
+    for (const kind of ['mailbox.signin', 'telegram.signin'] as const) {
+      expect(isRequestKind(kind)).toBe(true);
+      expect(validRequestBody(kind, { callback: 'http://127.0.0.1:50000/?code=c&state=s' }, true)).toBe(false);
+      expect(validRequestBody(kind, { code: '12345' }, true)).toBe(false);
+      expect(checkResponseBody(kind, { step: 'authorize', url: 'https://login.example/authorize' })).toBeNull();
+      expect(checkResponseBody(kind, { step: 'code' })).toBeNull();
+      expect(checkResponseBody(kind, { step: 'done', refresh_token: 'r' })).toBeNull();
+    }
+  });
+});

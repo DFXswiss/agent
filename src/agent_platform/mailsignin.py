@@ -36,26 +36,24 @@ instead.
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import secrets
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import open_browser, serve_loopback
+from agent_runner.mail import signin
 
 SIGN_IN_TIMEOUT_S = 300.0
 TOKEN_TIMEOUT_S = 30.0
 CALLBACK = "/"
-LOOPBACK = "127.0.0.1"
-LOCALHOST = "localhost"
+LOOPBACK = signin.LOOPBACK
+LOCALHOST = signin.LOCALHOST
 DONE_PAGE = b"<!doctype html><title>Signed in</title><p>The sign-in is done. Return to the terminal.</p>"
 FAILED_PAGE = b"<!doctype html><title>Not signed in</title><p>The sign-in did not finish. Return to the terminal.</p>"
 
@@ -108,11 +106,9 @@ class Client:
     redirect_host: str = LOOPBACK
 
 
-def pkce() -> tuple[str, str]:
-    """A code verifier (43 to 128 characters of the unreserved set) and its `S256` challenge."""
-    verifier = secrets.token_urlsafe(64)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    return verifier, challenge
+pkce = signin.pkce
+"""A code verifier and its `S256` challenge: the shared flow's (`agent_runner.mail.signin`), which the device request
+`mailbox.signin` runs as well."""
 
 
 def _handler(found: dict[str, str], done: Callable[[], None]) -> type[BaseHTTPRequestHandler]:
@@ -145,23 +141,15 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
     (`pairing.serve_loopback`), which bounds every connection by the time left."""
     found: dict[str, str] = {}
     verifier, challenge = pkce()
-    state = secrets.token_urlsafe(24)
+    state = signin.new_state()
     redirects: list[str] = []
 
     def ready(port: int) -> None:
-        redirect = f"http://{client.redirect_host}:{port}"
+        redirect = signin.redirect_address(client.redirect_host, port)
         redirects.append(redirect)
-        query = {
-            "response_type": "code",
-            "client_id": client.client_id,
-            "redirect_uri": redirect,
-            "scope": client.scope,
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            **client.extra,
-        }
-        url = f"{client.authorize_url}?{urlencode(query)}"
+        url = signin.authorize_address(
+            client.authorize_url, client.client_id, client.scope, redirect, state, challenge, client.extra
+        )
         print(f"agent-platform: sign in to the mailbox in the browser ({int(timeout)} s): {url}", file=sys.stderr)
         browse(environ, url, f"agent-platform: open {url}")
 
@@ -169,24 +157,15 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
     both = client.redirect_host == LOCALHOST  # a browser may resolve `localhost` to `::1`
     serve_loopback(lambda _port, done: _handler(found, done), ready, timeout, expired, ipv6=both)
     redirect = redirects[0]
-    if "code" not in found:
-        raise PlatformError("sign_in_failed", reason="denied")
-    if not secrets.compare_digest(found.get("state", "").encode(), state.encode()):
-        raise PlatformError("sign_in_failed", reason="state")
-    return found["code"], redirect, verifier
+    try:
+        return signin.granted_code(found, state), redirect, verifier
+    except signin.SignInFailed as failed:
+        raise PlatformError("sign_in_failed", reason=failed.reason) from None
 
 
 def _exchange(client: Client, code: str, redirect: str, verifier: str) -> str:
     """Step 4 of the module docstring: the refresh token."""
-    form = {
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect,
-        "client_id": client.client_id,
-        "code_verifier": verifier,
-    }
-    if client.client_secret is not None:
-        form["client_secret"] = client.client_secret
+    form = signin.exchange_form(client.client_id, client.client_secret, code, redirect, verifier)
     try:
         response = httpx.post(
             client.token_url,
@@ -201,12 +180,10 @@ def _exchange(client: Client, code: str, redirect: str, verifier: str) -> str:
         answer = response.json()
     except ValueError:
         answer = None
-    if response.status_code != 200 or not isinstance(answer, dict):
-        raise PlatformError("sign_in_failed", reason="token_refused")
-    refresh = answer.get("refresh_token")
-    if not isinstance(refresh, str) or not refresh.isascii() or not refresh.isprintable() or " " in refresh:
-        raise PlatformError("sign_in_failed", reason="no_refresh_token")
-    return refresh
+    try:
+        return signin.refresh_token(response.status_code, answer)
+    except signin.SignInFailed as failed:
+        raise PlatformError("sign_in_failed", reason=failed.reason) from None
 
 
 def authorize(client: Client, environ: Mapping[str, str], *, timeout: float | None = None) -> str:

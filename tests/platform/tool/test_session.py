@@ -402,8 +402,6 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         # (`test_step_confirmation.py` of the tool)
         ["recovery", "new"],
         ["passkey", "add"],
-        ["vault", "telegram"],
-        ["mailbox", "signin", "--id", "x"],
         ["rules", "sync"],
         ["device", "profile", "--device", "d"],
         # options of one command that act on this computer, also abbreviated
@@ -494,6 +492,14 @@ PARITY = [
     ["github", "connect", "--show-page"],
     ["subscriptions", "login", "--id", "s", "--show-page"],
     ["subscriptions", "check", "--request", "r", "--click", "0.1,0.2"],
+    # ADR-4749 section 4: the sign-ins of the person's own account in phases through a device, each value on stdin;
+    # the hub decides who may send them (`agent_hub.requests.store.PERSON_SIGNINS`)
+    ["mailbox", "signin", "--id", "x", "--show-page"],
+    ["mailbox", "signin", "--provider", "google", "--client-id", "c", "--client-secret-stdin", "--name", "n"],
+    ["mailbox", "signin", "--request", "r", "--callback-stdin"],
+    ["vault", "telegram", "--name", "telegram"],
+    ["vault", "telegram", "--request", "r", "--code-stdin"],
+    ["vault", "telegram", "--request", "r", "--password-stdin"],
     ["--help"],
     ["--version"],
     ["task", "--help"],

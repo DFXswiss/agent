@@ -245,6 +245,10 @@ class Incoming:
     """The requester is a person with its own identity acting for the owner, never an agent (ADR-100 section 4, E-39):
     the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
     organization - the only senders whose click into a check for humans and whose consents count."""
+    access: str | None = None
+    """An agent's kind of access as the verified log proves it (`Principal.access`, ADR-4880): `full`, `session`, or
+    None for a person and for an agent whose log entry names no kind. A handler of an act of the person's own reads it
+    to refuse an agent the log proves to be a session's (`Flow.session_agent`); the hub decides the rest."""
 
     @property
     def slot(self) -> object:
@@ -302,6 +306,14 @@ class Flow:
     def person(self) -> bool:
         """The requester is a person acting for the owner with its own identity, never an agent (`Incoming.person`)."""
         return self.request.person
+
+    @property
+    def session_agent(self) -> bool:
+        """The requester is an agent the verified log proves to have a session's access only (`Incoming.access`): a
+        handler of an act of the person's own (a sign-in of the person's account, ADR-4749 section 4) serves none. An
+        agent whose log entry names no kind is not refused here: the hub's row decides for it before the request
+        exists (`agent_hub.agents.fullaccess.require_active_full`)."""
+        return self.request.access == "session"
 
     @property
     def body(self) -> dict[str, Any]:
@@ -685,6 +697,7 @@ class RequestService:
             user_kem=b64u_decode(principal.kem),
             owner=owner,
             person=person,
+            access=principal.access if principal.kind == AGENT else None,
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------

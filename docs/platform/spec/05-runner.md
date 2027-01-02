@@ -5809,6 +5809,43 @@ The writers of a login (`credentials/subscriptions.py` `store_login`, `credentia
 The device announces the feature `subscriptions.addresses`.
 The address, the token and the keys are never logged.
 
+### 11.9 `mailbox.signin` and `telegram.signin` – a sign-in of the person's own account in phases (ADR-4749 §4)
+
+Two kinds sign an account of the person in without a process of the caller that stays: every phase is one request of the agent tool (`agent-platform mailbox signin`, `agent-platform vault telegram`, 11-agent-access.md §8.4), the root and then its follow-ups.
+The contracts are `contracts/requests/mailbox.signin.*` and `contracts/requests/telegram.signin.*`.
+
+- **Who.**
+  The hub stores a request of these kinds, root or follow-up, only for the person's own sign-in or the person's agent that is active and has full access when the request is stored (`03-api.md` §4.10).
+  The device adds what it proves itself: an agent whose verified log entry names a session's access is answered `failed` `forbidden` (`Flow.session_agent`).
+  A follow-up is served only from the sender of its root; one of another sender stays unanswered (journal `follow_ignored`), so it cannot end the chain.
+  Before anything lasting the device asks the hub once more whether it still serves the request (`Flow.confirm`): before Telegram sends a code, before a sign-in at Telegram and before the code of a mailbox's provider is exchanged.
+- **`mailbox.signin`** (`mail/requests.py`, the flow's parts in `mail/signin.py`, shared with the tool's sign-in in one process).
+  Root `{client, mailbox}`: the owner's client at the provider (`authorize_url` and `token_url` https, `client_id`, `scope`, `client_secret` where the provider needs one, `extra` parameters that replace none of the flow's own, `redirect_host` `127.0.0.1` or `localhost`) and the tool's note of the mailbox, which the device only hands back.
+  The device makes the `state` and the PKCE verifier (`S256`), keeps them in memory for the request's lifetime, draws a port of the dynamic range on which nothing listens, and answers `{step: "authorize", url}`.
+  Follow-up `{callback}`: the address the provider redirected to.
+  It must be the redirect of this attempt (scheme, host, port, the root path, no user information) and carry its `state`, compared in constant time.
+  The code is exchanged at the token endpoint under the rules of the mail operations (`mail/oauth.py` `token_request`: public addresses only, no redirect followed, the device's trust store, a bounded answer).
+  The answer to the follow-up is final: `{step: "done", refresh_token, client, mailbox}`.
+  One attempt has one address; any failure ends the sign-in.
+- **`telegram.signin`** (`vaultuse/requests.py`; Telegram's refusals by `vaultuse/telegramsignin.py`, shared with the tool's sign-in in one process).
+  Root `{api_id, api_hash, phone, item}`: the app, the phone number and the tool's note of the vault item.
+  The device connects the sign-in client (`vaultuse.telegram.new_client`), asks Telegram for the code, keeps the connected client for the request's lifetime and answers `{step: "code"}`.
+  Follow-up `{code}`: the device signs in and answers the follow-up `{step: "done", fields: {api_id, api_hash, session}, item}`, final, or `{step: "password"}` for an account with a two-step password.
+  Follow-up `{password}` then signs in and answers `done` the same way.
+  A code or password Telegram refuses ends the sign-in; the client is disconnected at every end.
+  The client library is imported only when a sign-in runs: a device without it answers `failed` `flow_unavailable` with `reason` `library_missing`.
+- **Failures.**
+  `{step: "failed", code, reason?}`, final, with a fixed word as `reason` and never a value of the sign-in.
+  `mailbox.signin`: `upstream_error` with `request` or `address`; `code_invalid` with `callback`, `denied` or `state`; `token_refused`; `token_invalid` with `no_refresh_token`; `upstream_unreachable` with `unreachable`; `timeout`.
+  `telegram.signin`: `upstream_error` with `request`, `phone`, `app`, `flood` or `refused`; `code_invalid` with `code` or `password`; `upstream_unreachable` with `unreachable`; `flow_unavailable` with `library_missing`; `timeout`.
+- **What stays the provider's** (ADR-4749 §6).
+  The device opens no page, answers no check for humans, reads no message of the Telegram account and guesses no code.
+- **Nothing plain in a log.**
+  The journal lines `runner.mailbox_signin …` and `runner.telegram_signin …` carry the request's ID and a fixed word.
+  No secret, code, state, verifier, token, address, phone number, password or session is written to a log line, an exception or an audit row.
+- One sign-in of a kind per owner and device runs at a time (no slot: a new root replaces the open one, §11.1).
+  An older runner has no handler for the kinds and answers `failed` `upstream_error`.
+
 ## 12. Operations (ADR-012)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P4): every

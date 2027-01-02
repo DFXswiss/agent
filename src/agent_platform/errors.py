@@ -645,6 +645,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("sign_in_failed", "unreachable"): (
         "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
+    ("device_request_failed", "library_missing"): (
+        "The device has no Telegram client library, so it cannot sign the account in; nothing was sent to Telegram "
+        "and nothing was stored. Name another device with `--device <device_id>` (`agent-platform device list`), or "
+        "run `agent-platform vault telegram` at a terminal of this computer."
+    ),
+    ("sign_in_failed", "callback"): (
+        "The address handed in is not the one the provider redirected to in this attempt: it begins with the "
+        "`redirect_uri` of the sign-in's page and carries `code` and `state`. Nothing was stored and the attempt has "
+        "ended; run `agent-platform mailbox signin` again and hand in the whole address the provider redirected to."
+    ),
     ("invalid_argument", "link_invalid"): (
         'The handler takes only the links of the web\'s buttons: "tmux starten", exactly '
         '`dfx-agent://open?task=<task_id>&session=<session_id>`, and "Bildschirm übernehmen" '

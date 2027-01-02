@@ -105,13 +105,14 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("claude", "watch"): "syncs the Claude Code login of this computer in a loop: a long-running service",
     ("claude", "service"): "the background sync service of this computer: the session's guest runs none",
     ("claude", "setup-token"): "runs `claude setup-token` on this computer: the session's guest has no such program",
-    ("vault", "telegram"): "signs a Telegram account in on this computer with its standard input and error",
+    # `vault telegram` and `mailbox signin` are no entry (ADR-4749 section 4): in a session each asks a device for the
+    # sign-in in phases, every phase one call with its value on stdin (`vault.telegram_in_phases`,
+    # `mailboxes.in_phases`), and the hub decides who may (`agent_hub.requests.store.PERSON_SIGNINS`)
     ("window",): "terminal windows of this computer: a session has none",
     ("mcp",): "serves the tool on this computer: only the guest runs its server",
     ("install-connector",): "changes the configuration of a chat program of this computer",
     ("community", "serve"): "serves the community key from this computer: a long-running service",
     ("rules", "sync"): "writes the personal rules into this computer's Claude Code configuration",
-    ("mailbox", "signin"): "signs a mailbox in with a listener and a browser on this computer",
     ("device", "add"): "makes this computer an execution device: a session's guest is no device",
     ("device", "remove"): "unpairs this computer's device and uninstalls it: a session's guest is no device",
     ("device", "profile"): "writes the profile files of a device into a directory of this computer",
