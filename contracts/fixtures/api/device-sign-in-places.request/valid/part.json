@@ -1,0 +1,9 @@
+{
+  "memory_available_mib": null,
+  "sign_ins": [
+    {"id": "01930000-0000-7000-8000-000000000002", "kind": "renewal", "running": false}
+  ],
+  "after": {"id": "01930000-0000-7000-8000-000000000001"},
+  "more": true,
+  "running": 1
+}

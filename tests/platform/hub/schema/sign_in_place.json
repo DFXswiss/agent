@@ -9,6 +9,7 @@
     ["seen_at", "timestamp with time zone"],
     ["refused", "text"]
   ],
+  "primary_key": ["device_id", "id"],
   "indexes": [
     "(device_id) WHERE (place IS NULL)",
     "(device_id, ((kind <> 'request'::text)), since, id)"
