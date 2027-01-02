@@ -20,6 +20,7 @@ A merge back from `staging` into `develop`, and one from `develop` into a work b
 - `total`, `open` of each repository, `people`, `figures.all` and `figures.feature` hold no release pull request.
 - `figures.all` and `figures.feature` are equal from now on; both stay, so the form of the answer is unchanged.
 - `figures.release` holds the release pull requests, and they are in no other figure.
+- `next.release` of `figures.all` and `figures.feature` is always 0, because only a release pull request has that actor; the key stays.
 
 ## `GET /v1/orgs/{org}/pulls/open-list`
 
@@ -30,6 +31,7 @@ A merge back from `staging` into `develop`, and one from `develop` into a work b
 - `kind=feature` and `kind=all` answer every open pull request that is no release, with the total of `open-counts`.
 - `kind=release` answers the release pull requests, with the total `figures.release`.
 - `release` of a row and the filter `kind` mean the releases of the table above.
+- `next` of a merge back is who has its work, never `release`; its `blockers` still name `release`, because the hub does not merge it by itself.
 
 ## `GET /v1/orgs/{org}/pulls/open-history`
 

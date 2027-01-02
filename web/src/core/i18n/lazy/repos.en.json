@@ -259,7 +259,6 @@
   "open.repo.sort.updated": "Recently updated first",
   "open.repo.pull": "Pull request #{number} on GitHub: {title}",
   "open.repo.draft": "Draft",
-  "open.repo.release": "Release",
   "open.repo.ignored": "Ignored by you",
   "open.repo.base": "into {base}",
   "open.repo.none": "No pull request of this repository is open.",

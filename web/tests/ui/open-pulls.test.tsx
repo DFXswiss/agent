@@ -979,7 +979,7 @@ function serveList(t: TaskWorld, repo: string, open: number | null = 55) {
     const after = query.get('after');
     if (after === null) {
       const pulls = Array.from({ length: 50 }, (_, index) => openPull(open - index));
-      pulls[0] = openPull(open, { draft: true, release: true, ignored: true });
+      pulls[0] = openPull(open, { draft: true, ignored: true });
       return { repo, open, pulls, more: true, next: open - 49 };
     }
     const pulls = Array.from({ length: Number(after) - 1 }, (_, index) => openPull(Number(after) - 1 - index));
@@ -1072,7 +1072,7 @@ describe('one entry "Pull Requests"', () => {
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue('');
     const first = screen.getAllByTestId('open-pulls.repo.row')[0]!;
     expect(first).toHaveAttribute('data-number', '55');
-    for (const badge of ['draft', 'release', 'ignored']) {
+    for (const badge of ['draft', 'ignored']) {
       expect(within(first).getByTestId(`open-pulls.repo.${badge}`)).toBeInTheDocument();
     }
     expect(within(first).getByTestId('open-pulls.repo.number')).toHaveAttribute(

@@ -59,8 +59,11 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
     ...landing,
   });
   // figures only, no pull request; the seed's two open release pull requests are the core repository's, and they are in
-  // no other figure (ADR-1516 section 18). The figure is the one of the kinds: "release" is a next step as well
+  // no other figure (ADR-1516 section 18), so the card "Who acts next" has no entry for them
   const page = volume.page;
+  const next = page.getByTestId('pulls.one.next').locator('[data-testid="pulls.count"]');
+  await expect(next).toHaveCount(6);
+  await expect(page.getByTestId('pulls.one.next').locator('[data-id="release"]')).toHaveCount(0);
   const releases = page.getByTestId('pulls.one.kinds').locator('[data-testid="pulls.count"][data-id="release"]');
   await expect(releases).toHaveAttribute('data-count', '2');
   await expect(page.getByTestId('pulls.every.row')).toHaveCount(0);

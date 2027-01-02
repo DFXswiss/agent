@@ -23,8 +23,8 @@ import { Link, useParams } from 'react-router-dom';
 import {
   AGES,
   type Blocker,
+  COUNTED_NEXT,
   KINDS,
-  NEXT,
   NO_TASK,
   type OpenAllPull,
   type OpenAllQuery,
@@ -124,7 +124,7 @@ export function queryOf(
     kind,
     repo: values[EVERY_KEYS.repo] ?? '',
     state: [...STATES, REVIEW].find((state) => state === values[EVERY_KEYS.state]) ?? '',
-    next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
+    next: COUNTED_NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,
     // the person at the top of the page wins over "No task", which the bar offers only without a person
@@ -158,7 +158,7 @@ export function useEveryFilters(
       {
         key: EVERY_KEYS.next,
         label: t('pulls.every.filter.next'),
-        options: NEXT.map((value) => ({ value, label: t(`pulls.every.filter.next.${value}`) })),
+        options: COUNTED_NEXT.map((value) => ({ value, label: t(`pulls.every.filter.next.${value}`) })),
       },
       {
         key: KIND_KEY,

@@ -249,15 +249,8 @@ describe('the overview "Pull Requests" (switch on)', () => {
       waiting: '1',
       ready: '2',
     });
-    expect(card('next')).toEqual({
-      session: '8',
-      person: '0',
-      author: '0',
-      merge: '0',
-      ci: '0',
-      hub: '6',
-      release: '0',
-    });
+    // without an entry for the releases, which no counted figure holds (ADR-1516 section 18)
+    expect(card('next')).toEqual({ session: '8', person: '0', author: '0', merge: '0', ci: '0', hub: '6' });
     expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5' });
     // how many repositories are counted follows neither filter, so the way to them names no number
     const repos = screen.getByTestId('pulls.one.repos');

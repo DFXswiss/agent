@@ -100,6 +100,21 @@ def test_no_count_holds_a_release_and_every_count_holds_the_others(
         assert (one["total"], one["people"]) == (each, [{"person": person, "open": each}])
 
 
+def test_a_merge_back_has_a_next_actor_the_card_shows(desk: Desk, seed: CoveredSeed) -> None:
+    """Only a release has the actor `release`, for which "Who acts next" has no entry, so its entries add up to the
+    total; the blocker of a merge back still says that the hub does not merge it by itself."""
+    each = world(desk, seed, (*RELEASES, ("staging", "develop"))) - 2 * len(RELEASES)
+    counts = answer(desk, "open-counts")
+    for kind in ("all", "feature"):
+        actors = counts["figures"][kind]["next"]
+        assert (actors["release"], sum(actors.values())) == (0, 2 * each)
+    assert counts["figures"]["release"]["next"]["release"] == 2 * 2 * len(RELEASES)
+    listed = answer(desk, "open-all", kind="all", limit="50")["pulls"]
+    core = [row for row in listed if row["repo"] == "example-org/app"]
+    assert {(row["task"] is not None, row["next"]) for row in core} == {(True, "session"), (False, "author")}
+    assert all("release" in row["blockers"] for row in core)
+
+
 def test_a_release_stays_in_the_list_of_the_releases(desk: Desk, seed: CoveredSeed) -> None:
     each = world(desk, seed, RELEASES)
     counts = answer(desk, "open-counts")

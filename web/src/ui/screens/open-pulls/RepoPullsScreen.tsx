@@ -110,11 +110,6 @@ function OpenPullRow({ item }: RowProps<Row>) {
             {t('repos.open.repo.draft')}
           </span>
         )}
-        {item.release && (
-          <span className={BADGE} data-testid="open-pulls.repo.release">
-            {t('repos.open.repo.release')}
-          </span>
-        )}
         {item.ignored && (
           <span className={BADGE} data-testid="open-pulls.repo.ignored">
             {t('repos.open.repo.ignored')}

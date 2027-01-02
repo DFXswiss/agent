@@ -689,6 +689,8 @@ What each place does:
 
 - `open-counts`: the total, the count of each repository, the bars and the figures of `all` and `feature` hold no release; `figures.release` holds them alone.
 - `open-list`, and `open-all` with `kind=feature` or `kind=all`, hold exactly the counted ones; `open-all` with `kind=release` is the list of the releases with its own total.
+- The card and the filter "Who acts next" have no entry for the actor `release`, because only a release has it and no counted figure holds one; the key stays in the answer with 0.
+- The page of one repository shows no badge "Release", because none of its rows is one.
 - The chart over time counts no release at any point, also none of the past: the hub counts every point anew, and of a pull request GitHub alone names it stores whether it is a release (`hub.pull_life.release`, migration `20270102023500_pull_life_release`).
   Such a row of a hub from before says nothing about it: it counts until GitHub is asked again, which the next pass begins at once.
 - The snapshots of section 8 hold no release from the deployment on.
@@ -703,6 +705,9 @@ Limits:
 - The hub stores no repository of the head, so a pull request from a branch `develop` of a fork into `main` is taken for a release.
 - A link whose pull request the hub knows from the read of its name alone counts, because that read holds no branches.
 - A pull request the platform created in a repository the hub cannot read counts, because its branches are not known there.
+- A merge back from `staging` into `develop` names who has its work as the next actor, like every counted pull request.
+  Its blocker `release` stays, and so does its step `release_merge` once the merge decision leaves the merge to somebody else, because the hub does not merge it by itself.
+  With the actor `release` it would be in a total and in no entry of "Who acts next".
 
 There is no feature switch.
 
