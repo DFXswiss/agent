@@ -501,6 +501,27 @@ def test_the_kept_facts_of_a_head_of_result_rows_alone_owe_no_review(
     assert earlier.review1 == "missing"
 
 
+def test_the_kept_facts_of_a_failed_build_exempt_no_head_from_its_review(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`start.kept`: after a failed build the row still holds the facts of the build before, which say nothing of what
+    the head changes now, so they exempt it from no review (as `result_rows.KEPT` asks).
+
+    Red on the old state: the head read as reviewed, and its light checks started without a Review 1."""
+    rows_only = "UPDATE hub.core_pull_facts SET facts = facts || '{\"rows_only\": true}'::jsonb WHERE repo_id = %s"
+    scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
+    _facts(owner, scene, "failed")
+    owner.execute(rows_only, (scene.repo,))
+    failed = start.kept(owner, _pull(owner, scene))
+    assert failed is not None
+    assert (failed.review1, failed.review2) == ("missing", "missing")
+    owner.execute("UPDATE hub.core_pull_facts SET failure = NULL WHERE repo_id = %s", (scene.repo,))
+    built = start.kept(owner, _pull(owner, scene))
+    assert built is not None
+    assert (built.review1, built.review2) == ("clean", "clean")
+
+
 @pytest.mark.parametrize(
     ("policy", "light"),
     [

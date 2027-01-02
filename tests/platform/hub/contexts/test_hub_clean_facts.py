@@ -188,6 +188,30 @@ def test_a_merge_of_result_rows_alone_waits_for_no_review_facts(checkpoints: Che
     assert _state(checkpoints, task) == ("closed", "system")
 
 
+@pytest.mark.parametrize("run", [1, 2])
+def test_only_a_defect_at_the_merged_head_holds_a_merge_of_result_rows_alone(
+    checkpoints: Checkpoints, core_org: CoreOrg, run: int
+) -> None:
+    """The defect of a review of an earlier head says nothing of the merged one: the merged link of result rows alone
+    waits for no device's facts then, and waits as before while the review with the defect is one of the merged head.
+
+    Red on the old state: the defect of an earlier head kept the link waiting for facts of a review nobody gives."""
+    task, session, _repo = _booked(checkpoints, core_org)
+    desk = checkpoints.outbox.desk
+    none = "review1_count = 0, review1_result = NULL, review1_on_head = false, " + UNCLEAR["review_2_missing"]
+    desk.execute(f"UPDATE hub.core_pull SET {none} WHERE number = %s", NUMBER)
+    _kept_facts(checkpoints, '{"rows_only": true}')
+    assert not _waits(checkpoints, task)
+    found = f"review{run}_count = 1, review{run}_result = 'defects', review{run}_on_head = "
+    desk.execute(f"UPDATE hub.core_pull SET {found}true WHERE number = %s", NUMBER)
+    assert _waits(checkpoints, task)  # a defect of the merged head
+    desk.execute(f"UPDATE hub.core_pull SET {found}false WHERE number = %s", NUMBER)
+    assert not _waits(checkpoints, task)  # the same defect, named at an earlier head
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context_of(checkpoints)) == 1
+    assert _state(checkpoints, task) == ("closed", "system")
+
+
 @pytest.mark.parametrize("case", ["operation", "model_provider", "quota", "device_offline"])
 def test_the_hubs_clean_facts_close_no_task_that_waits_or_whose_device_is_silent(
     checkpoints: Checkpoints, core_org: CoreOrg, fleet: Fleet, case: str
