@@ -417,14 +417,19 @@ def _offer(account: Account, prepared: dict[str, Any], seconds: float, options: 
     return found
 
 
-def _device(account: Account, session: str, row: Mapping[str, Any]) -> tuple[str, Any]:
-    """The session's device with its keys, when it can serve a conversation."""
+def _device(
+    account: Account, session: str, row: Mapping[str, Any], in_time: Callable[[], None] = lambda: None
+) -> tuple[str, Any]:
+    """The session's device with its keys, when it can serve a conversation; `in_time` raises before a read that would
+    start too late."""
     device = row.get("device_id")
     if not isinstance(device, str) or row.get("state") in FINAL:
         raise PlatformError("no_device", reason="session_not_running", session_id=session)
+    in_time()
     keys = device_keys(account, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
+    in_time()
     if FEATURE not in device_features(account, device):
         raise PlatformError("no_device", reason="device_outdated")
     return device, keys
@@ -447,9 +452,13 @@ def converse(
     def left(most: float) -> float:
         return most if deadline is None else min(most, max(0.0, deadline - opts.clock()))
 
-    target = _device(account, session, session_row(account, session)["session"])
-    if not left(1.0):
-        raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
+    def in_time() -> None:
+        if not left(1.0):
+            raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
+
+    in_time()
+    target = _device(account, session, session_row(account, session)["session"], in_time)
+    in_time()
     prepared = submit(account, target, OPERATE_KIND, {"session": session}, slot=uuid7())
     found = _offer(account, prepared, left(OFFER_SECONDS), opts)
     if found["step"] != "operate":
@@ -461,6 +470,8 @@ def converse(
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
+        if not left(1.0):
+            raise Ended(False)
         async with contextlib.AsyncExitStack() as stack:
             async with asyncio.timeout(None if deadline is None else left(math.inf)):
                 socket = await stack.enter_async_context(connect(url, headers))
@@ -585,25 +596,24 @@ def run(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def _await_session(account: Account, session: str, deadline: float, options: Options) -> None:
     """Wait until the session has a device, which knows its actual state; `browser_failed` `session_not_started` with
-    the session's state and the hub's reason when it ends or does not get one in time."""
-    while True:
+    the session's state and the hub's reason when it ends or does not get one in time. No read starts after it."""
+    answer: dict[str, Any] = {"session": {}}
+    while options.clock() < deadline:
         answer = session_row(account, session)
-        row = answer["session"]
-        if row.get("state") not in FINAL and options.clock() < deadline:
-            if isinstance(row.get("device_id"), str):
-                return
-            options.sleep(max(0.0, min(options.poll * 2, deadline - options.clock())))
-            if options.clock() < deadline:
-                continue
-        moves = answer.get("transitions")
-        last = moves[-1] if isinstance(moves, list) and moves and isinstance(moves[-1], dict) else {}
-        raise PlatformError(
-            "browser_failed",
-            reason="session_not_started",
-            session_id=session,
-            session_state=row.get("state"),
-            failure=last.get("reason"),
-        )
+        if answer["session"].get("state") in FINAL:
+            break
+        if isinstance(answer["session"].get("device_id"), str) and options.clock() < deadline:
+            return
+        options.sleep(max(0.0, min(options.poll * 2, deadline - options.clock())))
+    moves = answer.get("transitions")
+    last = moves[-1] if isinstance(moves, list) and moves and isinstance(moves[-1], dict) else {}
+    raise PlatformError(
+        "browser_failed",
+        reason="session_not_started",
+        session_id=session,
+        session_state=answer["session"].get("state"),
+        failure=last.get("reason"),
+    )
 
 
 STANDING = frozenset({"stopping", "stopped", "deleted"})
@@ -669,7 +679,10 @@ def _opened(account: Account, session: str, step: Step, deadline: float) -> dict
     _await_session(account, session, deadline, OPTIONS)
 
     async def opening(talk: Talk) -> dict[str, Any]:
-        return await talk.ask(step, max(0.001, deadline - OPTIONS.clock()))
+        seconds = deadline - OPTIONS.clock()
+        if seconds <= 0:
+            raise Ended(False)
+        return await talk.ask(step, seconds)
 
     answer = converse(account, session, opening, deadline=deadline)
     return {**shown(session, answer), "ok": answer.get("ok"), "error": answer.get("error")}

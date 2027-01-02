@@ -13,6 +13,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -710,7 +711,8 @@ def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize(
-    ("deadline", "device", "read_at"), [(3.0, None, [0.0, 2.5]), (2.0, None, [0.0]), (0.5, "late", [0.0])]
+    ("deadline", "device", "read_at"),
+    [(3.0, None, [0.0, 2.5]), (2.0, None, [0.0]), (0.5, "late", [0.0]), (0.0, "late", [])],
 )
 def test_a_late_session_is_neither_read_again_nor_asked_for_its_browser(
     monkeypatch: pytest.MonkeyPatch, deadline: float, device: str | None, read_at: list[float]
@@ -740,7 +742,71 @@ def test_a_late_session_is_neither_read_again_nor_asked_for_its_browser(
     with pytest.raises(PlatformError) as failed:
         operate.converse(account, "session", talk, options=options, deadline=deadline)
     assert (failed.value.fields["reason"], failed.value.fields["failure"]) == ("not_offered", "timeout")
-    assert submitted == []
+    assert (asked, submitted) == (read_at, [])
+
+
+@pytest.mark.parametrize(
+    ("deadline", "began"),
+    [
+        (1, ["session"]),
+        (2, ["session", "keys"]),
+        (3, ["session", "keys", "features"]),
+        (5, ["session", "keys", "features", "submit", "offer"]),
+        (6, ["session", "keys", "features", "submit", "offer", "connect"]),
+    ],
+)
+def test_no_part_of_opening_begins_once_the_time_is_over(
+    monkeypatch: pytest.MonkeyPatch, deadline: int, began: list[str]
+) -> None:
+    """Each part takes a second here, and the connection is refused."""
+    now, parts = [0.0], list[str]()
+
+    def part(name: str, answer: Any) -> Any:
+        def answered(*_: Any, **_named: Any) -> Any:
+            parts.append(name)
+            now[0] += 1
+            return answer
+
+        return answered
+
+    def closed(*_: Any) -> Any:
+        parts.append("connect")
+        raise SocketClosed
+
+    class Hub:
+        def upgrade(self, _path: str) -> tuple[str, dict[str, str]]:
+            return "wss://hub.test", {}
+
+    row = {"session": {"device_id": "device", "state": "vm_ready"}}
+    monkeypatch.setattr(operate, "session_row", part("session", row))
+    monkeypatch.setattr(operate, "device_keys", part("keys", object()))
+    monkeypatch.setattr(operate, "device_features", part("features", [operate.FEATURE]))
+    monkeypatch.setattr(operate, "submit", part("submit", {"id": uuid7()}))
+    monkeypatch.setattr(operate, "_offer", part("offer", {"step": "operate", "key": b64u_encode(KEY)}))
+    monkeypatch.setattr(operate, "read", part("read", {}))
+    monkeypatch.setattr(operate, "steady", lambda _renew, _connect: closed)
+    monkeypatch.setattr(operate, "progress", lambda _: {"step": "failed", "reason": "timeout"})
+    account: Any = Hub()
+    with pytest.raises(PlatformError):
+        operate.converse(account, "session", AsyncMock(), options=Options(clock=lambda: now[0]), deadline=deadline)
+    assert [name for name in parts if name != "read"] == began
+
+
+@pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])
+def test_the_step_that_opens_is_sent_only_in_time(monkeypatch: pytest.MonkeyPatch, clock: float, sent: int) -> None:
+    talk: Any = AsyncMock()
+    talk.ask.return_value = {"ok": True, "error": None}
+
+    def paired(_account: Any, _session: str, conversation: Any, **_: Any) -> Any:
+        return asyncio.run(conversation(talk))
+
+    monkeypatch.setattr(operate, "_await_session", lambda *_: None)
+    monkeypatch.setattr(operate, "converse", paired)
+    monkeypatch.setattr(operate, "OPTIONS", Options(clock=lambda: clock))
+    account: Any = None
+    with contextlib.nullcontext() if sent else pytest.raises(operate.Ended):
+        operate._opened(account, uuid7(), operate.Step("open", {}), 3.0)
+    assert talk.ask.await_count == sent
 
 
 @pytest.mark.parametrize(("seconds", "read_at"), [(2.5, [0.0, 1.0, 2.0]), (2.0, [0.0, 1.0]), (0.0, [])])

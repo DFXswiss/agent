@@ -490,8 +490,7 @@ function holdsEach(held, value) {
   if (lost + separators === 0) return true;
   let dots = 0;
   for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
-  if (lost + separators + spaces + edge <= dots) return true;
-  return lost + edge <= dots && separators + spaces <= freeGaps(held, left);
+  return lost + edge + Math.max(0, separators + spaces - freeGaps(held, left)) <= dots;
 }
 
 // how many separators and spaces between the characters of `held` no character of the value was found in; `left` is
@@ -504,11 +503,16 @@ function freeGaps(held, left) {
   return free;
 }
 
+// a `(0)` right after the country code of a number (ITU-T E.164: one or two digits as listed, else three), which is not
+// dialled from abroad; anywhere else its zero is a digit of the number
+const SHORT_CODE = '1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]';
+const TRUNK_RE = new RegExp(`^(\\s*(?:\\+|00)\\s*(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)\\s*)\\(0\\)`);
+
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
 function holdsAll(held, value) {
   // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
   // with three zeros is none
-  const digits = (string) => string.replace(/^(\s*(?:\+|00)[\d\s]*)\(0\)/, '$1').replace(/\D/g, '');
+  const digits = (string) => string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
   const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(value) && /[1-9]/.test(value) && !digits(value).startsWith('000');
   if (number && /^[\d\s./()+-]+$/.test(held)) {
     if (/\(\d+\)/.test(value) && digits(held) === digits(value)) return true;
