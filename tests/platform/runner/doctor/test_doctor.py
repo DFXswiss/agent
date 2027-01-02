@@ -1523,6 +1523,20 @@ def test_status_after_a_store_wipe_shows_the_adopted_hub_position(case: Case) ->
     assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 42
 
 
+def test_status_while_a_range_is_open_shows_the_number_behind_it(case: Case) -> None:
+    """The next item follows the end of the range (`outbox.UNPROVEN`), not the highest stored one."""
+    case.enroll(kind="org")
+    metrics: dict[str, Any] = {"samples": []}
+    assert _outbox(case.dsn, lambda conn, key: outbox.adopt_hub_position(conn, key, 1)) is True
+    assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 2
+    case.sql("INSERT INTO runner.sync_state (key, value) VALUES (%s, '5')", outbox.UNPROVEN)
+    assert lines(case.cli("status")[1], "runner.status.outbox") == [
+        {"position": "known", "last_origin_seq": "2", "next_origin_seq": "6", "pushed_origin_seq": "1",
+         "backlog": "1"}
+    ]  # fmt: skip
+    assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 6
+
+
 def test_status_hides_store_errors(tmp_path: Path) -> None:
     with pytest.raises(RunnerError, match="store_unavailable"):
         doctor_cli._rows("host=127.0.0.1 port=1 dbname=none connect_timeout=1", tmp_path)

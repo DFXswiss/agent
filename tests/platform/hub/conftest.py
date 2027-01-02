@@ -90,11 +90,11 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move", "log.capacity"]
+CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "log.agent_access", "capacity.move", "log.capacity"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
-(ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
-them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and verifies a certification with
-three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
+(ADR-082 section 9.1 as amended), agents added `alongside` (ADR-432) and their kind of access (ADR-4880), so an
+organization with devices accepts them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and
+verifies a certification with three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
 CURRENT_RUNNER_VERSION = max(runner_version.MINIMUM, policy.GATE_WORK_MINIMUM)
 """The runner version a device of the tests runs unless a test says otherwise: one that meets the minimum of the hub
 (KONZEPT E-89) and gets gate work (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22); a test of either rule

@@ -63,6 +63,7 @@ So this decision removes both.
    - the reconciliation reads GitHub's list once more, its earlier first page writes nothing over a later one, and each pull request is read by one of the two (section 4).
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
    A pass cut in the middle rolls its transaction back.
+   So is a check result a reader still waits for, because an older answer of GitHub took it back: the transaction that stores that answer writes it to `hub.core_pull_awaited`, and the next holder goes on waiting (`agent_hub.pulls.awaiting`).
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.
    The hub does not end itself for it, since it answers the requests: while it runs the lanes, such a pass keeps the duty of its one job until the hub restarts ([runbook](../runbooks/hub-operation.md#31-the-mirror-process-adr-4716)).
 8. The next holder of the reconciliation begins where the last one stood: each repository is due 60 seconds after `hub.core_repo.reconciled_at`, so a takeover lets none grow older than that and the time of the takeover.
@@ -90,6 +91,7 @@ Each part that lived in the memory of one process, and its form between two:
   The other reader does not wait for it: it goes on, and the pull request comes back in its next pass; after 60 seconds it reads it all the same, for an owner that stands still.
   With the read in hand a reader looks again whether it is answered: by a read that began when the reason arose or later, and for what the reconciliation found also by a row that no longer differs from what GitHub listed.
   Only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+  A result the hub's reader waits for (reason `outdated`) is the exception: no read of the other one settles it, since each judges the answers of its own reads, so that pull request is read once more.
 - **A change without an event.**
   What the reconciliation writes and no delivery had brought is a defect of the event path, logged as `metric pulls_reconcile_lost` with the repository and the pull request or branch.
   A moved branch is judged 5 seconds after it was found, since GitHub does not say when it moved: it is lost when no push of it was delivered until then (`hub.core_branch.pushed_sha`).

@@ -73,7 +73,19 @@ CLAIM = (
 """Try to lock each of the work VM IDs for the transaction, without waiting; returns the IDs another push holds now.
 A push takes the lock of every work VM it may claim before its first item (`agent_hub.outbox.process.claim_workvms`),
 and a `metrics` item that of one it finds open only at its own read (`agent_hub.outbox.handlers_metrics.hold`). A key
-two IDs share only makes one of their pushes end early or drop that work VM's samples."""
+two IDs share only makes one of their pushes end early."""
+
+
+class WorkvmHeld(Exception):
+    """A `metrics` item found a work VM it may claim open only at its own read, and another push holds the lock of that
+    work VM now (`agent_hub.outbox.handlers_metrics.hold`). Whether that push stores a sample of the work VM shows only
+    at its commit, so the item neither waits nor drops its samples: the caller rolls the part back and runs it again
+    up to the item before `origin_seq`, where the push ends (`process(..., stop=origin_seq)`), answered as after a
+    reseal. The runner pushes the item again, and it then reads what the other push committed."""
+
+    def __init__(self, origin_seq: int) -> None:
+        super().__init__()
+        self.origin_seq = origin_seq
 
 
 class EventsFirst(Exception):
@@ -244,8 +256,9 @@ class PushContext:
         nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
         the locks stays organization rows, audit lock, rows of the reports, scope heads. The rows of a work VM are the
         pushing device's only while no other device may claim the ID: a `metrics` item writes them behind the lock of
-        the work VM, taken without waiting, unless its own stored samples settle the owner
-        (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
+        the work VM, taken without waiting, and by the owner it read behind that lock, unless its own stored samples
+        settle the owner (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for
+        them."""
         if self.reports:
             self.before_step()
 
