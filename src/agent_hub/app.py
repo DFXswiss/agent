@@ -47,6 +47,7 @@ from agent_hub.device import rehearsal
 from agent_hub.device import state as device_state
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
+from agent_hub.events import hooks as event_hooks
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.health import restarts as hub_restarts
@@ -170,6 +171,8 @@ def configure_registries(config: HubConfig) -> None:
     # the fields of a registration's answer: read under the audit lock, so the first registration of a process looked
     # through every area with every writer of the hub behind it (ADR-5802)
     device_decisions.configure(OPERATION_DECISION_FIELDS)
+    # the post-processors of new events: run under the audit lock by the first push of a process (ADR-5802)
+    event_hooks.configure()
     operation_limits.configure()
 
 

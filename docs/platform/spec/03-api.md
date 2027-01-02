@@ -9082,7 +9082,7 @@ all others → `{}`.
 (the ADR-631 fields and `executor_id` below).
 Answer before the decision (ADR-5802): the registrations of the whole hub are decided one after the other under the audit lock, so one may wait for its turn.
 A device whose state names `operation_answers_later: true` may add `later: true`; a registration that is not decided within 100 ms is then answered `{queued: <operation_id>}` and goes on.
-`queued` decides nothing: the runner carries nothing out, asks every 250 ms at `POST /v1/device/operations/answer`, and sends the registration again after a `404`, which joins the running one or is answered from the database as `replayed`.
+`queued` decides nothing: the runner carries nothing out, asks after 250 ms and then after pauses that double up to 1 s at `POST /v1/device/operations/answer`, and sends the registration again after a `404`, which joins the running one or is answered from the database as `replayed`.
 Without `later` the request stays open until the decision, as before.
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,

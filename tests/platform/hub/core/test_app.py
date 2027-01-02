@@ -25,6 +25,7 @@ from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
 from agent_hub.device import decisions as device_decisions
 from agent_hub.device import state as device_state
+from agent_hub.events import hooks as event_hooks
 from agent_hub.events import notify
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
@@ -40,6 +41,7 @@ from agent_hub.registry import (
     OPERATION_DECISION_FIELDS,
     SESSION_DECISION_FIELDS,
     RegistryError,
+    concat_sequences,
     discover,
 )
 from agent_hub.stream.service import StreamService
@@ -287,6 +289,16 @@ def test_the_build_discovers_the_registries_of_the_device_state(
     # those of a registration's answer as well: it reads them under the audit lock (ADR-5802)
     for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
         assert device_decisions._registered[point.module] == device_decisions.collect(discover(point), point)
+
+
+def test_the_build_discovers_the_hooks_of_new_events(
+    hub_config: HubConfig, hub_pool: HubPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5802: a push runs the hooks under the audit lock, so the build discovers them, not the first push."""
+    monkeypatch.setattr(event_hooks, "_state", {})
+    create_app(hub_config, pool=hub_pool, clock=clock, jobs=[], run_jobs=False)
+    assert event_hooks._state["hooks"] == tuple(concat_sequences(event_hooks.EVENT_HOOKS))
+    assert event_hooks.current() is event_hooks._state["hooks"]
 
 
 def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(

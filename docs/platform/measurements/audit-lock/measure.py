@@ -88,8 +88,6 @@ class Figures:
         """What stopped the hub's own code (`watch`): a collection of the garbage collector, a stall of the whole
         process with the time it computed meanwhile, and the stack of a thread that held the lock without a
         statement."""
-        self.reads: list[list[float]] = []
-        """Every state read: its time from its first statement to its end, its statements' time, and their number."""
 
     def attach(self, _server: Any) -> None:
         from agent_hub.audit.chain import AUDIT_LOCK
@@ -115,15 +113,6 @@ class Figures:
                 self.now_held[threading.get_ident()] = [name, now]
                 if ended:
                     self.now_held.pop(threading.get_ident(), None)
-            if name == f"GET {STATE}":
-                if getattr(self.took, "read", None) is None:
-                    self.took.read = [now - seconds, 0.0, 0]
-                self.took.read[1] += ms
-                self.took.read[2] += 1
-                if ended:
-                    begun, took, number = self.took.read
-                    self.reads.append([(now - begun) * 1000, took, number])
-                    self.took.read = None
             with self.lock:
                 found = self.statements.setdefault(name, [0, 0, 0.0, ""])
                 found[0] += 1
@@ -207,7 +196,6 @@ class Figures:
             self.longest.clear()
             self.under.clear()
             self.stops.clear()
-            self.reads.clear()
         before, started = base.usage(), time.perf_counter()
         spinning = [threading.Thread(target=self.spin, args=(stop,), daemon=True) for _ in range(order["busy"])]
         for thread in spinning:
@@ -226,7 +214,6 @@ class Figures:
                 "holds": {name: list(value) for name, value in self.holds.items()},
                 "longest": dict(self.longest),
                 "stops": list(self.stops),
-                "reads": list(self.reads),
                 "under": {name: {text: list(one) for text, one in value.items()} for name, value in self.under.items()},
             }
         part = result.with_suffix(".part")
@@ -478,9 +465,6 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
     print(f"\nWhat stopped the hub's own code, {len(stops)} times, the longest:\n")
     for ms, what in stops[:12]:
         print(f"- {ms:.0f} ms: {what}")
-    print("\n| State reads, the slowest: from the first statement to the end | Of it statements | Number |\n|---|---|---|")
-    for took, statements, number in sorted(found["reads"], reverse=True)[:8]:
-        print(f"| {took:.0f} | {statements:.0f} | {number:.0f} |")
     answers: Counter[str] = Counter()
     for one in reporters:
         answers.update({name: count for name, count in one.answers.items() if "(s)" not in name})

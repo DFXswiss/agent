@@ -6120,7 +6120,7 @@ Pipeline for every `request_operation`:
 5. Encrypted `operation.params` event, its `params` in the stored form without file contents (`operations.contentfree`, 03-api.md §10 "Stored forms", owner decision of 2026-12-12); `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
-   While the device state says `operation_answers_later: true` the runner adds `later: true` (ADR-5802): on `{queued}` it asks every 250 ms at `POST /v1/device/operations/answer` within the same 10 min, and after a `404` it sends the registration again.
+   While the device state says `operation_answers_later: true` the runner adds `later: true` (ADR-5802): on `{queued}` it asks after 250 ms and then after pauses that double up to 1 s at `POST /v1/device/operations/answer` within the same 10 min, and after a `404` it sends the registration again.
    Nothing is carried out before the decision is there.
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
    (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set

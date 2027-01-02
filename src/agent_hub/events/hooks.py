@@ -41,7 +41,7 @@ def configure(hooks: Iterable[Hook] | None = None) -> tuple[Hook, ...]:
 
 
 def current() -> tuple[Hook, ...]:
-    """The current hooks (discovered on first use)."""
+    """The current hooks: those the build of the hub app discovered, elsewhere discovered on first use."""
     found = _state.get("hooks")
     return found if found is not None else configure()
 
