@@ -492,8 +492,6 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-disk-low") == "max by (server, vm, wg) (agent_runner_vm_disk_low)"
     assert evaluator("agent-runner-vm-disk-low") == {"type": "gt", "params": [0]}
-    assert expr("agent-runner-outdated-held") == "max by (server, kind) (agent_runner_device_outdated_held)"
-    assert evaluator("agent-runner-outdated-held") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
     assert expr("agent-runner-memory-high") == "max by (server) (agent_runner_process_memory_bytes)"
@@ -508,6 +506,14 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_the_rule_of_outdated_vms_and_goldens_fires_for_each_one_kept_too_long() -> None:
+    """ADR-093 addendum PR-5895: the runner counts what is older than the hub's bound, so any count is a defect."""
+    found = rules(alert_doc())["agent-runner-outdated-held"]["data"]
+    expr = " ".join(found[0]["model"]["expr"].split())
+    assert expr == "max by (server, kind) (agent_runner_device_outdated_held)"
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:
