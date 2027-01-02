@@ -87,7 +87,7 @@ UNKNOWN_WORDS = (
     " hub): whether the pull request is still open is unknown"
 )
 """What `state_line` says of a pull request whose `open` is no fact, after the reader and the repository's reason."""
-MERGE_STATES = ("merged","closed", "checking", "conflict", "clean", UNKNOWN)
+MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean", UNKNOWN)
 NOT_KEPT, NO_ROW = "not_kept", "no_row"
 STATUS_ERRORS = (
     NOT_KEPT,
