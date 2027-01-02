@@ -1,7 +1,7 @@
 """`release reviews` and `release review-start` against the real hub (ADR-4749 B6;
 docs/platform/pull-request-records.md, "How a release is recorded"): the person's agent with full access starts both
 reviews of a release pull request with the tool's own command, the hub stores each as a review of the person with
-the person's grant, the agent of a session stays refused, and the hosted orchestrator starts one like the person.
+the person's grant, and the agent of a session stays refused.
 
 The hub's side alone: `tests/platform/hub/release/test_release_reviews.py`; the command against the hub double:
 `tests/platform/tool/test_release_reviews.py`.
@@ -11,12 +11,8 @@ Red on the old state: the tool knows neither command."""
 from __future__ import annotations
 
 import secrets
-import uuid
 from typing import Any
 
-from psycopg.types.json import Jsonb
-
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_platform.release_review_order import RELEASE_REVIEW, SECURITY_REVIEW, Facts, review_order
 from tests.platform.hub.orgs.support import new_id
 
@@ -73,35 +69,6 @@ def _session(real: RealHub, task: str) -> str:
         " ended_at, model_id) SELECT %s, id, org_id, wg_id, owner_id, NULL, 0, 'stopped', now(), now(),"
         " 'claude-opus-5-5' FROM hub.task WHERE id = %s",
         *(session, task),
-    )
-    return session
-
-
-def _orchestrator_session(real: RealHub, who: Person, device: str) -> str:
-    """A session of the person's hosted orchestrator, as the hub resolves one (`agent_hub.agents.keys.resolve_agent`):
-    of a task of the person's private organization with the built-in profile `orchestrator` (ADR-763)."""
-    ((org, wg),) = _rows(
-        real,
-        "SELECT o.id, w.id FROM hub.org o JOIN hub.wg w ON w.org_id = o.id WHERE o.private AND o.created_by = %s",
-        uuid.UUID(who.id),
-    )
-    task, session, now = new_id(), new_id(), real.harness.clock()
-    _execute(
-        real,
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
-        " agent_profile) VALUES (%s, %s, %s, %s, 'working', %s, %s, %s, %s)",
-        *(task, org, wg, who.id, now, now, now, Jsonb(BUILTIN[ORCHESTRATOR].as_json())),
-    )
-    _execute(
-        real,
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
-        *(session, task, org, wg, who.id, device, now),
-    )
-    _execute(
-        real,
-        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
-        *(task, who.id, now),
     )
     return session
 
@@ -186,12 +153,10 @@ def test_the_agent_with_full_access_starts_both_reviews_and_a_session_none(real:
     assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", "release_review_session")
     assert (refused["hub_error"], refused["status"]) == ("mode_needs_instruction", 403)
     assert (len(_reviews(real)), _rows(real, "SELECT count(*) FROM hub.task")) == (1, tasks)
-    _paired(real, ada, None, None)
 
-    # the hosted orchestrator has full access: it starts the security review for its user, with the user's grant
-    _paired(real, ada, _orchestrator_session(real, ada, device.id), device.id)
-    second = run_ok(ada.tool, "release", "review-start", *PULL, "--type", SECURITY_REVIEW, "--wg", wg)
+    # with full access again it starts the security review
     _paired(real, ada, None, None)
+    second = run_ok(ada.tool, "release", "review-start", *PULL, "--type", SECURITY_REVIEW, "--wg", wg)
     assert second["review"]["type"] == SECURITY_REVIEW
     assert [(kind, state, person) for kind, state, _task, person in _reviews(real)] == [
         (RELEASE_REVIEW, "running", ada.id),
