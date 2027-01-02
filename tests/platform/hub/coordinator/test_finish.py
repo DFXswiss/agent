@@ -833,7 +833,8 @@ def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`finish.in_ring` with `RING` open pull requests in one ring, more than one page, and
-    `finish.merging_of` beside `REQUESTS` merge requests and `LINKS` task links of others (ADR-1191)."""
+    `finish.merging_of` beside `REQUESTS` merge requests and `LINKS` task links of others, each printed with that size
+    (ADR-1191)."""
     task, session, repo = rows.finished(ops, after_pulls=list(range(NUMBER + RING - 19, NUMBER + RING + 1)))
     rows.link(ops, task, session, repo)
     owner.execute(
@@ -874,7 +875,12 @@ def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_the_maximum(
         with transaction(ops.hub.pool) as connection:
             assert finish.merging_of(connection, UUID(repo), NUMBER) == {"merge_ended": None, "merge_code": None}
 
-    _timed((("in_ring", ring, lambda: None), ("merging_of", merging, lambda: None)))
+    volume = f"{REQUESTS:,} merge requests, {LINKS:,} task links"
+    asked: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
+        (f"in_ring ({RING} open pull requests in the ring)", ring, lambda: None),
+        (f"merging_of, finish._MERGING ({volume})", merging, lambda: None),
+    )
+    _timed(asked)
 
 
 FULL_PAGES, READS = 10, 20

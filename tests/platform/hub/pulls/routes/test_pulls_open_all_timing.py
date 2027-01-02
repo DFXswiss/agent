@@ -18,8 +18,9 @@ pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`)
 feature list is read once more while each page of that pass is written and not committed (`beside_the_job`), and two
 passes run at once, as two hubs of a deployment do, over empty tables and with every answer changed (`competing`) - no
 percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
-the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: it runs
-only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
+the slowest request at the client and at the hub, and the slowest statement with its text. The time of the result of
+Review 1 (`nextstep._REVIEWED`) is printed by itself with its volume, in the job and for both states of the switch
+(`reviewed`). Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -36,10 +37,12 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import review_columns
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.http import limits, maximum, timing
-from agent_hub.pulls import every, shown
+from agent_hub.pulls import every, overview, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
@@ -48,6 +51,8 @@ from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
 ROUNDS = 3
+READS = 50
+"""How often `reviewed` reads each statement."""
 BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/pulls/open-all")
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -389,13 +394,42 @@ def figures_of(
     )
 
 
+def reviewed(desk: Desk, owner: psycopg.Connection[Any], passed: list[Any], switched: bool) -> None:
+    """Print how long the time of the result of Review 1 takes to read (`nextstep._REVIEWED`), with its volume: the
+    slowest call of the job, whose statements are `passed`, by the state `switched` of `records_decide`, then the
+    slowest of `READS` reads of a whole page of open pull requests for each state. The rows are of the source `switched`
+    does not count (`SOURCES`), so only the statement of the other state finds a time, for every pull request."""
+    own = timing.shape_of(nextstep._REVIEWED[switched]).digest
+    [kept] = [kept for kept in passed if kept.shape.digest == own]
+    [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_review").fetchall()
+    volume = f"{REPOS * OPEN} open and {REPOS * ENDED:,} ended pull requests, {rows:,} review rows"
+    job = f"nextstep._REVIEWED[{switched}] in the job: largest {kept.largest * 1000:.2f} ms of {kept.count} calls"
+    print(f"{job}, {volume}")
+    page = owner.execute("SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id LIMIT %s", (nextstore.PAGE,))
+    asked = {"ids": [row[0] for row in page.fetchall()]}
+    assert len(asked["ids"]) == nextstore.PAGE
+    for records, statement in nextstep._REVIEWED.items():
+        took: list[float] = []
+        for _ in range(READS):
+            with transaction(desk.hub.pool) as connection:
+                connection.execute(overview.NO_JIT)  # as the job (`nextstore._written`)
+                start = time.perf_counter()
+                found = connection.execute(statement, asked).fetchall()
+                took.append(time.perf_counter() - start)
+            assert [at is not None for _pull, at in found] == [records is not switched] * nextstore.PAGE
+        what = f"nextstep._REVIEWED[{records}], a page of {nextstore.PAGE}, slowest of {READS} reads, {volume}"
+        measured("coordinator.next_steps", max(took), what)
+
+
 def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
-    """The hub of the test with the switch `records_decide` in the state `records` (the test hub's own state is on)."""
+    """The hub of the test with the switch `records_decide` in the state `records` (the test hub's own state is on), and
+    the process with it, by whose state the job reads the reviews; `records_switch_unbound` takes that back."""
     state = desk.hub.app.state
     every_on = state.hub.config.features
     on = every_on.on | {features.RECORDS_DECIDE} if records else every_on.on - {features.RECORDS_DECIDE}
     config = dataclasses.replace(state.hub.config, features=features.Switches(every_on.environment, on))
     monkeypatch.setattr(state, "hub", dataclasses.replace(state.hub, config=config))
+    review_columns.bind(config.features)
 
 
 def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
@@ -463,6 +497,7 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     slowest = max(passed, key=lambda kept: kept.largest)
     figures_of(took, hub, statements, passed, lists_asked=len(queries), ages=by_age(asked))
     measured("coordinator.next_steps", slowest.largest, "the slowest statement of a pass")
+    reviewed(desk, owner, passed, records)
     assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
