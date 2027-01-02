@@ -15,11 +15,12 @@ looks`) and nobody waits for its hourly look.
 
 One statement per event kind reads the tasks by an index of the event's own key, on the notification worker
 (`agent_hub.notifications.signals`), so no request waits for it. Only a key that is not pending queues a piece of work,
-so a pull request or a device that changes often costs one read, not one per signal. A task without an open to-do that
-rested for less than `REST` is left out: the pass that closes it looks at it by itself when that time ends. One with an
-open to-do is named however short it rested: the pass that wakes it (`agent_hub.supervision.todos`) looks at it
-itself only until `delivered.RECENT` after `rules.GRACE`, before `REST`. The deletion of a VM names every idle task:
-a booked report and the rule of the ended pull requests wait for no such time.
+so a pull request or a device that changes often costs one read, not one per signal. A change of the mode names its own
+task and reads nothing, however short it rested. The deletion of a VM names every idle task: a booked report and the
+rule of the ended pull requests wait for no such time. Of the others, a task without an open to-do that rested for less
+than `REST` is left out: the pass that closes it looks at it by itself when that time ends. One with an open to-do is
+named however short it rested: the pass that wakes it (`agent_hub.supervision.todos`) looks at it by itself only until
+`delivered.RECENT` after `rules.GRACE`, before `REST`.
 """
 
 from __future__ import annotations

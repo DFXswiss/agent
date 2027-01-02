@@ -959,6 +959,11 @@
                 "const": true,
                 "description": "ADR-093 addendum PR-4761, only on a suspended child: the hub's decision that its parent and every ancestor rest (suspended, ending, ended or unknown to the hub) and that no prompt, no instruction and no continuation of a turn waits for one of them or for the child. The device ends such a child before its outdated VM moves, also when it does not know the parent (05-runner.md section 3.6 step 0). Absent: the parent may instruct the child, or an older hub that does not decide it; the device then judges only a parent it knows itself"
               },
+              "jobs_below": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-093 addendum PR-5503, only on a suspended child: a job is reported running (jobs of a session_transition) for a session at any depth below it, on any device, that neither ended nor is ending. The end of the child would end that session and its job, so the device does not end it before its outdated VM moves; parent_rests is then absent. Absent: no such job is reported, or an older hub that does not say it"
+              },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
                 "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity or whose start there did not come up (START-CONFIRMED); the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
@@ -975,7 +980,7 @@
               "jobs": {
                 "type": "boolean",
                 "const": true,
-                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
+                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child, or of a session below it on this device, reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
               },
               "access": {
                 "$ref": "../common.json#/$defs/access_order",
@@ -1961,6 +1966,11 @@
           "type": "boolean",
           "const": true,
           "description": "this hub takes the steps of a session's start (vm_assigning, vm_ready) before the older items of the device's outbox, in a push of their own with ahead (POST /v1/device/outbox, ADR-048); a runner sends such a push only to a hub that sends this one"
+        },
+        "start_steps_ahead": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes the steps of a start after vm_ready the same way as starts_ahead says: sandbox_ready, agent_starting and prompt_delivering, or the failed that ends the start (ADR-048); a runner sends these ahead only to a hub that sends this one"
         },
         "agent_profiles": {
           "type": "object",

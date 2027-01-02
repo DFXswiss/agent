@@ -175,7 +175,7 @@ class DoubleScreen:
 
     async def start(self, password: str) -> None:
         if self.fail:
-            raise ScreenError("vnc_start_failed")
+            raise ScreenError("screen_not_started")
         self.starts += 1
         self.server.password = password
 

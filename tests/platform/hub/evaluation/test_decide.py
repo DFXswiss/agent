@@ -10,10 +10,11 @@ no context, and its decision rules were a copy of their own beside the executor'
 from __future__ import annotations
 
 import dataclasses
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
-from itertools import product
+from itertools import pairwise, product
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -38,6 +39,7 @@ from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import freeze
 from agent_hub.merging.policy import Pinned
+from agent_hub.openpulls import jobs as openpulls
 from agent_hub.registry import JOBS as JOB_POINT
 from agent_hub.registry import discover
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
@@ -48,6 +50,13 @@ ORG_ID = UUID("01a28a0c-0000-7000-8000-000000000002")
 OTHER = "b" * 40
 
 
+def forget() -> None:
+    """A process that just started knows no time at which a view ages."""
+    decide._AGES.clear()
+    decide._TOLD.clear()
+    decide._KNOWN[0], decide._UNREAD[0], decide._FAILED[0] = False, 0, 0
+
+
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
     def reset() -> None:
@@ -56,6 +65,8 @@ def fresh_position() -> Iterator[None]:
         decide._EVERY[0], decide._OUTDATED[0], decide._BATCH_AT[0] = False, False, 0.0
         decide._BEGAN[0] = -decide.SPACING_SECONDS
         decide._LOOKED[0] = decide.NO_LOOK
+        decide._BEGINS[0] = float("-inf")
+        forget()
 
     reset()
     yield
@@ -143,7 +154,7 @@ class FakePool:
         self.aged: list[tuple[Any, ...]] = []
         """The rows of `decide._AGED`, found once: the views whose facts can no longer decide."""
         self.next_built: Any = None
-        """The answer of `decide._NEXT_BUILT`."""
+        """The answer of `decide._NEXT_BUILT`: the time of the facts of one view, a list of them, or None."""
         self.readable: list[tuple[Any, ...]] = []
         """The rows of `decide._READABLE`: the marked views whose facts can decide again."""
         self.ended_views: list[tuple[UUID, int]] | None = []
@@ -152,6 +163,8 @@ class FakePool:
         """Whether `decide._OPEN` answers the page its position and its limit ask for, not all of `opened`."""
         self.expiry_read: Callable[[], None] = lambda: None
         """Called while `decide._NEXT_BUILT` runs, for a statement that takes time."""
+        self.batch_read: Callable[[], None] = lambda: None
+        """The same for `decide._OPEN`."""
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -166,11 +179,15 @@ class FakePool:
                 if sql == decide._DERIVED:  # a setting of the transaction, no read or write
                     return None
                 pool.asked.append((sql, params))
+                built = pool.next_built
+                times = built if isinstance(built, list) else [] if built is None else [built]
+                if sql == decide._NEXT_BUILT:
+                    times = [time for time in times if time >= params[0]]
                 lists: dict[str, list[Any]] = {
                     decide._OPEN: pool.opened,
                     decide._AGED: pool.aged,
                     decide._READABLE: pool.readable,
-                    decide._NEXT_BUILT: [(pool.next_built,)],
+                    decide._NEXT_BUILT: [(times,)],
                     decide._EXCUSED: pool.checks,
                 }
                 keys = pool.ended_views if sql == decide._ENDED_VIEWS else pool.opened if pool.paged else None
@@ -178,6 +195,8 @@ class FakePool:
                     lists[sql] = [key for key in keys if key > tuple(params[:2])][: params[2]]
                 if sql == decide._NEXT_BUILT:
                     pool.expiry_read()
+                if sql == decide._OPEN:
+                    pool.batch_read()
                 if sql in lists:
                     pool.aged = [] if sql == decide._AGED else pool.aged
                     return SimpleNamespace(fetchall=lambda: lists[sql])
@@ -294,11 +313,11 @@ def test_events_that_outdate_facts_begin_one_pass_with_a_space_to_the_last(monke
     for _event in range(3):
         decide.outdated()
     assert woken == [(decide.JOB, 0.0)], "the pass that is coming looks at every view"
-    decide._asked()  # it begins
+    decide._take(decide._At.SWEEP)  # it begins
     at[0] += 0.1
     decide.outdated()
     assert woken[1:] == [(decide.JOB, round(decide.SPACING_SECONDS - 0.1, 3))]
-    decide._asked()
+    decide._take(decide._At.SWEEP)
     monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: False)
     decide.outdated()
     assert decide._OUTDATED == [False], "without a loop of the job nothing is waited for"
@@ -436,13 +455,16 @@ def test_a_long_pass_looks_for_aged_views_between_its_decisions(monkeypatch: pyt
 def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #4848. Red before: the wait for the next expiry counted from the end of the pass, by which the view
     had its age already, so the next look came with the batch. The time the decision took counts for the space to the
-    last look (Review 2 of #5145), so nothing is left to wait for. The look is due, so no read of the expiry comes
-    before it (Review 1 of #5355)."""
+    last look (Review 2 of #5145), so nothing is left to wait for. The look is due, so no read of the ages comes before
+    it (Review 1 of #5355), and the worker is not handed back before it (Review 2 of #5392). A pass with the batch looks
+    itself before its end (Review 1 of #5374), so this is one that an event began."""
     asked: list[float] = []
     now, valid = [NOW], timedelta(seconds=hubfacts.MAX_AGE_S)
     monkeypatch.setattr(decide, "_monotonic", lambda: (now[0] - NOW) / timedelta(seconds=1))
     monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: asked.append(seconds))
-    pool = FakePool([(REPO_ID, 42)], {})
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+    decide.again(REPO_ID, 42)
+    pool = FakePool([], {})
     pool.next_built = NOW - valid + timedelta(seconds=10)
 
     def one(_connection: Any, _repo: UUID, _number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
@@ -453,8 +475,9 @@ def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch:
     running = context(pool, E93_AGENT_DB_AUTHORITY)
     running.clock = lambda: now[0]
     decide.run(running)
-    assert [params for sql, params in pool.asked if sql == decide._NEXT_BUILT] == []
-    assert asked == [0.0]
+    order = [sql for sql, _params in pool.asked if sql in (decide._NEXT_BUILT, decide._AGED)]
+    assert order == [decide._NEXT_BUILT, decide._AGED, decide._AGED, decide._NEXT_BUILT]
+    assert asked == [decide.INTERVAL_SECONDS - 30]
 
 
 @pytest.mark.parametrize(
@@ -507,7 +530,7 @@ def test_a_view_that_ages_right_after_a_look_waits_for_one_decision_at_most(
 
 @pytest.mark.parametrize(
     ("begins", "decisions", "expires", "marked_at"),
-    [(0.105, 1, 0.11, 0.485), (0.105, 2, 0.11, 0.485), (0.04, 0, 0.4, 0.42), (0.099, 1, 0.01, 0.549)],
+    [(0.105, 1, 0.11, 0.485), (0.105, 2, 0.11, 0.485), (0.04, 0, 0.4, 0.42), (0.099, 1, 0.01, 0.479)],
     ids=["before the last decision", "before the first of two", "in the wait after the pass", "before it is asked for"],
 )
 def test_the_time_of_the_statement_that_reads_the_expiry_counts(
@@ -518,7 +541,8 @@ def test_the_time_of_the_statement_that_reads_the_expiry_counts(
     waited for the decision after it and the read after that, 1.20 s in the first case, and the wait after the pass
     began only after the read, so the third case came 0.38 s late. In the first two the read ends before
     `LOOK_SECONDS`, so the fresh comparison alone brings the look. The last is the to-do of Review 1 of #5355: the read
-    came before the look also when that was due after the decision, so the mark came 0.92 s late."""
+    came before the look also when that was due after the decision, so the mark came 0.92 s late. The process starts
+    here, so the read comes before the first decision (Review 2 of #5374)."""
     at, waits = [0.0], [0.0]
     marks: list[float] = []
     pool = FakePool([], {})
@@ -559,61 +583,683 @@ def test_the_time_of_the_statement_that_reads_the_expiry_counts(
     assert marks == [pytest.approx(marked_at, abs=0.001)]
 
 
-def test_no_order_of_decisions_and_slow_reads_marks_a_view_a_second_late(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 1 of #5355: three decisions of up to 450 ms in every order, begun up to 0.2 s after a look at 0, a view
-    that ages at any of the times, 380 ms for each read of the expiry and 100 ms for each look, which marks at its
-    end. Red before: 1.03 s, when the read of the expiry came before a look that was due or nearly so."""
-    at, waits, marks, takes = [0.0], [0.0], [0.0], [0.0]
-    expires = [0.0]
-    late: dict[tuple[Any, ...], float] = {}
-    pool = FakePool([], {})
+BRINGS = 100
+"""The pull request of a simulated batch during whose decision the names of a case arrive (`Simulated.late`)."""
 
-    def read() -> None:
-        at[0] += 0.38
 
-    def aged(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
-        found = at[0] >= expires[0] - 1e-9 and not marks
-        at[0] += 0.1
-        marks.extend([at[0]] if found else [])
+class Simulated:
+    """The job on a simulated clock, which every read of the ages, every look (it marks at its end), the step back,
+    every decision, the read of the batch and the end of the ended decisions move by what a case names. Without
+    `stores_at` the view stands from the start; with it another writer commits it then, whatever runs."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.at, self.ages_at, self.stores_at = 0.0, 0.0, float("inf")
+        self.takes: tuple[float, ...] = ()
+        self.read, self.statements = 0.38, 0.0
+        self.looks: tuple[float, ...] = (0.1,)
+        """What each look from now on takes; the last one counts for all after it."""
+        self.over = False
+        """The last pull request is not open any more, so a pass without a batch ends decisions too."""
+        self.marks: list[float] = []
+        self.waits, self.woken = 0.0, float("inf")
+        self.admission = 0.0
+        """What the runner takes from the time of a pass to its begin on a worker."""
+        self.pool = FakePool([], {})
+        self.pool.expiry_read = lambda: self.spend(self.read)
+        self.pool.batch_read = lambda: self.spend(self.statements)
+        self.context = context(self.pool, E93_AGENT_DB_AUTHORITY)
+        self.context.clock = lambda: NOW + timedelta(seconds=self.at)
+        for name in ("age", "end", "wake", "next_pass"):
+            monkeypatch.setattr(decide, name, getattr(self, name))
+        monkeypatch.setattr(decide, "_monotonic", lambda: self.at)
+        monkeypatch.setattr(decide, "_sleep", self.spend)
+        monkeypatch.setattr(decide, "_beside", self.beside)
+        monkeypatch.setattr(decide, "decide_switched", self.one)
+        monkeypatch.setattr(decide, "_readable", self.back)
+
+    def back(self, *_args: Any, **_named: Any) -> list[Any]:
+        self.spend(self.statements)
+        return []
+
+    def beside(self, look: Callable[[], None], work: Callable[[], Any]) -> Any:
+        """Both begin now; this returns when the longer one ended."""
+        begun = self.at
+        look()
+        ended, self.at = self.at, begun
+        try:
+            return work()
+        finally:
+            self.at = max(self.at, ended)
+
+    def spend(self, seconds: float) -> None:
+        until = self.at + seconds
+        if self.stores_at <= until:
+            self.commit()
+        self.at = until
+
+    def commit(self) -> None:
+        """The other writer commits its view and says when that ages."""
+        self.at, self.stores_at = max(self.at, self.stores_at), float("inf")
+        self.pool.next_built = self.built()
+        decide.stored(decide.Decision("wait", HEAD, (), tell=ORG_ID, ages=self.built()), self.context.clock)
+
+    def built(self) -> Any:
+        return NOW + timedelta(seconds=self.ages_at - hubfacts.MAX_AGE_S)
+
+    def age(self, _pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        found = self.pool.next_built is not None and self.at >= self.ages_at - 2e-6 and not self.marks
+        self.spend(self.looks[0])
+        self.looks = self.looks[1:] or self.looks
+        self.marks += [self.at] if found else []
         return int(found), []
 
+    def one(self, _connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        if number >= BRINGS:
+            self.spend(0.02)
+            for name in range(len(self.takes) if number == BRINGS else 0):
+                decide.again(REPO_ID, name)
+            return "wait"
+        self.spend(self.takes[number])
+        return "not_open" if self.over and number == len(self.takes) - 1 else "wait"
+
+    def end(self, _connection: Any, _now: Any, _orgs: Any) -> int:
+        self.spend(self.statements)
+        return 0
+
+    def wake(self, _name: str, after: float = 0.0) -> bool:
+        self.woken = min(self.woken, self.at + after)
+        return True
+
+    def next_pass(self, _name: str, seconds: float) -> None:
+        self.waits = seconds
+
+    def wait(self) -> None:
+        """Until the time the pass asked for or a wake, also one that comes meanwhile, and the admission."""
+        until = min(self.at + self.waits, self.woken)
+        if self.stores_at < until:
+            self.commit()
+            until = min(until, self.woken)
+        self.spend(max(0.0, until - self.at) + 1e-6 + self.admission)  # a pass never begins exactly at its time
+        self.woken = float("inf")
+
+    def late(
+        self,
+        ages_at: float,
+        takes: tuple[float, ...],
+        *,
+        begins: float = 0.0,
+        stores_at: float | None = None,
+        ends: str = "",
+        statements: float = 0.0,
+        look: float | tuple[float, ...] = 0.1,
+        read: float = 0.38,
+        known: bool = False,
+        mid: bool = False,
+        looked: float = 0.0,
+        starts: bool = False,
+        every: bool = False,
+        admission: float = 0.0,
+    ) -> float:
+        """The seconds from the age of the view, or from its commit when that comes later, to its mark. The last look
+        began at `looked` and the pass begins at `begins`, with a look when that was long ago; a tuple as `look` names
+        each look from there on. `ends` names what ends decisions in the pass: its `batch`, or an event of a pull
+        request that is not open any more (`over`). With `known` a pass at 0 already read the ages; with `mid` the names
+        arrive during the first decision of the batch. A pass long before read the ages, unless the process `starts`.
+        With `every` more were named than are kept, so the pass goes over every pull request, the first one again. Each
+        pass after the first waits `admission` for a worker."""
+        self.marks, self.ages_at, self.takes, self.over = [], ages_at, (), False
+        self.stores_at, self.pool.opened, self.admission = float("inf"), [], admission
+        self.pool.next_built = self.built() if stores_at is None else None
+        forget()
+        decide._LOOKED[0] = decide.NO_LOOK
+        if not starts:
+            self.at, self.read, self.looks, self.statements = -10.0, 0.0, (0.0,), 0.0
+            decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+            decide.run(self.context)
+            decide._LOOKED[0] = (looked, NOW + timedelta(seconds=looked))
+        self.at, self.takes, self.over = 0.0 if known else begins, takes, ends == "over"
+        self.read, self.looks, self.statements = read, look if isinstance(look, tuple) else (look,), statements
+        self.stores_at = float("inf") if stores_at is None else max(self.at, stores_at)
+        since = max(ages_at, 0.0 if stores_at is None else self.stores_at)
+        decide._BATCH_AT[0] = 0.0 if ends == "batch" else decide.INTERVAL_SECONDS
+        self.pool.opened = [(REPO_ID, BRINGS), (REPO_ID, BRINGS + 1)] if mid else [(REPO_ID, 0)] if every else []
+        self.pool.paged = decide._EVERY[0] = every
+        if known:
+            decide.run(self.context)
+            self.spend(max(0.0, begins - self.at))
+        for number in range(0 if mid else len(takes)):
+            decide.again(REPO_ID, number)
+        self.woken = float("inf")
+        decide.run(self.context)
+        passes = 1
+        while not self.marks:
+            self.wait()
+            decide.run(self.context)
+            passes += 1
+            assert passes <= 5, "no pass begins without a reason"
+        return self.marks[0] - since
+
+
+LONGEST = 0.45
+"""The longest single step and the longest look of the bound in the module docstring of `decide`."""
+
+
+def test_no_order_of_events_marks_a_view_a_second_late(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 and 2 of #5355 and of #5374: three decisions in every order, in a pass alone, with its batch and with
+    the end of ended decisions, begun up to 0.2 s after a look, with a look or at the start of the process, and a view
+    that ages at any of the times, there from the start or committed by another writer before, at or after its age. In
+    further passes the ages were just read before the names come, or they come in the middle of a batch. A look, a read
+    of the ages, a decision and each other statement take up to `LONGEST`, and the runner up to 0.2 s to admit a pass.
+    Every case keeps the bound of the module docstring: one step, or the spacing and the admission, and one look, never
+    the sum of several.
+    Red before: 1.04 s, when a view aged during a look and a decision or a read came before the next one."""
+    job = Simulated(monkeypatch)
+    ages_at = (0.001, 0.05, 0.11, 0.2, 0.3, 0.36, 0.451, 0.5, 0.6, 0.75, 0.91, 1.1, 1.4)
+    each = (0.0, 0.09, 0.24, 0.349, LONGEST)
+    slow = {"statements": LONGEST, "look": LONGEST, "read": LONGEST}
+    passes: dict[str, list[dict[str, Any]]] = {
+        "no end": [{"begins": begins} for begins in (0.0, 0.099, 0.2)],
+        "over": [{"begins": begins, "ends": "over", "statements": LONGEST} for begins in (0.0, 0.099, 0.2)],
+        "batch": [
+            {"ends": "batch", "statements": statements, "look": look}
+            for statements, look in ((0.09, 0.02), (LONGEST, 0.02), (LONGEST, 0.1))
+        ],
+        "known ages": [{"begins": begins, "known": True, "read": 0.01, "look": 0.12} for begins in (0.12, 0.2)],
+        "names in a batch": [
+            {"ends": "batch", "statements": 0.09, "mid": True, "read": read, "look": look}
+            for read, look in ((0.01, 0.12), (0.38, 0.1))
+        ],
+        "a look first": [{"looked": -1.0, "ends": ends, **slow} for ends in ("", "over", "batch")],
+        "a short look first": [{"looked": -1.0, **slow, "look": (0.01, LONGEST)}],
+        "every step slow": [{"begins": begins, "ends": "over", **slow} for begins in (0.0, 0.2)],
+        "a wait for a worker": [
+            {"begins": 0.1, "ends": "over", **slow, "admission": admission} for admission in (0.15, 0.2)
+        ],
+        "a wait for a worker alone": [{"begins": 0.1, "read": 0.01, "look": LONGEST, "admission": 0.2}],
+        "the start of the process": [{"starts": True, "ends": ends, **slow} for ends in ("", "batch")],
+    }
+    late: dict[str, tuple[float, Any]] = {}
+    count = 0
+    each_pass = [(name, how) for name, hows in passes.items() for how in hows]
+    for (name, how), ages, takes in product(each_pass, ages_at, product(each, repeat=3)):
+        look = how.get("look", 0.1)
+        longest_look = max(look) if isinstance(look, tuple) else look
+        step = max(*takes, how.get("statements", 0.0), how.get("read", 0.38), longest_look)
+        waits = decide.SPACING_SECONDS + how.get("admission", 0.0)
+        bound = max(waits, decide.EXPIRY_SECONDS + step) + longest_look + 1e-4
+        for ahead in (None, 0.2, 0.0, -0.05):
+            found = job.late(ages, takes, stores_at=None if ahead is None else ages - ahead, **how)
+            assert found <= bound, (name, ages, takes, ahead, how)
+            kind = f"{name}, {'there from the start' if ahead is None else 'another writer'}"
+            if found > late.get(kind, (0.0, None))[0]:
+                late[kind] = found, (ages, takes, ahead, how)
+            count += 1
+    for kind, (seconds, case) in late.items():
+        print(f"longest with {kind}: {seconds * 1000:.0f} ms, {case}")
+    longest = max(seconds for seconds, _case in late.values())
+    print(f"longest of {count} cases: {longest * 1000:.0f} ms")
+    assert longest <= decide.EXPIRY_SECONDS + 2 * LONGEST + 1e-4 < 1.0
+
+
+def test_a_pass_over_every_pull_request_looks_before_each_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5392. Each step takes `LONGEST`, a page holds one pull request, and the view ages during the
+    decision of the first page. Red without the look before a page (`_Pass.everything`): the read of the second page
+    comes first and the mark 1.34 s after the age."""
+    monkeypatch.setattr(decide, "BATCH", 1)
+    job = Simulated(monkeypatch)
+    late = job.late(1.46, (LONGEST,), begins=0.1, every=True, statements=LONGEST, look=LONGEST, read=LONGEST)
+    print(f"aged during a pass over every pull request: marked {late * 1000:.0f} ms after its time")
+    assert late <= decide.EXPIRY_SECONDS + 2 * LONGEST + 1e-4
+
+
+def failing(job: Simulated, monkeypatch: pytest.MonkeyPatch, fails: float) -> list[float]:
+    """Each of the first `fails` looks once the view aged takes 0.1 s and fails; when each of them began."""
+    begun: list[float] = []
+
+    def look(pool: Any, now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        if job.at < job.ages_at or len(begun) >= fails:
+            return job.age(pool, now)
+        begun.append(job.at)
+        job.spend(0.1)
+        raise RuntimeError("the look failed")
+
+    monkeypatch.setattr(decide, "age", look)
+    return begun
+
+
+@pytest.mark.parametrize(("fails", "marked"), [(1, 0.35), (2, 0.85), (3, 1.85)])
+def test_a_failed_look_is_repeated_soon_and_a_late_mark_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fails: int, marked: float
+) -> None:
+    """Review 1 of #5392. Red before: a look took the times that had passed out before it succeeded, so after a failed
+    one the job waited for its batch, up to a minute. The wait doubles with each failure, and the time from the age to
+    the mark is logged once it is longer than a second."""
+    job = Simulated(monkeypatch)
+    begun = failing(job, monkeypatch, fails)
+    late = job.late(5.0, ())
+    print(f"{fails} failed looks: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(marked, abs=0.001)
+    assert begun == [pytest.approx(at, abs=0.001) for at in (5.0, 5.25, 5.75)[:fails]]
+    said = [record.getMessage() for record in caplog.records if "decide late" in record.getMessage()]
+    wanted = [f"evaluation.decide late: 1 stored views marked {marked:.2f} s after the first one aged"]
+    assert said == (wanted if marked > decide.LATE_SECONDS else [])
+    assert decide._FAILED == [0]
+
+
+def test_a_look_that_keeps_failing_is_no_busy_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next one begins at most every `RETRY_SECONDS`; each pass between them decides what was named as before."""
+    job = Simulated(monkeypatch)
+    begun = failing(job, monkeypatch, float("inf"))
+    with pytest.raises(AssertionError, match="no pass begins without a reason"):
+        job.late(5.0, ())
+    while len(begun) < 9:
+        job.wait()
+        decide.run(job.context)
+    gaps = [after - before for before, after in pairwise(begun)]
+    assert gaps == [pytest.approx(gap, abs=0.001) for gap in (0.25, 0.5, 1.0, 2.0, 4.0, 5.0, 5.0, 5.0)]
+
+
+def test_a_failed_first_look_is_repeated_for_views_nobody_knows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A view that aged before the process began is in no known time (`decide._expires_in`): its failed look is owed all
+    the same. Red before: it waited for the next batch."""
+    job = Simulated(monkeypatch)
+    monkeypatch.setattr(decide, "_expires_in", lambda *_args, **_named: [])
+    begun = failing(job, monkeypatch, 1)
+    assert job.late(-5.0, (), starts=True) == pytest.approx(0.35, abs=0.001), "after the process began"
+    assert begun == [0.0]
+
+
+def test_a_failed_first_read_of_the_ages_is_repeated_soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5392. Red before: the views stored before the process began were unknown until the next batch, so
+    one that aged meanwhile was marked up to a minute late."""
+    job, reads, original = Simulated(monkeypatch), list[float](), decide._expires_in
+
+    def read(*args: Any, **named: Any) -> list[float]:
+        reads.append(job.at)
+        if len(reads) <= 2:
+            raise RuntimeError("the read failed")
+        return original(*args, **named)
+
+    monkeypatch.setattr(decide, "_expires_in", read)
+    assert job.late(3.0, (), starts=True, read=0.01) == pytest.approx(0.1, abs=0.001)
+    assert reads[:3] == [pytest.approx(at, abs=0.001) for at in (0.0, 0.25, 0.75)]
+    assert decide._UNREAD == [0]
+
+
+def test_a_repeated_first_read_keeps_a_notice_that_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5517. The first read fails, a look begins at 10 ms, another writer commits a view at 130 ms that
+    aged before that look, and an event begins a pass at 150 ms, whose read leaves the view out. Red before: that read
+    took the notice out, and within the spacing no look followed, so the mark came with the next batch."""
+    job, reads, original = Simulated(monkeypatch), list[float](), decide._expires_in
+
+    def read(*args: Any, **named: Any) -> list[float]:
+        reads.append(job.at)
+        found = original(*args, **named)
+        if len(reads) == 1:
+            raise RuntimeError("the read failed")
+        return found
+
+    monkeypatch.setattr(decide, "_expires_in", read)
+    job.read, job.ages_at, job.takes = 0.01, 0.005, (0.1,)
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+    decide.run(job.context)
+    assert decide._LOOKED[0][0] == pytest.approx(0.01)
+    job.stores_at = 0.13
+    job.spend(0.15 - job.at)
+    decide.again(REPO_ID, 0)
+    job.woken = float("inf")
+    decide.run(job.context)
+    while not job.marks:
+        job.wait()
+        decide.run(job.context)
+    late = job.marks[0] - 0.13
+    print(f"said before a repeated first read: marked {late * 1000:.0f} ms after its commit")
+    assert reads[:2] == [pytest.approx(0.0), pytest.approx(0.15)]
+    assert late == pytest.approx(0.02 + 0.01 + 0.1, abs=0.001), "until the event, the read and the look"
+
+
+def test_a_pass_that_raises_asks_for_the_next_look_all_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: where the statement after a look failed too, the pass ended without asking for its next one, so the
+    job waited its whole interval whatever it knew. The batch itself keeps its interval."""
+    job = Simulated(monkeypatch)
+    job.ages_at, job.read = 5.0, 0.0
+    job.pool.next_built, job.pool.batch_read = job.built(), _broken
+    with pytest.raises(ValueError, match="not for the log"):
+        decide.run(job.context)
+    assert job.at + job.waits == pytest.approx(5.0)
+    assert [pytest.approx(job.at + decide.INTERVAL_SECONDS)] == decide._BATCH_AT
+
+
+def test_a_view_committed_after_its_age_counts_from_its_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The measured time is the job's own: it cannot mark a view before that is stored."""
+    job = Simulated(monkeypatch)
+    job.at, job.ages_at = 10.0, 7.0
+    decide.stored(decide.Decision("wait", HEAD, (), ages=job.built()), job.context.clock)
+    assert decide._TOLD == [10.0]
+
+
+@pytest.mark.parametrize(
+    ("takes", "look", "marked"),
+    [((), (0.6, 0.1), 0.69), ((0.45,), (0.3,), 0.59)],
+    ids=["a pass that decides nothing", "before a decision"],
+)
+def test_a_view_that_ages_during_a_look_is_looked_at_before_anything_else(
+    monkeypatch: pytest.MonkeyPatch, takes: tuple[float, ...], look: tuple[float, ...], marked: float
+) -> None:
+    """Review 2 of #5374, its two counterexamples: the view ages 10 ms after a look began. Red before: after a look of
+    600 ms a pass without a decision read the next expiry for 380 ms before the look of 100 ms, 1.07 s; and after one of
+    300 ms the pass took a decision of 450 ms before the next one, 1.04 s."""
+    late = Simulated(monkeypatch).late(0.01, takes, looked=-1.0, look=look)
+    print(f"aged during a look, {len(takes)} decisions: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(marked, abs=0.001)
+
+
+BEFORE = decide._Snapshot(decide._At.DECISION, 10.0, float("inf"), looked_at=9.9)
+"""A pass whose last look began 0.1 s ago, and no view is due."""
+At, Next = decide._At, decide._Next
+
+
+@pytest.mark.parametrize(
+    "timeline",
+    [
+        [  # a view that is due is said between the due check and the read of the ages
+            ({"at": At.END}, Next.AGES),
+            ({"at": At.READ, "first": 9.8}, Next.AGAIN),
+            ({"at": At.SWEEP, "first": 9.8}, Next.LOOK),
+            ({"at": At.END, "now": 10.2, "looked_at": 10.1}, Next.AGES),
+            ({"at": At.READ, "now": 10.2, "looked_at": 10.1}, Next.REST),
+        ],
+        [  # a view ages while the last step of a pass runs; a look that failed waits without the worker
+            ({"at": At.STATEMENT}, Next.STEP),
+            ({"at": At.END, "first": 9.99}, Next.AGAIN),
+            ({"at": At.SWEEP, "first": 9.99}, Next.LOOK),
+            ({"at": At.END, "first": float("-inf"), "failed": 1}, Next.REST),
+            ({"at": At.RAISED, "first": 9.99}, Next.LOOK),
+            ({"at": At.RAISED, "first": 9.99, "looked": True}, Next.REST),
+        ],
+        [  # a view ages during every look, and events name pull requests
+            ({"at": At.SWEEP, "first": 9.99, "named": ((REPO_ID, 1),)}, Next.LOOK),
+            ({"first": 9.99, "looked": True}, Next.BESIDE),
+            ({"at": At.TURN, "first": 9.99, "named": ((REPO_ID, 2),)}, Next.EVENTS),
+            ({"first": 9.99}, Next.LOOK),
+            ({"first": 9.99, "looked": True, "looked_at": 9.96}, Next.STEP),
+            ({"at": At.TURN, "looked": True}, Next.STEP),
+        ],
+    ],
+    ids=["a notice before the read", "the hand-over", "looks and named events"],
+)
+def test_one_function_decides_what_runs_next(timeline: list[tuple[dict[str, Any], decide._Next]]) -> None:
+    """Review 2 of #5392, its three timelines, each step from one snapshot (`decide._next`). The tests below run them
+    through the whole job."""
+    for changed, expected in timeline:
+        assert decide._next(dataclasses.replace(BEFORE, **changed)) is expected, changed
+
+
+def ordered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What `decide._next` answers from here on, by name."""
+    found, original = list[str](), decide._next
+
+    def answered(seen: decide._Snapshot) -> decide._Next:
+        found.append(original(seen).name)
+        return original(seen)
+
+    monkeypatch.setattr(decide, "_next", answered)
+    return found
+
+
+def test_a_notice_between_the_due_check_and_the_read_of_the_ages_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5392, its first counterexample: a view ages 50 ms before a look, another writer commits it 101 ms
+    after that look began, right before the last read of the pass, which leaves it out because it aged before the look.
+    Red before: the read counted the notice as seen and took it out, so the mark came with the next batch."""
+    job, original = Simulated(monkeypatch), decide._read_ages
+
+    def read(running: Any, seen: decide._Snapshot) -> None:
+        if job.stores_at < float("inf"):
+            job.spend(0.001)
+        original(running, seen)
+
+    monkeypatch.setattr(decide, "_read_ages", read)
+    order = ordered(monkeypatch)
+    late = job.late(-0.05, (), begins=0.1, stores_at=0.101, read=0.01)
+    print(f"said before the read: marked {late * 1000:.0f} ms after its commit")
+    assert late == pytest.approx(0.01 + 0.1, abs=0.001), "the read that runs and one look"
+    assert order[-6:] == ["STEP", "AGES", "AGAIN", "LOOK", "AGES", "REST"]
+
+
+def test_a_due_view_does_not_wait_for_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5392, its second counterexample: the view ages 1 ms into the last read of the pass, and read and
+    look take 450 ms each. Red before: the look waited for the runner's admission of 150 ms too, 1.05 s. A view that
+    ages while the job rests waits for that alone."""
+    order = ordered(monkeypatch)
+    late = Simulated(monkeypatch).late(0.101, (), begins=0.1, read=LONGEST, look=LONGEST, admission=0.15)
+    print(f"aged during the last read: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(2 * LONGEST - 0.001, abs=0.001)
+    assert order[-6:] == ["STEP", "AGES", "AGAIN", "LOOK", "AGES", "REST"]
+    resting = Simulated(monkeypatch).late(5.0, (), begins=0.1, read=LONGEST, look=LONGEST, admission=0.15)
+    assert resting == pytest.approx(0.15 + LONGEST, abs=0.001)
+
+
+def test_what_an_event_named_waits_for_one_look_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5392, its third finding. Another writer stores a view that ages 10 ms into each of 40 looks of
+    300 ms; one pull request is named before the pass and one during the fifth look. Red before: the looks followed each
+    other until no view aged any more, so the first decision began after 12 s. Each mark keeps its bound."""
+    job, due, late = Simulated(monkeypatch), list[float](), list[float]()
+    job.read, looks, begun, said = 0.0, list[float](), dict[int, float](), dict[int, float]()
+
+    def look(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        began, aged = job.at, [ages_at for ages_at in due if ages_at < job.at]
+        looks.append(began)
+        due[:] = [ages_at for ages_at in due if ages_at >= began]
+        if len(looks) <= 40:
+            job.ages_at = began + 0.01
+            due.append(job.ages_at)
+            decide.stored(decide.Decision("wait", HEAD, (), ages=job.built()), job.context.clock)
+        if len(looks) == 5:
+            said[2] = began
+            decide.again(REPO_ID, 2)
+        job.spend(0.3)
+        late.extend(job.at - ages_at for ages_at in aged)
+        return len(aged), []
+
     def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
-        at[0] += takes[number]
+        begun[number] = job.at
+        job.spend(0.1)
         return "wait"
 
-    pool.expiry_read = read
-    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
-    monkeypatch.setattr(decide, "age", aged)
+    monkeypatch.setattr(decide, "age", look)
     monkeypatch.setattr(decide, "decide_switched", one)
-    monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: True)
-    monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: waits.append(seconds))
+    decide._BATCH_AT[0], said[1] = decide.INTERVAL_SECONDS, 0.0
+    decide.again(REPO_ID, 1)
+    decide.run(job.context)
+    while 2 not in begun:
+        job.wait()
+        decide.run(job.context)
+    waited = {number: begun[number] - said[number] for number in said}
+    print("named events waited", {number: f"{seconds * 1000:.0f} ms" for number, seconds in waited.items()})
+    print(f"{len(late)} marks, the latest {max(late) * 1000:.0f} ms after its time")
+    assert waited[1] == pytest.approx(0.3, abs=0.001)
+    assert waited[2] <= 2 * 0.3 + 1e-4, "the look that runs and one more"
+    assert len(late) == 40
+    assert max(late) <= 2 * 0.3 + 1e-4
+
+
+def test_a_look_beside_a_step_runs_while_it_runs() -> None:
+    """On real threads: each of the two ends only once the other began, and a step that raises leaves no look behind."""
+    looking, working, done = threading.Event(), threading.Event(), list[str]()
+
+    def look() -> None:
+        looking.set()
+        done.append("look" if working.wait(10) else "the step never began")
+
+    def work() -> str:
+        working.set()
+        return "step" if looking.wait(10) else "the look never began"
+
+    assert decide._beside(look, work) == "step"
+    assert done == ["look"]
+    with pytest.raises(ValueError, match="not for the log"):
+        decide._beside(look, _broken)
+    assert len(done) == 2
+
+
+def test_views_that_age_during_every_look_keep_no_decision_for_good(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ten views age one after the other while each look takes 300 ms: every look answers times that passed before it,
+    the decision waits for the first of them alone and runs beside the second (Review 2 of #5392), and no further look
+    or read comes without a reason: one read before the first look and one after the last."""
+    job, done = Simulated(monkeypatch), list[str]()
+    job.looks, job.read, job.takes, job.ages_at = (0.3,), 0.0, (0.1,), 100.0
+    job.pool.next_built = [NOW + timedelta(seconds=0.01 + number / 10 - hubfacts.MAX_AGE_S) for number in range(10)]
+
+    def look(*args: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        done.append("look")
+        return job.age(*args)
+
+    def one(*args: Any, **told: Any) -> str:
+        done.append("decision")
+        return job.one(*args, **told)
+
+    monkeypatch.setattr(decide, "age", look)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+    decide.again(REPO_ID, 0)
+    decide.run(job.context)
+    assert done == ["look", "look", "decision", "look", "look", "look"]
+    assert _expiry_reads(job.pool) == 2
+    assert job.waits == pytest.approx(decide.INTERVAL_SECONDS - job.at)
+
+
+def test_a_restored_view_says_when_it_ages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step back stores a view as current again, so its time is known like that of a decision."""
+    monkeypatch.setattr(decide, "_monotonic", lambda: 1000.0)
+    monkeypatch.setattr(decide, "_restored", lambda *_args, **_named: VIEW)
+    frames_of(monkeypatch)
+    pool, built = FakePool([], {}), NOW - timedelta(minutes=1)
+    pool.readable = [(REPO_ID, 42, NOW, VIEW, ORG_ID, *(None,) * 5, built, *(None,) * 5)]
+    decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY)).age(look=True)
+    assert [pytest.approx(1000.0 + hubfacts.MAX_AGE_S - 60)] == decide._TOLD
+
+
+def test_a_view_another_writer_stored_during_a_pass_waits_for_one_decision(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5374. During the first decision the merge executor commits a view that ages at once. Red before:
+    0.94 s, since nothing told the pass, which looked only once its last look was half a second ago and a decision of
+    450 ms had begun just before."""
+    late = Simulated(monkeypatch).late(0.11, (0.019, 0.45), begins=0.1, stores_at=0.105)
+    print(f"stored by another writer: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(0.109, abs=0.005)
+
+
+@pytest.mark.parametrize("mid", [False, True], ids=["names begin the pass", "names come during a batch"])
+def test_no_known_expiry_outlives_the_view_another_writer_stored(monkeypatch: pytest.MonkeyPatch, mid: bool) -> None:
+    """Review 2 of #5355, its counterexample: a look at 0, at 10 ms the answer that no view ages, at 20 ms the merge
+    executor commits a view that ages at 30 ms, three names come at 120 ms, two decisions take 370 and 450 ms, and a
+    look takes 120 ms. Red before: the known answer kept the pass from asking, so the third decision brought the look
+    at 940 ms and the mark came 1.03 s after the age. The same with the names in the middle of a running batch, whose
+    first decision read that answer: 0.915 s."""
+    job = Simulated(monkeypatch)
+    if mid:
+        late = job.late(0.145, (0.34, 0.45, 0.0), stores_at=0.14, ends="batch", mid=True, read=0.01, look=0.12)
+    else:
+        late = job.late(0.03, (0.37, 0.45, 0.0), begins=0.12, stores_at=0.02, known=True, read=0.01, look=0.12)
+    print(f"known before the write, {'mid-pass' if mid else 'new pass'}: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(0.455 if mid else 0.21, abs=0.001)
+
+
+def test_a_view_another_writer_stored_begins_the_pass_of_a_job_that_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5374. Red before: the job waited for what it knew itself, here for its batch a minute later. A view
+    that ages after the next pass begins, and a second one after the first, bring no wake."""
+    job = Simulated(monkeypatch)
+    assert job.late(5.0, (), stores_at=2.0) == pytest.approx(0.1, abs=0.001)
+    decide._BEGINS[0], job.at = 20.0, 10.0
+    decide._TOLD.clear()
+    job.woken = float("inf")
+    for ages_at, woken in ((20.5, float("inf")), (15.0, 15.0), (16.0, 15.0)):
+        job.ages_at = ages_at
+        decide.stored(decide.Decision("wait", HEAD, (), ages=job.built()), job.context.clock)
+        assert job.woken == pytest.approx(woken)
+    assert [pytest.approx(20.5), pytest.approx(15.0), pytest.approx(16.0)] == decide._TOLD
+    job.woken = float("inf")
+    decide.stored(decide.Decision("wait", HEAD, (), tell=ORG_ID), job.context.clock)
+    assert job.woken == float("inf"), "a view that does not age says nothing"
+
+
+@pytest.mark.parametrize("ends", ["batch", "over"])
+def test_a_pass_looks_before_it_ends_the_ended_decisions(monkeypatch: pytest.MonkeyPatch, ends: str) -> None:
+    """Review 1 of #5374. Red before: a view that aged right after a look waited for the decision, for the end of the
+    ended ones and only then for the look."""
+    ages_at, begins, took = (0.4, 0.0, (0.07, 0.45)) if ends == "batch" else (0.1, 0.09, (0.45,))
+    late = Simulated(monkeypatch).late(ages_at, took, begins=begins, ends=ends, statements=0.3, look=0.02)
+    print(f"{ends}: marked {late * 1000:.0f} ms after its time")
+    assert late < 0.6
+
+
+def test_every_other_writer_says_when_its_view_ages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The merge executor and the status of a resting task, each after its commit; a view of facts a minute old ages in
+    nine. A decision that stored nothing new says nothing."""
+    monkeypatch.setattr(decide, "_monotonic", lambda: 1000.0)
+    frames_of(monkeypatch)
+    ages_at = 1000.0 + hubfacts.MAX_AGE_S - 60
+    pool = FakePool([], {42: row(stored(feature_facts(APP, change_class="tests")))})
     running = context(pool, E93_AGENT_DB_AUTHORITY)
-    running.clock = lambda: NOW + timedelta(seconds=at[0])
-    ages_at = (0.001, 0.05, 0.11, 0.2, 0.3, 0.36, 0.45, 0.5, 0.6, 0.75, 0.9, 1.1, 1.4)
-    each = (0.0, 0.09, 0.24, 0.34, 0.39, 0.45)
-    for case in product((0.0, 0.099, 0.2), ages_at, product(each, repeat=3)):
-        begins, expires[0], takes[:] = case
-        pool.next_built = NOW + timedelta(seconds=expires[0]) - timedelta(seconds=hubfacts.MAX_AGE_S)
-        decide._BATCH_AT[0], decide._LOOKED[0] = decide.INTERVAL_SECONDS, (0.0, NOW)
-        at[0] = begins
-        marks.clear()
-        for number in range(3):
-            decide.again(REPO_ID, number)
-        decide.run(running)
-        passes = 1
-        while not marks:
-            at[0] += waits[-1]
-            decide.run(running)
-            passes += 1
-        assert passes <= 5, "no pass begins without a reason"
-        late[case] = marks[0] - expires[0]
-    longest = max(late, key=lambda case: late[case])
-    print(f"longest of {len(late)} cases: {late[longest] * 1000:.0f} ms, {longest}")
-    assert late[longest] < 0.85
+    found = openpulls._Found((REPO_ID, 42), ORG_ID, ORG_ID, True, False, None, True, [ORG_ID])
+    assert openpulls._judged(running, [found], NOW) == []
+    assert [pytest.approx(ages_at)] == decide._TOLD
+
+    switches = Switches("dev", frozenset((E93_AGENT_DB_AUTHORITY,)))
+    with pool.connection() as connection:
+        decision = decide.decided(connection, REPO_ID, 42, NOW, switches)
+    assert decision is not None
+    assert decision.ages == NOW - timedelta(minutes=1)
+    answers = [decision, dataclasses.replace(decision, tell=None)]
+    monkeypatch.setattr(decide, "decided", lambda *_args: answers.pop(0))
+    request = Pinned("", APP.name, 42, "develop", HEAD, engine.VERSION, 0, origin="order", person=False)
+    asked = ("order", *row(None)[:15])
+    monkeypatch.setattr(pool, "connection", lambda: _answering(asked))
+    assessor = engine.HubAssessor(
+        pool, lambda: NOW, criteria_on_hub=True, criteria=lambda *_args: None, decided=True, switches=switches
+    )
+    for expected in ([pytest.approx(ages_at)], []):
+        decide._TOLD.clear()
+        assessor.assess(request)
+        assert expected == decide._TOLD
+
+
+def test_a_frame_that_cannot_be_sent_loses_no_time_of_a_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job learns when a stored view ages before its pages are told, from the merge executor and from the step
+    back."""
+    monkeypatch.setattr(decide, "_monotonic", lambda: 1000.0)
+    monkeypatch.setattr("agent_hub.pulls.frames.send", _broken)
+    monkeypatch.setattr(decide, "_restored", lambda *_args, **_named: VIEW)
+    built, ages_at = NOW - timedelta(minutes=1), pytest.approx(1000.0 + hubfacts.MAX_AGE_S - 60)
+    pool = FakePool([], {})
+    pool.readable = [(REPO_ID, 42, NOW, VIEW, ORG_ID, *(None,) * 5, built, *(None,) * 5)]
+    decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY)).age(look=True)
+    assert [ages_at] == decide._TOLD
+    decide._TOLD.clear()
+    decision = decide.Decision("wait", HEAD, (), tell=ORG_ID, ages=built)
+    monkeypatch.setattr(decide, "decided", lambda *_args: decision)
+    monkeypatch.setattr(pool, "connection", lambda: _answering(("order", *row(None)[:15])))
+    switches = Switches("dev", frozenset((E93_AGENT_DB_AUTHORITY,)))
+    assessor = engine.HubAssessor(
+        pool, lambda: NOW, criteria_on_hub=True, criteria=lambda *_args: None, decided=True, switches=switches
+    )
+    with pytest.raises(ValueError, match="not for the log"):
+        assessor.assess(Pinned("", APP.name, 42, "develop", HEAD, engine.VERSION, 0, origin="order", person=False))
+    assert [ages_at] == decide._TOLD
+
+
+@contextmanager
+def _answering(found: tuple[Any, ...]) -> Iterator[Any]:
+    """A connection whose every statement finds the one row."""
+
+    @contextmanager
+    def transaction() -> Iterator[None]:
+        yield
+
+    yield SimpleNamespace(transaction=transaction, execute=lambda *_args: SimpleNamespace(fetchone=lambda: found))
 
 
 def test_a_slow_look_alone_brings_no_further_look(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A pass that decided nothing reads the next expiry however long its look took, so the job comes to rest."""
+    """However long its look took, a pass during which no view aged begins no other one, so the job comes to rest."""
     at = [1000.0]
     waits: list[float] = []
 
@@ -630,14 +1276,26 @@ def test_a_slow_look_alone_brings_no_further_look(monkeypatch: pytest.MonkeyPatc
     assert waits == [pytest.approx(decide.INTERVAL_SECONDS)]
 
 
+def test_a_pass_at_the_very_end_of_the_spacing_looks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`run` begins the next pass `SPACING_SECONDS` after the last look when a known expiry has passed. Red before: for
+    some times the rounded difference was below the spacing, so that pass neither looked nor read and began again."""
+    at = [0.0]
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    for looked in (number / 10 for number in range(1, 500)):
+        decide._LOOKED[0], at[0] = (looked, NOW), looked + decide.SPACING_SECONDS
+        pool = FakePool([], {})
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+        assert _looks(pool) == 1, looked
+
+
 def _expiry_reads(pool: FakePool) -> int:
     return len([sql for sql, _params in pool.asked if sql == decide._NEXT_BUILT])
 
 
 def test_a_stream_of_named_passes_reads_the_next_expiry_once_each(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5302. Red before: a pass forgot the expiry the one before had read, so each that began 0.1 s to
-    0.25 s after a look read it before its decision and once more at its end. The known expiry still makes the pass
-    look at once when it is reached."""
+    0.25 s after a look read it before its decision and once more at its end. The known age still makes the pass look at
+    once when it is reached."""
     at = [0.0]
     monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
     monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: True)
@@ -657,10 +1315,9 @@ def test_a_stream_of_named_passes_reads_the_next_expiry_once_each(monkeypatch: p
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_a_decision_that_changed_a_view_asks_for_the_expiry_again(
-    monkeypatch: pytest.MonkeyPatch, changed: bool
-) -> None:
-    """The view it stored may age before the expiry known, so that one holds no longer than `EXPIRY_SECONDS` then."""
+def test_a_decision_that_changed_a_view_says_when_it_ages(monkeypatch: pytest.MonkeyPatch, changed: bool) -> None:
+    """The view it stored may age before every other one, so the running pass looks then, without a statement that asks
+    for the time (Review 2 of #5374)."""
     at = [0.0]
     monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
     monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: True)
@@ -670,7 +1327,8 @@ def test_a_decision_that_changed_a_view_asks_for_the_expiry_again(
     def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, *, told: Any) -> str:
         at[0] += 0.06
         if changed and number == 1:
-            told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID))
+            ages = NOW + timedelta(seconds=0.1 - hubfacts.MAX_AGE_S)
+            told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID, ages=ages))
         return "wait"
 
     monkeypatch.setattr(decide, "decide_switched", one)
@@ -683,15 +1341,18 @@ def test_a_decision_that_changed_a_view_asks_for_the_expiry_again(
     for number in (1, 2, 3, 4):
         decide.again(REPO_ID, number)
     decide.run(running)
-    assert (_expiry_reads(pool), _looks(pool)) == (2 if changed else 1, 0)
+    assert (_expiry_reads(pool), _looks(pool)) == (1, 1 if changed else 0)
 
 
-def test_a_pass_asks_for_the_next_expiry_once_after_a_look_and_looks_when_it_cannot(
+def test_a_pass_reads_the_ages_once_and_a_failed_read_stops_nothing(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Many short decisions cost no statement each; a failure to read the expiry never stops them."""
+    """Many short decisions cost no statement each; a failure to read the ages stops neither them nor the next pass,
+    which begins at once here, since the decisions took longer than the wait before the read is tried again."""
     at = [1000.0]
+    waits: list[float] = []
     monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: waits.append(seconds))
     decided: list[int] = []
 
     def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
@@ -703,14 +1364,17 @@ def test_a_pass_asks_for_the_next_expiry_once_after_a_look_and_looks_when_it_can
     numbers = list(range(1, 11))
     pool = FakePool([(REPO_ID, number) for number in numbers], {})
     pool.next_built = NOW
-    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
-    assert (len([sql for sql, _params in pool.asked if sql == decide._NEXT_BUILT]), _looks(pool)) == (1, 1)
+    running = context(pool, E93_AGENT_DB_AUTHORITY)
+    decide.run(running)
+    assert (_expiry_reads(pool), _looks(pool)) == (1, 1)
     monkeypatch.setattr(decide, "_expires_in", _broken)
-    at[0] += 1
-    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    forget()
+    at[0] += decide.INTERVAL_SECONDS
+    decide.run(running)
     assert decided == numbers * 2
-    assert _looks(pool) == 1 + 4, "the look of the pass and one every third decision"
-    assert "reading the next expiry failed" in caplog.text
+    assert _looks(pool) == 2
+    assert waits == [pytest.approx(decide.INTERVAL_SECONDS), 0.0]
+    assert "reading the ages of the stored views failed" in caplog.text
 
 
 def test_passes_of_named_events_keep_the_space_between_two_looks_at_every_view(monkeypatch: pytest.MonkeyPatch) -> None:

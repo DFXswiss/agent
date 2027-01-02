@@ -946,6 +946,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.release_reviews",
+      "group": "read"
+    },
+    {
       "action": "read.me.tasks.counts",
       "group": "read"
     },
@@ -2159,6 +2163,14 @@
     },
     {
       "action": "vnc.close",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.close",
       "group": "device_request"
     },
     {

@@ -780,6 +780,9 @@ What to expect and to look for:
   Look at the space and the rights of the spool.
   While it cannot be written no new check run is created (`ci.github_failed … error=hub_awaited`), and each goes out with the first write that succeeds; a run that stands still gets its result.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.check_runs_full places=<count>`**, once until there is room again: every name in `check-runs.json` waits for the hub or for GitHub, so a new name gets no check run (`error=hub_awaited`).
+  Its report is made again and goes out once a name is settled or its pull request closes.
+  Look at why the hub does not answer (`runner.ci reports_failed`), and do not delete the file.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
   - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good for this state of the check.

@@ -71,6 +71,7 @@ def test_every_copy_is_a_database_of_its_own_with_the_templates_roles() -> None:
         assert len({template.name, one.name, other.name}) == 3
         for copy in (one, other):
             assert (copy.owner_role, copy.writer_role) == (template.owner_role, template.writer_role)
+            assert copy.name.startswith(f"{template.name}_")  # no other process gives such a name
 
 
 def test_a_copy_for_other_roles_leaves_a_living_copy_as_it_is() -> None:
@@ -84,16 +85,20 @@ def test_a_copy_for_other_roles_leaves_a_living_copy_as_it_is() -> None:
             assert writer.execute("SELECT count(*) FROM hub.schema_version").fetchone() is not None
 
 
-def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The connection that makes the copy breaks after CREATE DATABASE: the copy goes all the same, so the template's
-    roles, which own it, can be dropped when the process ends."""
+@pytest.mark.parametrize("step", ["REVOKE ALL ON DATABASE", "CREATE DATABASE"])
+def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    """The connection that makes the copy breaks after CREATE DATABASE, or before its answer arrives: the copy goes all
+    the same, so the template's roles, which own it, can be dropped when the process ends."""
     template = migrated_template(admin_params(), shared=True)
     execute = psycopg.Connection.execute
     broken: list[str] = []
 
     def breaks(self: psycopg.Connection[Any], query: Any, *args: Any, **options: Any) -> Any:
         text = query.as_string(self) if isinstance(query, sql.Composable) else str(query)
-        if text.startswith("REVOKE ALL ON DATABASE"):
+        if text.startswith(step):
+            if step == "CREATE DATABASE":
+                execute(self, query, *args, **options)  # the server makes it, its answer is lost
+                assert len(owned()) == len(before) + 1
             broken.append(text)
             self.close()
         return execute(self, query, *args, **options)
@@ -111,6 +116,54 @@ def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch) -
             pytest.fail("the copy was made over a broken connection")
     assert len(broken) == 1
     assert owned() == before
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("connection kept", psycopg.errors.DuplicateDatabase),
+        ("connection lost", psycopg.errors.DuplicateDatabase),
+        ("refusal lost", psycopg.OperationalError),
+        ("login fails", psycopg.OperationalError),
+    ],
+)
+def test_a_copy_that_meets_the_name_of_a_living_one_leaves_it(
+    monkeypatch: pytest.MonkeyPatch, case: str, error: type[psycopg.Error]
+) -> None:
+    """CREATE DATABASE refuses a name that is taken: the living database stays, also when the connection breaks with
+    the refusal, when the refusal never arrives, and when the first login fails, so nothing was tried."""
+    execute, connect = psycopg.Connection.execute, psycopg.connect
+    refused: list[str] = []
+
+    def loses(self: psycopg.Connection[Any], *args: Any, **options: Any) -> Any:
+        try:
+            return execute(self, *args, **options)
+        except psycopg.errors.DuplicateDatabase:
+            refused.append(case)
+            self.close()
+            if case == "refusal lost":
+                raise psycopg.OperationalError("the connection is lost") from None
+            raise
+
+    def first_fails(*args: Any, **options: Any) -> Any:
+        if not refused:
+            refused.append(case)
+            raise psycopg.OperationalError("no login")
+        return connect(*args, **options)
+
+    with template_copy() as living:
+        before = fingerprint(living)
+        number = int(living.name.rpartition("_")[2])
+        with monkeypatch.context() as patched:
+            patched.setattr(f"{template_copy.__module__}._COPY_NUMBERS", iter([number]))
+            if case == "login fails":
+                patched.setattr(psycopg, "connect", first_fails)
+            elif case != "connection kept":
+                patched.setattr(psycopg.Connection, "execute", loses)
+            with pytest.raises(error), template_copy():
+                pytest.fail("two copies got one name")
+        assert refused == ([] if case == "connection kept" else [case])
+        assert fingerprint(living) == before
 
 
 def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) -> None:

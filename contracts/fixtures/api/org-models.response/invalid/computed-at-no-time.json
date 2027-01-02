@@ -1,0 +1,9 @@
+{
+  "default": {
+    "model_access": "subscription",
+    "model_id": "claude-opus-5-5"
+  },
+  "models": [],
+  "withheld": [],
+  "computed_at": "soon"
+}

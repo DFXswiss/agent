@@ -7,12 +7,13 @@ fourth of them with a lost answer, and `UNDECIDED` undecided finds that stay und
 it its session's creation.
 
 Measured, `ROUNDS` + 1 times each, the first call after the seeding included: `creations.settle` of every repository
-(the rounds of the registrations) and of one (the end of an operation, the CI controller's question), and
-`creations.judge` (the find itself). No plan reads `runner.operation` or `runner.creation_post` by a `Seq Scan`; the
-undecided finds come from the index `operation_undecided`, the `POST`s of a head from `creation_post_branch` (runner
-migration `20270101094500_creation_post`). The test marked `timing` holds the bound, in a measuring run of the
-response times (`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the
-smaller volume `PLANNED`, no time."""
+(the rounds of the registrations) and of one (the end of an operation, the CI controller's question),
+`creations.judge` (the find itself) and `creations.keep_one` (the stored result of a creation). No plan reads
+`runner.operation` or `runner.creation_post` by a `Seq Scan`; the undecided finds come from the index
+`operation_undecided`, the `POST`s of a head from `creation_post_branch` (runner migration
+`20270101094500_creation_post`). The test marked `timing` holds the bound, in a measuring run of the response times
+(`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the smaller
+volume `PLANNED`, no time."""
 
 from __future__ import annotations
 
@@ -146,6 +147,8 @@ def _measured(dsn: str) -> dict[str, list[float]]:
             async with session(pool) as conn:
                 cur = await conn.execute("SELECT md5('post 1')::uuid::text")
                 waits = [str((await cur.fetchall())[0][0])]
+                cur = await conn.execute("SELECT id::text FROM runner.operation WHERE result->>'id' = '500001'")
+                kept = str((await cur.fetchall())[0][0])
             asked: dict[str, tuple[Callable[[Any], Awaitable[Any]], list[Any], tuple[str, ...]]] = {
                 "every repository": (creations.settle, [1, *[0] * ROUNDS], ("operation_undecided",)),
                 "one repository": (
@@ -157,6 +160,11 @@ def _measured(dsn: str) -> dict[str, list[float]]:
                     lambda conn: creations.judge(conn, found),
                     [waits] * (ROUNDS + 1),
                     ("creation_post_branch", "operation_pull_created"),
+                ),
+                "one result": (
+                    lambda conn: creations.keep_one(conn, kept),
+                    [None] * (ROUNDS + 1),
+                    ("operation_pull_created",),
                 ),
             }
             for name, (call, answers, indexes) in asked.items():

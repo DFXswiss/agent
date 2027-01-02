@@ -415,6 +415,7 @@ TABLES = {
         "notice_registered_vm",
         "notice_attempt",
         "notice_unreported",  # 20270101233000_platform_prompt_unreported (#5303): its `delivered` is not taken yet
+        "notice_attempts",  # 20270102012500_platform_prompt_attempts (#5547): what each registration named
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

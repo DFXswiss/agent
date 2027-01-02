@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner grants a person's terminal on an orchestrator's session without the hub's hold, so the hub may close the task while the person types, and may answer a slow wake only after the window gave up"}
