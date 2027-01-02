@@ -35,6 +35,16 @@ describe('overview shapes', () => {
     expect(overview.sessions[1]).toMatchObject({ session_id: S2, usage: null, stale: true });
   });
 
+  it('keeps what the hub says a session does, and names nothing without it', () => {
+    const good = overviewBody();
+    const [first, second] = parseOverview({
+      ...good,
+      sessions: [{ ...good.sessions[0], meaning: 'works' }, good.sessions[1]],
+    }).sessions;
+    expect(first).toMatchObject({ meaning: 'works' });
+    expect(second).not.toHaveProperty('meaning');
+  });
+
   it('keeps the session cap of a current hub and ignores a malformed one', () => {
     const good = overviewBody();
     const cut = parseOverview({ ...good, sessions_total: 4812, truncated: true, devices_truncated: true });

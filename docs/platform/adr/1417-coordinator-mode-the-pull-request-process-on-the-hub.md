@@ -920,7 +920,18 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
 - **A merge is judged by what stood when it was merged.**
   `hub.core_check` keeps one row per name, so a run after the merge hides the one that counted; the figures then read the mirror of GitHub, which keeps every run under its own ID.
   The history of the rows (`hub.row_history`) has no index by row, so a read there would pass every later change of every check of the hub.
-  Where neither holds how a check stood, the merge is `not_stored` and never guessed.
+  It is read only for the repository, its setting and the releases, and for the facts of the head.
+  Of the repository only the saves that changed whether or since when it was listed, or whether it was coordinated, are taken.
+- **The live functions judge the checks of the CI controller, also for the past.**
+  `agent_hub.coordinator.atmerge` rebuilds the entries of one check as they stood at the merge and gives them to the functions that judge a head now (`hubfacts.check_lists`, `hubfacts.judged_lists`, `checks.checks_state`).
+  Its own part is only what an entry can have been at the merge; where more than one answer is left it tries each and takes only what all of them say.
+  A second decision beside the live one had kept differing from it in single cases.
+  - Every other check keeps a judgement by the stored rows: the live decision asks for the check suites of ignored workflows, and no table keeps them for a past merge.
+  - So does the verdict on the rows of the heavy runs, which stands in annotations of GitHub alone; a kept one, green or red, counts only when no later run or status may have changed it.
+- **What only the facts of the head say.**
+  The history of the facts is read from the merge until an hour after their newest build was taken, because a build is kept some minutes after that moment.
+  Only the facts say that a green `agent/ci` was of the definition of the base, that a change was result rows alone, and which reviews the visual baseline carry kept.
+  Where none of these holds how a check or a review stood, the merge is `not_stored` and never guessed, unless what is known already proves that it was skipped.
 - **The audit row names the cause of a job.**
   A job `fix_checks` or `write_back` can come again on one head for another cause, which is no double; `task.mode_driver` therefore names it as a code (`cause`), with a digest for refused rows and never a name.
 - **The command asks again until its answer is there, and that is no path of an event** (rule [E-105](../KONZEPT.md#e-105)).

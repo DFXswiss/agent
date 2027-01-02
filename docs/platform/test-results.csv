@@ -417,23 +417,23 @@ web build and scripts,2026-12-27T10:44:37Z,9.815,4,fail,2027-01-10T00:00:00Z
 
 web core/account and organization,2026-12-27T07:36:38Z,6.988,4,pass,
 
-web core/agents and chat,2026-12-27T11:17:54Z,4.959,4,pass,
+web core/agents and chat,2027-01-02T18:33:09Z,13.447,8,pass,
 
-web core/basics,2026-12-27T12:41:00Z,3.847,8,pass,
+web core/basics,2027-01-02T18:33:44Z,10.942,8,pass,
 
-web core/costs and subscriptions,2026-12-27T11:27:47Z,5.792,4,pass,
+web core/costs and subscriptions,2027-01-02T18:34:14Z,21.940,8,pass,
 
-web core/crypto and log,2026-12-26T21:54:28Z,16.603,4,pass,
+web core/crypto and log,2027-01-02T18:34:48Z,62.381,8,pass,
 
-web core/monitoring and release,2026-12-27T14:12:19Z,1.905,4,pass,
+web core/monitoring and release,2027-01-02T18:35:32Z,3.946,8,pass,
 
 web core/net and store,2026-12-27T12:41:13Z,0.920,8,pass,
 
-web core/pulls and records,2026-12-27T13:17:55Z,6.143,4,pass,
+web core/pulls and records,2027-01-02T18:36:01Z,12.660,8,pass,
 
-web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
+web core/tasks,2027-01-02T18:36:30Z,11.571,8,pass,
 
-web core/work management,2026-12-27T12:41:26Z,1.692,8,pass,
+web core/work management,2027-01-02T18:37:00Z,3.462,8,pass,
 
 web e2e devices/agents,2026-12-27T08:47:44Z,889.672,4,pass,
 
@@ -501,23 +501,23 @@ web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
-web ui/agents and chat,2026-12-27T11:18:02Z,12.052,4,pass,
+web ui/agents and chat,2027-01-02T18:37:27Z,35.259,8,pass,
 
-web ui/basics,2026-12-27T14:57:30Z,76.801,4,pass,
+web ui/basics,2027-01-02T18:38:00Z,176.270,8,pass,
 
-web ui/calm pages and shell,2026-12-27T12:35:41Z,3.715,4,pass,
+web ui/calm pages and shell,2027-01-02T18:39:05Z,20.906,8,pass,
 
-web ui/costs and subscriptions,2026-12-27T12:53:30Z,58.163,8,pass,
+web ui/costs and subscriptions,2027-01-02T18:39:42Z,303.395,8,pass,
 
-web ui/monitoring and devices,2026-12-27T15:14:00Z,12.186,4,pass,
+web ui/monitoring and devices,2027-01-02T18:41:51Z,34.946,8,pass,
 
-web ui/organization and members,2026-12-27T07:13:25Z,26.300,4,pass,
+web ui/organization and members,2027-01-02T18:42:31Z,65.313,8,pass,
 
-web ui/pulls and release,2026-12-27T16:09:26Z,46.829,8,fail,
+web ui/pulls and release,2027-01-02T18:43:14Z,70.543,8,pass,
 
 web ui/task page,2026-12-27T09:07:07Z,20.942,4,pass,
 
-web ui/tasks,2026-12-27T06:33:32Z,41.447,4,pass,
+web ui/tasks,2027-01-02T18:43:55Z,64.524,8,pass,
 
 web ui/work management,2026-12-27T05:04:50Z,38.002,4,pass,
 
@@ -525,4 +525,4 @@ web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass,
 
 web/static checks of the end-to-end tests,2026-12-24T15:56:46Z,130.000,4,pass,
 
-web/unit test coverage,2026-12-27T01:14:47Z,288.866,4,fail,2027-01-24T00:00:00Z
+web/unit test coverage,2027-01-02T18:27:19Z,319.961,8,pass,
