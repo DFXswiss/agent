@@ -11,7 +11,8 @@ on what cannot go out of date, or on rows the hub always holds:
   own rows, as before;
 - the clean Review 1 of exactly the head: the review columns, which the record itself writes; the pull request with the
   results of a measuring run needs none (`measured`), one no task leads waits for none (`unled`), and a head whose
-  whole change is result rows of test runs is owed none (`agent_hub.pulls.result_rows`, by kept facts of that head);
+  whole change is result rows of test runs is owed none (`agent_hub.pulls.result_rows`, by kept facts of that head
+  whose build did not fail);
 - that the pull request is no fork's: GitHub fixes the head repository when a pull request is opened, so kept facts of
   any of its heads answer it, whatever their age. Without any the hub does not know it and starts nothing;
 - that the base requires light checks: kept facts of exactly the head say whether they were missing; facts of an earlier
@@ -141,8 +142,10 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
         return None
     columns = row[_COLUMNS]
     first, second = review_columns.words(columns)
-    if row[1] == row[0] and found.get(result_rows.KEY) is True:
-        # a head of result rows alone is owed no review (`result_rows`); a record that names a defect still holds
+    if row[1] == row[0] and row[3] is None and found.get(result_rows.KEY) is True:
+        # a head of result rows alone is owed no review (`result_rows`); a record that names a defect still holds.
+        # Only by a build that did not fail, as `result_rows.KEPT` asks: after a failed build the row keeps the facts
+        # of the build before, which say nothing of what the head changes now
         first = first if first == "defects" else "clean"
         second = second if second == "defects" else "clean"
     held = found.get("draft_hold") == "held" and not review_columns.released(found.get(review_columns.HELD_AT), columns)

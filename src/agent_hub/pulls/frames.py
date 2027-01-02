@@ -3,7 +3,8 @@
 After every write that changed what a read of the stored pull requests answers, the writer calls `send` with the
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
-webhook hand-off of ADR-1137 section 3 share this one function. `tell_persons` sends it to persons instead, with the
+webhook hand-off of ADR-1137 section 3 share this one function. A rare change that no later write shows again sends the
+frame with its own commit instead (`tell_org`). `tell_persons` sends it to persons instead, with the
 count of what they read over all their organizations (`agent_hub.release.totals`).
 
 A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
@@ -43,6 +44,12 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
     for org in found:
         publish(Audience("org", org), FRAME, {"org_id": str(org)})
     return found
+
+
+def tell_org(connection: psycopg.Connection[Any], org: UUID) -> None:
+    """The frame of `send` for one organization, sent by the running transaction with its commit, as `tell_persons`
+    does, so a process that stops right after it leaves no page untold; for rare changes alone."""
+    tell_committed(connection, Published(Audience("org", org), FRAME, {"org_id": str(org)}))
 
 
 def tell_persons(connection: psycopg.Connection[Any], persons: Mapping[UUID, UUID]) -> None:

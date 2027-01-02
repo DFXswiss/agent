@@ -23,7 +23,7 @@ from agent_hub.automerge.rules import checks
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations import limits
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLIssue
-from agent_hub.records import outside_ci, outside_merge, outside_read, outside_ready
+from agent_hub.records import outside_ci, outside_follow, outside_merge, outside_read, outside_ready
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
@@ -368,6 +368,36 @@ def test_a_pull_request_of_no_admin_stays_a_draft_until_its_person_is_one(ops: O
     assert shown(ops) is None
     outside_merge.follow(context(ops, ON))
     assert (shown(ops), marked(ops)) == (None, MARKED)
+
+
+def test_a_draft_another_transaction_holds_right_after_its_hold_ended_is_no_lost_event(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the pass dropped what its second look left, so nobody looked again before the timer, and the timed
+    pass would have named an event as lost that was announced."""
+    task, _session = kept(ops, admin=False)
+    drafts(ops)
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    settle = outside_follow.settle
+    asked_for: list[float] = []
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    monkeypatch.setattr(outside_merge, "next_pass", lambda _name, seconds: asked_for.append(seconds))
+    with ops.hub.pool.connection() as holder, holder.transaction():
+
+        def settled(pool: Any, org: UUID) -> outside_follow.Settled:
+            by_admin(ops, task)  # the person is an admin after the first look of the pass
+            done = settle(pool, org)
+            holder.execute("SELECT id FROM hub.pull_record_pull FOR NO KEY UPDATE")
+            return done
+
+        monkeypatch.setattr(outside_follow, "settle", settled)
+        assert outside_merge.follow(context(ops, ON)) == 1
+        assert (shown(ops), marked(ops)) == (None, NOT_MARKED)
+        assert asked_for == [outside_merge.RETRIES[0]]
+        assert frozenset({row}) == outside_merge.WATCH.excused
+    monkeypatch.setattr(outside_follow, "settle", settle)
+    outside_merge.follow(context(ops, ON))
+    assert (marked(ops), asked_for) == (MARKED, [outside_merge.RETRIES[0]])
 
 
 def test_a_wait_for_a_person_holds_the_draft(ops: Ops) -> None:
