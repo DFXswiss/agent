@@ -286,27 +286,40 @@ FLUSH_SECONDS = FLUSH["commit_delay"] / 1_000_000
 longer delay, so the wait is told by its own length."""
 
 
-def reset_writer(database: HubDatabase) -> None:
-    """Take every setting of the writer role back, over an admin session of its own: the one that gave them may be
-    lost."""
-    with database.admin() as admin:
-        admin.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(sql.Identifier(database.writer_role)))
+def writer_here(database: HubDatabase) -> sql.Composed:
+    """The start of a statement that changes the settings of the writer role in this database alone: the tests of a
+    process share the role, and what is set for one database ends with it."""
+    return sql.SQL("ALTER ROLE {} IN DATABASE {} ").format(
+        sql.Identifier(database.writer_role), sql.Identifier(database.name)
+    )
+
+
+def reset_writer(admin: psycopg.Connection[Any], database: HubDatabase) -> None:
+    """Take the settings of the writer role back over `admin`, which gave them, or over a fresh session when that one
+    is lost."""
+    reset = writer_here(database) + sql.SQL("RESET ALL")
+    try:
+        admin.execute(reset)
+    except psycopg.Error:
+        with database.admin() as fresh:
+            fresh.execute(reset)
 
 
 def slow_pool(admin: psycopg.Connection[Any], database: HubDatabase) -> Pool:
-    """A pool of one connection of the hub's writer with the settings of `FLUSH`. The role has them only while this
-    connection is opened, also when that fails: the tests of a process share the role. A pool whose role could not be
-    reset is closed."""
-    role = sql.Identifier(database.writer_role)
+    """A pool of one connection of the hub's writer with the settings of `FLUSH`. The role has them only in this
+    database and only while this connection is opened, also when that fails. A pool whose role could not be reset is
+    closed."""
     try:
         for name, value in FLUSH.items():
-            admin.execute(sql.SQL("ALTER ROLE {} SET {} = {}").format(role, sql.Identifier(name), sql.Literal(value)))
+            admin.execute(
+                writer_here(database) + sql.SQL("SET {} = {}").format(sql.Identifier(name), sql.Literal(value))
+            )
         pool = open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
     except BaseException:
-        reset_writer(database)
+        reset_writer(admin, database)
         raise
     try:
-        reset_writer(database)
+        reset_writer(admin, database)
     except BaseException:
         pool.close()
         raise
@@ -326,28 +339,37 @@ def slow_flush(database: HubDatabase) -> Iterator[Pool]:
             pool.close()
 
 
+def no_session(*_args: object, **_options: object) -> psycopg.Connection[Any]:
+    """`HubDatabase.admin` while the server takes no further login."""
+    raise psycopg.OperationalError("no session")
+
+
+@pytest.mark.parametrize("fresh", [True, False], ids=["fresh logins work", "fresh logins fail"])
 @pytest.mark.parametrize(
     ("fails", "error"), [("a setting", psycopg.errors.UndefinedObject), ("the pool", RuntimeError), ("nothing", None)]
 )
 def test_a_slow_pool_leaves_the_shared_role_without_its_settings(
-    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, fails: str, error: type[Exception] | None
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, fails: str, error: type[Exception] | None, fresh: bool
 ) -> None:
-    """Also when a setting after the first ones or the pool itself fails."""
+    """Also when a setting after the first ones or the pool itself fails, and when only the session that gave the
+    settings still works."""
 
     def no_pool(*_args: object, **_options: object) -> Pool:
         raise RuntimeError("no pool")
 
-    if fails == "a setting":
-        monkeypatch.setitem(FLUSH, "no_such_setting", 1)
-    elif fails == "the pool":
-        monkeypatch.setitem(globals(), "open_pool", no_pool)
-    with migrated_db.admin() as admin:
+    with migrated_db.admin() as admin, monkeypatch.context() as patched:
+        if fails == "a setting":
+            patched.setitem(FLUSH, "no_such_setting", 1)
+        elif fails == "the pool":
+            patched.setitem(globals(), "open_pool", no_pool)
+        if not fresh:
+            patched.setattr(type(migrated_db), "admin", no_session)
         if error is None:
             slow_pool(admin, migrated_db).close()
         else:
             with pytest.raises(error):
                 slow_pool(admin, migrated_db)
-        assert writer_settings(migrated_db) == []
+    assert writer_settings(migrated_db) == []
 
 
 def writer_settings(database: HubDatabase) -> list[tuple[Any, ...]]:
@@ -362,12 +384,11 @@ def test_a_slow_pool_whose_admin_session_is_lost(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, reset: str
 ) -> None:
     """The admin session breaks once the pool is open: the role is reset over a fresh one and the pool is handed over;
-    when no session can reset it, the pool is closed."""
+    when no session can reset it, the pool is closed and the settings reach no other database."""
     opened: list[Pool] = []
     real = open_pool
-
-    def no_session(*_args: object, **_options: object) -> psycopg.Connection[Any]:
-        raise psycopg.OperationalError("no session")
+    elsewhere = str(migrated_db.admin_params.get("dbname", "postgres"))
+    writer_elsewhere = migrated_db.url(migrated_db.writer_role, migrated_db.writer_password, database=elsewhere)
 
     with migrated_db.admin() as admin, monkeypatch.context() as patched:
 
@@ -384,13 +405,15 @@ def test_a_slow_pool_whose_admin_session_is_lost(
                 with pytest.raises(psycopg.OperationalError):
                     slow_pool(admin, migrated_db)
                 assert [pool.closed for pool in opened] == [True]
+                with psycopg.connect(writer_elsewhere) as connection:
+                    assert connection.execute("SHOW commit_delay").fetchone() == ("0",)
             else:
                 assert slow_pool(admin, migrated_db) is opened[0]
                 assert not opened[0].closed
                 assert writer_settings(migrated_db) == []
         finally:
             patched.undo()
-            reset_writer(migrated_db)  # the other tests of the process share the role
+            reset_writer(admin, migrated_db)
             for pool in opened:
                 pool.close()
 

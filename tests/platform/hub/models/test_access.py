@@ -33,7 +33,7 @@ from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions.shared import OPENS, usable_by, walk_kinds
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
@@ -1481,7 +1481,7 @@ def _own_offered(keys: Keys, kind: str) -> set[bool]:
     """Whether the writer's model picker offers the models of the kind's family on the own subscription: every one a
     subscription of the family runs. One its provider runs on an API key alone is `not_offered` there whatever the
     login, and one its provider retired is no model of the picker, for either program."""
-    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+    response = stored_models(keys.hub, keys.bill.scene.writer, keys.org)
     assert response.status_code == 200, response.text
     family = BY_KIND[kind].family
     found = {
@@ -1598,7 +1598,7 @@ def test_the_model_picker_offers_the_operators_pool_only_with_a_platform_device(
         _grant_operator_subscriptions(keys, operator)
 
         def offered() -> bool:
-            response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+            response = stored_models(keys.hub, keys.bill.scene.writer, keys.org)
             assert response.status_code == 200, response.text
             return any(
                 entry["available"]

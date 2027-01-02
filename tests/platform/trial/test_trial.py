@@ -2856,7 +2856,11 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
 
 @pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
 @pytest.mark.parametrize(
-    "shown", ["another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST]
+    "shown",
+    [
+        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD),
+    ],
 )
 def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     shown: str, job: bool, monkeypatch: pytest.MonkeyPatch

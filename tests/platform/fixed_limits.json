@@ -292,6 +292,9 @@
    "MAX_EPOCH": "integer",
    "MAX_TAGS": "answer"
   },
+  "src/agent_hub/agents/statement.py": {
+   "MAX_SUBJECTS": "answer"
+  },
   "src/agent_hub/agents/store.py": {
    "MAX_CLAIM_MISSES": "answer",
    "MAX_OPEN_PAIRINGS": "open",
@@ -1637,6 +1640,7 @@
    "MAX_LOG_ENTRIES": "page"
   },
   "src/agent_hub/platform/rules.py": {
+   "MAX_CERTIFICATIONS": "answer",
    "MAX_DETAIL_DEVICES": "answer"
   },
   "src/agent_hub/platformkey/routes.py": {
@@ -3602,6 +3606,9 @@
    "MAX_CPUS": "integer",
    "_REASON_LIMIT": "size"
   },
+  "src/agent_runner/vnc/messages.py": {
+   "MESSAGE_MAX": "size"
+  },
   "src/agent_runner/vnc/screen.py": {
    "ANSWER_LIMIT": "size"
   },
@@ -4010,9 +4017,6 @@
   },
   "src/agent_hub/redrepair/reruns.py": {
    "LIMIT 10": "answer"
-  },
-  "src/agent_hub/redrepair/store.py": {
-   "LIMIT 500": "page"
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"

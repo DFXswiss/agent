@@ -102,8 +102,8 @@ change of a task's model and no parallel subscriptions there."""
 def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.MonkeyPatch, bound: int) -> None:
     """Mixed versions: a hub still on an earlier `MAX_FEATURES` (released after or rolled back behind the runners; 52
     since ADR-1776, 56 since ML-20, 60 since `mac.refusal`, 64 since `log.capacity`, 72 before `subscriptions.own`, 80
-    before `notice.checks_unread` and the two of the agents in the log) refuses no longer announcement. It keeps the first sorted tokens and cuts the others, which end with `LAST`; an
-    announcement within its bound stays whole."""
+    before `log.agent_access`) refuses no longer announcement. It keeps the first sorted tokens and cuts the others,
+    which end with `LAST`; an announcement within its bound stays whole."""
     ordered = tuple(sorted(FULL))
     monkeypatch.setattr(features, "MAX_FEATURES", bound)
     kept = features.parse_features(",".join(FULL))
@@ -112,10 +112,10 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    # `hold.files` (ADR-4767), `log.agent_access` (ADR-4880) and `log.agent_chain` (ADR-5003) sort before these two: a
-    # hub of 48 cuts the first, one of 52 or less the second; both hubs are older than the tokens they cut
+    # `log.agent_chain` (ADR-5003) sorts before these two: a hub of 48 cuts the first, and one of 56 or less the second,
+    # which `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) moved out of a hub of 52 before
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
+    assert (features.PROGRAM_SESSIONS in kept) is (bound > 56)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 
