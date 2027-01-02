@@ -15,8 +15,9 @@ waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds 
 global audit lock nowhere: it appends no audit row, and a try of that lock fails as long as any writer waits for it, so
 under load no check would ever be placed. While another placement holds the lock longer, a row the step refers to stays
 locked, or the chosen device was retired meanwhile (`occupancy.hold_device`), the step is rolled back and tried again
-after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round; one that still gets no lock is skipped (`Skipped`) - counted (`SKIPPED`,
-the log line `metric agent_ciplace_skipped_total`) - and the next round, `INTERVAL_SECONDS` later, takes it again. A
+after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round; one that
+still gets no lock is skipped (`Skipped`) - counted (`SKIPPED`, the log line `metric agent_ciplace_skipped_total`) -
+and the next round, `INTERVAL_SECONDS` later, takes it again. A
 skipped request is then stepped once more without placing (`store.decide` with `place` false, no placement lock): once
 it waited `store.UNPLACED_AFTER` it ends `gone` `unplaced` and its source runs it (E-76: the hub's bound, not the
 device's). The pause is no statement and holds no lock or connection.

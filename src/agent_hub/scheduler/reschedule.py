@@ -225,10 +225,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             act = partial(_waiting, wg=wg, read=read, main=main, online_seconds=online_seconds)
             try:
                 placed += _placed(context, task_id, session_id, act, ending="audit" not in held.values())
-            except occupancy.PlacementHeld:
-                held[session_id] = "placement"
-            except occupancy.DeviceGone:
-                held[session_id] = "device"
+            except (occupancy.PlacementHeld, occupancy.DeviceGone) as error:
+                held[session_id] = "device" if isinstance(error, occupancy.DeviceGone) else "placement"
             except AuditHeld:
                 held[session_id] = "audit"
             except psycopg.errors.LockNotAvailable:

@@ -20,6 +20,7 @@ from agent_hub.platform import retire as retire_module
 from agent_hub.scheduler import load, occupancy, reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.reschedule import BY_DEVICE
+from agent_hub.sessions.lifecycle import place
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import FAILOVER, context, mains, operation, sweep, two, working
@@ -261,7 +262,6 @@ def test_a_retirement_waits_for_a_placement_and_counts_its_session(
     two.online(device)
     answers: list[dict[str, Any]] = []
     retiring = threading.Thread(target=lambda: answers.append(retired_now(two, user, device.id)))
-    place = reschedule.place
 
     def meanwhile(*args: Any, **named: Any) -> Any:
         retiring.start()

@@ -397,6 +397,44 @@ class HubSocket:
         return None
 
 
+def hub_sockets(sync: Any) -> tuple[asyncio.Event, list[bool]]:
+    """The hub's side of the WebSocket for `sync`: it accepts every upgrade until the returned event (the retirement)
+    is set and refuses every later one with 403. The list names per upgrade whether the device was retired."""
+    retired = asyncio.Event()
+    upgrades: list[bool] = []
+
+    @asynccontextmanager
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[HubSocket]:
+        upgrades.append(retired.is_set())
+        if retired.is_set():
+            raise InvalidStatus(Response(403, "Forbidden", Headers()))
+        yield HubSocket(retired)
+
+    async def shortly(_seconds: float) -> None:
+        """The waits of the two tasks in real time: only the reconcile runs move the test clock."""
+        await asyncio.sleep(0.01)
+
+    sync.ws.connect = connect
+    sync.ws.sleep = sync.pusher.sleep = shortly
+    sync.ws.device_name = sync.ws.host_name = lambda: None
+    return retired, upgrades
+
+
+async def confirmed(c: Case, *tasks: asyncio.Future[None]) -> None:
+    """Reconcile runs 31 s apart next to the running watcher, until the tasks ended by themselves."""
+
+    async def ended() -> bool:
+        return all(task.done() for task in tasks)
+
+    for _ in range(20):
+        await c.run()
+        await polled(c, ended)
+        if await ended():
+            break
+        c.env.clock.now += 31
+    await asyncio.wait_for(asyncio.gather(*tasks), 5)
+
+
 def test_a_refused_key_ends_the_push_and_the_connection_attempts(rig: Rig, tmp_path: Path) -> None:
     """ADR-5845 from end to end: the push, the WebSocket and the revocation watcher run together as in the daemon. The
     hub closes the socket, refuses every signed request with `key_revoked` and every upgrade with 403. Once the watcher
@@ -407,23 +445,7 @@ def test_a_refused_key_ends_the_push_and_the_connection_attempts(rig: Rig, tmp_p
             await c.add_vm(DEFAULT)
             await c.run()
             context, sync, requests = c.env.context, c.env.sync, c.env.hub.requests
-            retired = asyncio.Event()
-            upgrades: list[bool] = []
-
-            @asynccontextmanager
-            async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[HubSocket]:
-                upgrades.append(retired.is_set())
-                if retired.is_set():
-                    raise InvalidStatus(Response(403, "Forbidden", Headers()))
-                yield HubSocket(retired)
-
-            async def shortly(_seconds: float) -> None:
-                """The waits of the two tasks in real time: only the reconcile runs move the test clock."""
-                await asyncio.sleep(0.01)
-
-            sync.ws.connect = connect
-            sync.ws.sleep = sync.pusher.sleep = shortly
-            sync.ws.device_name = sync.ws.host_name = lambda: None
+            retired, upgrades = hub_sockets(sync)
 
             async def report() -> None:
                 async with c.env.pool.connection() as conn, conn.transaction():
@@ -446,16 +468,7 @@ def test_a_refused_key_ends_the_push_and_the_connection_attempts(rig: Rig, tmp_p
             )
             assert not sync.revoked.is_set()
 
-            async def ended() -> bool:
-                return push.done() and ws.done()
-
-            for _ in range(20):
-                await c.run()
-                await polled(c, ended)
-                if await ended():
-                    break
-                c.env.clock.now += 31
-            await asyncio.wait_for(asyncio.gather(push, ws), 5)
+            await confirmed(c, push, ws)
             assert await teardown.revoked(context) == "key_revoked"
             log = c.env.log()
             assert "runner.sync push_refused status=401 error=key_revoked" in log
