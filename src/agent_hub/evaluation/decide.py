@@ -119,7 +119,8 @@ in one hold of the lock together with what the answer uses up (`_take`), so noth
 step the job looks when a time has passed, and at the end of a pass it does not hand its worker back while a view is
 due. So only a view that ages while nothing of the job runs waits for the runner to admit the pass
 (`agent_hub.jobs.runner`), and never for a step as well. Two looks begin at least `EXPIRY_SECONDS` apart in a pass and
-`SPACING_SECONDS` apart across a wait. So the time is at most
+`SPACING_SECONDS` apart across a wait, unless an event begins a pass while a view is due: that looks at once. So the
+time is at most
 
     the greater of `EXPIRY_SECONDS` + the longest step and `SPACING_SECONDS` + the admission, + the look that marks it
 
@@ -138,6 +139,12 @@ the step or look that runs and one look more; behind other names for these and t
 `outdated`, and when it comes during the ageing step of the batch, it waits for the look at every view, the step back
 and, when a view aged meanwhile or the last look began `LOOK_SECONDS` ago, a second look.
 Besides, a running pass looks every `LOOK_SECONDS` before a decision, whatever it knows.
+
+**No stream of finds keeps a pass from its walks.** The looks can find pull requests to decide without end. The tail of
+a sweep decides them one after the other and ends after the one during which the batch became due or more were named
+than are kept. The next sweep follows on the same worker: it decides the names and what its own look finds, then it
+walks. What is left and what the looks find meanwhile goes before the turns of the walk, one before each, so besides
+what events name the walk takes twice as many decisions at most, and the tail after it decides the rest.
 
 **After a failure** the bound does not hold, but nothing waits for the cycle: while the last look failed, the next one
 is owed whatever is known, `SPACING_SECONDS` after the failed one began and then twice as long each time, at most
@@ -1179,6 +1186,7 @@ class _At(Enum):
     DECISION = "before a decision of what was named"
     FOUND = "before a decision of what a look found"
     TURN = "before the turn of a pull request of the batch or of the walk over all"
+    TAIL = "after a find at the end of a sweep"
     END = "after a sweep, with the ages to read"
     READ = "after that read"
     RAISED = "after an error that ends the pass"
@@ -1221,6 +1229,8 @@ class _Snapshot:
     """Whether a look alone, or what events named, went ahead of the step already."""
     renewed: bool = False
     """Whether a look found pull requests to decide."""
+    every: bool = False
+    """Whether more were named than are kept, so that a walk over every pull request is owed (`_EVERY`)."""
 
     @property
     def held(self) -> bool:
@@ -1234,6 +1244,11 @@ class _Snapshot:
         with the batch, which looks at every view anyway."""
         spaced = self.at is _At.SWEEP or self.now >= self.began + SPACING_SECONDS
         return self.outdated and (self.batch or (spaced and not self.held))
+
+    @property
+    def owes(self) -> bool:
+        """Whether the batch is due or the walk over every pull request is owed, which begin with a sweep."""
+        return self.every or self.now >= self.batch_at - _EARLY
 
     @property
     def rests_until(self) -> float:
@@ -1255,7 +1270,9 @@ def _next(seen: _Snapshot) -> _Next:
     the next one runs beside the step, so no step waits for a second one. What events named goes before each of the
     other steps, once, so a stream of them never keeps the pass: also before each decision of what a look found, which
     may have no end, and right after a look alone. Only the step back does not ask, since it is part of their work. The
-    worker is handed back only while no view is due, also after an error."""
+    finds have no end either, so the tail of a sweep leaves them after any of them for a further sweep on the same
+    worker when that `owes` a walk, but not after an error, whose repeat is for the next pass. The worker is handed back
+    only while no view is due, also after an error."""
     owed = seen.first < seen.now
     due = owed and seen.now - seen.looked_at >= max(EXPIRY_SECONDS, _retry(seen.failed))
     at_once = owed and not seen.failed  # a failed look waits for its time without the worker
@@ -1268,7 +1285,9 @@ def _next(seen: _Snapshot) -> _Next:
             # `rests_until`, so a pass begun at that time is spaced), unless a view is due
             spaced = seen.now >= seen.looked_at + SPACING_SECONDS and not seen.held
             found = _Next.LOOK if seen.batch or seen.walks or spaced or at_once else found
-        case _At.END | _At.READ | _At.RAISED if at_once:
+        case _At.TAIL:
+            found = _Next.AGAIN if seen.owes else found
+        case _At.END | _At.READ | _At.RAISED if at_once or (seen.owes and seen.at is not _At.RAISED):
             found = _Next.AGAIN
         case _At.END | _At.READ | _At.RAISED:
             found = _Next.AGES if seen.at is _At.END and not owed else _Next.REST
@@ -1315,6 +1334,7 @@ def _take(
             batch=batch,
             looked=looked,
             renewed=renewed,
+            every=_EVERY[0],
         )
         found = _next(seen)
         if at is _At.SWEEP or found is _Next.EVENTS:
@@ -1457,7 +1477,8 @@ def run(context: Any) -> dict[str, int]:
     knew = seen.known
     error: Exception | None = None
     while True:
-        batch = _monotonic() >= _BATCH_AT[0] - _EARLY
+        batch_at = _BATCH_AT[0]
+        batch = _monotonic() >= batch_at - _EARLY
         at = _At.END if knew else _At.READ
         try:
             work.sweep(batch=batch)
@@ -1465,7 +1486,7 @@ def run(context: Any) -> dict[str, int]:
             if error is not None:
                 LOG.error("evaluation.decide a sweep failed before another one", exc_info=error)
             at, error = _At.RAISED, raised
-        if batch:
+        if batch and _BATCH_AT[0] == batch_at:  # the sweep did not come as far as its tail
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
         if not on or work.rests(at):
             if error is not None:
@@ -1522,7 +1543,8 @@ class _Pass:
         self.renewed: list[tuple[UUID, int]] = []
         """The pull requests the looks and the step back found to decide, until their turn."""
         self.undecided: dict[tuple[UUID, int], None] = {}
-        """All of them whose decision did not begin yet, wherever the pass keeps them: what an error would lose."""
+        """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
+        error would lose."""
         self.looked = False
         """Whether a look alone, or what events named, went ahead of the next step already, so it runs beside any
         further look (`_next`)."""
@@ -1630,11 +1652,23 @@ class _Pass:
         since goes first."""
         self.step(partial(self._decide, key, named=named), at)
 
-    def _decide(self, key: tuple[UUID, int], *, named: bool) -> None:
+    def found(self, key: tuple[UUID, int], at: _At) -> None:
+        """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
+        since, also when that happened right before this step. When that decision failed, this one repeats it once."""
+
+        def work() -> None:
+            if key in self.undecided:
+                self._decide(key, named=True, own=True)
+
+        if key in self.undecided:
+            self.step(work, at)
+
+    def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
+        """One decision, whose failure is logged and counted. A find whose decision failed stays `undecided` for its
+        `own` turn; when that fails, it waits for the next event or the cycle, so a failure is no loop."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
-        self.undecided.pop(key, None)
         try:
             with transaction(self.context.pool) as connection:
                 connection.execute(_DERIVED)
@@ -1648,6 +1682,8 @@ class _Pass:
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome, changed, reviewed = "failed", [], None
+        if own or outcome != "failed":
+            self.undecided.pop(key, None)
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
         for decision in changed:
             stored(decision, self.context.clock)
@@ -1660,23 +1696,28 @@ class _Pass:
 
     def events(self, seen: _Snapshot) -> None:
         """What happened since the pass began, before its next pull request: those named meanwhile are decided now, and
-        after `outdated` every view is looked at once more (`_Snapshot.walks`). At a `TURN` what the looks found
-        follows."""
+        after `outdated` every view is looked at once more (`_Snapshot.walks`). At a `TURN` the
+        first of what the looks found follows, and the others wait for the next one: so a stream of finds makes a walk
+        twice as long at most."""
         if seen.walks:
             self.renewed = self.age(look=True)
-        self.renewed = [key for key in self.renewed if key not in seen.named]
         for key in sorted(seen.named):
             self.decide(key, named=True)
+        self.renewed = [key for key in self.renewed if key in self.undecided]
         if seen.at is _At.TURN:
-            self.late()
+            self.late(one=True)
         self.tell()
 
-    def late(self) -> None:
-        """Decide what the looks found so far; each has newer facts. What they find meanwhile waits for the next call,
-        and what events name goes before each of them, since a stream of finds may have no end."""
-        found, self.renewed = self.renewed, []
-        for key in dict.fromkeys(found):
-            self.decide(key, named=True, at=_At.FOUND)
+    def late(self, *, one: bool = False) -> None:
+        """Decide what the looks found so far, or the first `one` of it; each has newer facts. What they find meanwhile
+        waits for the next call, and what events name goes before each of them, since a stream of finds may have no end:
+        for that reason the rest waits too once a walk is owed (`_At.TAIL`)."""
+        found, self.renewed = [key for key in dict.fromkeys(self.renewed) if key in self.undecided], []
+        for at, key in enumerate(found, 1):
+            self.found(key, _At.FOUND)
+            if one or self.next(_At.TAIL)[0] is _Next.AGAIN:
+                self.renewed[:0] = found[at:]
+                break
 
     def page(self, statement: str, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
         """A page of `BATCH` pull requests after a key, as a step."""
@@ -1734,12 +1775,15 @@ class _Pass:
         facts or whose facts can decide again, then the batch; what an event names meanwhile goes before the next one
         (`events`). Where more were named than are kept, every pull request follows (`everything`), with or without the
         batch. Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended
-        ones."""
+        ones. Its tail decides what the looks found since, until nothing is left or a walk is owed (`_At.TAIL`); the
+        time of the next batch counts from before it. What the tail of the last sweep left waits for the turns."""
         first, seen = self.next(_At.SWEEP, batch=batch)
         named = sorted(seen.named)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
+        left, self.renewed = self.renewed, []
         rest = self.age(look=batch or seen.walks) if first is _Next.LOOK else []
+        self.renewed[:0] = left
         for key in named:
             self.decide(key, named=True)
         self.tell()
@@ -1749,16 +1793,21 @@ class _Pass:
             _after[0] = found[-1] if len(found) == BATCH else FIRST
             rest += found
         for key in dict.fromkeys(rest):
-            if key in named:
-                continue
-            self.decide(key, named=key in found_old, at=_At.TURN)
+            if key in found_old:
+                self.found(key, _At.TURN)
+            elif key not in named:
+                self.decide(key, at=_At.TURN)
         self.everything()
+        if batch:
+            _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
         ends = batch
         while self.renewed or ends or self.over:
             self.late()
             if ends or self.over:
                 ends = self.over = False
                 self.step(self.end)
+            if self.next(_At.TAIL)[0] is _Next.AGAIN:
+                break  # the walk over every pull request and the batch end decisions too
         self.tell()
 
 

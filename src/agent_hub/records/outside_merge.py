@@ -335,7 +335,8 @@ repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may 
 for a fork's (`_judged_own`). It locks nothing: asked before the row is held (`HELD`), and again after."""
 OWN: outside_checks.Told[UUID] = outside_checks.Told()
 """Such rows another transaction held when the reader came to them, which the job `records.outside_follow` judges once
-they are free (`own_branches`), in the hub process alone: nothing in the row says that its judgement is due."""
+they are free (`own_branches`), in the hub process alone: nothing in the row says that its judgement is due. A process
+that ends before leaves such a hold with a person until the next read of the pull request judges it (`unchecked`)."""
 PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
 """The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
 read after GitHub answered, so a hold the job kept meanwhile is known."""
@@ -1109,13 +1110,16 @@ class _Watch:
     seen: int = 0
     """The wakes before the newest pass began: one that came while that pass ran counts for the next one too."""
     owed: bool = False
-    """Whether the pass before failed as a whole or left a row another transaction held, and was no timed one: what
-    began it counts for the next one too."""
+    """Whether the pass before failed as a whole and was no timed one: what began it counts for the next one too."""
     excused: frozenset[UUID] = frozenset()
-    """The rows whose write failed in a pass that was no timed one and which each pass since found failing or locked:
-    what began that pass counts for them until they are written, and for no other row."""
+    """The rows a pass that was no timed one could not write, because the write failed or another transaction held the
+    row, and which each pass since found so as well: what began that pass counts for them until they are written, and
+    for no other row."""
     tries: int = 0
-    """The passes in a row that left such a row or failed for one."""
+    """The passes in a row that left a row another transaction held."""
+    broken: dict[UUID, int] = dataclasses.field(default_factory=dict)
+    """How often the write of each row failed since it was written last. A pass that found the row locked neither counts
+    nor forgets it, and no other row uses up its tries."""
     late: list[UUID] = dataclasses.field(default_factory=list)
     """The rows a pass corrected that the timer alone began, judged when the next one begins (`_lost`)."""
     ended: float = 0.0
@@ -1147,6 +1151,18 @@ def _lost(told: bool) -> None:
         LOG.warning(line, row)
 
 
+def _retry(locked: frozenset[UUID], failed: frozenset[UUID]) -> None:
+    """Ask for the next pass after the shortest wait a row needs: while another transaction holds one, and for each of
+    the first `len(RETRIES)` failures of a row (`WATCH.broken`). A write that fails for good waits for the timer
+    then."""
+    WATCH.tries = WATCH.tries + 1 if locked else 0
+    WATCH.broken = {row: WATCH.broken.get(row, 0) + (row in failed) for row in failed | (locked & WATCH.broken.keys())}
+    steps = [min(WATCH.tries, len(RETRIES))] if locked else []
+    steps += [WATCH.broken[row] for row in failed if WATCH.broken[row] <= len(RETRIES)]
+    if steps:
+        next_pass(outside_hold.FOLLOW_JOB, RETRIES[min(steps) - 1])
+
+
 def follow(context: Any) -> int:
     """The job `records.outside_follow`, woken by whoever changed a link or a role or gave a review record
     (`outside_hold.wake`): the holds follow now (`outside_follow.settle`, and `finished_later` for a head without a
@@ -1169,17 +1185,15 @@ def follow(context: Any) -> int:
     own = own_branches(context)
     again = judge_again(context.pool, org)
     done = outside_follow.settle(context.pool, org)
-    locked = finished.locked | checks.locked | own.locked
-    left = done.left or bool(locked)
+    locked = finished.locked | checks.locked | own.locked | done.left
     failed = finished.failed | checks.failed | own.failed
     if timed:
         late = [*finished.written, *done.ended, *done.followed]
         WATCH.late, WATCH.ended = [row for row in late if row not in WATCH.excused], monotonic()
-    WATCH.excused = (failed | locked) & WATCH.excused if timed else failed  # a locked one is not written yet either
-    WATCH.owed = left and not timed
-    WATCH.tries = WATCH.tries + 1 if left or failed else 0
-    if left or (failed and WATCH.tries <= len(RETRIES)):  # a write that fails for good waits for the timer then
-        next_pass(outside_hold.FOLLOW_JOB, RETRIES[min(WATCH.tries, len(RETRIES)) - 1])
+    unwritten = failed | locked
+    WATCH.excused = unwritten & WATCH.excused if timed else unwritten
+    WATCH.owed = False
+    _retry(locked, failed)
     if done.ended or again:
         LOG.info("%s ended %d holds, judged %d again", outside_hold.FOLLOW_JOB, len(done.ended), again)
     return len(done.ended)
