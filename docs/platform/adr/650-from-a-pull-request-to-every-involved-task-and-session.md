@@ -273,6 +273,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   `pull_of_branch` judges by develop's rule unchanged (`_spans`, `_pulls`, `_joined`, `_judged`, `_fits`); what this
   addendum changes there is how the rows are read: the bounded reads of a number below, in statements of at most
   `store._BATCH` pairs, and one snapshot of the store per push or rebase (`store.snapshot`).
+  Since #5626 equal times have one order.
+  Pull requests of one number that began at the same moment follow each other by what identifies them, then by their last proof, then by their facts: first those known by a creation or an adoption alone, then those an observation names with an ID, last those known by their branch alone (`store._known_by`).
+  In the same place the lower number comes first, then the one that began first.
   Outside `pull_of_branch` it changes the comparison of IDs for a session's own creations (`OWN_CREATION`,
   `settle_own_adoptions`) and `store.read_before`, which tell the new #1 of a repository made anew from the old #1.
 - The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
@@ -318,6 +321,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   where both rows name one, and not the ID of the pull request: no read it compares names that ID
   (`github.get_pull_request`, `github.list_commits` and `github.list_reviews` answer without it), so the comparison
   could never apply; the follow-up of #4598 left it out rather than widen three answers of the API.
+  Where the session read one of another ID or branch before, a read that does not name that fact (a list of commits or
+  reviews names none) may be of that other pull request, so it does not count as a read of this one; only one that
+  names the same ID or branch does.
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.
@@ -327,13 +333,18 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   The hub's links (`ci.links.HubPulls`) name repository and number only: a link of a session whose creation on this
   device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
-  `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
-  the same repository, head and base may have opened it (`operations.creations.OTHER`); only one that is executing,
-  succeeded or failed counts there, since one the hub answered as a duplicate, denied or rejected, or that expired
-  before its start, sent nothing to GitHub.
-  A failed one counts also where it failed before its start: its row does not tell, and it leaves the find undecided.
-  Since the follow-up of #4875 such a find is undecided instead of an adoption for good (`operations.creations`): it
-  becomes the session's creation once the other operation is excluded, its involvement waits for that as long as an
-  adopted link waits (`store.ADOPTED_WAIT_S`), and an undecided find proves nothing for the other session.
+  `github.pulls._own`, and since the follow-up of #4598 only while no other session of this device may have opened it
+  for the same repository, head and base.
+  Since the follow-up of #5010 both are answered by what was sent (`operations.creations`, `runner.creation_post`): the
+  device keeps every `POST` before it leaves and how it ended, so the final result of an operation is no evidence about
+  an earlier `POST` of it, and an operation without a `POST` claims and excludes nothing.
+  A find another session's `POST` may have opened is undecided: it names those rows, is registered as `adopted` at once
+  (the hub links it with that row, ADR-608; the device's own registration of the link waits for the decision as long as
+  that of every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
+  creation as soon as each of them is known to have opened nothing or another pull request.
+  The same operation is then registered again as `created`; the hub takes that one change of a role (03-api.md,
+  `POST /v1/device/pr-involvement`), so nobody waits for the decision to know that the session works on it.
   Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.
+  Of several finds of one session one alone is its creation, whether it was decided at once or later: the result is
+  stored and compared under one lock (`operations.creations.keep_one`, follow-up of #5101).

@@ -91,6 +91,7 @@ NEXT: dict[str, str] = {
     "no_write_access": "The user has no write access to this workgroup; ask an admin of the organization for it.",
     "not_inviter": "Only a user with the platform role `inviter` can do this.",
     "device_request_failed": "The device did not finish the request; see `failure`, then start it again.",
+    "browser_failed": "The browser did not do what the command asked; `reason` and `message` say why.",
     "rotation_pending": (
         "A member left and the key of this organization or workgroup must change before anything new is written "
         "there (see `scope`, `scope_id`); this user may not change it. Ask an admin (or a writer of the workgroup) to "
@@ -142,6 +143,16 @@ NEXT: dict[str, str] = {
         "This Telegram bot is connected to another account of the platform, and a bot serves one account only: a bot "
         "of the account's own is created with @BotFather (`/newbot`); connect its token with `agent-platform telegram "
         'connect` (token on stdin) or in the web (settings "Telegram").'
+    ),
+    # the two answers of a command that goes on after a refusal (`agent_platform.refusals`)
+    "partly_refused": (
+        "A part of the effect did not happen, the rest did and stands: `refused` names every step that is missing "
+        "(`step`), why (`error`, `hub_error`, `reason`) and its next step (`next`). Take those steps; do not run a "
+        "command that creates or sends something again as a whole, that would do its finished part twice."
+    ),
+    "not_done": (
+        "What the command was asked for did not happen: `refused` names the step, why (`error`, `hub_error`, `reason`) "
+        "and the next step (`next`); take it, then run the command again."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     # VM packages (owner rule of 2026-12-14, `agent_platform.vmsize`): `message` is the fixed sentence of the package
@@ -267,12 +278,44 @@ NEXT: dict[str, str] = {
     # a save of the workgroup settings and the publication of its merge constraints (`wgsettings`, ADR-1316 D-7)
     "constraints_unpublished": (
         "The workgroup settings are stored at the hub (event `seq`; 0: none was ever saved), but their merge "
-        "constraints are not published (`reason`), and the hub merges nothing for this workgroup until they are. Do "
-        "not save again: publish them with `agent-platform wg settings publish --wg <wg_id>`. `agent-platform wg "
-        "settings --wg <wg_id>` shows the state in `merge_constraints`."
+        "constraints are not published (`reason`), and the hub merges nothing for this workgroup until they are. "
+        "Publish them with `agent-platform wg settings publish --wg <wg_id>`: the hub takes them from the person who "
+        "made the save and from their connected agent with full access, and for `seq` 0 from everybody with write "
+        "access. When the save is somebody else's, save the settings once more as your own instead, which publishes "
+        "them: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present value "
+        "changes nothing else. `agent-platform wg settings --wg <wg_id>` shows the state in `merge_constraints`."
     ),
 }
 CODES = frozenset(NEXT)
+# The next step of an organization whose log still holds an agent that just revoked itself (`agents revoke`, `left`).
+LEFT_TO_OTHERS = (
+    "The hub refuses the revoked agent already. Every other client of the account removes it from this organization's "
+    "log by itself; another agent of the account does it at once with `agent-platform status`."
+)
+# The next step of an act on a pull request or a run that did not come about (`personacts.named`): the hub refused it or
+# it ended without its effect, or nobody knows how it ended.
+ACT_BLOCKED = (
+    "`blockers` names each reason it did not happen in one line, `remediation` or `own_way` the command that goes on "
+    "where there is one: clear them, then run the command again."
+)
+ACT_UNCLEAR = (
+    "Whether it happened is unknown: look at the pull request with `agent-platform pr show <pull>`, and with "
+    "`agent-platform merge list --wg <wg_id>` for a request that still waits, before you run the command again."
+)
+REQUEST_ENDED = (
+    "The request ended already: `request` holds its state, its reason and its blockers. Read its decisions with "
+    "`agent-platform merge show <request_id> --wg <wg_id>`; a new merge needs `agent-platform merge request` with a "
+    "new key."
+)
+KAS_UNCHANGED = (
+    "The subscription got no mailbox and nothing changed at the provider: `reason` says why it is no candidate "
+    "(`agent-platform guide --topic subscriptions`). Clear that, or store a mailbox by hand with `agent-platform "
+    "subscriptions mailbox --id <subscription_id>`."
+)
+RUN_REFUSED = (
+    "The hub sent the request to GitHub without the effect asked for; `lines` says why. Look at the run with "
+    "`agent-platform workflow-run list --repo <owner>/<name>` before you ask again with a new key."
+)
 # The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
 # `--org <org_id>` inside every command it names, so the command runs as printed once `<org_id>` is filled in
 # (`PlatformError.to_json`); a text of `NEXT_FOR_REASON` for the failure's reason still comes first. The reasons only an
@@ -305,28 +348,69 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub holds a newer save of the workgroup settings than this one (event `seq`), so it takes no merge "
         "constraints for this one; whoever made the newer save publishes its own. Read `agent-platform wg settings "
         "--wg <wg_id>` and make your change again if it is missing there. While its `merge_constraints` is not "
-        "`current`, the hub merges nothing for this workgroup: run `agent-platform wg settings publish --wg <wg_id>`, "
-        "and when that is refused with this reason too, save the settings once more (`agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value)."
+        "`current`, the hub merges nothing for this workgroup. The person who made the newest save, or their "
+        "connected agent with full access, runs `agent-platform wg settings publish --wg <wg_id>`; the hub takes its "
+        "constraints from nobody else. Everybody else with write access to the workgroup, and their connected agent "
+        "with full access alike, saves the settings once more, which publishes them (`agent-platform wg settings "
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else). While "
+        "`merge_constraints` is `disputed`, the hub takes no publication for that save from anybody: then the person "
+        "who made it saves the settings once more as well."
     ),
     ("constraints_unpublished", "constraints_mismatch"): (
         "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
         "none of them, never sets them again for this event and merges nothing for this workgroup, so publishing again "
         "does not help. Save the settings again, which makes a new event and publishes it: `agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else."
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else. A person with "
+        "write access to the workgroup and their connected agent with full access do this alike."
     ),
     ("constraints_unpublished", "not_settings_author"): (
         "The hub takes the merge constraints of a save (event `seq`) only from the person who made it, also through "
-        "their connected agent, and merges nothing for this workgroup until they are published. That person or their "
-        "agent runs `agent-platform wg settings publish --wg <wg_id>`; or "
-        "save the settings again as your own: `agent-platform wg settings --wg <wg_id> --pr-draft-default "
-        "<true|false>` with the present value changes nothing else."
+        "their connected agent, and merges nothing for this workgroup until they are published. This save is "
+        "somebody else's. Save the settings again as your own, which makes you the author of a new event and "
+        "publishes it: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present "
+        "value changes nothing else. A person with write access to the workgroup and their connected agent with full "
+        "access do this alike, so nobody else is needed. The author of this save, or their agent, may instead run "
+        "`agent-platform wg settings publish --wg <wg_id>`, unless the hub answers that with "
+        "`settings_event_unbound`: then the save names no merge constraints, the hub sets none for it from anybody, "
+        "and only a fresh save, yours or theirs, publishes any."
+    ),
+    ("constraints_unpublished", "constraints_not_of_event"): (
+        "The hub sets for a save of the workgroup settings (event `seq`) only the merge constraints that save was "
+        "signed with, and the ones sent were others. Nothing was set and nothing is disputed; the hub merges nothing "
+        "for this workgroup until the right ones are published. `agent-platform wg settings publish --wg <wg_id>` "
+        "sends the constraints of the saved settings as this command builds them, so the same `agent-platform` gets "
+        "the same answer: update `agent-platform` first, then run it. When it is refused with this reason again, save "
+        "the settings once more, which makes a new event and publishes it (`agent-platform wg settings --wg <wg_id> "
+        "--pr-draft-default <true|false>` with the present value changes nothing else). The person who made the save "
+        "and their connected agent with full access do both alike."
+    ),
+    ("constraints_unpublished", "settings_event_unbound"): (
+        "The newest save of the workgroup settings (event `seq`) was made by a connected agent in a form that does not "
+        "name its merge constraints, so the hub sets none for it, whoever publishes, and merges nothing for this "
+        "workgroup. Publishing again does not help. Save the settings again with a current `agent-platform` (update "
+        "it first when this command made the save): `agent-platform wg settings --wg <wg_id> --pr-draft-default "
+        "<true|false>` with the present value changes nothing else. A person with write access to the workgroup and "
+        "their connected agent with full access do this alike."
     ),
     ("constraints_unpublished", "state_unconfirmed"): (
         "The workgroup settings are stored at the hub (event `seq`; with `changed` false this command left them as "
         "they were), but the hub did not confirm that their merge constraints are published (`cause`), and it merges "
         "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
         "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
+    ),
+    ("constraints_unpublished", "constraints_differ"): (
+        "The hub keeps other merge constraints for the stored workgroup settings (event `seq`) than these settings "
+        "hold, and this command could not have them contested (`cause`; with `changed` false it left the settings as "
+        "they were). Save the settings again, which needs write access to the workgroup, makes a new event and "
+        "publishes its constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with "
+        "the present value changes nothing else. A person with write access and their connected agent with full "
+        "access do this alike."
+    ),
+    ("hub_refused", "settings_tool_outdated"): (
+        "The hub did not take this save of the workgroup settings (`hub_error` `client_outdated`): it takes the "
+        "settings event of a connected agent only in the form a newer `agent-platform` writes. Nothing was stored: "
+        "the settings, their merge constraints and the workgroup's merges are as they were. Update `agent-platform` "
+        "on this machine, then run the same command again."
     ),
     ("constraints_unpublished", "settings_invalid"): (
         "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "
@@ -348,8 +432,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
-        "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
-        "then pair again."
+        "connected although it kept nothing. Another agent of the account finds it with `agent-platform agents list` "
+        "and disconnects it with `agent-platform agents revoke --id <agent_id>`; without another agent the user "
+        "disconnects it in the settings (Connected agents). Then pair again."
     ),
     ("install_failed", "handler_osacompile"): (
         'The handler of the button "tmux starten" could not be built on this Mac (`osacompile` failed); run '
@@ -1098,6 +1183,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A pull request into staging or main always waits for both reviews, so it takes no release to merge after "
         "Review 1; nothing was changed."
     ),
+    ("hub_refused", "merge_release_pull_unread"): (
+        "The hub has not read GitHub's ID of this pull request yet, by which a release names it; nothing was changed. "
+        "Run the command again in a few minutes."
+    ),
     ("hub_refused", "ci_start_action_off"): (
         "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
@@ -1190,7 +1279,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "ci_start_not_the_head"): (
         "This commit is not the head the hub keeps: the head moved, or the hub has not read the newest one yet; "
         "nothing was started. Run the command again with the pull request's current head (`agent-platform pr show "
-        "<pull>`); when that is the one you named, run it again in a few minutes."
+        "<pull>`); when that is the one you named, run it again in a few minutes. Outside the core repositories the "
+        "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
+        "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
+        "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
+        "request for it at least five minutes after the last push through the platform, that read is newer than "
+        "everything the hub has seen of the pull request, and the hub still takes a record of that review; the "
+        "command then starts the checks. Where the hub saw the earlier head again meanwhile, the session reads the "
+        "pull request once more and gives the same record again."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
@@ -1207,6 +1303,52 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A start of this head waits for the CI controller already; nothing was started. It is taken on the "
         "controller's next poll or expires within an hour, and then the command may be run again. "
         "Where this answer has a `wg_id`, `agent-platform pr ci-starts <pull> --wg <wg_id>` shows the start."
+    ),
+    ("hub_refused", "release_review_session"): (
+        "An agent acting as a session of a task starts no review of a release, so that no session orders its own "
+        "review; nothing was started. The user, their local agent or their hosted orchestrator starts it with this "
+        "command."
+    ),
+    ("hub_refused", "release_review_no_grant"): (
+        "You have no live grant to merge this repository into `main` in a workgroup you write in, or not in the one "
+        "named; nothing was started. `agent-platform merge grants --wg <wg_id>` shows the grants; an admin of the "
+        "organization gives one with `agent-platform merge grant-set`. Then run the command again."
+    ),
+    ("hub_refused", "release_review_not_kept"): (
+        "The hub keeps no such release pull request `staging` -> `main` of a listed, coordinated repository in an "
+        "organization of yours; nothing was started. Check `--pull`, `--repo` and `--org`."
+    ),
+    ("hub_refused", "release_review_not_open"): (
+        "The pull request is not open, or the hub does not know its head as the repository's own yet; nothing was "
+        "started. `agent-platform release reviews --pull <n>` shows what the hub keeps."
+    ),
+    ("hub_refused", "release_review_stale_head"): (
+        "The pull request has another head than the one named; nothing was started. Read the state again with "
+        "`agent-platform release reviews --pull <n>` and start the review of the present head."
+    ),
+    ("hub_refused", "release_review_stale_base"): (
+        "The tip of `main`, the range or the earlier review changed between the read and the start; nothing was "
+        "started. Run the command again: it reads the hub's values anew."
+    ),
+    ("hub_refused", "release_review_exists"): (
+        "A review of this type runs at this head or has passed; no second one was started. "
+        "`agent-platform release reviews --pull <n>` shows it. A review that stopped without a result counts as "
+        "unfinished after a quarter of an hour and is then replaced by a new start."
+    ),
+    ("hub_refused", "release_review_records_off"): (
+        "The hub takes no release records, so a review could not record its result; nothing was started. An operator "
+        "of the platform turns the records on."
+    ),
+    ("hub_refused", "release_review_not_taken"): (
+        "The hub limited the rate or failed (`status`) and did not take the start: this is no refusal of the review, "
+        "and whether the task `task_id` exists is open. Try again: `agent-platform release reviews --pull <n>` shows "
+        "whether the review runs; while it does not, run the command again."
+    ),
+    ("hub_refused", "release_review_not_offered"): (
+        "The hub offers no start of this review now: it does not know the tip of `main` or the head as the "
+        "repository's own yet, takes no release records, or does not name you the earlier review the new one adds "
+        "to; nothing was sent. `agent-platform release reviews --pull <n>` shows the state; run the command again "
+        "when `can_start` is true."
     ),
     ("hub_refused", "ci_start_session"): (
         "An agent acting as a session of a task starts no checks here; nothing was started. A session runs ended "
@@ -1317,6 +1459,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "watcher_not_reader"): (
         "Only a member who reads the task can watch it, and this one has no access to the task's workgroup; nothing "
         "was changed. An admin gives the access with `agent-platform wg grant`."
+    ),
+    ("invalid_argument", "mention_not_reader"): (
+        "This member has no access to the task's workgroup, so nobody told them. An admin gives the access with "
+        "`agent-platform wg grant`; then mention them with `agent-platform task mention <task_id> --event <event_id>`."
     ),
     ("invalid_argument", "mention_event"): (
         "`--event` must be a text of this task that you wrote yourself - a prompt or a whiteboard entry of the task "
@@ -1596,9 +1742,96 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub refused the file for good (the organisation's attachment quota, its size or the right to write the "
         "task); nothing was sent."
     ),
+    ("device_request_failed", "not_joined"): (
+        "The hub did not take this tool's end of the screen, also not at a second request: `hub_status` is its last "
+        "answer (0: none; 403: the request had ended), `failure` the device's own word (`waiting`: none). The sandbox "
+        "stays as it is; run the command again in a moment."
+    ),
     ("device_request_failed", "timeout"): (
         "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
         "<task_id>` shows whether the session still runs)."
+    ),
+    ("browser_failed", "action_failed"): (
+        "The action did not work: `message` says why and `failed` shows the page as it is now; `steps` are those that "
+        "ran before it. Correct the step and go on from there; the browser stays open."
+    ),
+    ("browser_failed", "no_browser"): (
+        "The session has no open browser (`message`): it was closed or its idle time ran out. Open one, "
+        "`agent-platform browser open`, or `agent-platform browser open --session <session_id>` in the same session."
+    ),
+    ("browser_failed", "step_invalid"): (
+        "The device does not take this step: a value is missing, of the wrong form, or two of them exclude each other. "
+        "See the command's `--help`, for several steps `agent-platform browser run --help`; nothing of the step ran."
+    ),
+    ("browser_failed", "refused"): "The device refused the step; `message` says why. Nothing of the step ran.",
+    ("browser_failed", "answer_invalid"): (
+        "The device sent an answer this tool does not know: update the tool, then run the command again."
+    ),
+    ("browser_failed", "not_offered"): (
+        "The session's device did not take the request; `failure` says why: `no_session` (the session does not run "
+        "there, or its task is not your user's), `timeout` (no answer in time), `upstream_unreachable` (the device "
+        "could not reach the hub). Look at the session with `agent-platform session show --session <session_id>`, then "
+        "run the command again; nothing ran."
+    ),
+    ("browser_failed", "conversation_ended"): (
+        "The connection to the session's device ended before the answer came; `failure` is the device's word for it. "
+        "`hub_status` is there when the hub refused this tool's end (0: no answer). With `may_have_run` true the step "
+        "may have run: look at the page with `agent-platform browser snapshot --session <session_id>` before you "
+        "repeat it. The browser stays open until its idle time."
+    ),
+    ("browser_failed", "session_not_started"): (
+        "The sandbox did not start: `session_state` is how far it came and `failure` the platform's reason (for "
+        "example `model_access_unavailable`: a session starts only for a user with access to a model, although no "
+        "model works in it). `task_closed` says whether the task made for it is closed again."
+    ),
+    ("invalid_argument", "steps"): (
+        "`browser run` reads a JSON list of 1 to 100 steps from stdin, for example "
+        '`[{"do": "navigate", "url": "https://example.com"}, {"do": "click", "target": "text=Sign in"}]`. Nothing ran.'
+    ),
+    ("invalid_argument", "step_unknown"): (
+        "The step (`step`, from 1) names no command in `do`: navigate, snapshot, click, hover, type, select, press, "
+        "scroll, wait, screenshot, tabs, upload, download, evaluate or dialog. Nothing ran."
+    ),
+    ("invalid_argument", "step_field"): (
+        "The step misses the fields `fields`, or has them although its command takes none of that name. Nothing ran."
+    ),
+    ("invalid_argument", "step_value"): (
+        "A value of the step is missing, of the wrong kind, too long or out of range, or two that exclude each other "
+        "are given: a click takes a target or a point (x 0-1279, y 0-799), navigate an address or a history step, a "
+        "download a target or an address, wait at least one of text, gone, url or ms. Addresses begin with http:// or "
+        "https://, and --idle is 60 to 3600. Nothing ran."
+    ),
+    ("invalid_argument", "step_file"): (
+        "A step names a file by its plain name, and the command line names its path: `--file <path>` for each file to "
+        "upload, each name once, 100 MiB together. Nothing ran."
+    ),
+    ("invalid_argument", "step_output"): (
+        "A step that saves a file needs `--output <directory>` on the command line. Nothing ran."
+    ),
+    ("invalid_argument", "type_source"): (
+        "`type` takes either a text or a vault item (`--item`, with `--field` for another field than `password`). "
+        "Nothing ran."
+    ),
+    ("invalid_argument", "item_ended"): (
+        "The vault item is revoked or expired, so it is not used. `agent-platform vault list` shows the items."
+    ),
+    ("invalid_argument", "item_url"): (
+        "The vault item names no https address in its field `url`, so no site may get its value: set it with "
+        "`agent-platform vault rotate --id <item_id> --merge` and the field `url` on stdin."
+    ),
+    ("invalid_argument", "item_field"): (
+        "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
+    ),
+    ("invalid_argument", "item_length"): (
+        "This field of the vault item is empty or too long for the browser. It types at most 4096 characters, an emoji "
+        "and every other character beyond U+FFFF counting as two, and sealed together with the item's `url` they are "
+        "at most 24,576 bytes: a control character takes up to six, a line break, a quote or a backslash two. Nothing "
+        "ran."
+    ),
+    ("invalid_argument", "generate"): (
+        "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "
+        "kind that is not left out. `--symbols` takes printable characters that are no letter and no digit, and "
+        "`--username`, `--url`, `--length`, `--without` and `--symbols` go only with `--generate`. Nothing was stored."
     ),
     ("device_request_failed", "upstream_error"): (
         "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
@@ -1654,6 +1887,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The command wrote more than the MCP tool `run` returns in one result (8 MiB): ask for less (a shorter "
         "`--seconds`, a window of a log with `--offset` and `--limit`) and call again."
     ),
+    ("not_found", "credential"): (
+        "The account holds no credential of this kind, so nothing was deleted: `agent-platform credentials list` shows "
+        "those it holds."
+    ),
+    ("not_found", "subscription"): (
+        "The account sees no subscription with this ID, so nothing was removed: `agent-platform subscriptions list` "
+        "lists them with their IDs."
+    ),
+    ("not_found", "provider_key"): (
+        "The hub holds no provider key of this kind, so nothing was removed: `agent-platform credentials provider "
+        "list` shows those it holds."
+    ),
+    ("not_found", "github_identity"): (
+        "The hub holds no GitHub account with this ID that you can see, so nothing was removed: `agent-platform github "
+        "accounts` lists them with their IDs."
+    ),
+    ("not_found", "mailbox"): (
+        "The account holds no mailbox with this ID, so nothing was deleted: `agent-platform mailbox list` lists them "
+        "with their IDs."
+    ),
     ("not_found", "account_not_linked"): (
         "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "
         "`agent-platform telegram status`."
@@ -1663,9 +1916,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
 
 class PlatformError(Exception):
     """A failure with a code of `CODES` and extra fields, all of them printed (module docstring); `detail` keeps the
-    `detail` of a hub refusal for the code that handles it (never printed)."""
+    `detail` of a hub refusal for the code that handles it (never printed). A field may be called `code` as well (the
+    word of a device or of a cryptographic check)."""
 
-    def __init__(self, code: str, **fields: object) -> None:
+    def __init__(self, code: str, /, **fields: object) -> None:
         if code not in CODES:
             raise ValueError(f"unknown error code {code}")
         self.code = code

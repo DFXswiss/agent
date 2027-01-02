@@ -96,6 +96,24 @@ def test_wait_returns_once_the_task_is_done(
     assert tool.run("task", "follow", "--task", task, "--after", str(last[0]), "--wait", "0")[1]["events"] == []
 
 
+@pytest.mark.parametrize("used_up", [False, True])
+def test_wait_says_beside_a_failure_that_the_wakes_are_used_up(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, used_up: bool
+) -> None:
+    """ADR-1517 section 10, as `task show` and `task list` say it. Red before: `task wait` named the failure alone."""
+    task, _write = working_task(tool, hub, account)
+    answer = hub.tasks[task]
+    answer["task"]["state"] = "failed"
+    record = {"task_id": task, "category": "blocked", "reason": "session_failed", "ref_id": None}
+    served = hub.served(answer["task"], record)
+    answer["attention"] = {**served, **({"pulls_unfinished": True} if used_up else {})}
+    clocked(monkeypatch, [])
+    code, waited = tool.run("task", "wait", "--task", task)
+    assert code == 0, waited
+    assert (waited["state"], waited["agent_reason"]) == ("failed", "session_failed")
+    assert waited.get("pulls_unfinished") is (True if used_up else None)
+
+
 def test_wait_ends_when_the_time_is_up(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import relay, sessions
+from agent_guest import early_stop, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_hub.earlystop import rule as hub_rule
@@ -112,6 +112,10 @@ def started(
     return launcher
 
 
+ANSWERED = {"state": "idle", "early_stop_checked": hub_rule.VERSION, "early_stop_scope": "only"}
+"""The record of a checked turn whose last instruction of a person asked only for an answer (ADR-4681 section 7)."""
+
+
 def idles(context: ControlContext) -> list[dict[str, Any]]:
     """The `session.state idle` records of the session, without their time and thread."""
     found = [body for body in records(context, "session.state") if body.get("state") == "idle"]
@@ -141,6 +145,19 @@ def test_a_piped_turn_names_the_early_stop_by_rule_and_kind_and_keeps_the_person
     prompted(manager, context, "What is the state?", SPEAKER)
     wait_for(lambda: len(idles(context)) == 3)
     # the rule was applied and found nothing: the turn is proven checked (#4681)
+    assert idles(context)[-1] == ANSWERED
+    manager.stop(SESSION)
+
+
+def test_a_checked_piped_turn_of_an_unknown_scope_names_none(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    started(manager, [QUESTION, "All tests pass and both reviews are posted."], "Just explain the failure.")
+    wait_for(lambda: len(idles(context)) == 1)
+    with context.journal.transaction() as db:
+        early_stop.forget(db, SESSION)
+    prompted(manager, context, "Go on.", PLATFORM)
+    wait_for(lambda: len(idles(context)) == 2)
     assert idles(context)[-1] == {"state": "idle", "early_stop_checked": hub_rule.VERSION}
     manager.stop(SESSION)
 
@@ -150,15 +167,16 @@ def test_a_piped_turn_after_an_answer_only_instruction_is_never_an_early_stop(
 ) -> None:
     started(manager, [QUESTION], "Just explain the failure.")
     wait_for(lambda: len(idles(context)) == 1)
-    assert idles(context) == [{"state": "idle", "early_stop_checked": hub_rule.VERSION}]
+    assert idles(context) == [ANSWERED]
     manager.stop(SESSION)
 
 
 def test_a_failed_piped_turn_is_never_an_early_stop(manager: sessions.SessionManager, context: ControlContext) -> None:
-    """A turn the program failed ends the session `failed`; its end is no turn end the rules read."""
+    """A turn the program failed has no final text the rules read: the idle record names its error class alone."""
     started(manager, [None], "Fix the bug and open a pull request.")
-    wait_for(lambda: state_of(context) == "failed")
-    assert [body for body in records(context, "session.state") if "early_stop" in body] == []
+    wait_for(lambda: state_of(context) == "idle")
+    assert idles(context) == [{"state": "idle", "stop_error": "unknown"}]
+    manager.stop(SESSION)
 
 
 def test_a_piped_turn_that_matches_the_moved_target_rule_gets_that_answer_alone(

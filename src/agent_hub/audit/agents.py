@@ -40,15 +40,20 @@ def agent_kind(depth: int) -> str:
     return MAIN_AGENT if depth == 0 else SUBAGENT
 
 
+ACTING = (
+    " LEFT JOIN hub.org_member m ON m.org_id = s.org_id"
+    " AND m.principal_id = s.triggered_by AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
+)
+"""The person the session `s` acts for, as `m.principal_id` (`session_actor`)."""
+
+
 def session_actor(connection: Connection, session_id: UUID) -> SessionActor:
     """The actor of an existing session; `on_behalf_of` is the session's `triggered_by` (ADR-083 section 2) while it
     is an active member of the session's org (admin or member), else nobody."""
     depth, triggered_by = cast(
         tuple[int, UUID | None],
         connection.execute(
-            "SELECT s.depth, m.principal_id FROM hub.session s LEFT JOIN hub.org_member m ON m.org_id = s.org_id"
-            " AND m.principal_id = s.triggered_by AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
-            " WHERE s.id = %s",
+            f"SELECT s.depth, m.principal_id FROM hub.session s{ACTING} WHERE s.id = %s",
             (session_id,),
         ).fetchone(),
     )

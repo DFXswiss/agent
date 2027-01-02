@@ -13,7 +13,8 @@ for a `task.capture`, which may capture a task, a second deadlock or a serializa
 `409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); a verdict that waits for an
 observation of the hub is `503 unavailable`, and when it first came is kept after the rollback
 (`agent_hub.records.awaited.keep`, one insert by key); its frames, hints and signals
-go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
+go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`, and the ticket of the Git mirror is
+signed then as well (`agent_hub.gitmirror.grant`, ADR-4717). The reads answer `404 not_found` for
 unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
 """
 
@@ -31,10 +32,12 @@ from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.gitmirror import grant
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.merging import requests as merge_requests
 from agent_hub.notifications.rules import publish_rows_async
-from agent_hub.operations import read
+from agent_hub.operations import copies, read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
 from agent_hub.operations.types import TASK_CAPTURE
 from agent_hub.orgs import rights
@@ -95,12 +98,31 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     async def registered() -> dict[str, Any]:
         # it takes the audit lock: no thread and no connection before its turn
         outcome = await turns.REGISTRATIONS.run(run)
-        await asyncio.to_thread(outcome.effects.flush)
+
+        def committed() -> None:
+            # ADR-4717: the ticket of the Git mirror, one signature without a statement, a connection or a lock
+            ticket = grant.answer(
+                context.config.git_mirror,
+                context.signer,
+                body.git_mirror,
+                outcome.body,
+                device=device,
+                kind=principal.attributes.get("kind"),
+                operation=body.operation_id,
+                now=context.clock(),  # the ticket's time runs from here, however long the registration waited
+            )
+            outcome.body.update(ticket)
+            outcome.effects.flush()
+            for ended in outcome.ended_merges:  # the coordinator's next step; a failed note is only logged
+                merge_requests.note_ended(context.pool, ended)
+
+        await asyncio.to_thread(committed)
         await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
         return outcome.body
 
-    # a request that is cancelled leaves the registration running: its frames and notices go out all the same
-    return await turns.kept(registered())
+    # a request that is cancelled leaves the registration running: its frames and notices go out all the same, and the
+    # runner's repeat joins it
+    return await copies.joined(device, body, registered)
 
 
 def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:

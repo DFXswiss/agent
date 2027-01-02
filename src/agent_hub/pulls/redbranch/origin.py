@@ -2,11 +2,12 @@
 requests merged between them.
 
 The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it. It ends at the
-first head that was green once or whose verdict ruled this kind of cause out. A head that left the kind open
-(`hub.core_branch_head.unsure`: behind a stopped run, behind a red list, with a list the hub could not read) proves
-nothing, so the way goes past it. Where the hub does not know the head before - a forced push, a delivery that got lost,
-a head from before this record - it ends without a last good commit, and then nothing is said about the pull requests
-either: a wrong name would be worse than none.
+first head that a green verdict proved free of this kind of cause (`hub.core_branch_head.green_kinds`) or whose last
+verdict ruled it out. A head that left the kind open (`hub.core_branch_head.unsure`: behind a stopped run, behind a red
+list, with a list the hub could not read) proves nothing, also where it was green so, and the way goes past it. Where
+the hub does not know the head before - a forced push, a delivery that got lost, a head from before this record - it
+ends without a last good commit, and then nothing is said about the pull requests either: a wrong name would be worse
+than none.
 
 A head on the way that had a cause of the same kind need not have had this one. Its own checks tell (`rules.has`): where
 those that named the cause passed it is the last good commit, where they failed the same way the cause is that old, and
@@ -22,7 +23,7 @@ stops a runner, so a cause of the infrastructure names none.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import takewhile
 from typing import Any, LiteralString
@@ -36,14 +37,16 @@ STEPS = 200
 """The most heads the way back goes over, and so the most pull requests a cause names."""
 
 _GOOD: LiteralString = (
-    "((h.green_at IS NOT NULL AND NOT (h.kinds = '{}' AND %(kind)s = ANY(h.unsure)))"
+    "((h.green_at IS NOT NULL AND CASE WHEN h.green_kinds IS NOT NULL THEN %(kind)s = ANY(h.green_kinds)"
+    " ELSE %(kind)s::text <> 'rows' OR (h.kinds = '{}' AND NOT 'rows' = ANY(h.unsure)) END)"
     " OR COALESCE(NOT %(kind)s = ANY(h.kinds) AND NOT %(kind)s = ANY(h.unsure), false)"
     " OR (COALESCE(h.head_sha = %(without)s::text, false)"
     " AND NOT (%(kind)s::text = 'rows' AND 'rows' = ANY(h.unsure))))"
 )
-"""Whether a head was free of the cause: green once - unless its last verdict is still that green one and left the kind
-open -, judged without it, or known to the caller as free of it, for rows only where its verdict left none open: the hub
-read their lists there."""
+"""Whether a head was free of the cause: a green verdict proved it free of this kind, whatever a later one named, its
+last verdict rules the kind out, or the caller knows it as free of it, for rows only where its verdict left none open:
+the hub read their lists there. A green verdict leaves only the rows open, so where the release before wrote it without
+the kinds it proved (`green_kinds` null) it counts for the rows only while it is still the last one."""
 CHAIN: LiteralString = (
     "WITH RECURSIVE chain AS ("
     "SELECT h.head_sha, h.before_sha, h.seen_at, h.green_at, " + _GOOD + " AS good, 0 AS step"
@@ -55,13 +58,13 @@ CHAIN: LiteralString = (
 )
 """The head and those before it, up to the first one without the cause `kind`, by the key of the table."""
 WAY: LiteralString = (
-    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, 0 AS step FROM hub.core_branch_head h"
+    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, h.seen_at, 0 AS step FROM hub.core_branch_head h"
     " WHERE h.branch_id = %(branch)s AND h.head_sha = %(head)s"
-    " UNION ALL SELECT h.head_sha, h.before_sha, w.step + 1 FROM way w"
+    " UNION ALL SELECT h.head_sha, h.before_sha, h.seen_at, w.step + 1 FROM way w"
     " JOIN hub.core_branch_head h ON h.branch_id = %(branch)s AND h.head_sha = w.before_sha"
-    " WHERE w.step < %(steps)s) SELECT head_sha FROM way"
+    " WHERE w.step < %(steps)s) SELECT head_sha, seen_at FROM way"
 )
-"""The head and every one known before it, by the key of the table."""
+"""The head and up to `steps` known before it, each with when the hub saw it, by the key of the table."""
 CHECKS: LiteralString = (
     "SELECT c.head_sha, c.kind, c.workflow, c.name, c.github_id, c.conclusion,"
     " COALESCE(c.completed_at, c.updated_at), c.started_at FROM hub.core_branch b"
@@ -132,6 +135,26 @@ def way(connection: Any, branch: UUID, head: str) -> set[str] | None:
     return None if len(rows) > STEPS else {str(row[0]) for row in rows}
 
 
+def _merged(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]]) -> tuple[tuple[int, ...], int]:
+    """The pull requests whose merge gave one of `heads` (each its commit and when the hub saw it), and the number of
+    heads without one."""
+    params = {"branch": branch, "heads": [str(row[0]) for row in heads], "since": min(row[1] for row in heads)}
+    named = {str(sha): int(number) for number, sha in connection.execute(MERGED, params).fetchall()}
+    return tuple(sorted(set(named.values()))), len(heads) - len(named)
+
+
+def named(connection: Any, branch: UUID, came: Origin) -> Origin | None:
+    """`came`, a stored origin with a first red commit, with the pull requests the hub knows by now: a merge may be
+    delivered late. It judges nothing anew, so the two commits stay as they are stored; None where the hub no longer
+    knows every commit between them."""
+    asked = {"branch": branch, "head": came.first_red_sha, "steps": came.unjudged}
+    heads = connection.execute(WAY, asked).fetchall()
+    if len(heads) <= came.unjudged:
+        return None
+    pulls, unnamed = _merged(connection, branch, heads)
+    return replace(came, pulls=pulls, unnamed=unnamed)
+
+
 def _said(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]], sought: Sought) -> list[bool | None]:
     """What each of the earlier `heads` (rows of `CHAIN`) says about the cause by its own checks (`rules.has`, for rows
     `rules.has_rows`)."""
@@ -181,7 +204,4 @@ def find(connection: Any, branch: UUID, head: str, sought: Sought) -> Origin:
     if last is None or (rows is not None and not rows.known and not rows.expired):
         # without the rows nobody can tell an expired one from one a commit brought
         return Origin(first, last, unjudged)
-    heads = [str(row[0]) for row in asked]
-    params = {"branch": branch, "heads": heads, "since": min(row[1] for row in asked)}
-    named = {str(sha): int(number) for number, sha in connection.execute(MERGED, params).fetchall()}
-    return Origin(first, last, unjudged, tuple(sorted(set(named.values()))), len(heads) - len(named))
+    return Origin(first, last, unjudged, *_merged(connection, branch, asked))

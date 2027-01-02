@@ -1,9 +1,12 @@
 // Everything behind the red branches of one core repository (ADR-4679; 06-web.md section 12.3c, C3 and C4):
 // `/o/:org/repos/:owner/:name/branches`, the list page of the card "State of the branches" (`light.tsx`), which shows ten
 // of each list and leads here with its branch, its cause and its kind as filters. One row is a red check, a row of the
-// lists of test runs and response times or a pull request in question. The page reads the summary of this one repository
+// lists of test runs and response times or a pull request in question; above them stands the repair of each cause
+// (`Repairs`, ADR-4983). The page reads the summary of this one repository
 // with `evidence=all` and again on every live frame `pulls` of the org (`useSummary`); search, filters and order are over
-// rows that are all here.
+// rows that are all here. Above them stands the verdict on each red branch the filters leave (`verdicts.tsx`), or that its
+// checks failed while there is none, also where nothing is behind it, so the page never reads as if a red branch were
+// none, nor as if a green one were red.
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -13,11 +16,14 @@ import { BRANCHES } from '../../../core/repos/overview';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven } from '../../calm/orders';
+import { useUrlFilters } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useSummary } from './hooks';
 import { EVIDENCE_KEYS } from './light';
 import { repoPath, Status } from './parts';
+import { Repairs } from './repair';
+import { RED_KEYS, redOf, Verdicts } from './verdicts';
 
 type Item = Evidence & { readonly repo: string };
 
@@ -77,9 +83,20 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t } = useI18n();
   const { status, reload } = useSummary(org, { repo, limit: 1, evidence: true });
   const ready = status.kind === 'ready';
-  const lights = ready ? (status.summary.repos[0]?.lights ?? []) : [];
+  const row = ready ? status.summary.repos[0] : undefined;
+  const lights = row?.lights ?? [];
   const items = evidenceOf(lights).map((item) => ({ ...item, repo }));
-  const capped = lights.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
+  const { values } = useUrlFilters(RED_KEYS);
+  const red = row === undefined ? { judged: [], unjudged: [] } : redOf(row, values);
+  const isRed = red.judged.length + red.unjudged.length > 0;
+  // only what the filters leave: what the hub leaves out of another branch or cause makes this list no less complete
+  const capped = red.judged.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
+  // nothing is behind the red branches the filters leave, whatever is behind another one: the page says so in the words
+  // for it and not that no entry matches (`FullListPage` says that of a list that holds items)
+  const bare =
+    isRed &&
+    evidenceOf(red.judged).length === 0 &&
+    red.judged.every((light) => light.causes.every((cause) => cause.entriesTotal === 0));
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -116,7 +133,7 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       title={t('repos.evidence.title', { repo })}
       back={{ to: repoPath(org, repo), label: repo }}
       listId="repos.branches"
-      items={items}
+      items={bare ? [] : items}
       getKey={keyOf}
       Row={EvidenceLine}
       text={textOf}
@@ -126,11 +143,19 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       matches={matches}
       incomplete={capped}
       ready={ready}
-      {...(capped && { intro: <Capped lights={lights} /> })}
+      {...(isRed && {
+        intro: (
+          <>
+            <Verdicts red={red} />
+            <Repairs org={org} repo={repo} lights={red.judged} />
+            <Capped lights={red.judged} />
+          </>
+        ),
+      })}
       empty={
         ready ? (
           <p className="text-sm text-gray-600" data-testid="repos.evidence.empty">
-            {t('repos.evidence.empty')}
+            {t(isRed ? 'repos.evidence.none' : 'repos.evidence.empty')}
           </p>
         ) : (
           <Status status={status} reload={reload} />

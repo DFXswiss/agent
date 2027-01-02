@@ -30,6 +30,7 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the maximum holds for every single request.
 - The hub writes a duration with one decimal, so a request of 500.04 ms reads `ms=500.0 max_ms=500 budget=over`; the script honours the flag and enters 500.01 ms, over the maximum.
+  The same holds for a maximum with more decimals: `ms=500.0 max_ms=500.03 budget=over` enters 500.04 ms, so the verdict of the hub stands and the row keeps its `ignored_until`.
 - `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over its maximum (`over_max`); the first feed creates it.
   A count of the time before 2026-12-30 said how many were over 100 ms and proves nothing about the maximum, so the one that stood there went with `--judge`.
   A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
@@ -56,7 +57,8 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 ## A slow value of production stays for a time
 
-[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there.
+[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there and whose slow request is known with its time.
+Of the 14 calls of [V-PR5135](../hub-call-inventory/V-PR5135.md) it holds one, `GET /v1/device/github-mirror/{owner}/{name}/actions/runs` with 580.8 ms: of the other 13 no request over the maximum is known with its time.
 A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
 While the row is ignored it holds no release back, however old it is.
 Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
@@ -102,7 +104,8 @@ All requests of these endpoints in the window:
 
 The newest request of `GET /v1/device/credentials/{owner}/{kind}` was answered with 404 and that of `PUT /v1/device/telegram/{owner}`, which its row holds, with 403.
 `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` had no request in the window and keeps its row of 2026-12-24.
-`GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms; its row is still the 3.1 ms of a test VM.
+`GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms and the newest 131.3 ms; its row holds a value of a test VM, and `production-values.csv` keeps the endpoint named.
+The newest request alone is not entered: it is older than the row and within the maximum of 500 ms, so neither list would take it, and it proves nothing beside the 779.1 ms of the same log.
 
 ## The call is refused in production
 

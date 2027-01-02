@@ -747,6 +747,30 @@ def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig)
     run(rig, body)
 
 
+def test_the_facts_of_the_second_programs_conversation_reach_the_hub_as_the_firsts(rig: Rig) -> None:
+    """Its refused turn names the same error class, and the facts depend on the record alone, not on the program."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = 'codex-app-server' WHERE id = %s", (sid,))
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
+        found.guest.emit(sid, "session.hook", {"event": "StopFailure", "decision": "none"})
+        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request"))
+        found.guest.emit(sid, "session.hook", {"event": "PreCompact", "decision": "none"})
+        found.guest.emit(sid, "session.hook", {"event": "PostCompact", "decision": "none"})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        facts = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        named = [fact["detail"]["fact"] for fact in facts]
+        assert named == ["overflow", "turn_failed", "compaction_started", "compaction_finished"]
+
+    run(rig, body)
+
+
 def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig) -> None:
     """ADR-064 section 1a, KONZEPT E-71: the runner only carries the guest's facts - an overflow, a failed turn, a
     compaction started and finished - as the outbox audit `session.context_fact {fact}`; it ends nothing itself (the
@@ -917,8 +941,8 @@ def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig:
 
 def test_a_turn_end_the_guest_checked_reaches_the_hub_after_its_transition(rig: Rig) -> None:
     """ADR-4681 section 7: the runner carries the version of the rule the guest applied without a finding as
-    `session.turn_checked {rule}`. A failed turn, a turn with an early stop, a repeated idle, an older guest and a
-    value out of the guest's contract prove nothing."""
+    `session.turn_checked {rule, scope}`, the scope only where the guest named one. A failed turn, a turn with an early
+    stop, a repeated idle, an older guest and a value out of the guest's contract prove nothing."""
 
     async def body(env: Any) -> None:
         found, reader = await started(env)
@@ -931,14 +955,17 @@ def test_a_turn_end_the_guest_checked_reaches_the_hub_after_its_transition(rig: 
             state("idle", early_stop_checked=0),
             state("idle", early_stop_checked=True),
             state("idle"),
-            state("idle", early_stop_checked=6),
+            state("idle", early_stop_checked=6, early_stop_scope="work"),
+            state("idle", early_stop_checked=6, early_stop_scope="only"),
+            state("idle", early_stop_checked=6, early_stop_scope="other"),  # out of the contract: none is named
         ):
             found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
             found.guest.emit(sid, "session.state", ended)
         found.guest.emit(sid, "session.state", state("idle", early_stop_checked=7))  # no turn end
         await consume(found, reader)
         audits = [item for item in await found.of_kind("audit") if item["action"] == "session.turn_checked"]
-        assert [item["detail"] for item in audits] == [{"rule": 5}, {"rule": 6}]
+        scoped = [{"rule": 6, "scope": "work"}, {"rule": 6, "scope": "only"}]
+        assert [item["detail"] for item in audits] == [{"rule": 5}, *scoped, {"rule": 6}]
         assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
 
     run(rig, body)

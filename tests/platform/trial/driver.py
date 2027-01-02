@@ -110,6 +110,8 @@ class Driver:
         self.on_death: Callable[[], object] = lambda: None
         self.on_events: Callable[[Collection[str]], object] = lambda _labels: None
         """Told the labels of the events that just ran, before the clock moves on."""
+        self.on_pass: Callable[[str, float], object] = lambda _job, _seconds: None
+        """Told the job and the real seconds of each pass that ended, as `passes` keeps them."""
         self._dead = False
         self._heap: list[tuple[float, int, str, Callable[[], object]]] = []
         self._order = itertools.count()
@@ -164,13 +166,15 @@ class Driver:
                 return True
         return done()
 
-    def observe(self, seconds: float, cut: Callable[[], bool]) -> float:
-        """Go on for `seconds` more; how many of them were not observed, because `cut` ended it before. Once nothing is
-        due in them any more, all were."""
+    def observe(self, seconds: float, cut: Callable[[], bool]) -> tuple[float, int]:
+        """Go on for `seconds` more; how many of them were not observed, because `cut` ended it before, and how many
+        events that were due in them did not run. Once nothing is due in them any more, all were observed. The clock
+        already stands at the end while other events of that very moment still wait, so only their number says it."""
         until = self.clock.elapsed() + seconds
         self.run(until, cut)
-        due = bool(self._heap) and self._heap[0][0] <= until
-        return max(0.0, until - self.clock.elapsed()) if due else 0.0
+        with self._lock:
+            pending = sum(one[0] <= until for one in self._heap)
+        return (max(0.0, until - self.clock.elapsed()) if pending else 0.0), pending
 
     def _next(self, until: float) -> list[tuple[float, int, str, Callable[[], object]]]:
         """The earliest event, and with it - when it is a pass and there are threads - those that run beside it."""
@@ -279,7 +283,9 @@ class Driver:
             self.failed(f"{JOB}{name}")
         finally:
             IN_PASS.reset(mark)
-            self.passes[name].seconds.append(time.perf_counter() - began)
+            seconds = time.perf_counter() - began
+            self.passes[name].seconds.append(seconds)
+            self.on_pass(name, seconds)
             with self._lock:
                 self._active -= 1
                 loop.running = False

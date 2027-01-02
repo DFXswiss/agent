@@ -185,6 +185,7 @@ COUNTS: dict[str, int] = {
     "value_usage_foreign": 8,
     "core_pulls": 120,
     "core_list_rows": 700,
+    "red_branch_pulls": 120,
     "measuring_runs": 120,
     "ci_starts": 120,
     "pull_notes": 120,
@@ -246,6 +247,9 @@ glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundre
 list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one page.
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
+`red_branch_pulls`: the pull requests in question of the one cause that turned `main` of the core repository of
+`core_pulls` red (ADR-4679), so the card of its branches shows ten of them and its list page
+`/o/:org/repos/:owner/:name/branches` all.
 `measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
 `/o/:org/repos/measuring/runs/all` has a dozen pages of the hub, and as many nights without one before them for
 `/o/:org/repos/measuring/nights/all` and as many rows that need a person for `/o/:org/repos/measuring/given/all`.
@@ -2576,6 +2580,50 @@ class Seeder:
             }
             skips.write(connection, read, kinds, at)
 
+    def red_branch(self, org: Org, count: int) -> None:
+        """`main` of the core repository of `core_pulls` is red by a defect of the code (ADR-4679): more failed checks
+        than its card shows, and the numbers 1 to `count` as the pull requests in question, at most the 200 a cause
+        names. The rows are inserted directly while the hub runs: the head has no check, so the judge of the branches
+        waits for one and leaves the branch red, and the last attempt of the repair failed (ADR-4983), so the hub orders
+        none in this data set. A shrunken data set of 0, or one without the branch, writes nothing."""
+        if count <= 0:
+            return
+        at = now()
+        head, red, cause = "a" * 40, str(uuid7()), str(uuid7())
+        checks = [f"volume check {index:02}" for index in range(12)]
+        with self.pool.connection() as connection, connection.transaction():
+            row = connection.execute(
+                "UPDATE hub.core_branch b SET ci = 'failure', light_state = 'red', light_since = %s"
+                " FROM hub.core_repo r"
+                " WHERE r.id = b.repo_id AND r.org_id = %s AND r.full_name = 'dfxswiss/agent' AND b.name = 'main'"
+                " RETURNING b.id, r.id",
+                (at, org.id),
+            ).fetchone()
+            if row is None:
+                return
+            connection.execute(  # the judge may have seen the head already
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, seen_at, kinds)"
+                " VALUES (%s, %s, %s, %s, ARRAY['code'])"
+                " ON CONFLICT (branch_id, head_sha) DO UPDATE SET kinds = EXCLUDED.kinds",
+                (row[0], org.id, head, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (red, org.id, row[0], at, head, checks),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries,"
+                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, '[]', 0, %s, %s, 0, %s, 0, %s)",
+                (cause, org.id, red, at, head, "c" * 40, list(range(1, min(count, 200) + 1)), checks),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, head_sha,"
+                " since) VALUES (%s, %s, %s, %s, 'person', 'gave_up', 3, %s, %s)",
+                (str(uuid7()), org.id, row[1], cause, head, at),
+            )
+
     def measuring_runs(self, org: Org, count: int) -> None:
         """`count` nightly measuring runs of the core repository of `core_pulls` (ADR-2852), the newest last night,
         every tenth failed and the others done, and before them `count` nights without a run, each reason in turn - rows
@@ -2675,8 +2723,9 @@ class Seeder:
             )
 
     def pull_settings(self, org: Org, founder: Actor, people: Sequence[str], counts: dict[str, int]) -> None:
-        """The org's settings about its pull requests: the overview's repositories and when the hub merges; then who may
-        merge, and what the open release pull request brings."""
+        """The red `main` of the core repository, then the org's settings about its pull requests: the overview's
+        repositories and when the hub merges; then who may merge, and what the open release pull request brings."""
+        self.red_branch(org, counts["red_branch_pulls"])
         self.pull_overview(org, founder, counts["pull_overview"])
         self.merge_rules(org, founder, counts["merge_rules"])
         self.merges(org, founder, people, counts["merges"], counts["merge_transitions"])
@@ -2829,7 +2878,7 @@ class Seeder:
             )
 
     def platform_invites(self, count: int) -> None:
-        """Open platform invitations at the list cap (one platform-log append)."""
+        """Open platform invitations at the list cap, appended to the platform log in batches of 500."""
         expires = format_time(now() + EXPIRES)
         bodies = []
         for _ in range(count):
@@ -2924,7 +2973,10 @@ class Seeder:
         """Marks the core repository of `core_pulls` read and reconciled now, as the reader of ADR-1137 does about once
         a minute: the lane runs no GitHub reader, and a read older than `overview.STALE_SECONDS` (also one of a cached
         data set) is no current count, so its page of open pull requests (ADR-1516 section 5) would list no row. Both
-        columns are bump columns of the row's history trigger: no version is kept."""
+        columns are bump columns of the row's history trigger: no version is kept.
+
+        Its past counts as read too, as the job `pulls.lives` leaves it, which asks GitHub: all of its pull requests are
+        the hub's own rows, so the chart of the open pull requests over time is complete (ADR-1516 section 17)."""
         org = self.org
         if org is None:
             return
@@ -2934,6 +2986,14 @@ class Seeder:
                 "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s"
                 " WHERE org_id = %s AND full_name = 'dfxswiss/agent' AND unlisted_at IS NULL",
                 (at, at, org.id),
+            )
+            connection.execute(
+                "INSERT INTO hub.pull_life_repo (repo_id, org_id, read_at, due_at, counted_at)"
+                " SELECT r.id, r.org_id, %s, %s, %s FROM hub.core_repo r WHERE r.org_id = %s"
+                " AND r.full_name = 'dfxswiss/agent' AND r.unlisted_at IS NULL"
+                " ON CONFLICT (repo_id) DO UPDATE SET read_at = EXCLUDED.read_at, due_at = EXCLUDED.due_at,"
+                " counted_at = EXCLUDED.counted_at",
+                (at, at + timedelta(days=1), at, org.id),
             )
 
     def serve_round(self, read: float | None) -> float | None:

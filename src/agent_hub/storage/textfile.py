@@ -39,8 +39,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
 | `agent_hub_pull_facts_waiting` | gauge | - (open heads whose facts of auto-merge are older than their change) |
 | `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
-| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to the build of its facts) |
-| `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
+| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to its kept facts) |
+| `agent_hub_pull_facts_late_total` | counter | - (facts kept more than 120 s after the change) |
 | `agent_hub_pull_facts_failing` | gauge | - (open heads whose last build failed, nothing changed since) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over their maximum) |
@@ -75,12 +75,14 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_git_mirror_signals_total` | counter | `outcome` (`sent`, `failed`; `agent_hub.gitmirror.signal`) |
 | `agent_hub_github_reconciled_age_seconds` | gauge | `repository` (`agent_hub.mirror.figures`, ADR-4716) |
 | `agent_hub_github_budget_report_age_seconds` | gauge | - (the oldest executor report no fold took) |
 | `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
 | `agent_hub_start_undecided_seconds` | gauge | `kind` (`order`, `placement`: longest start without a decision, 4 min) |
+| `agent_hub_start_measured_age_seconds` | gauge | - (the age of the newest measurement behind it) |
 | `agent_hub_access_pending_due` | gauge | - (access decisions a drain would take now) |
 | `agent_hub_access_pending_oldest_seconds` | gauge | - (time since the newest request of the oldest of them) |
 | `agent_hub_access_pending_still_seconds` | gauge | - (how long decisions were due while none was closed) |
@@ -171,9 +173,10 @@ process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst 
 between two writes of this file still reaches the rule, which needs two minutes.
 
 The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the
-hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the
-worst of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for
-more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
+hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start` and
+where a late start is decided, the worst of the last 4 minutes, no statement here); `agent-hub-start-unmeasured` once
+that job has not measured for more than 2 minutes; `agent-hub-access-queue-still` while access decisions have been due
+for more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
 minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
@@ -556,6 +559,7 @@ def write(
     from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.db import lockwatch  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.gitmirror import signal  # noqa: PLC0415 - the signals to the Git mirror of ADR-4717, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
     from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
@@ -596,6 +600,7 @@ def write(
                 *etag_figures.lines(github_app.kept_by_client()),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
+                *signal.SENDER.lines(),
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),

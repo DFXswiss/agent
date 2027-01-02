@@ -14,17 +14,27 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 from agent_guest import early_stop, questions, sessions
 from agent_guest.control import ControlContext
-from agent_guest.control_routes import reference
+from agent_guest.control_routes import control, prompts, reference
+from agent_guest.prompts import PromptRegistry
 from agent_hub.earlystop import rule as hub_rule
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RESUME, SESSION, request
+from tests.platform.guest.sessions.test_contexts import CID, OBJECT, context_json, stage_raw, tar_of
 
 QUESTIONS = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
 EARLY = json.loads(json.dumps(hub_rule.RULE))
 ATTEMPT = "0193000b-0000-7000-8000-0000000000a7"
 ATTEMPT_2 = "0193000b-0000-7000-8000-0000000000a8"
+PERSON = 'agent.dfx.swiss instruction from: "Dev One" (member 01a2091c-67ed-7851-8876-3d89e14e6c59).'
+PLATFORM = "agent.dfx.swiss instruction from: the platform (not a person): a test run of this session has ended."
+PROMPTS = iter(f"01a26250-0000-7000-8000-{index:012d}" for index in range(800, 900))
+QUESTION = "The fix is pushed. Shall I also update the docs?"
+FINISHED = "All tests pass and both reviews are posted."
+ASKED = {"early_stop": {"rule": hub_rule.VERSION, "cause": "question"}}
 
 
 def applied(manager: sessions.SessionManager) -> tuple[bool, object]:
@@ -61,6 +71,76 @@ def test_a_start_and_its_resumes_apply_exactly_the_rules_they_hand(
     status, answer = created(control_client, again)
     assert (status, answer["state"]) == (200, "sandbox_ready")
     assert applied(manager) == (True, EARLY)
+
+
+def prompted(context: ControlContext, text: str, speaker: str) -> None:
+    """A prompt the runner registered with its sender line, accepted by the session."""
+    PromptRegistry(context.journal, context.state).register(SESSION, next(PROMPTS), text, speaker)
+    assert prompts.check(context, {"session_id": SESSION, "prompt": text})["accepted"] is True
+
+
+def ended(context: ControlContext, text: str) -> dict[str, Any]:
+    """What the record of a turn's end with the final `text` says about the early-stop check."""
+    args = {"session_id": SESSION, "claude_session_id": None, "failed": False, "final_text": text}
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    found, _ = context.journal.read(after=0, limit=1000)
+    body = [record["body"] for record in found if record["kind"] == "session.state"][-1]
+    return {key: value for key, value in body.items() if key.startswith("early_stop")}
+
+
+@pytest.mark.parametrize(
+    ("instruction", "scope"), [("Fix the bug.", early_stop.WORK), ("What is the state?", early_stop.ONLY)]
+)
+def test_a_wake_after_a_suspend_and_a_resume_keeps_the_persons_scope(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    instruction: str,
+    scope: str,
+) -> None:
+    """The start of a resumed session keeps the scope, so the turn the platform wakes it for is checked with it."""
+    assert created(control_client, request(early_stop_rule=EARLY))[0] == 200
+    manager.start(SESSION)
+    prompted(context, instruction, PERSON)
+    ended(context, FINISHED)
+    manager.stop(SESSION, "suspended")
+    resumed = request(resume_claude_session_id=RESUME, early_stop_rule=EARLY)
+    resumed.pop("initial_prompt")
+    assert created(control_client, resumed)[0] == 200
+    manager.start(SESSION)
+    prompted(context, "The test run ended.", PLATFORM)
+    answered = {"early_stop_checked": hub_rule.VERSION, "early_stop_scope": scope}
+    assert ended(context, QUESTION) == (ASKED if scope == early_stop.WORK else answered)
+    prompted(context, "The next run ended.", PLATFORM)
+    assert ended(context, FINISHED) == answered
+
+
+@pytest.mark.parametrize("kind", ["restore", "no-rule"])
+def test_a_start_that_may_have_missed_an_instruction_drops_the_scope(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, kind: str
+) -> None:
+    """A restored checkpoint may hold an instruction another VM took, and while a start hands no rule no instruction is
+    read: the scope kept from before is not taken for the newest one, and the next turn is read strictly."""
+    assert created(control_client, request(early_stop_rule=EARLY))[0] == 200
+    manager.start(SESSION)
+    prompted(context, "What is the state?", PERSON)
+    assert ended(context, QUESTION)["early_stop_scope"] == early_stop.ONLY
+    manager.stop(SESSION, "suspended")
+    resumed = request(resume_claude_session_id=RESUME)
+    if kind == "restore":
+        work = f"{manager.paths.session_dir(SESSION)}/work"
+        staged = stage_raw(control_client, tar_of(("context.json", context_json(session_id=SESSION, cwd=work))))
+        assert staged.status == 200, staged.body
+        resumed = request(restore={"claude_session_id": CID, "object_id": OBJECT}, early_stop_rule=EARLY)
+    resumed.pop("initial_prompt")
+    assert created(control_client, resumed)[0] == 200
+    assert early_stop.scope_of(context, SESSION) is None
+    if kind == "restore":
+        manager.start(SESSION)
+        prompted(context, "The test run ended.", PLATFORM)
+        assert ended(context, QUESTION) == ASKED
+        prompted(context, "The next run ended.", PLATFORM)
+        assert ended(context, FINISHED) == {"early_stop_checked": hub_rule.VERSION}
 
 
 def test_a_start_the_guest_refuses_leaves_what_the_session_held(

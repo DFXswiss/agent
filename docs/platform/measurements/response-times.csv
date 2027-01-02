@@ -875,6 +875,8 @@ POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,,500,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,,500,
 
+GET /v1/me/attention/organizations,0,0,,500,
+
 GET /v1/me/attention/summary,2.7,2026-12-27T07:14:56.498Z,,500,
 
 GET /v1/me/audit,1.5,2026-12-27T09:11:32.942Z,,500,
@@ -952,6 +954,8 @@ GET /v1/me/quotas,3.4,2026-12-26T10:59:10.492Z,,500,
 POST /v1/me/recovery/begin,2.9,2026-12-26T10:58:50.544Z,,500,
 
 DELETE /v1/me/registration,8.8,2026-12-27T06:08:54.513Z,,500,
+
+GET /v1/me/release-reviews,0,0,,500,
 
 PUT /v1/me/settings,9.1,2026-12-26T11:00:00.018Z,,500,
 
@@ -1237,6 +1241,8 @@ PUT /v1/orgs/{org}/release-branches,0,0,,500,
 
 GET /v1/orgs/{org}/release-reviews,3.3,2026-12-27T04:50:51.568Z,,500,
 
+PUT /v1/orgs/{org}/repair-owner,0,0,,500,
+
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,,500,
 
 GET /v1/orgs/{org}/repo-overview,3.1,2026-12-26T11:02:53.913Z,,500,
@@ -1444,6 +1450,8 @@ GET /v1/platform/log,2.9,2026-12-26T11:04:58.081Z,,500,
 POST /v1/platform/log,3.6,2026-12-26T11:11:46.433Z,,500,
 
 GET /v1/platform/operations,0,0,,500,
+
+POST /v1/platform/operations/search,0,0,,500,
 
 GET /v1/platform/ops-sources,0,0,,500,
 
@@ -1767,11 +1775,17 @@ GET /{rest:path},1.1,2026-12-26T10:21:09.638Z,,500,
 
 WORK alerts.evaluate,0,0,,500,
 
+WORK attention.about_to_close,0,0,,500,
+
+WORK attention.inputs,0,0,,500,
+
 WORK centralbuilds.at_volume,0,0,,500,
 
 WORK consumption.task_figures,0,0,,500,
 
 WORK contexts.link_states,0,0,,500,
+
+WORK contexts.link_states_tied,0,0,,500,
 
 WORK contexts.link_writes_beside_fill,0,0,,500,
 
@@ -1783,13 +1797,23 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_note,0,0,,500,
+
+WORK coordinator.next_steps_page,0,0,,500,
+
+WORK coordinator.saved_settings,0,0,,500,
+
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
 
+WORK core_heads.routes_beside_holders,0,0,,500,
+
 WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
+
+WORK delivery.behind,0,0,,500,
 
 WORK dfx_app.ready_paused,0,0,,500,
 
@@ -1815,11 +1839,15 @@ WORK measuring.pending,0,0,,500,
 
 WORK measuring.refreshed,0,0,,500,
 
+WORK measuring.told,0,0,,500,
+
 WORK merge_owners.answer,0,0,,500,
 
 WORK merge_owners.attention_follows,0,0,,500,
 
 WORK merge_owners.decide_row,0,0,,500,
+
+WORK merge_owners.deep_proofs,0,0,,500,
 
 WORK merge_owners.default_pushed,0,0,,500,
 
@@ -1867,6 +1895,20 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.access_queue,0,0,,500,
+
+WORK models.lists,0,0,,500,
+
+WORK models.lists_named,0,0,,500,
+
+WORK models.refused_logins,0,0,,500,
+
+WORK models.unserved_child,0,0,,500,
+
+WORK notices.held_page,0,0,,500,
+
+WORK operations.child_waits,0,0,,500,
+
 WORK ops.alerts,0,0,,500,
 
 WORK ops.collect,0,0,,500,
@@ -1878,6 +1920,10 @@ WORK opssources.probe,0,0,,500,
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
+
+WORK outside_hold.opt_out_build_due,0,0,,500,
+
+WORK outside_hold.opt_out_row,0,0,,500,
 
 WORK outside_hold.ready,0,0,,500,
 
@@ -1891,7 +1937,15 @@ WORK pr_outcomes.page_at_volume,0,0,,500,
 
 WORK pr_outcomes.statement_at_volume,0,0,,500,
 
+WORK pulls.course,0,0,,500,
+
+WORK pulls.linked_tied,0,0,,500,
+
+WORK pulls.lives,0,0,,500,
+
 WORK pulls.open_history,0,0,,500,
+
+WORK pulls.red_notices,0,0,,500,
 
 WORK read_log.admit_sweep_flush,0,0,,500,
 
@@ -1903,11 +1957,23 @@ WORK review_carry.statements,0,0,,500,
 
 WORK run_placements.beside_audit_lock,0,0,,500,
 
+WORK sessions.start_waits,0,0,,500,
+
+WORK step_wake.attention,0,0,,500,
+
+WORK step_wake.missed,0,0,,500,
+
+WORK store.executed,0,0,,500,
+
+WORK stream.heartbeat,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
+
+WORK taskstate.first_pass,0,0,,500,
 
 WORK taskstate.lagging,0,0,,500,
 

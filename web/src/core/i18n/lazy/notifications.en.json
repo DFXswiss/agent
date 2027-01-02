@@ -33,6 +33,7 @@
   "text.agent.invite_created": "Agent “{agent}” created an invitation",
   "text.agent.device_request": "Agent “{agent}” sent a request to an execution device",
   "text.agent.agent_paired_remote": "An AI agent on another computer (“{agent}”) became one of your orchestrators",
+  "text.agent.agent_act": "Agent “{agent}” confirmed something with its own key that otherwise needs your passkey",
   "text.agent.unknown": "Agent “{agent}” changed your account",
   "unnamed.agent": "unknown",
   "text.task.attention": "Task “{task}” needs your attention",
@@ -124,7 +125,16 @@
   "field.due_date": "due date",
   "text.deploy.attention": "A production deploy in workgroup “{wg}” of “{org}” waits for your approval",
   "text.measuring.standstill": "A measuring run of “{org}” makes no progress – its page says since when and why",
+  "text.measuring.standstill_over": "The standstill of a measuring run of “{org}” is over – its page shows how it goes on",
   "text.workgroup.merge_constraints.stale": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are not published – publish them on its settings page",
   "text.workgroup.merge_constraints.disputed": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are disputed – save its settings again",
-  "text.workgroup.merge_constraints.unknown": "The hub merges nothing for workgroup “{wg}” in “{org}” – its settings page names the cause"
+  "text.workgroup.merge_constraints.unknown": "The hub merges nothing for workgroup “{wg}” in “{org}” – its settings page names the cause",
+  "text.branch.red": "A branch of “{org}” is red",
+  "text.branch.red.causes": "{branch} of {repo} is red – cause: {fields}",
+  "text.branch.green": "A branch of “{org}” is green again",
+  "text.branch.green.causes": "{branch} of {repo} is green again – cause was: {fields}",
+  "cause.code": "Code",
+  "cause.rows": "Row of a list",
+  "cause.infrastructure": "Infrastructure",
+  "cause.unclear": "Unclear"
 }

@@ -1,18 +1,19 @@
 """Who opened a pull request found again (`agent_runner.operations.creations`) stays within the statement budget of
-100 ms at a long history of this device's `runner.operation` (the bound of ADR-1191 for every statement; follow-up of
-#5010).
+100 ms at a long history of this device (the bound of ADR-1191 for every statement; follow-up of #5010).
 
-Volume: `ROWS` other operations, `CREATIONS` creations of `HEADS` heads of one repository, every fourth of them failed,
-and `UNDECIDED` undecided finds that stay undecided, each because a failed creation of another session may have opened
-its pull request. Beside them one undecided find whose other session found the pull request open: the first call makes
+Volume: `ROWS` other operations, `CREATIONS` creations of `HEADS` heads of one repository with the `POST` of each, every
+fourth of them with a lost answer, and `UNDECIDED` undecided finds that stay undecided, each because the answer to the
+`POST` of another session was lost. Beside them one undecided find whose other `POST` was refused: the first call makes
 it its session's creation.
 
 Measured, `ROUNDS` + 1 times each, the first call after the seeding included: `creations.settle` of every repository
-(the round of link registrations) and of one (the CI controller's question), and `creations.other` (the find itself).
-No plan reads `runner.operation` by a `Seq Scan`; the undecided finds come from the index `operation_undecided`, the
-operations of other sessions from `operation_creation` (runner migration `20270101080000_operation_creation`). The test
-marked `timing` holds the bound, in a measuring run of the response times (`-p response_times_recorder`). The test of
-every run (ADR-3753) judges the same answers and plans on the smaller volume `PLANNED`, no time."""
+(the rounds of the registrations) and of one (the end of an operation, the CI controller's question),
+`creations.judge` (the find itself) and `creations.keep_one` (the stored result of a creation). No plan reads
+`runner.operation` or `runner.creation_post` by a `Seq Scan`; the undecided finds come from the index
+`operation_undecided`, the `POST`s of a head from `creation_post_branch` (runner migration
+`20270101094500_creation_post`). The test marked `timing` holds the bound, in a measuring run of the response times
+(`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the smaller
+volume `PLANNED`, no time."""
 
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ CREATIONS = 40_000
 HEADS = 2_000
 UNDECIDED = 500
 ROUNDS = 20
-PLANNED = {"ROWS": 20_000, "CREATIONS": 4_000, "HEADS": 400, "UNDECIDED": 20, "ROUNDS": 1}
+PLANNED = {"ROWS": 20_000, "CREATIONS": 8_000, "HEADS": 800, "UNDECIDED": 20, "ROUNDS": 1}
 """The volume of the test of every run, whose plans must meet the same conditions."""
 BOUND_MS = 100.0
 REPO = "o/r"
@@ -58,21 +59,33 @@ SEEDED = (
     " FROM generate_series(1, %(creations)s) AS i"
 )
 """The creations of the long history, each ended long before the undecided finds began."""
+POSTS = (
+    "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at, ended_at, outcome,"
+    " pull_id) SELECT gen_random_uuid(), o.id, o.session_id, 'o/r', 'o:' || (o.params->>'head'), 'main', o.created_at,"
+    " o.updated_at, CASE WHEN o.state = 'failed' THEN 'sent' ELSE 'opened' END, (o.result->>'id')::bigint"
+    " FROM runner.operation o WHERE o.type = 'github.create_pull_request'"
+)
+"""The `POST` of each of them."""
+WAITING = (
+    "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at, ended_at, outcome)"
+    " SELECT md5('post ' || i)::uuid, gen_random_uuid(), gen_random_uuid(), 'o/r', 'o:h/' || i, 'main', %(now)s,"
+    " %(now)s::timestamptz + interval '1 minute', CASE WHEN i = 0 THEN 'refused' ELSE 'sent' END"
+    " FROM generate_series(0, %(undecided)s) AS i"
+)
+"""The `POST` of another session each undecided find waits for; the one of find 0 was refused."""
 FINDS = (
-    INSERT + " 'github.create_pull_request', CASE WHEN k = 0 THEN 'succeeded' ELSE 'failed' END,"
-    " jsonb_build_object('repo', 'O/R', 'head', 'h/' || i, 'base', 'main'),"
-    " CASE WHEN k = 0 THEN jsonb_build_object('number', i, 'id', 1000 + i, 'existing', true, 'undecided_at',"
-    " %(now)s::timestamptz + interval '1 second') END, %(now)s, %(now)s::timestamptz + interval '1 minute'"
-    " FROM generate_series(1, %(undecided)s) AS i, generate_series(0, 1) AS k"
+    INSERT + " 'github.create_pull_request', 'succeeded', jsonb_build_object('repo', 'O/R', 'head', 'h/' || i, 'base',"
+    " 'main'), jsonb_build_object('number', i + 1, 'id', 1000 + i, 'existing', true, 'undecided_by',"
+    " jsonb_build_array(md5('post ' || i)::uuid)), %(now)s, %(now)s::timestamptz + interval '1 minute'"
+    " FROM generate_series(0, %(undecided)s) AS i"
 )
-"""The finds that stay undecided (`k` 0), each with the failed creation of another session in the same span."""
-DECIDED = (
-    INSERT + " 'github.create_pull_request', 'succeeded', jsonb_build_object('repo', 'O/R', 'head', 'decided', 'base',"
-    " 'main'), jsonb_build_object('number', 9000, 'id', 9001, 'existing', true) || CASE WHEN k = 0"
-    " THEN jsonb_build_object('undecided_at', %(now)s::timestamptz + interval '1 second') ELSE '{}'::jsonb END,"
-    " %(now)s, %(now)s::timestamptz + interval '1 minute' FROM generate_series(0, 1) AS k"
+"""The undecided finds, each with its own pull request."""
+MINE = (
+    "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at, ended_at)"
+    " VALUES (gen_random_uuid(), gen_random_uuid(), %(session_id)s, 'o/r', 'o:h/1', 'main', %(now)s,"
+    " %(now)s::timestamptz + interval '1 minute')"
 )
-"""The undecided find (`k` 0) whose other session found the pull request open."""
+"""The lost `POST` of the session whose find is measured."""
 
 
 class Timed:
@@ -84,6 +97,9 @@ class Timed:
         self.plans: list[str] = []
         self.took: list[float] = []
 
+    def transaction(self) -> Any:
+        return self.conn.transaction()
+
     async def execute(self, query: str, params: Any = None) -> Any:
         if self.explain:
             plan = await (await self.conn.execute("EXPLAIN " + query, params)).fetchall()
@@ -94,7 +110,7 @@ class Timed:
         return cur
 
 
-async def _seed(pool: Any, now: datetime) -> None:
+async def _seed(pool: Any, now: datetime, session_id: str) -> None:
     values = {
         "now": now,
         "start": now - timedelta(days=30),
@@ -102,11 +118,13 @@ async def _seed(pool: Any, now: datetime) -> None:
         "creations": CREATIONS,
         "heads": HEADS,
         "undecided": UNDECIDED,
+        "session_id": session_id,
     }
     async with session(pool) as conn:
-        for statement in (OTHERS, SEEDED, FINDS, DECIDED):
+        for statement in (OTHERS, SEEDED, POSTS, WAITING, FINDS, MINE):
             await conn.execute(statement, values)
         await conn.execute("ANALYZE runner.operation")
+        await conn.execute("ANALYZE runner.creation_post")
 
 
 def _measured(dsn: str) -> dict[str, list[float]]:
@@ -115,33 +133,38 @@ def _measured(dsn: str) -> dict[str, list[float]]:
 
     async def main() -> None:
         async with kit_env(dsn) as env:
-            pool, now = env.context.pool, datetime.now(UTC) - timedelta(hours=1)
-            await _seed(pool, now)
+            pool, now, mine = env.context.pool, datetime.now(UTC) - timedelta(hours=1), uuid7()
+            await _seed(pool, now, mine)
             found = {
-                "session_id": uuid7(),
-                "id": uuid7(),
+                "session_id": mine,
                 "repo": REPO,
                 "head": "h/1",
                 "base": "main",
                 "opened_at": now + timedelta(seconds=1),
-                "number": 1,
+                "number": 2,
                 "pull_id": 1001,
             }
+            async with session(pool) as conn:
+                cur = await conn.execute("SELECT md5('post 1')::uuid::text")
+                waits = [str((await cur.fetchall())[0][0])]
+                cur = await conn.execute("SELECT id::text FROM runner.operation WHERE result->>'id' = '500001'")
+                kept = str((await cur.fetchall())[0][0])
             asked: dict[str, tuple[Callable[[Any], Awaitable[Any]], list[Any], tuple[str, ...]]] = {
-                "every repository": (
-                    creations.settle,
-                    [1, *[0] * ROUNDS],
-                    ("operation_undecided", "operation_creation"),
-                ),
+                "every repository": (creations.settle, [1, *[0] * ROUNDS], ("operation_undecided",)),
                 "one repository": (
                     lambda conn: creations.settle(conn, REPO),
                     [0] * (ROUNDS + 1),
-                    ("operation_undecided", "operation_creation"),
+                    ("operation_undecided",),
                 ),
                 "one find": (
-                    lambda conn: creations.other(conn, found),
-                    [True] * (ROUNDS + 1),
-                    ("operation_creation",),
+                    lambda conn: creations.judge(conn, found),
+                    [waits] * (ROUNDS + 1),
+                    ("creation_post_branch", "operation_pull_created"),
+                ),
+                "one result": (
+                    lambda conn: creations.keep_one(conn, kept),
+                    [None] * (ROUNDS + 1),
+                    ("operation_pull_created",),
                 ),
             }
             for name, (call, answers, indexes) in asked.items():
@@ -157,10 +180,11 @@ def _measured(dsn: str) -> dict[str, list[float]]:
                 async with session(pool) as conn:
                     explained = Timed(conn, explain=True)
                     await call(explained)
-                for plan in explained.plans:
-                    assert "Seq Scan on operation" not in plan, (name, plan)
-                    for index in indexes:
-                        assert index in plan, (name, plan)
+                plans = "\n\n".join(explained.plans)
+                assert "Seq Scan on operation" not in plans, (name, plans)
+                assert "Seq Scan on creation_post" not in plans, (name, plans)
+                for index in indexes:
+                    assert index in plans, (name, plans)
 
     asyncio.run(main())
     return times

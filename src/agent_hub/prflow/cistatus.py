@@ -31,7 +31,8 @@ whose light checks the platform runs itself (`light.platform_runs`).
   `FOLLOW` of that end still takes its place.
 
 **Before a clean Review 1, and with a conflict** (`_awaited`; the owner's decision of 2026-12-27) a head gets an entry
-only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`), a
+only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`) or
+waiting for a device or its next order (`REVIEW_WAITS`), a
 person, no task that leads it or a task whose coordinator is off. The last three are the platform's own matter and no
 word about the code, so the entry says only that the checks did not start and links the page on agent.dfx.swiss that
 shows who waits for whom (`ON_PLATFORM`, #3317). It reads
@@ -39,7 +40,10 @@ the state the coordinator keeps of exactly this head (`_LEADS`) and decides noth
 (`WORKING`, `WORK_STEPS`), and while the hub itself has to read or judge something, there is no entry at all. GitHub
 deletes no check run, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
 the next push starts without any. The hub starts the light checks of a head no task leads without a review (`unled`), so
-the entry names the state of that start in place of `ON_PLATFORM` unless a conflict or a merge blocker is there. The
+the entry names the state of that start in place of `ON_PLATFORM` unless a conflict or a merge blocker is there. A head
+whose whole change is result rows of test runs is owed no review (`agent_hub.pulls.result_rows`, by the kept facts of
+exactly that head): it reads as one with a clean Review 1, so its entry names the start of its light checks and never a
+review nobody gives, unless a Review 1 given at that head all the same names a merge blocker (`_eligible`). The
 words name no moving value, so a wait costs no request while it stays the same.
 A head without the entry is neither merged early nor held: nothing reads the entry ("No check of the head").
 
@@ -138,6 +142,7 @@ from agent_hub.ghmirror import ci
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import inputs
 from agent_hub.operations.pullpage import prefix
+from agent_hub.pulls import result_rows
 from agent_hub.pulls.derive import LIGHT_STATUS
 
 from . import checkrun, dispatch, live, plan, routes, store, unled
@@ -199,6 +204,12 @@ ORDERED = "Review 1 ordered at"
 """With the time of the order, until its job reached the session."""
 RUNNING = "Review 1 runs"
 """With "since HH:MM UTC" where the hub knows when its job reached the session."""
+REVIEW_WAITS: Mapping[str | None, str] = {
+    machine.REVIEW_WAITS_DEVICE: "Review 1 waits for a free device",
+    machine.REVIEW_REFUSED: "Review 1 was refused by a limit and comes again",
+}
+"""For a Review 1 whose job reached the session but which does not run, by the coordinator's reason: the page of the
+pull request on agent.dfx.swiss names the same (ADR-4700)."""
 ON_PLATFORM = "not started: the reason is on agent.dfx.swiss"
 """For a wait for a person, a draft a person holds, no task and a coordinator that is off: GitHub is told nothing about
 persons and tasks."""
@@ -217,9 +228,11 @@ WORKING = frozenset(
         machine.CARRY_PENDING,
         machine.NO_CHANGE_YET,
         machine.REVIEW_WAITS_DEVICE,
+        machine.REVIEW_REFUSED,
     }
 )
-"""The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry."""
+"""The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry. The two of a
+review are those of Review 2 here: of Review 1 they have their own words (`REVIEW_WAITS`)."""
 WORK_STEPS = frozenset({machine.QUICK, machine.FIXING, machine.CONFLICT})
 """The coordinator's steps whose job the author's session works on: no entry."""
 ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.SESSION_ASKED})
@@ -266,7 +279,7 @@ _HEADS = (
     "     AND COALESCE(i.detail ->> 'cycle', '0') = s.cycle)"
     "   ELSE false END, l.failure IS NOT NULL,"
     " CASE WHEN f.head_sha = p.head_sha THEN f.facts -> " + ignores.KEPT + " END, l.form, l.check_run_id, "
-    "" + review_columns.COLUMNS + ""
+    "" + review_columns.COLUMNS + ", " + result_rows.KEPT + ""
     " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number" + _MIRRORED + ""
     " LEFT JOIN hub.gh_pull g ON g.repository_id = m.id AND g.number = p.number AND g.owner = m.owner"
@@ -286,9 +299,14 @@ facts, its last entry, the newest start of its head (`core_pull_intent_pull`), w
 (`store.read_pull`, `cycle`) and whether no further attempt follows it (`Start.last`: more starts the rate limit refused
 than `plan.LIMITED_TRIES`, counted as `store._lost_limited` does, or, after one that never reached the hub's call, the
 question `ci_lost`; both are read only for such a start), the rows it may not ignore, by the facts of exactly its head,
-and the review columns. The page is picked first
+the review columns and, last (`_ROWS_ONLY`), whether its whole change is result rows of test runs, by the same kept
+facts (`result_rows.KEPT`, no further table). The page is picked first
 (`MATERIALIZED`): joined to every open pull request, the review columns made the planner scan the whole tables of the
 reviews (ADR-1191)."""
+_REVIEWS = slice(32, 32 + review_columns.COUNT)
+"""The review columns in a row of `_HEADS`."""
+_ROWS_ONLY = 32 + review_columns.COUNT
+"""The column of `_HEADS` that says whether the head is owed no review (`result_rows.KEPT`)."""
 _LEADS = (
     "SELECT h.repo_id, h.number, p.created_at, l.id IS NOT NULL, l.state, l.kept ->> 'head', l.kept ->> 'step',"
     " l.kept ->> 'wait_reason', l.kept -> 'order' ->> 'kind', l.kept -> 'order' ->> 'at',"
@@ -760,9 +778,11 @@ def _silent(head: Head) -> str:
 
 
 def _reviewing(head: Head, lead: Lead) -> str | None:
-    """Review 1 of the head is ordered or runs, None for neither."""
+    """Review 1 of the head is ordered, waits (`REVIEW_WAITS`) or runs, None for none of them."""
     if lead.head != head.sha or head.review1 in ("clean", "defects"):
         return None
+    if lead.wait in REVIEW_WAITS:
+        return REVIEW_WAITS[lead.wait]
     if lead.step == machine.REVIEW_1 == lead.job:
         if lead.delivered_at is not None:
             return f"{RUNNING} since {lead.delivered_at:%H:%M} UTC"
@@ -937,8 +957,11 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[32:]
+    columns = row[_REVIEWS]
     review1 = review_columns.words(columns)[0]
+    # a head of result rows alone is owed no review, so its light checks are due without one (`result_rows`); a Review 1
+    # given at that head all the same that names a merge blocker still holds them
+    unowed = row[_ROWS_ONLY] is True and review1 != "defects"
     # only a start of the open cycle: a reopened pull request gets one of its own
     begun = row[17] is not None and row[26] is True
     return Head(
@@ -954,8 +977,8 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         next_at=row[25],
         form=str(row[30] or CHECK_RUN),
         ident=row[31],
-        review1=review1,
-        carried=review1 == "clean" and row[10] is not True,
+        review1="clean" if unowed else review1,
+        carried=review1 == "clean" and row[10] is not True,  # of a review that is there, never of one not owed
         conflict=bool(row[9]),
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[27])) if begun else None,

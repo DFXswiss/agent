@@ -23,10 +23,15 @@ Otherwise the device starts the sandbox's VNC server with a one-time password, d
 tunnel at the hub (`GET /v1/device/vnc/{request}`, signed like the device WebSocket), waits up to `pair_wait` for the
 client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`agent_runner.vnc.tunnel.splice`). The
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
-the browser session ended), after `idle` seconds without input (`idle`), when the viewer or the server closes it
-(`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
-stopped on every path; the final response `{step: "done", reason}` names why. Meanwhile the platform browser of a
-session stays open and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
+the browser session ended), after `idle` seconds without input (`idle`; by default the request's whole time, so
+`timeout` comes first), when the viewer or the server closes it
+(`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`, 5 s before its
+end, `usable`). The VNC server is stopped on every path, one command of a screen after the other and never by the
+request a newer one of the same screen replaced (`Screens.start`, `Screens.stop`); the final response
+`{step: "done", reason}` names why. A server that does not start is `failed` with its cause: `screen_gone` (the
+sandbox's display is gone), `screen_unreachable` (the sandbox does not answer), `screen_not_started` (the VNC server
+failed) or `upstream_error` (any other cause, `failure_code`). Meanwhile the platform browser of a session stays open
+and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
 """
 
 from __future__ import annotations
@@ -34,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +48,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.mac.screen import mac_offer
 from agent_runner.requests.service import Flow
+from agent_runner.requests.shape import CODES
 from agent_runner.sessions import records
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.vnc.screen import ScreenError, VmScreen, one_time_password
@@ -56,10 +62,21 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 BROWSER_ID_RE = re.compile(r"^br-[0-9a-f]{12}$")
 TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
-IDLE_SECONDS = 120.0
+IDLE_SECONDS = 900.0
+"""The whole time of a request: a viewer sends nothing while its person only looks at a picture that does not change,
+so its silence ends nothing earlier than `usable` (ADR-106 section 4c)."""
 PAIR_SECONDS = 120.0
 CHECK_SECONDS = 5.0
 MARGIN_SECONDS = 5.0
+"""The end of a request's time that no connection uses: the VNC server stops and the final response goes out in it."""
+JOIN_PAUSES = (1.0, 3.0)
+"""Seconds before the second and the third try to join the tunnel at the hub (`hub_end`)."""
+CAUSES = {
+    "mac_screen_failed": "screen_not_started",
+    "docker_timeout": "screen_unreachable",
+    "docker_unavailable": "screen_unreachable",
+}
+"""The failure code of a cause that a screen names in a word of its own (`failure_code`)."""
 CLOSED = {"idle": "idle"}
 """Why `splice` ended, as the final response names it (everything else: the viewer or the server closed it)."""
 
@@ -72,6 +89,7 @@ class VncOptions:
     pair_wait: float = PAIR_SECONDS
     check: float = CHECK_SECONDS
     connect: Connect = websocket_connect
+    pauses: Sequence[float] = JOIN_PAUSES
 
 
 def options(context: Any) -> VncOptions:
@@ -166,6 +184,27 @@ class WsSocket:
             raise SocketClosed from None
 
 
+@contextlib.asynccontextmanager
+async def hub_end(flow: Flow, connect: Connect, pauses: Sequence[float]) -> AsyncIterator[WsSocket]:
+    """The device's end of the request's tunnel at the hub. A refused or lost upgrade is tried again after each of
+    `pauses`, signed anew; the last one raises (`OSError`, `WebSocketException`)."""
+    path = TARGET.format(request=flow.id)
+    client = flow.service.sync.client
+    waits = list(pauses)
+    async with contextlib.AsyncExitStack() as stack:
+        while True:
+            headers = client.signer.sign("GET", path, b"").headers
+            try:
+                raw = await stack.enter_async_context(connect(client.origin.ws_base_url + path, headers))
+                break
+            except (OSError, WebSocketException) as error:
+                if not waits:
+                    raise
+                _line(flow, f"join_failed error={type(error).__name__}")
+            await asyncio.sleep(waits.pop(0))
+        yield WsSocket(raw)
+
+
 async def _paired(socket: WsSocket) -> bool:
     try:
         return bool(await socket.recv() == PAIRED)
@@ -178,18 +217,19 @@ async def first_done(*futures: asyncio.Future[Any], timeout: float) -> set[async
     return done
 
 
+def usable(flow: Flow) -> float:
+    """The seconds a connection may still last: the request's remaining time without `MARGIN_SECONDS`."""
+    return flow.remaining() - MARGIN_SECONDS
+
+
 async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
     """Join the tunnel and the VNC server until the connection ends (module docstring); why it ended."""
-    path = TARGET.format(request=flow.id)
-    client = flow.service.sync.client
-    headers = client.signer.sign("GET", path, b"").headers
     ended = asyncio.ensure_future(offer.ended.wait())
     try:
-        async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
-            socket = WsSocket(raw)
+        async with hub_end(flow, opts.connect, opts.pauses) as socket:
             paired = asyncio.ensure_future(_paired(socket))
             try:
-                done = await first_done(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+                done = await first_done(paired, ended, timeout=min(opts.pair_wait, usable(flow)))
             finally:
                 paired.cancel()
             if ended in done:
@@ -215,7 +255,7 @@ async def _join(
     _line(flow, "vnc_connected")
     spliced = asyncio.ensure_future(splice(local.reader, local.writer, socket, tunnel, idle=idle))
     try:
-        done = await first_done(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
+        done = await first_done(spliced, ended, timeout=usable(flow))
         if spliced in done:
             return CLOSED.get(spliced.result(), "closed")
         return "ended" if ended in done else "timeout"
@@ -249,27 +289,34 @@ async def vnc_open(flow: Flow) -> None:
         await _offered(flow, offer, watch, opts)
 
 
+def failure_code(reason: str) -> str:
+    """The code of the contract for why a screen did not start: a dedicated Mac and a login container have words of
+    their own (`CAUSES`), and one that no code stands for is `upstream_error`. The log keeps the word itself."""
+    code = CAUSES.get(reason, reason)
+    return code if code in CODES else "upstream_error"
+
+
 async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
     """Start the screen's VNC server, answer the requester and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
+    screens, mine = screens_for(flow.context), object()
+    watcher: asyncio.Future[None] | None = None
     try:
-        await offer.screen.start(password)
-    except ScreenError as error:
-        _line(flow, f"start_failed reason={error.reason}")
-        await _fail(flow, "upstream_error")
-        return
-    watcher = asyncio.ensure_future(watch()) if watch is not None else None
-    try:
+        await screens.start(offer, password, mine)
+        watcher = asyncio.ensure_future(watch()) if watch is not None else None
         _line(flow, f"offered kind={offer.kind} by={'person' if flow.person else 'agent'}")
         idle = max(1, round(opts.idle))
         body = {"step": "vnc", "key": b64u_encode(key), "password": password, "idle_seconds": idle}
         await flow.respond(body)
         reason = await serve(flow, offer, key, opts)
+    except ScreenError as error:
+        _line(flow, f"start_failed reason={error.reason}")
+        await _fail(flow, failure_code(error.reason))
+        return
     finally:
         if watcher is not None:
             watcher.cancel()
-        with contextlib.suppress(Exception):
-            await offer.screen.stop()
+        await screens.stop(offer, mine)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
 

@@ -27,7 +27,6 @@ from agent_runner.crypto.log.wraps import WrapSlot
 from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool, pair_user
-from .fakes import mailboxes as mailbox_routes
 from .fakes.vault import state_of, store_item
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg, private_org
@@ -461,7 +460,11 @@ def test_a_rotation_of_the_credential_key_seals_the_personal_items_again(
     finally:
         account_now.close()
     code, again = tool.run("credentials", "rotate", "--force")
-    assert (code, again["vault_rewrap_error"]) == (0, "forbidden")
+    assert (code, again["vault_rewrap_error"]) == (1, "forbidden")
+    # the step, and beside it the write of the other item, whose refusal the step's own does not carry
+    steps = [item["step"] for item in again["refused"]]
+    assert steps[0] == "vault_rewrap"
+    assert all(step.startswith("PUT /v1/vault/items/") for step in steps[1:])
 
 
 def test_credentials_rotate_re_seals_what_another_clients_rotation_left(
@@ -497,7 +500,6 @@ def test_an_account_without_a_credential_key_has_nothing_to_re_seal(
 ) -> None:
     """No sealable `CK`, no personal item: the vault step counts 0 and asks for no key - `credentials rotate` names no
     error, and the further steps for a replaced agent are recorded as done, so the checks do not repeat them."""
-    mailbox_routes.install(hub)  # the mailbox step of the further steps reads the user's mailboxes
     user = hub.add_user(cred=False)
     pair_user(tool, hub, user)
     result = tool.run("credentials", "rotate")[1]
@@ -675,3 +677,67 @@ def test_the_body_check_refuses_each_fault() -> None:
     )
     for broken in cases:
         assert not vault.valid_body("totp", broken), broken
+
+
+def generate(tool: Tool, *argv: str, kind: str = "login") -> Any:
+    return tool.run("vault", "add", "--kind", kind, "--name", "shop", "--generate", *argv, stdin="not read")
+
+
+def test_a_generated_password_is_stored_and_never_shown(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-5285: `vault add --generate` makes the password of a login itself and answers the item's ID alone; the
+    password holds at least one character of every kind that is not left out."""
+    code, added = generate(tool, "--username", "me@example.com", "--url", "https://shop.example", "--tag", "web")
+    assert (code, set(out(added))) == (0, {"item_id"}), added
+    body = opened(hub, account, added["item_id"])
+    password = body["fields"].pop("password")
+    assert body == {
+        "name": "shop",
+        "tags": ["web"],
+        "fields": {"username": "me@example.com", "url": "https://shop.example"},
+    }
+    assert len(password) == vault.LENGTH_DEFAULT
+    assert all(set(password) & set(kind) for kind in vault.CLASSES.values())
+    assert password not in json.dumps(added)
+    other = opened(hub, account, generate(tool)[1]["item_id"])["fields"]
+    assert set(other) == {"password"}
+    assert other["password"] != password
+
+
+def test_the_rules_of_a_generated_password(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def made(*argv: str) -> str:
+        return str(opened(hub, account, generate(tool, *argv)[1]["item_id"])["fields"]["password"])
+
+    plain = made("--length", "40", "--without", "symbols")
+    assert (len(plain), plain.isalnum()) == (40, True)
+    named = made("--symbols", "_-_")
+    assert set("-_") & set(named)
+    assert all(char.isalnum() or char in "-_" for char in named)
+    # one that misses a kind is drawn again
+    first, second, *rest = vault.CLASSES
+    one, two = vault.CLASSES[first][0], vault.CLASSES[second][0]
+    drawn = iter(one * 12 + one * 11 + two)
+    monkeypatch.setattr(secrets, "choice", lambda _alphabet: next(drawn))
+    assert vault.generated(12, rest, None) == one * 11 + two
+
+
+def test_generate_refuses_rules_that_do_not_fit(tool: Tool, hub: HubFake, account: User) -> None:
+    every = [part for name in vault.CLASSES for part in ("--without", name)]
+    for argv in (
+        ("--length", "11"),
+        ("--length", "257"),
+        ("--symbols", ""),
+        ("--symbols", "a-"),
+        ("--symbols", "- "),
+        ("--symbols", "\u00e4"),
+        ("--symbols", "-", "--without", "symbols"),
+        every,
+    ):
+        refused = generate(tool, *argv)[1]
+        assert (refused["error"], refused["reason"]) == ("invalid_argument", "generate"), argv
+    assert generate(tool, kind="api_key")[1]["reason"] == "generate"
+    # the rules without --generate, where the fields come from stdin
+    for argv in (("--username", "x"), ("--url", "https://a.test"), ("--length", "20"), ("--without", "symbols")):
+        assert add(tool, *argv, kind="login")[1]["reason"] == "generate", argv
+    assert state_of(hub).puts == []

@@ -30,6 +30,7 @@ from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
 from agent_hub.pulls import queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.underway import UnderWay
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
@@ -51,6 +52,7 @@ def clean() -> Iterator[None]:
     merge_asked.ASKED.clear()
     yield
     told.relay(None)
+    red_told.relay(None)
     heads.relay(None)
     merge_asked.relay(None)
     queue.relay(None)
@@ -76,6 +78,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The jobs of the hub that were woken."""
     names: list[str] = []
     monkeypatch.setattr(told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
     monkeypatch.setattr(hubdecide, "wake", lambda name, after=0.0: names.append(name))
     monkeypatch.setattr(merge_asked, "wake", names.append)
     return names
@@ -110,6 +114,73 @@ def test_a_pull_request_the_mirror_process_changed_is_announced_in_the_hub(
         hub.take(text)
     assert list(told.TOLD.known()) == keys
     assert woken.count(told.JOB) == 4
+
+
+def test_views_the_mirror_process_outdated_wake_their_job_in_the_hub_alone(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4848. Red before: they came as an announcement without a key, which begins the builds of the facts
+    and the CI controller too. A message of a mirror process of before still counts as an announcement."""
+    looked: list[str] = []
+    monkeypatch.setattr("agent_hub.evaluation.decide.outdated", lambda: looked.append("views"))
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    mirror.attach()
+    told.outdated()
+    mirror.detach()
+    [text] = heard(writer, 1)
+    Link(context, MIRROR).take(text)
+    assert looked == []
+    hub.take(text)
+    assert (looked, woken, told.TOLD.known()) == (["views"], [], {})
+    hub.take(json.dumps({"i": "another", "k": "told", "p": []}))
+    assert looked == ["views"] * 2
+    assert told.JOB in woken
+
+
+def test_the_hub_judges_the_branches_the_mirror_process_found_changed(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4679: the judge of the red branches runs in the hub alone, so its job is woken there, for every repository
+    the mirror process named; an announcement without one is no message."""
+    woken: list[str] = []
+    monkeypatch.setattr(red_told, "wake", lambda name, after=0.0: woken.append(name))
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    repos = {UUID(int=number) for number in range(1, KEYS_PER_MESSAGE + 2)}
+    mirror.attach()
+    red_told.announce([])
+    red_told.announce(repos)
+    mirror.detach()
+    texts = heard(writer, 2)
+    assert max(len(text) for text in texts) < bus.NOTIFY_LIMIT
+    for text in texts:
+        Link(context, MIRROR).take(text)  # a second mirror process judges nothing either
+    assert (red_told.TOLD.take(), woken) == (set(), [])
+    for text in texts:
+        hub.take(text)
+    assert (red_told.TOLD.take(), woken) == (repos, [red_told.JOB] * 2)
+
+
+def test_the_hub_learns_of_a_list_the_mirror_process_stored(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """ADR-5456: a row of the list may name a task the hub is to start; another change of a branch does not."""
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    said: list[str] = []
+    monkeypatch.setattr("agent_hub.signals.emit", lambda name, **_ids: said.append(name))
+    mirror.attach()
+    red_told.announce([UUID(int=1)])
+    red_told.announce([UUID(int=1)], lists=True)
+    mirror.detach()
+    branch, lists = heard(writer, 2)
+    assert said == []
+    hub.take(branch)
+    assert (said, woken) == ([], [red_told.JOB])
+    hub.take(lists)
+    assert (said, woken) == ([red_told.LISTS], [red_told.JOB] * 2)
 
 
 def test_the_hub_decides_again_what_the_mirror_process_found_changed(
@@ -265,9 +336,10 @@ def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everyth
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
     with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
         mirror.connected(own)
-        assert woken == []
+        assert (woken, red_told.TOLD.lost()) == ([], False)
         hub.connected(own)
-        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB}
+        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB, red_told.JOB}
+        assert red_told.TOLD.lost() is True
         assert kept() == [((merge_asked.EVERY,), frozenset())]
         texts = heard(writer, 2)
         assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]

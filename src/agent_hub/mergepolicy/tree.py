@@ -118,6 +118,7 @@ PLACES: Mapping[str, str] = {
     "protected_path": "protected_paths",
     "rules_mixed": "rules_alone",
     "rules_release": "rules_released",
+    "files_unread": "rules_alone",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup
@@ -691,7 +692,7 @@ DRIVER_WAITS = (
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
     "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
-    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
+    "review_waits_device", "review_refused", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
@@ -783,8 +784,9 @@ class Tree:
         fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
         # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
         kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
-        # a view without a time beside judged facts: the background found them built for another base
-        # (`agent_hub.evaluation.decide.view_of`), so nothing they say is shown, also not the stage
+        # a view without a time beside judged facts: the background found them built for another base, or could not
+        # build the view and not rule that out (`agent_hub.evaluation.decide.view_of`, `page_view`), so nothing they say
+        # is shown, also not the stage
         elsewhere = fresh and kept and source.shown_at is None
         self.fresh = fresh and not elsewhere
         """The decision judged fresh facts of the current commit for the current base."""
@@ -1279,7 +1281,8 @@ class Tree:
     def hub(self, others: Sequence[Node]) -> Node:
         """The point of the hub itself; `others` are the points before it (`driver`)."""
         source = self.source
-        fresh = self.fresh and not source.outdated
+        # the view says with its flag that its facts decide no more, before the next decision does
+        fresh = self.fresh and not self.refreshing and not source.outdated
         found = [
             self.flag("no_freeze", not source.frozen, "not_frozen", "frozen"),
             self.flag("fresh_facts", fresh, "facts_fresh", "facts_waiting", open_state=RUNNING),
@@ -1622,14 +1625,16 @@ def held(
     *,
     base: str,
     now: datetime,
+    facts_at: datetime | None = None,
     details: Details | None = None,
     count: int | None = None,
 ) -> dict[str, Any] | None:
     """The condition that holds a head, kept with the decision under `HOLD` so that a page names it without judging
-    (`agent_hub.pulls.review_source.held_by`): the entry of the first of the decision's `blockers` in the tree of the
-    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. For the checks it is
-    what the hub holds the head for itself where there is such a reason (`Tree.ignores`), for the merge blockers their
-    `count` at the head. None without a blocker."""
+    (`agent_hub.evaluation.hold`): the entry of the first of the decision's `blockers` in the tree of the
+    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. `facts_at` is the time
+    of the facts the decision read, so a rule these did not answer is `unread` here as in the tree, and `never_read`
+    only without any. For the checks it is what the hub holds the head for itself where there is such a reason
+    (`Tree.ignores`), for the merge blockers their `count` at the head. None without a blocker."""
     if not blockers:
         return None
     code = blockers[0]
@@ -1648,6 +1653,7 @@ def held(
             decided_head=str(rules["head"]),
             decision_blockers=tuple(blockers),
             policy_current=True,
+            facts_at=facts_at,
             details=details,
             frozen="frozen" in blockers,
         )

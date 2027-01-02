@@ -129,6 +129,17 @@ def right(checkpoints: Checkpoints, role: str, account: int = ACCOUNT, *, name: 
     )
 
 
+def reached(checkpoints: Checkpoints, *names: str, org: str | None = None) -> None:
+    """GitHub named `names` as the repositories the installation of `org` (the scene's) reaches."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+        org or checkpoints.outbox.desk.org,
+        list(names),
+        checkpoints.outbox.hub.clock(),
+    )
+
+
 def conditions_of(checkpoints: Checkpoints, blockers: Sequence[str], *, state: str | None = "clean") -> None:
     """What the hub keeps of the head of `NUMBER`: the platform's own conditions and GitHub's word on the merge."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
@@ -168,14 +179,14 @@ def worked_out(hub: Any) -> None:
 class Acts:
     """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
-    that carries out acts (`device`)."""
+    that carries out acts (`device`). `sealer`: the desk that holds the scene's credential keys already."""
 
-    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write") -> None:
+    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write", sealer: Sealer | None = None) -> None:
         self.checkpoints = checkpoints
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
         self.org = str(self.desk.org)
         self.writer = checkpoints.scene.writer
-        self.sealer = Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
+        self.sealer = sealer or Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
         self.device = central_executor(self.sealer)
         self.announce(["central.requests", KIND])
         self.task = kept_pull(checkpoints, NUMBER, name=KEPT)

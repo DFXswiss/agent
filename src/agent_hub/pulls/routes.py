@@ -15,7 +15,7 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
 | `GET /v1/orgs/{org}/pulls/open-all` | `org:member`: read resource `org.pull_open_all` (ADR-1516 section 10) |
-| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
+| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.course`) |
 | `GET /v1/orgs/{org}/pulls/states` | `org:member`: read resource `org.pull_states` (`pulls.states`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
@@ -81,7 +81,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import every, frames, history, ignores, lists, overview, persons, read, shown, states, sync
+from agent_hub.pulls import course, every, frames, history, ignores, lists, overview, persons, read, shown, states, sync
 from agent_hub.pulls import owner as owner_page
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.records import store as records_store
@@ -253,15 +253,13 @@ async def get_summary(
         limit=_limit(limit, read.ROWS_MAX),
         evidence=_choice("evidence", evidence, read.EVIDENCE) is not None,
     )
-    decides, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
     return await _read(
         context,
         principal,
         org,
         "summary",
-        lambda connection, org_id, user: read.summary(
-            connection, org_id, user, now=now, records=decides, choice=choice
-        ),
+        lambda connection, org_id, user: read.summary(connection, org_id, user, choice=choice),
+        one_state=True,  # the head of a branch and the verdict on it come from two statements
     )
 
 
@@ -305,14 +303,14 @@ async def get_pulls(
     rows, counted = _limit(limit, read.ROWS_MAX), _choice("total", total, ("true",)) is not None
     if counted and rows is None:
         raise _invalid("total")  # a count goes only with a short page (`read.ROWS_MAX`)
-    decides, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "pulls",
         lambda connection, org_id, user: read.pulls(
-            connection, org_id, user, found, now=now, records=decides, limit=rows or read.PULLS_MAX, total=counted
+            connection, org_id, user, found, records=decides, limit=rows or read.PULLS_MAX, total=counted
         ),
         one_state=counted,  # the page and its total from one snapshot
     )
@@ -431,6 +429,10 @@ def _scoped(
     return overview.scope(connection, org_id, user, wg, person)
 
 
+SHOW_COUNTS = ("uncounted",)
+"""The query `show` of `open-counts`: which repositories the answer names instead of all of them."""
+
+
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts",
     auth="browser",
@@ -448,18 +450,22 @@ async def get_open_counts(
     age: str | None = None,
     limit: str | None = None,
     form: str | None = None,
+    show: str | None = None,
 ) -> dict[str, Any]:
+    """`show=uncounted` answers only the repositories without a current count (`overview.counts`,
+    contracts/changes/PULLS-UNCOUNTED-REPOS.md); any other value is `400 request_invalid` at `/show`."""
     group, older = _id("wg", wg), _age(age)
     who = _who(person, form, group)
     wanted = None if who is not None else _id("person", person)
     _person_form(form, who is not None or wanted is not None)
     size = _limit(limit, overview.MAX_REPOS)
+    only = _choice("show", show, SHOW_COUNTS) is not None
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = _scoped(connection, org_id, user, who=who, wg=group, person=wanted)
         admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         reader = overview.reader(connection, org_id, user) if scope == shown.WHOLE else None
-        return overview.counts(connection, org_id, scope, older, limit=size, names=admin, reader=reader)
+        return overview.counts(connection, org_id, scope, older, limit=size, names=admin, reader=reader, uncounted=only)
 
     # one state of the database for every statement: the figures, the rows and the setting are of the same moment
     return await _read(context, principal, org, "open_counts", work, one_state=True)
@@ -583,9 +589,20 @@ async def get_open_history(
         raise _invalid("days")
     # `mine` is the caller, as the responsible-person filter of the page writes it into the address
     mine = person == history.MINE
-    group, who, older = _id("wg", wg), None if mine else _id("person", person), _age(age)
-    # the course is stored per person and workgroup alone, so it takes no person of the present form
-    _person_form(form, mine or who is not None, (every.FORM_WG,))
+    group, older = _id("wg", wg), _age(age)
+    if _choice("form", form, every.FORMS) == every.FORM:
+        # the course of exactly what the page's total counts (`agent_hub.pulls.course`), which knows no workgroup
+        if group is not None:
+            raise _invalid("wg")
+        named = None if mine else _who(person, form, None)
+
+        def counted(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+            return course.course(connection, org_id, user, who=str(user) if mine else named, days=window, older=older)
+
+        return await _read(context, principal, org, "open_history", counted, one_state=True)
+    # a page that was open during the deployment: the snapshots, per person and workgroup alone
+    who = None if mine else _id("person", person)
+    _person_form(form, mine or who is not None)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, user if mine else who)
@@ -602,8 +619,7 @@ async def get_states(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
-        now = context.clock()
-        return states.states(connection, org_id, user, after=start, records=decides, now=now, names=admin)
+        return states.states(connection, org_id, user, after=start, records=decides, names=admin)
 
     return await _read(context, principal, org, "states", work, one_state=True)
 
@@ -732,11 +748,9 @@ async def get_pull(
     decides = switches.enabled(features.RECORDS_DECIDE)
     mirrored = ci.enabled_in(switches)
 
-    now = context.clock()
-
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = read.pull(
-            connection, org_id, user, full_name, wanted, now=now, decision=decision, records=decides, blockers=first
+            connection, org_id, user, full_name, wanted, decision=decision, records=decides, blockers=first
         )
         if mirrored:
             # at exactly the head this read returned (ADR-3794 point 4); None while the mirror cannot say it

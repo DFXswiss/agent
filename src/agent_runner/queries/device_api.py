@@ -15,6 +15,10 @@ content of another one.
 KOR-52 (ADR-095 section 1): a task row may carry its `number` and a session row its `agent_path`, the handles of the
 main agent and its subagents. A hub of an older release sends neither (`number` None, no path); a value that breaks the
 contract drops the row like any other field (a path must also have one ordinal per level of the session's depth).
+
+ADR-4759: a task row names its state in `task_state` (`pending`, `unknown` among them), which the reads return, and a
+session row what it does in `meaning`; a hub of an older release sends neither. A guest without `guest_features.WAITS`
+refuses an answer with one of them, so its reads name the state `older_state` and no `meaning` (`common.knows_waits`).
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
-TASK_STATES = frozenset({"scheduling", "starting", "working", "idle", "failed", "closed"})
+TASK_STATES = frozenset({"scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed"})
 SESSION_STATES = frozenset(
     {
         "requested",
@@ -48,6 +52,31 @@ SESSION_STATES = frozenset(
         "failed",
     }
 )
+WAITING_STATES = frozenset({"pending", "unknown"})
+"""The task states a guest without `guest_features.WAITS` does not know."""
+MEANINGS = frozenset({"work", "wait", "rest", "end", "unknown"})
+WAIT_CAUSES = frozenset(
+    {
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
+        "github_wait",
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "model_retry",
+        "quota_wait",
+        "urgency_hold",
+        "device",
+        "confirmation",
+        "device_silent",
+        "test_unreported",
+    }
+)
+"""`common.json#/$defs/wait_cause`."""
 OPERATION_STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
@@ -86,6 +115,30 @@ def _time(value: object) -> bool:
     return isinstance(value, str) and TIME_RE.fullmatch(value) is not None
 
 
+def older_state(state: str) -> str:
+    """A task state in the form a guest without `guest_features.WAITS` knows: a task that waits or whose device is
+    silent is `scheduling`, as the hub names it to a runner of an earlier version."""
+    return "scheduling" if state in WAITING_STATES else state
+
+
+def meaning(value: object) -> dict[str, str | None] | None:
+    """What a session does (`common.json#/$defs/session_meaning`) in the contract's form, None for anything else: a
+    hub of an older release sends none, and a kind or cause this runner does not know is left out, never guessed."""
+    if not isinstance(value, Mapping):
+        return None
+    kind, cause, since = value.get("kind"), value.get("cause"), value.get("since")
+    if not isinstance(kind, str) or kind not in MEANINGS:
+        return None
+    if cause is not None and (not isinstance(cause, str) or cause not in WAIT_CAUSES):
+        return None
+    return {"kind": kind, "cause": cause, "since": since} if since is None or _time(since) else None
+
+
+def without_meaning(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows of sessions in the form a guest without `guest_features.WAITS` accepts."""
+    return [{key: value for key, value in row.items() if key != "meaning"} for row in rows]
+
+
 def _number(value: Mapping[str, Any]) -> tuple[bool, int | None]:
     """`(valid, number)` of a task row: absent or null is valid and None."""
     number = value.get("number")
@@ -115,7 +168,8 @@ def task_row(scope: ReadScope, value: object, wg_id: str) -> TaskRow | None:
         task_id=value["task_id"],
         wg_id=wg_id,
         owner_id=value["owner_id"],
-        state=value["state"],
+        # the state itself (ADR-4759): `state` says `scheduling` for one a runner of an earlier version does not know
+        state=value["task_state"] if value.get("task_state") in TASK_STATES else value["state"],
         created_at=value["created_at"],
         last_activity_at=value["last_activity_at"],
         number=number,
@@ -208,7 +262,9 @@ def _session(value: object) -> dict[str, Any] | None:
     )
     if not valid:
         return None
-    return {"id": value["session_id"], "state": value["state"], "depth": depth, "parent_session_id": parent}
+    row = {"id": value["session_id"], "state": value["state"], "depth": depth, "parent_session_id": parent}
+    does = meaning(value.get("meaning"))
+    return row if does is None else {**row, "meaning": does}
 
 
 def _operation(value: object) -> dict[str, Any] | None:
@@ -257,6 +313,44 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
             :MAX_OPERATIONS
         ],
     )
+
+
+@dataclass(frozen=True)
+class Registered:
+    """An operation of a task as the hub registered it, in any state (`registered`)."""
+
+    operation_id: str
+    type: str
+    state: str
+    error_code: str | None
+    result_event_id: str | None
+
+
+async def registered(context: Any, task_id: str, wg_id: str, operation_id: str) -> Registered | None:
+    """The operation of the session's own task as the hub registered it; None when the hub knows no such operation of
+    the task in the workgroup. `HUB_UNAVAILABLE` when the hub cannot be asked, `HUB_INVALID` for an answer without the
+    task or its operations. Like `task_operations` it reads only the task of the requesting session."""
+    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    if answer is None:
+        return None
+    raw, operations = answer.get("task"), answer.get("operations")
+    if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(operations, list):
+        raise HUB_INVALID
+    if raw.get("wg_id") != wg_id:
+        return None
+    for value in operations:
+        row = _operation(value)
+        if row is None or row["id"] != operation_id:
+            continue
+        code, event = value.get("error_code"), value.get("result_event_id")
+        return Registered(
+            operation_id=operation_id,
+            type=row["type"],
+            state=row["state"],
+            error_code=code if isinstance(code, str) else None,
+            result_event_id=str(event) if _uuid(event) else None,
+        )
+    return None
 
 
 async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:

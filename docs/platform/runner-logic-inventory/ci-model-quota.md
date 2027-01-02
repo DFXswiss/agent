@@ -101,9 +101,9 @@
 - where: `src/agent_runner/ci/area.py` `Area.pull` (318); `src/agent_runner/ci/links.py` `HubPulls.find` (123), `HubPulls._owner` (99)
 - names: `agent_runner.ci.area:Area.pull`, `agent_runner.ci.links:HubPulls.find`, `agent_runner.ci.links:HubPulls._owner`, `agent_runner.ci.links:HubPulls._keys`
 - kind: choose, rank, fallback
-- decides: the task, workgroup and session that bear the checks' runtime: the newest local `github.create_pull_request` row, else the first link in the order of the device's assignments and key epochs whose session is not marked adopted.
-- inputs: `runner.operation`, the device's workgroup assignments and scope keys, the hub's link rows.
-- hub knows today: it stores the link rows (`src/agent_hub/contexts/routes.py`) but cannot compute a tag or open a body.
+- decides: the task, workgroup and session that bear the checks' runtime: the newest local `github.create_pull_request` row, else the first link in the order of the device's assignments and key epochs whose session the hub names as the creator, or of whom neither the hub's rows nor a mark say that it adopted the pull request or only worked on it.
+- inputs: `runner.operation`, the device's workgroup assignments and scope keys, the hub's link rows with `opened_as`.
+- hub knows today: it stores the link rows (`src/agent_hub/contexts/routes.py`) and how each link's session came to the pull request, but cannot compute a tag or open a body.
 - two devices differ: a device with a local row prefers it over the hub link; devices assigned to different workgroups or holding different epochs find different owners or none, so runtime is billed to different tasks.
 - verdict: moves
 - why: the central executor, which holds the workgroup keys and runs `github.create_pull_request` from P4, should name the owner once.
@@ -530,14 +530,15 @@
 - risk: medium
 
 ### MQ-37  Continuing a turn that a rate limit ended
-- where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
-- names: `agent_runner.model.retry:observe`, `agent_runner.model.retry:run_once`, `agent_runner.model.retry:RETRYABLE`, `agent_runner.model.retry:BACKOFF_S`, `agent_runner.model.retry:MAX_ATTEMPTS`, `agent_runner.model.retry:LOGIN_REFUSED`, `agent_runner.model.retry:LOGIN_CONTINUATION`
+- where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139), `_scheduled` (243-258 at b725ce36)
+- names: `agent_runner.model.retry:observe`, `agent_runner.model.retry:run_once`, `agent_runner.model.retry:RETRYABLE`, `agent_runner.model.retry:BACKOFF_S`, `agent_runner.model.retry:MAX_ATTEMPTS`, `agent_runner.model.retry:LOGIN_REFUSED`, `agent_runner.model.retry:LOGIN_CONTINUATION`, `agent_runner.model.retry:_scheduled`
 - kind: retry-policy, schedule, local-state
 - decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
   dropped when a person's prompt waits.
   A subagent is continued after `authentication_failed` as well, as often and after the waits the hub orders (`model_fallback.retry`, from a hub that sends none `model_fallback.child_login`), never without such an order; which access it continues on is the hub's order too.
   The provider's `Retry-After` holds that continuation only towards a hub that sends no `model_fallback.retry`.
   Towards a hub with `model_fallback.api` 6 the waits, the spread and the counts are the hub's for every class (`model_fallback.retry`, ADR-4686), and the runner only carries them out; its own values hold towards an older hub alone.
+  That choice is the device's own (`_scheduled`): when the desired state holds no `model_fallback.retry`, it takes its own waits and counts (`backoff`, AD-01) instead of leaving the turn open, a fallback to a rule of its own that the guard's list had named a format and that moves with the schedule.
 - inputs: the guest's `session.state` records, the provider's `Retry-After` of the turn's last refusal (the guest's `usage.retry_after`, forgotten at a later answered request, kept as `runner.turn_retry.not_before`), `runner.turn_retry`, the wall clock.
 - hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`blocked/model_retry`); since ADR-4686 it decides the schedule.
   A subagent's refused sign-in (`authentication_failed`) is continued by the same schedule with a count of its own, earlier once its gateway got another credential, and sends no time to a hub with the schedule.

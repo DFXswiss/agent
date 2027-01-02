@@ -128,6 +128,7 @@ LEGACY_NEVER = (
     "src/agent_guest/*",
     "src/agent_doubles/*",
     "src/agent_platform/*",
+    "src/agent_gitmirror/*",
     "tests/platform/*",
     "docs/platform/*",
     "contracts/*",
@@ -459,6 +460,10 @@ def postgres(steps: Steps, suite: str) -> None:
         steps(
             ["runuser", "-u", "postgres", "--", "psql", "-qc", "ALTER USER postgres PASSWORD 'postgres'"],
             what="password of postgres",
+        )
+        steps(
+            ["psql", HUB_PG, "-q", "-v", "ON_ERROR_STOP=1", "-f", "scripts/ci_postgres_throwaway.sql"],
+            what="no waits for the disk",
         )
         return
     for port, name in (("5432", "main"), ("5433", "record")):

@@ -24,16 +24,24 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    A device has the state of the platform overview (`fleet_state`), the volume the thresholds of its alert rules, the backup and the waiting subscriptions the states of their health routes.
 3. **The colour is stored with its end, and old data is never green.**
    The writers turn expired rows grey, the route serves an expired row grey, and a page that stays open turns it grey at its `stale_at`.
+   Clocks that are set back or more than a second apart are not provided for: every writer has the time of PostgreSQL, taken once it holds the lock.
+   A state that comes back after its row had ended begins anew (`changed_at`): nobody knows what was in between.
    E-101 forbids a request to work out a state.
    Comparing the stored end with the clock is none: the route of the platform overview does the same with the age of its stored answer (`outdated`).
 4. **The numbers per colour and the order are stored.**
    The writers keep the row `summary` with the items in one transaction, under one advisory lock, and the rank of a colour is a generated column.
    An expired row takes the rank of grey when it is read, so it stands where it is shown.
+   A writer takes the lock before it reads anything, so a pass that had to wait stores nothing older than the row it replaces.
+   What it cannot read in its turn - the memory of its process, the answer of the log store - never replaces a newer stored measurement, also once that one has ended.
+   The numbers and the items of an answer are read from one snapshot, so they are always of the same pass.
 5. **A change and a renewed measurement are events; the page never asks at an interval.**
-   A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each person with a live platform role.
+   A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each platform admin, the people who may read the page; it says when something of the operation changed, which is nothing for anybody else.
+   A device that connects anew while it is still online is such a change too, for it may name another runner or host; the signal `device.renewed` says it.
+   What the timed pass of a job finds changed and no event told is logged as a defect of the event path, as the relay of the webhooks does; stored silently, a lost event would only make the page slow and nobody would learn of it.
+   The line is a hint: it counts the wakes and not the changes, and remembers of a source alone what was last reported of each result; [08-monitoring.md](../spec/08-monitoring.md) §8.5 names what it misses; the regular pass repairs the state in any case.
    The number of waiting subscriptions is counted by a job of its own; what it depends on wakes that job, and a new number wakes the collection.
    Two passes of either job begin at least 0.4 seconds apart (`Job.spacing_seconds`), so a burst of heartbeats is one pass and a change that takes both jobs still arrives in under a second.
-   A pass that would only move an end by less than ten seconds writes and sends nothing.
+   A pass that would only move an end by less than ten seconds sends nothing; of a figure found before the turn it stores the later time, so a delayed older one still counts no more.
    So a person gets about four frames a minute while nothing changes, at most sixteen from renewals when wakes fall in between, one more for every pass that found a change, one for every evaluation of the alert rules (once a minute), and one for every query at the log store.
    A production release closes and opens devices by a command outside the hub's process; its transaction carries a notification that wakes the job in every hub process.
    It uses a channel of its own, which a hub process of the release before does not listen to: on the shared channel that process would log an error for a frame it does not know.
@@ -52,6 +60,9 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 7. **Two pages.**
    The landing page shows the numbers and the ten worst items, the list page every item by kind, as the rules of the calm pages want it.
    The list holds at most 500 items and says how many of how many it shows; paging is not built for a number of items the platform is far from.
+   The list has a search, and the hub makes it among all its items, so an item beyond the bound is found as well.
+   Its text goes in the body of `POST /v1/platform/operations/search`, as in every search of a list: no address and no log holds it.
+   The words for a kind, a state and an alert rule are the client's, so it names the codes whose words hold the text.
 8. **The state of a device stands in two places, an exception to [E-61](../KONZEPT.md#e-61).**
    The operations page shows one line of state per item, and a device missing there would make it no overview of the operation.
    The line shows the state and the age of its value, for an offline device its last contact, and no other value of the device.
@@ -66,12 +77,14 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
     The job `ops.alerts` reads the states [ADR-4754](4754-the-hub-evaluates-and-shows-the-alert-rules.md) stores and writes one item of the kind `alert` per firing series, critical red and warning yellow; it judges no rule.
     Where more series of a rule fire than the hub lists one by one, a note at the first of them says so, and no further alert is counted.
     The kind `alerts` is the evaluation itself: green only while the last evaluation holds, judged every rule the hub measures and found nothing firing, and grey when the hub stopped evaluating or never did.
+    Each measured rule counts by its own row and the line is as old as the oldest of them: one rule evaluated again never makes the others look current.
+    While one of these rows has ended the line is `unknown`, and a measured rule without a row counts as not judged.
     A rule the hub measures whose listed row has no data, for whatever reason, was not judged: while there is one, the line is grey in the state `not_judged` and says how many of how many measured rules that are, also beside firing alerts.
     Counting only the rules with old figures as not judged was the alternative; a rule without a series or without history is as little known to be quiet, so the line would have given an all-clear nobody measured.
     A rule without a measure in the hub is measured by a device or by the monitoring of the CI and never has data in the hub.
     Counting these as not judged was the other alternative; the line would then never be green and would say nothing.
     So they decide nothing about the line, by the catalogue and not by the words of a reason, and the line carries their number as a note in every state, also when it is green: the page hides no rule the hub does not watch.
-    Every stored evaluation wakes the job after its commit, and the end of the last one makes a pass due as well.
+    Every pass of `alerts.evaluate` wakes the job after its commit, and so does one of `alerts.connections` that changed the list; the end of the last evaluation makes a pass due as well.
     Here one line per result is right, unlike for a source: each firing series is a thing of its own to act on.
     The lines link to `/platform/alerts`, which shows every rule; that the firing ones stand in both places is the exception of decision 8, extended to them.
 11. **No feature switch.**

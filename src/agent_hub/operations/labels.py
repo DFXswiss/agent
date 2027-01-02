@@ -25,9 +25,10 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
 - `label_ci` with `person` `true`: `label_forbidden` as well, whatever the other facts say. `person` says that the
   labels name `waits-for:<login>` (any case, with surrounding whitespace), so the operation would write on GitHub who
   waits for whom. That stands only on agent.dfx.swiss (`agent_hub.personwaits`, #3317), so no operation sets such a
-  label or keeps it. A runner before `limits.api` 19 names no `person`: its operation is taken. The hub cannot
-  tell, and to refuse would stop every update of a pull request - its text and its Ready as well - of a device until
-  its update, while the label it may set holds nothing.
+  label or keeps it;
+- `label_ci` without `person` (a runner from before #3317, which knows no `limits.api` 19): the hub cannot tell whether
+  the labels name a person, so it refuses like a registration without `label_ci`, with `OUTDATED_CODE`, whatever the
+  other facts say. The contract keeps `person` optional, so such a runner gets this answer and no `request_invalid`.
 
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
@@ -47,9 +48,9 @@ from agent_hub.auth.fields import Strict
 
 CODE = "label_forbidden"
 OUTDATED_CODE = compat.CODE
-"""The refusal of a registration without `label_ci` (module docstring): `runner_outdated`, which a device that does not
-know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-983 gets for `label_forbidden` as
-well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
+"""The refusal of a registration without `label_ci` or its `person` (module docstring): `runner_outdated`, which a
+device that does not know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-983 gets for
+`label_forbidden` as well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
 LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
 """Every operation type that can set labels: the `github.*` types with `labels` (a test compares them with the
 contracts) and `web.request`, whose request with a vault item may reach a GitHub API (its facts: `requested` when the
@@ -63,22 +64,21 @@ class LabelFacts(Strict):
     present: bool | None
     review1: bool | None
     person: bool = False
+    """Read only when the registration names it (`model_fields_set`): without it the hub refuses (`refusal`)."""
 
 
 def refused(operation_type: str, facts: LabelFacts | None) -> bool:
     """Whether the hub refuses the operation for a label (module docstring)."""
-    if operation_type not in LABEL_TYPES:
-        return False
-    if facts is None:
-        return True
-    if facts.person:
-        return True
-    return facts.requested is not False and facts.present is not True and facts.review1 is not True
+    return refusal(operation_type, facts) is not None
 
 
 def refusal(operation_type: str, facts: LabelFacts | None) -> str | None:
     """The error code of the hub's refusal for a label, None when it does not refuse (module docstring):
-    `OUTDATED_CODE` without facts, `CODE` on facts that would add `ci` or name a person."""
-    if not refused(operation_type, facts):
+    `OUTDATED_CODE` without the facts or without `person`, `CODE` on facts that would add `ci` or name a person."""
+    if operation_type not in LABEL_TYPES:
         return None
-    return OUTDATED_CODE if facts is None else CODE
+    if facts is None or "person" not in facts.model_fields_set:
+        return OUTDATED_CODE
+    if facts.person:
+        return CODE
+    return None if facts.requested is False or facts.present is True or facts.review1 is True else CODE

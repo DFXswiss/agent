@@ -25,6 +25,8 @@
 // | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> …" | `{order_id, pull_id, reason}` | `conflict_fixes` |
 // | `task.agent_offer` | "A rule offers to start the agent on task Y" | `{rule_id, offer_id}` | `offer` |
 // | `automation.notice` | "A rule notifies you about task Y" | `{rule_id, run_id}` | `rule` |
+// | `branch.red` | "develop of o/r is red – cause: Code" (ADR-4979) | `{red, causes, repo, branch}` | `branches` |
+// | `branch.green` | "develop of o/r is green again – cause was: Code" | `{red, causes, repo, branch}` | `branches` |
 //
 // `by` null is no person (the hub, an agent's session, a rule): the sentence names nobody. The due day is the hub's UTC
 // day (invariant 15), said as the hub sent it.
@@ -39,8 +41,9 @@ import type { Message, Names } from './text';
 export interface WorkKind {
   readonly preference: string;
   readonly feature: string | null;
-  /** Said also while work management is off: a kind this client rendered before WM-17 (`pr.conflict_unfixable`). A
-   *  kind new with work management is said as an unknown kind while the hub has the switch off, as before. */
+  /** Said also while work management is off: a kind this client rendered before WM-17 (`pr.conflict_unfixable`) or one
+   *  the hub writes without that switch (`branch.*`). A kind new with work management is said as an unknown kind while
+   *  the hub has the switch off, as before. */
   readonly offToo: boolean;
   readonly message: (row: NotificationRow, names: Names, fallback: Names) => Message;
 }
@@ -90,6 +93,28 @@ function task(names: Names, fallback: Names): string {
 
 /** The states of a `sprint.state` row (`agent_hub.workplan.notification_kinds.STATES`). */
 export const SPRINT_STATES: readonly string[] = ['started', 'completed'];
+
+/** The causes of a red branch this client says in words (`agent_hub.pulls.redbranch.rules.KINDS`). */
+export const BRANCH_CAUSES: readonly string[] = ['code', 'rows', 'infrastructure', 'unclear'];
+
+/** The sentence of `branch.red` and `branch.green` (ADR-4979): branch, repository and causes of the detail, or the
+ *  plain one with the organization when the hub sent none or a cause this client cannot name. */
+function branchMessage(row: NotificationRow, names: Names, fallback: Names): Message {
+  const key = `notifications.text.${row.kind}`;
+  const branch = detailText(row, 'branch');
+  const repo = detailText(row, 'repo');
+  const named = row.detail?.causes;
+  const sent: readonly unknown[] = Array.isArray(named) ? named : [];
+  const causes = sent.filter((cause): cause is string => typeof cause === 'string' && BRANCH_CAUSES.includes(cause));
+  if (branch === '' || repo === '' || causes.length === 0 || causes.length < sent.length) {
+    return { key, params: { org: names.org ?? fallback.org! } };
+  }
+  return {
+    key: `${key}.causes`,
+    params: { branch, repo },
+    fields: causes.map((cause) => `notifications.cause.${cause}`),
+  };
+}
 
 export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   'task.assigned': {
@@ -188,6 +213,9 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
       params: { task: task(names, fallback) },
     }),
   },
+  // ADR-4979 (`agent_hub.pulls.notification_kinds`): a listed branch turned red, and it is green again
+  'branch.red': { preference: 'branches', feature: null, offToo: true, message: branchMessage },
+  'branch.green': { preference: 'branches', feature: null, offToo: true, message: branchMessage },
 };
 
 /** One switch of the page "Preferences": a preference key, the kinds it covers, the feature it needs beside work

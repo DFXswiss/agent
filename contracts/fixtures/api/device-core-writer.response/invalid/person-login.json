@@ -3,5 +3,6 @@
     "identity": "01930006-0000-7000-8000-0000000000a1",
     "login": "octo-user",
     "installed": true
-  }
+  },
+  "home": "repository"
 }

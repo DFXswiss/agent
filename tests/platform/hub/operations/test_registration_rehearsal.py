@@ -12,12 +12,15 @@ import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.attention import store as attention
+from agent_hub.capacity import marks
 from agent_hub.db import pool as pool_module
 from agent_hub.db.kept import every_list
 from agent_hub.models import access
-from agent_hub.operations import placement
+from agent_hub.operations import placement, rehearsal
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.renewed_connections import renewed
 
 PREPARED = "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements"
 READS = 25
@@ -26,7 +29,7 @@ READS = 25
 
 def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
     """The prepared statements of the connection with their uses of the one plan for all values and of plans of their
-    own; committed, because a rollback drops them."""
+    own; committed, so the connection is idle."""
     found = {str(text): (int(one), int(own)) for text, one, own in connection.execute(PREPARED, prepare=False)}
     connection.commit()
     return found
@@ -47,6 +50,32 @@ def test_a_warmed_connection_has_the_reads_prepared_and_its_own_settings(migrate
     assert settings == ("0", "0", "off", "auto")
 
 
+def test_the_reads_are_prepared_without_jit_compilation(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Where the session has JIT compilation on, the first and the last read of the rehearsal still run without it, and
+    the session keeps its own setting (`rehearsal.BEGIN`)."""
+    seen: list[Any] = []
+
+    def noting(real: Any) -> Any:
+        def read(connection: psycopg.Connection[Any], *args: Any) -> Any:
+            seen.append(connection.execute("SELECT current_setting('jit')", prepare=False).fetchone())
+            return real(connection, *args)
+
+        return read
+
+    monkeypatch.setattr(marks, "moving", noting(marks.moving))
+    monkeypatch.setattr(attention, "rehearse", noting(attention.rehearse))
+    with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
+        connection.execute("SET jit = on")
+        connection.commit()
+        rehearsal.prepare(connection)
+        after = connection.execute("SELECT current_setting('jit')", prepare=False).fetchone()
+    assert seen == [("off",), ("off",)]
+    assert after == ("on",)
+    assert caplog.records == []
+
+
 def test_the_served_hub_has_them_on_every_connection_of_both_lanes(migrated_db: HubDatabase) -> None:
     pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=30)
     try:
@@ -65,16 +94,12 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     organization's subscriptions (`access.rehearse`): there are none here."""
     _task, parent = ops.session()
     pool = ops.hub.pool
-    lent = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
-    for connection in lent:
-        connection.close()
-        pool.putconn(connection)
-    pool.wait()
-    warmed = [pool.getconn() for _ in lent]
+    warmed = renewed(pool)
     with pool_module.prepared_at_first_use(warmed[0]), every_list():
         access.rehearse(warmed[0], uuid4(), datetime.now(UTC))
     decision = {str(text) for text, _one, _own in warmed[0].execute(PREPARED, prepare=False)}
-    warmed[0].rollback()  # drops them again
+    warmed[0].execute("DEALLOCATE ALL", prepare=False)
+    warmed[0].rollback()
     for connection in warmed:
         pool_module.configure_warm(connection)
     prepared = {text for text, _uses in planned(warmed[0]).items()}
@@ -83,10 +108,9 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     response = ops.register(ops.request(parent, "subagent.request"))
     assert response.status_code == 200, response.text
     used: set[str] = set()
-    for connection in [pool.getconn() for _ in lent]:
+    for connection in [pool.getconn() for _ in warmed]:
         others = {query.decode() for query, _types in connection._prepared._counts}
         assert sorted(prepared & others) == []
-        # a transaction that rolled back, for example one of the hub's own jobs, has dropped them for its connection
         uses = {text: found for text, found in planned(connection).items() if text in prepared}
         assert {own for _one, own in uses.values()} <= {0}
         used |= {text for text, (one, _own) in uses.items() if one > 1}
@@ -120,7 +144,7 @@ def test_a_failure_leaves_the_connection_usable(
     with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
         pool_module.configure_warm(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-        assert planned(connection) == {}
+        assert len(planned(connection)) < READS  # those before the failure stay
     assert [item.getMessage() for item in caplog.records] == [f"rehearsal of a registration's reads failed: {named}"]
 
 

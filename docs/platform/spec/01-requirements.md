@@ -1525,7 +1525,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-49
   - Ref: [E-49](../KONZEPT.md#e-49)
   - Rule (short): An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent;
-    an inequality is allowed only where a written exception names the case and the reason (WebAuthn ceremonies, the person's passkey approval of a new main orchestrator, solving a check for humans), any other is a defect.
+    there is no exception, and every inequality is a defect ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), E-107).
   - Status: teils
   - Where: [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-50
@@ -1640,17 +1640,17 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-641](../adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`, `GET /v1/orgs/{org}/models`, the required model of the sessions (a running session keeps its model and provider family, [ADR-791](../adr/791-one-model-and-provider-family-per-session.md): a change applies to the task's next session), quota per model
 - ID: E-66
   - Ref: [E-66](../KONZEPT.md#e-66)
-  - Rule (short): General rule: the hub does not delete.
-    All data the hub receives that is informative or useful in any way is under a complete deletion ban.
-    A break of the rule is a review defect (`CONTRIBUTING.md`, `REVIEW.md`).
+  - Rule (short): The software we build and operate (hub, runner, jobs, scripts, agents) deletes, of its own accord, no data the hub received that is informative or useful in any way.
+    People may delete: users their own data, administrators within their rights; the software carries out a deletion a person expressly triggers.
+    A deletion the software makes of its own accord is a review defect (`CONTRIBUTING.md`, `REVIEW.md`), one a person triggered is not.
   - Status: teils
-  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision.
+  - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes, decided or still open, and the places where a person's deletion is not really carried out stand in [KONZEPT part D](../KONZEPT.md#d-offen).
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
   - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history; since 2026-12-26 except the read values of two lists, ADR-2784).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
-    The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
+    The hub deletes nothing of its own accord: E-66 holds, nothing of E-66 is decided here.
     The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
@@ -1919,8 +1919,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-106
   - Ref: [E-106](../KONZEPT.md#e-106)
   - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
+  - Status: teils
+  - Where: built but for a test of a runner of an older version, shown as unknown ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work")
+- ID: E-107
+  - Ref: [E-107](../KONZEPT.md#e-107)
+  - Rule (short): An agent with full access is never refused, limited, delayed or silently ignored where its person is not; the same action has the same effect with its follow-up effects, no step goes back to the person, and no command reports success when a part was refused.
+    There are no exceptions, the agent's own signature takes the place of a gesture, and parity is measured by the effect.
   - Status: offen
-  - Where: `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); the rule texts of `CONTRIBUTING.md` and `REVIEW.md` come with pull request #4876
 - ID: E-108
   - Ref: [E-108](../KONZEPT.md#e-108)
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.

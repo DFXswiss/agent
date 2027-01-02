@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -278,6 +279,22 @@ async def delete_reason(db: Any, workvm_id: str) -> str | None:
     """The teardown reason recorded for the VM (set when its deletion began)."""
     rows = await _rows(db, "SELECT delete_reason FROM runner.workvm WHERE id = %s", (workvm_id,))
     return str(rows[0]["delete_reason"]) if rows and rows[0]["delete_reason"] is not None else None
+
+
+async def unmark(db: Any, vm: WorkVm) -> bool:
+    """Take the teardown reason off a live VM (`delete_reason`) only while a session that stays may use it: the VM's own
+    session, else any session of its task, that neither ended nor is ending, read under its lock in the transaction that
+    takes the mark off (`staying`). False: nothing changed."""
+    changed = 0
+    async with staying(db, vm.task_id, session_id=vm.session_id) as (conn, found):
+        if found:
+            cursor = await conn.execute(
+                "UPDATE runner.workvm SET delete_reason = NULL WHERE id = %s AND state IN ('running', 'stopped')"
+                " AND delete_reason IS NOT NULL",
+                (vm.id,),
+            )
+            changed = cursor.rowcount
+    return changed > 0
 
 
 async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None, **fields: Any) -> WorkVm | None:
@@ -650,11 +667,13 @@ async def placement_end_remove(db: Any, placement: str) -> None:
 async def unheard_read(db: Any, *, since: datetime, until: datetime) -> dict[tuple[str, str], tuple[str, datetime]]:
     """The failures no session got (migration `20261231221100_workvm_unheard`, `manager.UnheardStore`) per VM and kind:
     the message and when it failed. Those from outside the time are deleted; one from after `until` was written under
-    another clock, so its age is not known. So are those of a deleted VM, whose row stays and takes none along."""
+    another clock, so its age is not known. So are those of a deleted VM, whose row stays and takes none along: only the
+    VMs with a failure are looked up, by their key, however many were deleted."""
     async with db.connection() as conn:
         await conn.execute(
             "DELETE FROM runner.workvm_unheard WHERE failed_at < %s OR failed_at > %s"
-            " OR workvm_id IN (SELECT id FROM runner.workvm WHERE state = 'deleted')",
+            " OR workvm_id IN (SELECT id FROM runner.workvm WHERE state = 'deleted'"
+            " AND id = ANY (ARRAY(SELECT workvm_id FROM runner.workvm_unheard)))",
             (since, until),
         )
         cursor = await conn.execute("SELECT workvm_id, kind, message, failed_at FROM runner.workvm_unheard")
@@ -763,6 +782,14 @@ async def ended_sessions(db: Any, session_ids: Sequence[str]) -> list[str]:
     return [str(row["id"]) for row in rows]
 
 
+async def session_states(db: Any, session_ids: Sequence[str]) -> dict[str, str]:
+    """The state of each of `session_ids` this device has a row of."""
+    rows = await _rows(
+        db, "SELECT id::text AS id, state FROM runner.session WHERE id = ANY(%s::uuid[])", (list(session_ids),)
+    )
+    return {str(row["id"]): str(row["state"]) for row in rows}
+
+
 async def live_main_sessions(db: Any, task_id: str, *, except_id: str) -> int:
     """Main sessions (no parent) of the task on this device, other than `except_id`, that are not final: only they can
     work in the task VM (a subagent works in its own session VM)."""
@@ -784,3 +811,51 @@ async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None
         (task_id, except_id),
     )
     return int(rows[0]["n"])
+
+
+@asynccontextmanager
+async def staying(
+    db: Any, task_id: str | None, *, session_id: str | None = None, without: Sequence[str] = (), ending: bool = False
+) -> AsyncIterator[tuple[Any, bool]]:
+    """Whether a session stays: `session_id` alone when given (`task_id` is not read then), else any session of the
+    task on this device other than those of `without`. One that is `stopping` does not stay, it may end at any moment;
+    with `ending` it still counts until it ended (`stopped`, `failed`). The one read for every decision that drops a
+    hold (`WorkVms.ending`), takes a mark off or lets a teardown delete a VM: the caller acts on the answer inside the
+    block, with the transaction's connection when it changes a row.
+
+    The row of the session that stays is locked (`FOR SHARE`) until the block ends and judged again under the lock, so a
+    change of its state under way is waited for and none begins meanwhile. A row that left while its lock was waited for
+    is given back before the next one is asked for: the read never waits while it holds the lock of another session, so
+    two ends cannot wait for each other. The answer False holds no lock and needs none: no session leaves `stopping`
+    but for its end, and none leaves `stopped` or `failed` (`sessions.records.allowed`)."""
+    gone = ["stopped", "failed"] if ending else ["stopping", "stopped", "failed"]
+    asked = "id = %s" if session_id is not None else "task_id = %s"
+    async with db.connection() as conn, conn.transaction():
+        stays = False
+        while not stays:
+            cursor = await conn.execute(
+                f"SELECT id FROM runner.session WHERE {asked} AND state <> ALL(%s) AND id <> ALL(%s::uuid[])"
+                " ORDER BY id LIMIT 1",
+                (session_id or task_id, gone, list(without)),
+            )
+            found = await cursor.fetchone()
+            if found is None:
+                break
+            async with conn.transaction():
+                cursor = await conn.execute(
+                    "SELECT id FROM runner.session WHERE id = %s AND state <> ALL(%s) FOR SHARE", (found[0], gone)
+                )
+                stays = await cursor.fetchone() is not None
+                if not stays:
+                    raise psycopg.Rollback  # gives the lock of this row back
+        yield conn, stays
+
+
+async def stays(
+    db: Any, task_id: str, *, session_id: str | None = None, without: Sequence[str] = (), ending: bool = False
+) -> bool:
+    """The answer of `staying` for a caller that acts only on False, which stays true without a lock."""
+    answer = False
+    async with staying(db, task_id, session_id=session_id, without=without, ending=ending) as (_conn, found):
+        answer = found
+    return answer

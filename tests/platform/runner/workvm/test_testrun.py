@@ -23,7 +23,6 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, shell, test_rule, testrun
 from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -40,9 +39,8 @@ ACTOR = "0193000a-0000-7000-8000-0000000000f3"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n"}
 
     async def guest_for(env: Any, local: Any) -> Any:
@@ -816,14 +814,47 @@ def test_a_cancelled_executor_still_tears_the_vm_down(world: World) -> None:
     assert vm_rows(world)[0]["state"] == "deleted"
 
 
+# -- what the hub hears of the VM (ADR-4759) -------------------------------------------------------------------------
+
+
+def reports(said: list[tuple[str, str]]) -> Any:
+    """`TestRuns.report` that notes what the pipeline would tell the hub."""
+
+    async def report(operation_id: str, word: str) -> None:
+        said.append((operation_id, word))
+
+    return report
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_a_run_says_that_its_command_runs_once_it_started(world: World, starts: bool) -> None:
+    """Rule E-106: only a command that runs in its VM is work, so a start that fails says nothing."""
+    world.scripts["pytest"] = (PYTEST_FAIL, "exited", 1)
+    said: list[tuple[str, str]] = []
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = runs_for(vms)
+        runs.report = reports(said)
+        if not starts:
+            world.helper_fail["start"] = ShellResult(1, b"", False)
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, OP))
+
+    result = world.run(body)
+    assert result["state"] == ("failed" if starts else "error")
+    assert said == ([(OP, "running")] if starts else [])
+
+
 # -- duplicates and cancellation -----------------------------------------------------------------------------------
 
 
 def test_the_same_run_on_the_same_state_while_it_runs_is_joined(world: World) -> None:
     world.scripts["pytest"] = (PYTEST_FAIL, "exited", 1)
 
+    said: list[tuple[str, str]] = []
+
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         runs = runs_for(vms)
+        runs.report = reports(said)
         gate = asyncio.Event()
         original = vms.deps.shell_for
 
@@ -843,8 +874,10 @@ def test_the_same_run_on_the_same_state_while_it_runs_is_joined(world: World) ->
             await asyncio.sleep(0)
         second = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, OP_B)))
         await asyncio.sleep(0.05)
+        assert said == []  # the VM is ready, the command does not run yet
         gate.set()
         a, b = await asyncio.gather(first, second)
+        assert said == [(OP, "running"), (OP_B, "running")]
         world.workspace["repos/o/r/new.py"] = b"x = 1\n"
         c = await runs.execute(
             ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, "0193000a-0000-7000-8000-0000000000f4")

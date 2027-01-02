@@ -53,10 +53,10 @@ ALL_ON = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
 
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
-    decide._after[0] = decide.FIRST
+    decide._after[0], decide._LOOKED[0] = decide.FIRST, decide.NO_LOOK
     decide._ASKED.clear()
     yield
-    decide._after[0], decide._OUTDATED[0] = decide.FIRST, False
+    decide._after[0], decide._OUTDATED[0], decide._LOOKED[0] = decide.FIRST, False, decide.NO_LOOK
     decide._ASKED.clear()
 
 
@@ -155,6 +155,7 @@ def test_a_decision_of_the_pass_does_not_wait_for_the_disk(
     """KONZEPT E-105: an event of a whole repository decides all its pull requests one after the other within a second.
     Red before: each of their commits waited for a flush of its own."""
     repo, name = _seed(owner), "the decisions"
+    decide._LOOKED[0] = (decide._monotonic(), NOW)  # the decision alone, without a look at the aged views before it
     with watched_pool(migrated_db) as (pool, commits), timing.attributed(name):
         decide._Pass(_context(pool, FixedClock(NOW), *ALL_ON, RECORDS_DECIDE)).decide((repo, OPEN_WITH_FACTS))
     assert commits.none_waited(name) == 1
@@ -458,6 +459,38 @@ def test_the_ageing_step_alone_marks_a_view_outside_the_batch_and_lets_no_merge_
     assert found == decide.Decision("unknown", None, ("facts",))
 
 
+def test_looks_beside_every_step_change_no_decision_and_mark_every_view(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5392: a look on a connection of its own beside each decision stores the same as a sweep
+    without one, and marks the view that aged."""
+    repo, clock = _many(owner, hub_pool), FixedClock(NOW)
+    clock.advance(1)
+    old, beside, original = NOW - timedelta(seconds=hubfacts.MAX_AGE_S), list[str](), decide._beside
+    for table, column in (("core_pull_facts", "built_at"), ("core_pull_decision", "shown_facts_built_at")):
+        update = sql.SQL("UPDATE hub.{} SET {} = %s WHERE repo_id = %s AND number = %s")
+        owner.execute(update.format(sql.Identifier(table), sql.Identifier(column)), (old, repo, LAST))
+    alone = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    before = {number: row[:4] for number, row in _rows(owner, repo).items()}
+    decide._after[0] = decide.FIRST
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = jsonb_set(shown_rules, '{refreshing}', 'false')")
+
+    def counted(look: Any, work: Any) -> Any:
+        beside.append("step")
+        return original(look, work)
+
+    monkeypatch.setattr(decide, "_beside", counted)
+    always, ordered = float("-inf"), decide._next
+    due = {"first": always, "looked_at": always}
+    monkeypatch.setattr(decide, "_next", lambda seen: ordered(dataclasses.replace(seen, **due)))
+    found = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    alone.pop(decide.ENDED)  # the first sweep ended it for good
+    assert found == alone
+    assert len(beside) >= decide.BATCH
+    assert {number: row[:4] for number, row in _rows(owner, repo).items()} == before
+    assert [number for number, marked in _marks(owner).items() if marked] == [LAST]
+
+
 def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_own(
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:
@@ -465,8 +498,7 @@ def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_o
     repo = _many(owner, hub_pool)
     late = NOW + timedelta(seconds=hubfacts.MAX_AGE_S)
     built = NOW - timedelta(minutes=1)
-    expires = decide._expires_in(hub_pool, NOW)
-    assert expires == hubfacts.MAX_AGE_S - 60
+    assert decide._expires_in(hub_pool, NOW) == [hubfacts.MAX_AGE_S - 60], "one time for all views of one build time"
     with hub_pool.connection() as connection, connection.transaction():
         keys = {"oldest": NOW, "repo": repo, "number": LAST - 1, "most": 5}
         [(_repo, number, read_at, view, newer, org)] = connection.execute(decide._AGED, keys).fetchall()
@@ -478,7 +510,7 @@ def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_o
     )
     assert decide.age(hub_pool, late) == (LAST - FIRST_COPY + 2, [(repo, LAST)])
     assert set(_marks(owner).values()) == {True}
-    assert decide._expires_in(hub_pool, late) is None
+    assert decide._expires_in(hub_pool, late) == []
     counted = decide.sweep(_context(hub_pool, FixedClock(built), *ALL_ON), batch=False)
     assert counted == {}
 
@@ -494,8 +526,9 @@ def test_a_repository_that_can_be_read_again_restores_only_the_views_of_facts_th
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:
     """`decide._readable`: the view of the very same facts is stored as before its mark, in one step for all; one of
-    facts of another base, of a newer build or of facts no decision takes (`hubfacts.fresh`) stays marked until its
-    decision, which every one of them gets."""
+    facts of another base, of a newer build or of facts no decision takes (`hubfacts.decidable`) stays marked until its
+    decision, which every one of them gets. Red before (Review 2 of #4848): facts without GitHub's merge state were
+    shown as met again, although the decision does not take them."""
     repo, now = _many(owner, hub_pool), NOW + timedelta(seconds=1)
     owner.execute("UPDATE hub.core_pull_decision SET repo_revision = %s", (_repo_revision(owner, repo),))
     stored = "SELECT number, shown_rules FROM hub.core_pull_decision WHERE shown_facts_built_at IS NOT NULL"
@@ -510,6 +543,7 @@ def test_a_repository_that_can_be_read_again_restores_only_the_views_of_facts_th
         LAST: "base_ref = 'main'",
         LAST - 1: "built_at = built_at + interval '1 second'",
         LAST - 2: "facts = facts - 'heavy_rows_v2'",
+        LAST - 3: "facts = facts || jsonb_build_object('mergeable_unread', true)",
     }
     update = sql.SQL("UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s AND number = %s")
     for number, change in changed.items():
@@ -651,8 +685,10 @@ def test_a_statement_that_fails_for_the_view_neither_loses_nor_changes_the_decis
     statement: str,
 ) -> None:
     """Red before: the error of PostgreSQL ended the transaction of the decision with the view (`decide.page_view`). The
-    savepoint takes it: the decision is stored, and the page keeps the view of before while the kept one can be read."""
+    savepoint takes it: the decision is stored, and the page keeps the view of before while the kept one can be read;
+    else the view says nothing, without a time."""
     repo = _seed(owner)
+    nothing = (tree.view(tree.of_branches((), HEAD), "develop"), None)
     late = NOW + timedelta(hours=1)
     _whole, fresh, built = _view(owner, hub_pool, repo, NOW)
     whole, before, _built = _view(owner, hub_pool, repo, late)
@@ -661,7 +697,35 @@ def test_a_statement_that_fails_for_the_view_neither_loses_nor_changes_the_decis
     found, view, at = _view(owner, hub_pool, repo, late)
     assert (found, found.rules, found.stored) == (whole, whole.rules, True)
     assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, None, "unknown", ["facts"])
-    assert (view, at) == ((before, built) if statement == "_EXCUSED" else (None, None))
+    assert (view, at) == ((before, built) if statement == "_EXCUSED" else nothing)
+
+
+@pytest.mark.parametrize("fails", ["the view", "the kept one as well"])
+def test_a_view_that_cannot_be_built_after_a_retarget_brings_nothing_of_the_old_base_back(
+    owner: psycopg.Connection[Any],
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    fails: str,
+) -> None:
+    """Review 2 of #4848: the decision after the retarget still judges the fresh facts of the old base. Red before: no
+    view was stored beside it, so the page took its rules, those of the old base, as the ones of the new."""
+    repo = _seed(owner)
+    nothing = tree.view(tree.of_branches((), HEAD), "staging")
+    _view(owner, hub_pool, repo, NOW)
+    owner.execute(
+        "UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    )
+
+    def broken(*_args: Any, **_named: Any) -> Any:
+        raise ValueError("the view cannot be built")
+
+    monkeypatch.setattr(tree, "view", broken)
+    if fails != "the view":
+        monkeypatch.setattr(decide, "_KEPT_VIEW", "SELECT 1 / 0")
+    found, view, at = _view(owner, hub_pool, repo, NOW)
+    assert found.rules is not None, "the decision is made on the facts of the old base, as before"
+    assert found.rules["rules"]
+    assert (view, at) == (nothing, None)
 
 
 def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:

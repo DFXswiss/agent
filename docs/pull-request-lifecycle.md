@@ -40,7 +40,7 @@ It stays a draft, without a review comment, Ready or merge, until the lower pull
 Its own change is written and pushed as usual; once only its closing process is left, the work on it stops with a note that the pull request waits for `<repo>#<n>`, and resumes once the lower one is merged.
 After the lower pull request's (squash) merge the upper branch is brought over by merging the base branch into it with a signed merge commit (on agent.dfx.swiss `github.merge_base`), never by a rebase; in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
-A task that only reads or researches opens no pull request.
+A task that only reads or researches opens no pull request, except in `DFXswiss/agent` when it looks for the cause of a red test run: there the draft comes first ([a38.md](a38.md#draft-and-lifecycle)).
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
 Waiting for the first commit is not enough: sessions that committed late wrote code for 30 to 60 minutes without a pull request (observed 2026-12-02), so the draft comes first.
@@ -421,7 +421,7 @@ While it is off, the rules above hold as written.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
-  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person or their agent with full access takes it back.
   Each holds the hub and the sessions; the merge a person makes through their own GitHub account names it as a condition and goes past it.
 - **A wait for a person the hub keeps, or an earlier pull request, holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
   The wait holds until a person ends it on agent.dfx.swiss; a label on GitHub holds nothing.

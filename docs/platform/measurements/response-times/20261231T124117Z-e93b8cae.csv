@@ -1,6 +1,0 @@
-e93b8cae,0,0,new,GET /platform/operations/sources
-e93b8cae,0,0,new,GET /v1/platform/ops-sources
-e93b8cae,0,0,new,POST /v1/ops/reports
-e93b8cae,0,0,new,POST /v1/platform/ops-sources
-e93b8cae,0,0,new,POST /v1/platform/ops-sources/{id}/retire
-e93b8cae,0,0,new,WORK opssources.probe

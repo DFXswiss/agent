@@ -1,6 +1,6 @@
 # ADR-048: Outbox pushes are paced start to start; the hub paces each device with a token bucket
 
-Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part")
+Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30, 2026-12-31, 2027-01-01 and 2027-01-02 (the sections "Amendment: …" below)
 
 - [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
@@ -97,6 +97,7 @@ None beyond ADR-001.
 2026-12-30, a repair of the outbox push; it changes the batch limits of decision 1 for a device with a backlog.
 
 Context: since [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) the hub stores at most four parts of a push and acknowledges those.
+Since #5329 parts that hold no event and never wait for the audit lock have a bound of their own, four as well, so a push runs at most eight parts.
 A part ends where an event meets an item that may wait for a lock, so for a queue that mixes events with session transitions, audit rows and operations four parts may be a few items.
 The runner sent its next 500 items (at most 4 MiB) with every push all the same, and the hub read, checked and hashed all of them, the digests while it held the device's stream row.
 So a push of a device with a backlog cost the most and moved the queue the least.
@@ -133,8 +134,14 @@ Decision:
 2. An event with an audit row of its own shares a part when the device reports its own sessions with it (`JOINING_KINDS`).
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
-4. A push with an item that takes the audit lock, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
-   The other calls that take this lock have no turn.
+4. A push with an item whose kind may append an audit row, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
+   At most two such pushes and six registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations.
+   The registrations had three turns until 2027-01-02 (#5533): that let about 86 a minute through, as many as arrived, so a queue never ended.
+   Five reports of a device have two turns of their own since 2027-01-02 (#5504, `agent_hub.http.timing.WRITER_ROUTES`): the involvement in a pull request, its link, its watch, its outcome and the commit of a context.
+   Every other device call that takes this lock has no turn and waits for it with its thread and its connection.
+   Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
+   It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
+   The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.
@@ -152,3 +159,159 @@ Rejected:
 - Storing the events in a part of their own behind the reports: a step would name an event that is not stored yet, and the order of the queue would be broken.
 - More connections for the device pool: the writers still wait for one lock, and the database runs at its limit of processors.
 - More threads: the hub is one process whose interpreter runs one thread at a time.
+
+## Amendment: a start passes the backlog
+
+2027-01-01, the repair of the slow starts of that night (PR #5026); the order, the numbers and the acknowledgement of the outbox stay as they are.
+
+Context: a start creates its guest session only after the hub took the session's `vm_ready` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)), so that nothing runs twice.
+That report stood in the device's outbox behind every older item.
+In the runner logs of 2027-01-01, 03:00 to 06:55 UTC, 71 starts on a device with a backlog took a median of 35 minutes from `model` to `sandbox`, at most 112; 65 starts on two devices without one took a median of about 21 seconds.
+At the hub `vm_assigning` and `vm_ready` of two such starts were each booked in the same instant, about two hours after the session was made: they came together, as items of one late queue.
+
+Decision:
+
+1. A start that waits for the hub sends its steps `vm_assigning` and `vm_ready` at once in a request of their own (`POST /v1/device/outbox` with `ahead`), beside the push that is on the way.
+   The wait itself stays: only the hub's answer, or the session's state at the hub, lets the guest session be made.
+2. The steps keep their numbers and stay in the outbox.
+   The hub moves no stream position for them, writes no receipt and asks for no missing item, so the gap rule, the replay and every other item are untouched.
+3. The order within a session stays the outbox's: both steps go together, and a start with any other transition still waiting goes with the outbox alone.
+4. The hub knows a step again by session, state, device time and device.
+   The second copy changes nothing; once the session has gone on it is `replayed`, which says only that the hub has it, and the runner then reads the session's state.
+   So a lost answer never turns into a confirmation of a session the hub ended meanwhile.
+   Nor does a late one: once the device state or a refusal names the end of the session, no `ok` confirms it, in whichever order they come.
+   After a `replayed` an `ok` counts only once the device state was read since then; a read that fails leaves the start waiting.
+5. Such a step is marked (`hub.session_transition.ahead`).
+   The hub measures how far a device's reports run behind by its newest transition, and a step on time would hide the delay.
+6. The hub names `starts_ahead` in the device state, and a runner sends nothing ahead to a hub that does not.
+   The hub part takes effect with the hub and changes nothing for older runners; the early request begins with the runner's release.
+
+Rejected:
+
+- Waiting a bounded time, or not at all: the guest session could then run on two devices (ADR-2928).
+- Sending the steps with a new place in the queue: every item behind them is sealed with its number, and a push on the way may hold the old one.
+- Reading the session's state more often: the hub does not know of the VM before the report, so it has nothing to say.
+- An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
+- Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
+  The next amendment changes this for the steps of a start.
+- Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.
+
+## Amendment: every step of a start passes the backlog
+
+2027-01-01 (PR #5364), the same evening; it extends the amendment above and changes none of its rules.
+
+Context: with `vm_ready` on time and every later step behind the backlog, the hub read sessions as `vm_ready` for hours.
+In the hub's audit of 2027-01-01 one session has `vm_ready` at 17:42:43 and `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working` all at 20:18:13, while its device's queue ran about two and a half hours behind.
+Eight sessions were stopped that evening as hanging; for each of them event batches had arrived after `vm_ready`.
+Seven ran on devices whose later steps arrived 30 minutes to three hours late, and from the device of the eighth no later step arrived in the window read.
+So they very probably worked; the kinds of these events were not read, so that is not proven.
+People, a parent session and the watchdog do wait for these steps, and a start that failed kept its parent waiting as long.
+
+Decision:
+
+1. The steps after `vm_ready` go ahead as well: `sandbox_ready`, `agent_starting` and `prompt_delivering`, or the `failed` that ends a start at any step.
+   They name no event and no operation, and the hub takes the older events of a session also after its end.
+2. The first `working` stays in the outbox, like the end of its turn.
+   Until the outbox catches up the hub reads a session that started as `prompt_delivering`: its VM, its sandbox and its agent are there, and nothing claims a turn the hub cannot prove.
+3. Nothing on the device waits for the answer.
+   The runner sends the steps while any other item waits in front of one of them, again after 10 s without an answer, and keeps them in the outbox.
+   `failed` stays in the outbox alone while an item before it reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused, since the hub hands the prompts of a failed start on.
+   It stays there as well while the refusal of the session's model access waits before it, since the hub chooses the device of the next attempt by that refusal.
+   The steps before it still go ahead.
+   After a restart the runner takes up the starts whose steps wait in the outbox, and those the device state still names in a state of their start, of which only the failure may wait.
+4. A `failed` comes ahead only for a session the hub reads in the start chain.
+5. The hub names `start_steps_ahead` in the device state, since a hub of the amendment above refuses these steps.
+6. The limits of the watchdog stay ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)): it ends or places again a start that makes no progress, by the state the heartbeat names.
+
+What goes ahead is decided in one place, `agent_runner.sync.outbox.passing`, from the order of the waiting items alone:
+
+| What waits of the session, in this order | Goes ahead |
+|---|---|
+| steps of the start | the steps |
+| steps, the first turn, and anything after it (its end, a later turn, a failure) | the steps |
+| steps, `stopping` or any other transition that is no next step | the steps |
+| steps, the failure of the start | the steps and the failure |
+| steps, a withdrawn or refused prompt, a refused instruction or a refused model access, the failure | the steps |
+| steps, the failure, such a report after it | the steps and the failure |
+| a turn, its end or a later turn, the hub has the steps | nothing |
+| a resume (`resuming`), alone or with the turn after it | nothing |
+| the failure alone, the hub has the steps | the failure, which the hub takes only for a session it reads in its start |
+
+It does not matter when an event is committed: while the steps wait, after they were read, during the request, after its answer, after a lost answer, after the queue caught up, or across a restart.
+The steps stay true whatever follows them, and a repeated request reads the outbox anew.
+`tests/platform/runner/sync/test_steps_ahead.py` holds the same table and runs the orders of a start at each of these moments.
+It checks the row of a resume on `passing` alone, without these moments.
+
+Rejected:
+
+- The first `working` ahead: when its turn ends, the hub learns of the end only with the queue and would show a session that rests as work for as long as the device runs behind (KONZEPT E-106).
+- The end of a turn ahead, so that a parent is woken at once: the parent's device closes the turn by the child's end mark and last outputs, which are events of the queue, so an early `idle` would wake nobody and name a turn as over whose result is missing.
+  That delay ends only with the backlog.
+- The steps of a resume ahead (added 2027-01-02): its `working` may not pass for the reason above, and `resuming` alone would do harm.
+  The hub would read the session as `resuming` until the queue brings the turn and its end, also when the session rests again.
+  While nothing else of the task works, waits or is unknown, the task would read `starting` for a main session, and `pending` with the cause `starting` for a subagent beside an idle main session.
+  The watchdog would then judge it by the limit of a resume: a subagent its device names `idle` would end after 80 minutes at the earliest.
+  It judges no subagent it reads as `suspended`; a suspended main session it judges only by a prompt that was not delivered.
+  Nothing on the device waits for the hub's answer to `resuming`.
+- The withdrawal or the refusal ahead together with the steps: the hub would have to recognise a repeated audit item as well, for a case that is rare.
+- Shorter limits of the watchdog: on a device with a late queue they end sessions that work.
+- Only reading the heartbeat's state for the display: the state of a session would then have two sources.
+
+## Amendment: the session transitions of a part derive their tasks together
+
+2027-01-01, the repair of the time a push waits for its turn (PR #5148); it extends decision 5 of "events and reports share a part" to the session transitions.
+
+Context: two pushes run at a time, but both need the one audit lock, so they run nearly one after the other.
+A push kept that lock for the derivation of a task and its attention record after every session transition, and the longest statement of a push is the one that reads what the record is derived from.
+So the pushes behind it waited, and each of them had more items to store when its turn came.
+
+Decision:
+
+1. The tasks of the session transitions of a part are derived together with those of its operation steps, each task once, after the last item (`agent_hub.sessions.taskstate.settle_all`).
+   The writes and reads of all of them go out in one pipeline.
+2. No state a transition brought is skipped.
+   Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
+   So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
+   The same holds before a step of an operation of such a task (PR #5604): an accepted operation that begins to execute puts a task at rest to work again.
+   A session the transitions left at work is no exception (PR #5677): while its model requests are held, its device has failed or no access exists for it, it waits, and the step would hide that wait.
+3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
+4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
+   A start sent ahead does so as well.
+
+Rejected:
+
+- More places for pushes: they would wait for the audit lock instead, each with a thread and a connection.
+- Deriving the tasks after the commit: another call could read a session at rest in a task that works.
+- Each task once per part whatever its sessions did: the end of a short turn would reach nobody.
+
+## Amendment: more connections for the device calls
+
+2027-01-02, for the reads of the devices; the order, the numbers and the acknowledgement of the outbox stay as they are.
+
+Context: the amendment "events and reports share a part" rejected more connections, because the writers wait for one lock all the same.
+That holds for the writers, not for the reads.
+A writer holds its connection while it waits for the audit lock, so the reads of the devices shared the few that were left.
+In the night to 2027-01-02, with the turns of the writers in place, 65 to 66 % of the requests in production took longer than 500 ms.
+A slow `GET /v1/device/pull` took 2.0 s on average: 0.04 s in the database, the rest in the wait for a thread and a connection.
+
+Decision:
+
+1. The device pool has 18 connections instead of 10 (`agent_hub.db.pool.DEVICE_POOL_MAX`).
+   The writers keep their turns (`agent_hub.audit.turns`), so the additional connections serve the reads.
+2. The general pool stays at 10.
+   The limit of at most 10 connections beyond the device pool (2026-12-18) is untouched.
+3. A hub of the browser tests keeps 10 connections in its device pool, because several of them share one server ([HOT-21](../decisions/HOT-21.md)).
+
+The processor was the other reason of the rejection, and it still holds for the writers: the hub computes in one interpreter, so more work beside a writer may lengthen the time it holds the lock.
+
+Consequences, from the log of production (all requests of the hub):
+
+- In the first two full minutes 7 % of the requests took longer than 500 ms, and the median fell from about 1.3 s to about 0.1 s.
+  In the four minutes after that the share rose again, to 9 to 19 %, with a median of 0.12 to 0.24 s.
+- Almost no request waits for a thread or a connection any more.
+- The registrations of operations wait longer: their median was 2 to 12 s before and 21 to 43 s in these minutes.
+  They wait for their turn at the audit lock, not for a connection.
+  Fewer new ones arrived, about 75 a minute instead of about 95, and devices asked again for those that took longer than 30 s.
+  Two restarts of the hub fell into that time, so the log does not separate their backlog from the effect of this change.
+- The time a writer holds the audit lock is the limit that remains; this change does not shorten it.
+- The database had 40 of its 100 connections in use.

@@ -178,13 +178,14 @@ class Revoker(Account):
         return super().call(method, path, body)
 
 
-def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Records every log write of the revocation (`cleanup`, `_leave`, the credential rotation)."""
-    written: list[str] = []
+def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records the steps of the revocation in the logs: the writes `cleanup` and `leave` (each with the credential
+    rotation it owes), and the read `logs`."""
+    steps: list[str] = []
 
     def recorder(name: str) -> Any:
         def record(*_args: object) -> list[Any]:
-            written.append(name)
+            steps.append(name)
             return []
 
         return record
@@ -192,7 +193,7 @@ def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(revoke, "cleanup", recorder("cleanup"))
     monkeypatch.setattr(revoke, "_leave", recorder("leave"))
     monkeypatch.setattr(revoke, "_logs", recorder("logs"))
-    return written
+    return steps
 
 
 @pytest.mark.parametrize("every", [True, False])
@@ -200,18 +201,22 @@ def test_a_revocation_the_person_confirms_writes_nothing_before_the_decision(
     monkeypatch: pytest.MonkeyPatch, every: bool
 ) -> None:
     """With the switch on and a passkey, the gated `DELETE` goes first: a decline ends the command before any log
-    write, and a confirmed one revokes without this agent writing (its other clients clean up)."""
-    written = no_writes(monkeypatch)
+    write, and a confirmed one revokes without this agent writing (its other clients clean up). Before it the logs are
+    only read, once: the answer names every organization whose log still holds the agent (`left`)."""
+    steps = recorded_steps(monkeypatch)
     declined = Revoker(
         switch=True, passkeys=1, delete=hub.refused("forbidden", 403, None, {"reason": "confirmation_declined"})
     )
     with pytest.raises(PlatformError):
         revoke.agents_revoke(declined, None if every else IDENT, every)  # type: ignore[arg-type]
-    assert written == []
+    assert steps == ["logs"]
+    assert [call for call in declined.calls if call[0] not in ("GET", "DELETE")] == []
     assert declined.home.revoked == []
+    steps.clear()
     confirmed = Revoker(switch=True, passkeys=1, delete={"revoked": 3})
     result = revoke.agents_revoke(confirmed, None if every else IDENT, every)  # type: ignore[arg-type]
-    assert written == []
+    assert steps == ["logs"]
+    assert [call for call in confirmed.calls if call[0] not in ("GET", "DELETE")] == []
     assert result["this_agent_revoked"] is True
     assert result["cleanup"] == "other_clients"
     path = "/v1/me/agents" if every else f"/v1/me/agents/{IDENT}"
@@ -224,7 +229,7 @@ def test_without_the_confirmation_a_session_is_refused_the_revocation_of_itself(
 ) -> None:
     """With the switch off, an agent in a session is refused before anything is written (the hub refuses its
     `DELETE`); outside a session the revocation keeps its order (log writes, then the `DELETE`)."""
-    written = no_writes(monkeypatch)
+    steps = recorded_steps(monkeypatch)
     monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay.sock")
     for switch, passkeys in ((False, 1), (True, 0)):
         account = Revoker(switch=switch, passkeys=passkeys, delete={"revoked": 1})
@@ -232,12 +237,12 @@ def test_without_the_confirmation_a_session_is_refused_the_revocation_of_itself(
             revoke.agents_revoke(account, None, True)  # type: ignore[arg-type]
         assert caught.value.code == "not_in_session"
         assert relay.SELF_REVOCATION in str(caught.value.to_json()["next"])
-        assert written == []
+        assert steps == []
         assert not [call for call in account.calls if call[0] == "DELETE"]
     monkeypatch.setattr(relay, "relay_path", lambda: None)
     local = Revoker(switch=False, passkeys=1, delete={"revoked": 1})
     assert revoke.agents_revoke(local, None, True)["this_agent_revoked"] is True  # type: ignore[arg-type]
-    assert written == ["logs", "cleanup", "leave"]
+    assert steps == ["logs", "cleanup", "leave"]
 
 
 @pytest.mark.parametrize(

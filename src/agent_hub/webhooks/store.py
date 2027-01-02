@@ -139,6 +139,9 @@ class Stored:
     body: bytes
     received_at: datetime
     kind: str = OWNER
+    action: str | None = None
+    repo: str | None = None
+    """`action` and `repo` as the route stored them (`deliveries.action_of`, `deliveries.repo_of`), of every event."""
 
 
 STORE_RAW = (
@@ -229,9 +232,9 @@ def relay_lock(connection: Any) -> bool:
 
 
 NEXT_RAW = (
-    "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner')"
-    " FROM hub.github_delivery_relay p"
-    " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at"
+    "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner'),"
+    " r.action, r.repository FROM hub.github_delivery_relay p"
+    " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at, x.action, x.repository"
     " FROM hub.github_delivery_raw x WHERE x.seq > p.seq ORDER BY x.seq LIMIT 1) r ON true"
     " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE p.id = 1"
 )
@@ -248,11 +251,11 @@ def next_step(connection: Any) -> tuple[int, Stored | None]:
     row = connection.execute(NEXT_RAW).fetchone()
     if row is None:  # no position row: the migration writes it, so only a broken database lacks it
         return 0, None
-    position, seq, delivery_id, hook_id, event, body, received, kind = row
+    position, seq, delivery_id, hook_id, event, body, received, kind, action, repo = row
     if seq is None:
         return int(position), None
     return int(position), Stored(
-        int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind)
+        int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind), action, repo
     )
 
 
@@ -436,13 +439,15 @@ def _item(row: Sequence[Any]) -> dict[str, Any]:
 
 
 FEED_HOOKS = (
-    "SELECT h.owner, max(last.received_at) FROM hub.github_hook h LEFT JOIN LATERAL"
-    " (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id ORDER BY d.seq DESC LIMIT 1) last ON true"
+    "SELECT h.owner, max(k.last_received_at) FROM hub.github_hook h"
+    " LEFT JOIN hub.github_hook_delivered k ON k.hook_id = h.id"
     " WHERE h.kind = 'owner' AND {where} GROUP BY h.owner ORDER BY h.owner"
 )
-"""The active `owner` hooks' owners with their last delivery: one row of the index `github_delivery_hook` per hook, so a
-read of the feed never grows with the deliveries of the past (every device reads it after each hint). An `app` hook
-names no owner whose webhooks are live, so it is not listed (ADR-2032 S2)."""
+"""The active `owner` hooks' owners with their last delivery, read by key from the figures the feed's write keeps
+(`RECORD`), so a read of the feed never grows with the deliveries of the past (every device reads it after each hint).
+Until #5665 it looked for each hook's last row in the feed itself. PostgreSQL walked the feed backwards by `seq` for it,
+and for a hook without deliveries for a day that was every row of that day, each time. An `app` hook names no owner
+whose webhooks are live, so it is not listed (ADR-2032 S2)."""
 
 
 FEED = (
@@ -458,9 +463,9 @@ FEED = (
 )
 """The feed's one statement (`feed`, ADR-1191): the current end, the newest epoch of the platform key, the page after
 `after` (one probe of `github_delivery_pkey` and at most `limit` rows of it, oldest first) and the active `owner` hooks'
-owners with their last delivery (`FEED_HOOKS`: one row of the index `github_delivery_hook` per hook) - one row, each
-list as an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot and holds a thread
-and a connection of the device lane (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`) for that one
+owners with their last delivery (`FEED_HOOKS`: one row of `hub.github_hook_delivered` per hook) - one row, each list as
+an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot and holds a thread and a
+connection of the device lane (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`) for that one
 statement, without a transaction around it, at each of the about five reads a second of the platform devices."""
 
 

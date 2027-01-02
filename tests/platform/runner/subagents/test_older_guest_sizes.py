@@ -50,8 +50,10 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
     gates = [feature for feature, _form in guest_features.older_forms()]
     # with OUTDATED, MAC_BOOKING, READABLE, MERGE_REQUESTS, HUB_PULL_STATE, RUN_LIFETIME (#1849) and QUESTION_RULE
     # (#2194), RUN_FILES (#2488), VM_ROOM_WAITING and PUSH_BEFORE (#4172), PUSH_BASE (finding 3 of Review 2 of #4172),
-    # TODO_TEXTS (#4476), FORK_NOTICE (#4713), SUBAGENT_START_WAITING (#4719), SUBAGENT_WAITS (#4686)
-    assert len(gates) == len(set(map(repr, gates))) == 29
+    # TODO_TEXTS (#4476), FORK_NOTICE (#4713), SUBAGENT_START_WAITING (#4719), SUBAGENT_WAITS (#4686),
+    # MIRROR_SOURCE (#4717), FORK_OF (HOT-33 addendum of 2026-12-31, point 12)
+    assert len(gates) == len(set(map(repr, gates))) == 31
+    assert (guest_features.FORK_OF, guest_features.without_fork_of) in guest_features.older_forms()
     assert (
         guest_features.SUBAGENT_START_WAITING,
         guest_features.without_subagent_start,

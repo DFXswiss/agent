@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import timedelta
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
@@ -20,7 +21,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.credentials import records
-from agent_hub.models import limits, occasions
+from agent_hub.models import limits, listnames, occasions
 from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import accounts, addresses
 from tests.platform.hub.central.test_renewals import online, polls
@@ -234,9 +235,12 @@ def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, 
         return _marks_open(desk, key) == 1
 
     _mark(desk, key)
+    listnames.ASKED.take()
     assert write(2, same_login=True) is True
     assert len(calls) == 1
     assert _open(desk) == 0
+    # a new version all the same: the owner's stored model lists are computed again, named by the write (ADR-5092)
+    assert listnames.ASKED.take().users == {UUID(writer.id)}
     assert write(3) is False
     assert calls[1:] == [(writer.id, kind, None, False)]
 
@@ -327,13 +331,22 @@ def test_the_own_record_stays_logged_out_until_a_login(
 ) -> None:
     """The hub keeps the version that ended the login (`hub.credential.ended_version`): a new name and a key rotation
     write a newer version without a login and carry it, and a login ends it, so what waits for one never takes any of
-    them for it (`records.LOGGED_IN`)."""
+    them for it (`records.LOGGED_IN`). Nor does the time of the login move with them (`records.LOGIN_AT`, ADR-4686)."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     kind, writer = subscription_kind, desk.scene.writer
     state = f"SELECT c.version, c.ended_version, {records.LOGGED_IN} FROM hub.credential c WHERE c.owner_id = %s"
     record = desk.record(writer, kind)
     assert desk.put(writer, record, 0).status_code == 200
     assert desk.world.rows(state, writer.id) == [(1, None, True)]
+    times: list[Any] = []
+
+    def noted() -> None:
+        """Keep the time of the login after a write; the next write is a second later."""
+        query = f"SELECT {records.LOGIN_AT} FROM hub.credential c WHERE c.owner_id = %s"
+        times.extend(row[0] for row in desk.world.rows(query, writer.id))
+        desk.hub.clock.advance(1)
+
+    noted()
 
     def write(version: int, **sealed: Any) -> dict[str, Any]:
         return desk.record(writer, kind, version=version, record_id=record["header"]["id"], **sealed)
@@ -344,6 +357,7 @@ def test_the_own_record_stays_logged_out_until_a_login(
         answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
         assert (answer.status_code, answer.json()) == (200, {"version": version})
         [found] = desk.world.rows(state, writer.id)
+        noted()
         return tuple(found)
 
     assert stored(write(2), same_login=True) == (2, None, True)
@@ -352,7 +366,10 @@ def test_the_own_record_stays_logged_out_until_a_login(
     assert stored(named, same_login=True) == (4, 4, False)
     assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {kind: named})).status_code == 200
     assert desk.world.rows(state, writer.id) == [(5, 5, False)]
+    noted()
     assert stored(write(6, epoch=2, key=desk.key_only(writer, 2))) == (6, None, True)
+    # a new name, a logout, a new name, a rotation, a login
+    assert [now != before for before, now in pairwise(times)] == [False, True, False, False, True]
 
 
 @pytest.mark.parametrize(

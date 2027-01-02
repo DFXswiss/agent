@@ -4,7 +4,13 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 (`k`):
 
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
-  which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
+  which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`). With `views` and no pull request it only says
+  that stored views may rest on outdated facts (`told.outdated`); a hub from before that word announces nothing in
+  particular, which looks at the views as well.
+- `branches`: the repositories of which a listed branch changed (`r`, their IDs); the hub announces them, which begins
+  `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679). With `lists` a list of their
+  `develop` was stored as well, which a task may wait for (ADR-5456); a hub from before that word passes over it, and
+  its job finds such a task at its interval.
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
 - `asked`: whose stored level of the merge an event of the mirror process may have changed (`a`, the keys, and `t`, the
   organizations told in any case); the hub stores the answers anew at once (`agent_hub.automerge.asked.ask`).
@@ -46,6 +52,7 @@ from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.mirror import duty, quota
 from agent_hub.pulls import queue, told
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.stream import bus
 from agent_hub.stream.publish import LIVE, Published
 from agent_hub.stream.service import EVENT_FRAMES
@@ -127,6 +134,17 @@ class Link:
         for start in range(0, max(len(found), 1), KEYS_PER_MESSAGE):
             self.send("told", p=found[start : start + KEYS_PER_MESSAGE])
 
+    def outdated(self) -> None:
+        """The place of `told.outdated` in the mirror process: the hub looks at the stored views."""
+        self.send("told", p=[], views=True)
+
+    def branches(self, repos: Iterable[UUID], *, lists: bool = False) -> None:
+        """The place of `redbranch.told.announce` in the mirror process: the hub announces."""
+        found = [str(repo) for repo in repos]
+        more = {"lists": True} if lists else {}
+        for start in range(0, len(found), KEYS_PER_MESSAGE):
+            self.send("branches", r=found[start : start + KEYS_PER_MESSAGE], **more)
+
     def again(self, repo: UUID) -> None:
         """The place of `heads.decide_again` in the mirror process: the hub decides."""
         self.send("again", repo=str(repo))
@@ -178,6 +196,7 @@ class Link:
             self.learned.set()
             if self.role == duty.HUB:
                 told.announce([])
+                red_told.again()
                 hubdecide.again(every=True)
                 asked.every()
 
@@ -231,6 +250,7 @@ class Link:
             return
         found: Callable[[dict[str, Any]], None] | None = {
             "told": self._take_told,
+            "branches": self._take_branches,
             "again": self._take_again,
             "asked": self._take_asked,
             "read": self._take_read,
@@ -241,8 +261,16 @@ class Link:
             found(body)
 
     def _take_told(self, body: dict[str, Any]) -> None:
-        if self.role == duty.HUB:
+        if self.role != duty.HUB:
+            return
+        if body.get("views", False):
+            told.outdated()
+        else:
             told.announce([(UUID(repo), int(number)) for repo, number in body["p"]])
+
+    def _take_branches(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            red_told.announce([UUID(repo) for repo in body["r"]], lists=body.get("lists", False))
 
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
@@ -275,7 +303,8 @@ class Link:
         """In the mirror process: what its jobs announce, decide again, ask for, want read and publish goes to the
         hub."""
         self.listen()
-        told.relay(self.announce)
+        told.relay(self.announce, self.outdated)
+        red_told.relay(self.branches)
         heads.relay(self.again)
         asked.relay(self.ask)
         queue.relay(self.read)
@@ -286,5 +315,6 @@ class Link:
         asked.relay(None)
         queue.relay(None)
         heads.relay(None)
+        red_told.relay(None)
         told.relay(None)
         self.unlisten()

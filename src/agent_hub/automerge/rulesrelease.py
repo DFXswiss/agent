@@ -3,11 +3,20 @@
 The rules documents of a repository are the files `agent_hub.automerge.rules.paths.rules_document` names. Two conditions
 follow from the changed files of a head (the kept fact `RULES_FILES`):
 
-- `MIXED` (`rules_mixed`): rules documents change together with other files, or the hub has not read the list of files
-  whole. Nothing lifts it.
-- `RELEASE` (`rules_release`): rules documents change alone and nobody with GitHub's right `admin` in the repository
-  released exactly this pull request at exactly this head. Only a row of `hub.rules_release` lifts it, which
-  `agent_hub.personacts.rules` writes: no grant, order, mode, setting, class or owner.
+- `MIXED` (`rules_mixed`): rules documents change together with other files. Nothing lifts it. A head whose files the
+  hub does not know - it has not read the list whole - is held as strictly, and the reason is then `UNREAD`
+  (`files_unread`, `conditions.FILES_UNREAD`): nobody knows that it changes a rules document.
+- `RELEASE` (`rules_release`): rules documents change alone and no admin of the repository ("Who") released exactly this
+  pull request at exactly this head. Only a row of `hub.rules_release` lifts it, which `agent_hub.personacts.rules`
+  writes: no grant, order, mode, setting, class or owner.
+
+**Who** is an admin of the repository here (ADR-4767, addendum of 2027-01-02), either one enough:
+
+- an active admin, on the platform, of the organization the repository belongs to (`by_org_admin`); no GitHub account is
+  needed. That an organization lists a repository (`hub.core_repo`) proves nothing. It belongs to the one whose own
+  GitHub installation reaches it, as GitHub last answered the hub itself (`hub.installation_reach`, which only the
+  synchronizer writes, `agent_hub.pulls.linked.keep_installed`);
+- a person whose confirmed GitHub account has GitHub's right `admin` in the repository.
 
 **What a release lifts** (`LIFTED`, `conditions.released`): besides its own condition `not_admin` and `not_eligible`, as
 a merge order does, for exactly its pull request and head. Whose pull request it is and what class it has say nothing
@@ -15,10 +24,16 @@ once an admin of the repository decided on exactly this change. Every other cond
 checks, a protected path, a hold, a workgroup that is switched off. The hub's own selections let such a pull request
 through as one under a merge order (`hubdecide.BY_ADMIN`, `prflow.ready`).
 
-**What a release counts for** (`CORE`): the repository, the number and the head it names, while the account that gave it
-still has the right `admin` there as the hub last read it (`hub.github_right`; a right that became too old is marked
-`expired_at` by the job `personacts.settle` and counts no more). A new head has no release, also one that only takes the
-base in, since a release is a statement about exactly the content that was seen.
+**What a release counts for** (`CORE`): the repository, the number and the head it names, while the role it was given
+with still holds. A row without an account rests on the role in the organization, which every read asks anew together
+with the reach of the installation. A row with an account rests on GitHub's right `admin` as the hub last read it
+(`hub.github_right`; a right that became too old is marked `expired_at` by the job `personacts.settle` and counts no
+more). A new head has no release, also one that only takes the base in, since a release is a statement about exactly the
+content that was seen.
+
+The reach has no age limit, as for the re-run an admin of the organization asks for (ADR-3800): a failed ask keeps
+GitHub's last answer, and the hub writes the merge itself through that very installation, so one that is gone merges
+nothing.
 
 **Where it is asked.** Every decision on the kept facts reads `CORE` in its own statement (`holds.FACTS`,
 `agent_hub.automerge.conditions`), and the merge executor asks `held` once more, on its own and last before the write,
@@ -38,13 +53,16 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
+from agent_hub.automerge.conditions import FILES_UNREAD as UNREAD
+from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
 from agent_hub.personacts.rights import MAX_AGE
 
 Connection = psycopg.Connection[Any]
 MIXED, RELEASE = "rules_mixed", "rules_release"
 """The two conditions and reasons (`agent_hub.automerge.conditions`)."""
 REASONS = (MIXED, RELEASE)
+HELD = (*REASONS, UNREAD)
+"""What `held` answers: one of the two conditions, or that the changed files are not known."""
 LIFTED = ("not_admin", "not_eligible")
 """The other conditions the release of exactly the head lifts (module docstring, `conditions.released`)."""
 RULES_FILES = "rules_files"
@@ -52,18 +70,36 @@ RULES_FILES = "rules_files"
 RELEASED = "rules_released"
 """The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
 
-_OF_HEAD: LiteralString = (
-    "SELECT 1 FROM hub.rules_release rl JOIN hub.github_right rg ON rg.repo_id = rl.repo_id"
-    " AND rg.account_id = rl.account_id WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
-    " AND rl.head_sha = p.head_sha AND rg.role = 'admin' AND rg.expired_at IS NULL"
-)
-CORE: LiteralString = "EXISTS (" + _OF_HEAD + " OFFSET 0)"
+
+def by_org_admin(person: LiteralString, repo: LiteralString) -> LiteralString:
+    """The SQL condition that `person` is an active admin, on the platform, of the organization the repository row
+    `repo` (an ID of `hub.core_repo`) belongs to (module docstring, "Who"). Each row is read by its key; `OFFSET 0` as
+    in `CORE`."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_repo ro JOIN hub.org_member rm ON rm.org_id = ro.org_id"
+        " AND rm.principal_id = " + person + " AND rm.kind = 'user' AND rm.role = 'admin' AND rm.removed_seq IS NULL"
+        " JOIN hub.installation_reach ri ON ri.org_id = ro.org_id AND ro.full_name = ANY(ri.repos)"
+        " WHERE ro.id = " + repo + " OFFSET 0)"
+    )
+
+
+def _of_head(young: LiteralString = "") -> LiteralString:
+    """The releases of the head of `p` that count; `young` is one more condition on the right `rg` read at GitHub."""
+    return (
+        "SELECT 1 FROM hub.rules_release rl WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
+        " AND rl.head_sha = p.head_sha AND (EXISTS (SELECT 1 FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
+        " AND rg.account_id = rl.account_id AND rg.role = 'admin' AND rg.expired_at IS NULL" + young + " OFFSET 0)"
+        " OR (rl.account_id IS NULL AND " + by_org_admin("rl.person_id", "rl.repo_id") + "))"
+    )
+
+
+CORE: LiteralString = "EXISTS (" + _of_head() + " OFFSET 0)"
 """`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number` and
 `head_sha`): the releases of its head by the unique key of `hub.rules_release`, each right by its primary key.
 `OFFSET 0` keeps the planner from one hashed read of every release (`unlinked.head_asked`)."""
 _HELD: LiteralString = (
     "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'head_release' = 'true' AND f.facts ->> 'fork' = 'false',"
-    " false), EXISTS (" + _OF_HEAD + " AND rg.read_at >= %(since)s)"
+    " false), EXISTS (" + _of_head(" AND rg.read_at >= %(since)s") + ")"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
     " AND f.base_ref = p.base WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
@@ -89,9 +125,9 @@ def held(
     now: datetime,
     outside: bool = False,
 ) -> str | None:
-    """Which of `REASONS` keeps the merge of exactly `head` into `base` from being written now, None when neither does
+    """Which of `HELD` keeps the merge of exactly `head` into `base` from being written now, None when neither does
     (module docstring): the executor's own check, whose right is judged by its age at `now`, whether the job that marks
-    it runs or not. A build that does not name the fact holds as `MIXED`. Without kept facts of exactly this head and
+    it runs or not. A build that does not name the fact holds as `UNREAD`. Without kept facts of exactly this head and
     base it says nothing: the executor writes no merge without the build it assessed (`executor._facts_moved`)."""
     params = {"org": org, "repo": repo, "number": number, "head": head, "base": base, "since": now - MAX_AGE}
     row = connection.execute(_HELD_OUTSIDE if outside else _HELD, params).fetchone()
@@ -101,5 +137,5 @@ def held(
     if automation is True or files == RULES_NONE:
         return None
     if files != RULES_ONLY:
-        return MIXED
+        return MIXED if files == RULES_MIXED else UNREAD
     return None if released is True else RELEASE

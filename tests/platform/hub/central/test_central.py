@@ -18,11 +18,13 @@ from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
+from agent_hub.models import listnames
 from agent_hub.outbox.handlers_operation import _check_reporter
 from agent_hub.requests import purposes
 from agent_hub.scheduler import load
 from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.lock_waits import look
 from tests.platform.hub.orgs.support import Actor
 
 Json = dict[str, Any]
@@ -69,9 +71,13 @@ def two(desk: Desk) -> tuple[Actor, Actor]:
 def test_the_operator_names_a_central_executor(desk: Desk, two: tuple[Actor, Actor], published: Any) -> None:
     first, second = two
     assert desk.hub.root.get("/v1/platform/central").json() == {"certificates": [], "valid": []}
+    listnames.ASKED.take_everyone()
     answer = post(desk, certificate(desk, first))
     assert answer.json() == {"stored": True}, answer.text
+    # which executors count decides what the devices of every organization open: every stored model list is asked for
+    assert listnames.ASKED.take_everyone() is True
     assert post(desk, certificate(desk, first)).json() == {"stored": False}
+    assert listnames.ASKED.take_everyone() is False
     view = desk.hub.root.get("/v1/platform/central").json()
     assert view["valid"] == [first.id]
     assert [item["cert"]["device"] for item in view["certificates"]] == [first.id]
@@ -168,11 +174,7 @@ def racing(desk: Desk, device: Actor, first_sig: bytes | None) -> Any:
             thread.start()
             # the second insert waits for this transaction's row: commit only then
             for _ in range(500):
-                waiting = connection.execute(
-                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                    " AND datname = current_database()"
-                ).fetchone()
-                if waiting is not None and waiting[0] > 0:
+                if look(connection) > 0:
                     break
                 time.sleep(0.01)
             else:

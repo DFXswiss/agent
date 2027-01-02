@@ -1,0 +1,1397 @@
+"""A combined `runtime` item and a hub that goes back to one from before `ticks` (ADR-062 section 3).
+
+Such a hub answers a resent item `replayed`, whether it refused it or a newer hub charged it. So it must never refuse
+a combined item alone: a push that holds one names what it needs, and the older hub refuses that push as a whole,
+without a receipt. Every test ends with the same sum: each measurement reached a hub that charges it exactly once,
+whichever answer was lost on the way.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_runner.sync import outbox, resync
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.push import PushOutcome, SyncFatal, awake_or_not
+
+from .conftest import Env, Harness, run, uuid
+from .test_outbox import recording
+from .test_push import METRICS, adopt
+from .test_push_conflict import power_cut, restart, state
+from .test_resync import combined_runtime
+
+LOST = "unsigned"
+"""An answer that does not verify: the hub worked on the push, the runner learns nothing (`FakeHub.tamper`)."""
+
+
+Ticks = list[tuple[str, str, int]]
+
+
+def expected(*sent: dict[str, Any]) -> Ticks:
+    """The measurements of these items in the order of time."""
+    return sorted((part["from"], part["to"], part["runtime_ms"]) for body in sent for part in resync.per_tick(body))
+
+
+def book(env: Env) -> Callable[[], Ticks]:
+    """Watch the hub's own results, which also a lost answer had: what it returns gives the measurements charged so far.
+    An item refused alone charges nothing, although the hub holds a receipt of it."""
+    accepted: list[dict[str, Any]] = []
+    push = env.hub.outbox
+
+    def watched(body: Any) -> tuple[int, dict[str, Any]]:
+        status, found = push(body)
+        sent = {item["origin_seq"]: item for item in body["items"]}
+        for result in found.get("results", ()):
+            item = sent[result["origin_seq"]]
+            if result["status"] == "ok" and item["item_kind"] == "runtime":
+                accepted.append(item["body"])
+        return status, found
+
+    env.hub.outbox = watched  # type: ignore[method-assign]
+    return lambda: expected(*accepted)
+
+
+PRUNED = pytest.mark.parametrize("pruned", [False, True], ids=["at-once", "after-an-hour"])
+"""Whether the runner goes on at once, or only after the hub deleted the receipts below its position."""
+
+
+async def drain_losing(env: Env, nth: int | None, pruned: bool) -> None:
+    """Push until nothing is left, while the `nth` answer of the hub from now on gets lost."""
+    if nth is not None:
+        env.hub.tamper = [""] * nth + [LOST]
+        with pytest.raises(HubTransportError):
+            await env.sync.pusher.drain()
+    if pruned:
+        env.hub.prune()
+    await env.sync.pusher.drain()
+
+
+@PRUNED
+@pytest.mark.parametrize(
+    "nth",
+    [None, 0, 1, 2, 3, 4],
+    ids=["none-lost", "refusal-lost", "position-lost", "first-lost", "second-lost", "rest-lost"],
+)
+def test_an_older_hub_charges_every_tick_once_whatever_answer_is_lost(
+    harness: Harness, nth: int | None, pruned: bool
+) -> None:
+    """The finding of Review 2 of #4858: with the item refused alone and that answer lost, nothing was ever charged.
+    The answer that gets lost: that of the push the older hub refuses, its position, that of the first tick of either
+    item, or that of the others, which follow."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            first, second = combined_runtime(session_id=uuid()), combined_runtime(bearer_kind="workgroup", wg_id=uuid())
+            for kind, sent in (("runtime", first), ("metrics", METRICS), ("runtime", second)):
+                await env.enqueue(kind, sent)
+            await drain_losing(env, nth, pruned)
+            assert charged() == expected(first, second)
+            kinds = [item["item_kind"] for item in env.hub.items()]
+            assert kinds == ["runtime", "metrics", *["runtime"] * 5]  # no other item changed its number
+            assert all("ticks" not in item["body"] for item in env.hub.items())
+            assert env.sync.pusher.rejected == 0
+            assert "runner.sync runtime_divided hub=0 items=2\n" in env.log()
+
+    run(body)
+
+
+@PRUNED
+@pytest.mark.parametrize(
+    "nth",
+    [None, 0, 1, 2, 3, 4],
+    ids=["none-lost", "refusal-lost", "position-lost", "comparison-lost", "first-lost", "rest-lost"],
+)
+def test_an_item_the_newer_hub_charged_is_not_charged_again_by_the_older_one(
+    harness: Harness, nth: int | None, pruned: bool
+) -> None:
+    """The newer hub took the first item and its answer got lost; then the hub went back. Its position says so."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            first, second = combined_runtime(session_id=uuid()), combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", first)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            assert env.hub.last == 1
+            env.hub.takes_ticks = False
+            await env.enqueue("runtime", second)
+            restart(env)  # nothing of this is kept in memory
+            await drain_losing(env, nth, pruned)
+            assert charged() == expected(first, second)
+            assert env.hub.items()[0]["body"] == first
+            assert "runner.sync runtime_divided hub=1 items=1\n" in env.log()
+            assert await state(env) == (4, None)
+
+    run(body)
+
+
+def test_only_a_push_with_a_combined_item_names_what_it_needs(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.enqueue("runtime", resync.per_tick(combined_runtime(session_id=uuid()))[0])
+            await env.sync.pusher.drain()
+            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            await env.sync.pusher.drain()
+            pushes = [request.body for request in env.hub.requests if request.method == "POST"]
+            assert [push.get("needs") for push in pushes] == [None, ["ticks"]]
+
+    run(body)
+
+
+def test_nothing_is_divided_before_the_hub_named_its_position(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            env.hub.scripted = [(400, {"error": "request_invalid"}, {}), (200, {"state": "active"}, {})]
+            with pytest.raises(HubTransportError, match="position_unconfirmed"):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                assert [item.body for item in await outbox.load_batch(conn, env.sync.storage_key, 0, 9)] == [sent]
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+
+    run(body)
+
+
+@PRUNED
+@pytest.mark.parametrize("late", [1, 2, 3], ids=lambda count: f"{count}-stored")
+@pytest.mark.parametrize("process", ["new", "answered-before", "restarted"])
+def test_an_item_stored_behind_the_named_position_is_charged_once(
+    harness: Harness, process: str, late: int, pruned: bool
+) -> None:
+    """Both hubs run while they change places: a push that was under way is stored by the newer one after the older one
+    named its position. The first tick then meets another body under its number, or after an hour no receipt but a
+    position beyond it. The runner sends no other tick of it, also in a later process and in one where no conflict may
+    be taken for a lost tail, and also when a further combined item makes it divide a second time first."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            if process == "answered-before":
+                await env.enqueue("metrics", METRICS)
+                await env.sync.pusher.drain()
+            begin = env.hub.last
+            first, second, third = (combined_runtime(session_id=uuid()) for _ in range(3))
+            bodies = [("runtime", first), ("metrics", METRICS), ("runtime", second)]
+            for kind, sent in bodies:
+                await env.enqueue(kind, sent)
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)
+            under_way = [
+                {"origin_seq": seq, "item_kind": kind, "body": sent}
+                for seq, (kind, sent) in enumerate(bodies[:late], start=begin + 1)
+            ]
+            env.hub.takes_ticks = True
+            assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+            env.hub.takes_ticks = False
+            if pruned:
+                env.hub.prune()
+            if process == "restarted":
+                restart(env)
+            await env.enqueue("runtime", third)
+            await env.sync.pusher.drain()
+            assert charged() == expected(first, second, third)
+            log = env.log()
+            assert f"runner.sync runtime_undivided origin_seq={begin + 1}\n" in log
+            assert log.count("runner.sync runtime_undivided ") == (2 if late == 3 else 1)
+            assert "conflict_recovered" not in log
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("behind", [0, 2], ids=["alone", "with-others"])
+@pytest.mark.parametrize("answered", [False, True], ids=["new", "answered-before"])
+def test_a_division_lost_in_a_power_cut_charges_nothing_twice(harness: Harness, answered: bool, behind: int) -> None:
+    """The hub has the first tick, the store lost the commit that divided the item: the combined item meets a conflict,
+    which is no lost tail of other items."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            for _ in range(behind):
+                await env.enqueue("metrics", METRICS)
+            env.hub.tamper = ["", "", LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.drain()
+            assert charged() == expected(sent)[:1]
+            async with env.pool.connection() as conn:
+                await outbox.undivide(conn, env.sync.storage_key, 1)  # what the store had before that commit
+            restart(env)
+            if answered:
+                env.sync.pusher.conflict_repairable = False  # the store lost nothing since: another device pushes
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                assert charged() == expected(sent)[:1]
+                return
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            log = env.log()
+            assert log.count("runner.sync runtime_asked origin_seq=1 question=first\n") == 1
+            assert "conflict_recovered" not in log
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+def test_a_combined_item_behind_a_lost_tail_is_still_repaired(harness: Harness) -> None:
+    """The number of the combined item holds another item of the hub: its first tick meets the conflict as well."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            for _ in range(2):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=1)
+            restart(env)
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert sent in [item["body"] for item in env.hub.items()]  # combined, as it was written
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=2 lost=1\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def prune_at_a_conflict(env: Env) -> None:
+    """The hub deletes the receipts below its position right after it answered a conflict."""
+    push = env.hub.outbox
+
+    def pruning(body: Any) -> tuple[int, dict[str, Any]]:
+        status, found = push(body)
+        if status == 409:
+            env.hub.prune()
+        return status, found
+
+    env.hub.outbox = pruning  # type: ignore[method-assign]
+
+
+async def written_ago(env: Env, seconds: int) -> None:
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.outbox SET created_at = now() - make_interval(secs => %s)", (seconds,))
+
+
+async def behind_two_lost(env: Env) -> dict[str, Any]:
+    """The hub has the items 1 to 3, the store lost 2 and 3 and gives number 2 to a new combined item: returns it."""
+    await adopt(env)
+    for _ in range(3):
+        await env.enqueue("metrics", METRICS)
+    await env.sync.pusher.drain()
+    await power_cut(env, keep=1)
+    restart(env)
+    sent = combined_runtime(session_id=uuid())
+    await env.enqueue("runtime", sent)
+    return sent
+
+
+async def in_front_of_a_lost_one(env: Env) -> list[dict[str, Any]]:
+    """The hub has the combined item 2 and an item 3 the store lost with the acknowledgements; the store gives number 3
+    to a new combined item: returns both."""
+    await adopt(env)
+    kept, new = combined_runtime(session_id=uuid()), combined_runtime(session_id=uuid())
+    for kind, sent in (("metrics", METRICS), ("runtime", kept), ("metrics", METRICS)):
+        await env.enqueue(kind, sent)
+    await env.sync.pusher.drain()
+    await power_cut(env, keep=2, acked=1)
+    restart(env)
+    await env.enqueue("runtime", new)
+    return [kept, new]
+
+
+@pytest.mark.parametrize(
+    "nth", [None, 1, 2, 3, 4, 5], ids=lambda nth: "none-lost" if nth is None else f"answer-{nth}-lost"
+)
+@pytest.mark.parametrize("behind", [0, 1], ids=["alone", "with-another"])
+def test_a_receipt_deleted_while_the_runner_asks_leaves_no_item_uncharged(
+    harness: Harness, behind: int, nth: int | None
+) -> None:
+    """The finding of Review 2 of #5124: the hub compared the combined item and said conflict, then deleted the receipt
+    and answers `replayed` without comparing: to the first tick, or, when the conflict was that of several items, to
+    the combined item alone. That is no proof that it has the item."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await behind_two_lost(env)
+            for _ in range(behind):
+                await env.enqueue("metrics", METRICS)
+            prune_at_a_conflict(env)
+            await drain_losing(env, nth, pruned=False)
+            assert charged() == expected(sent)
+            assert sent in [item["body"] for item in env.hub.items()]  # combined, as it was written
+            log = env.log()
+            assert log.count("runner.sync runtime_asked origin_seq=2 question=first\n") == 2 - behind
+            assert log.count("runner.sync runtime_asked origin_seq=2 question=combined\n") == 1
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in log
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+ASKING = pytest.mark.parametrize(
+    ("behind", "pushes", "question"),
+    [(0, 1, "first"), (0, 2, "combined"), (0, 3, "first"), (1, 2, "first"), (1, 3, "combined")],
+    ids=["first", "combined", "first-again", "narrowed-first", "narrowed-combined"],
+)
+"""How many items wait behind the combined one, and after how many pushes the runner has the question open."""
+
+
+async def until_asked(env: Env, behind: int, pushes: int, question: str) -> dict[str, Any]:
+    """`behind_two_lost` with the receipt deleted at the conflict, up to the open question: returns the item."""
+    sent = await behind_two_lost(env)
+    for _ in range(behind):
+        await env.enqueue("metrics", METRICS)
+    prune_at_a_conflict(env)
+    for _ in range(pushes):
+        await env.sync.pusher.push_once()
+    assert env.log().endswith(f"runner.sync runtime_asked origin_seq=2 question={question}\n")
+    return sent
+
+
+@ASKING
+def test_a_later_process_goes_on_with_the_question(harness: Harness, behind: int, pushes: int, question: str) -> None:
+    """The runner ended after the conflict, and the receipt is gone: the combined item would be `replayed` at once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await until_asked(env, behind, pushes, question)
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+            restart(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            assert (env.sync.pusher._asked, (await state(env))[1]) == (None, None)  # settled for good
+
+    run(body)
+
+
+@ASKING
+def test_a_question_to_a_restored_hub_stores_nothing(harness: Harness, behind: int, pushes: int, question: str) -> None:
+    """The hub was restored to the item before, and the answer that says so got lost."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await until_asked(env, behind, pushes, question)
+            charged = book(env)
+            env.hub.stored = {1: env.hub.stored[1]}
+            env.hub.pruned.clear()
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            assert env.hub.last == 1
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "conflict_recovered" not in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+@pytest.mark.parametrize("fresh", [False, True], ids=["nothing-new", "a-new-item"])
+@pytest.mark.parametrize("more", [0, 2], ids=["at-the-last", "beyond-all"])
+def test_a_later_process_narrows_a_conflict_it_did_not_see(harness: Harness, more: int, fresh: bool) -> None:
+    """The runner ended right after a conflict of several items, and the receipts are gone: everything is `replayed`,
+    or in one answer with a new item the hub stores. The store says that one of them met a conflict."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await behind_two_lost(env)
+            await env.enqueue("metrics", METRICS)
+            items = [{"origin_seq": 4 + n, "item_kind": "metrics", "body": METRICS} for n in range(more)]
+            if items:
+                env.hub.outbox({"items": items})
+            prune_at_a_conflict(env)
+            await env.sync.pusher.push_once()
+            assert env.log().endswith("runner.sync conflict_probe pushed=1 items=2\n")
+            restart(env)
+            if fresh:
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runner.alert outbox_conflict_recovered pushed=1 " in env.log()
+            async with env.pool.connection() as conn:
+                assert await outbox.get_state(conn, outbox.NARROWED) is None
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def fail_once(monkeypatch: pytest.MonkeyPatch, name: str, committed: bool) -> None:
+    """The next call of this function of the outbox fails, before its work or after its commit."""
+    real, waiting = getattr(outbox, name), [name]
+
+    async def failing(conn: Any, *args: Any) -> Any:
+        if not waiting:
+            return await real(conn, *args)
+        waiting.clear()
+        if committed:
+            await real(conn, *args)
+            await conn.commit()
+        raise psycopg.OperationalError
+
+    monkeypatch.setattr(outbox, name, failing)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["nothing-stored", "confirmation-lost"])
+@pytest.mark.parametrize(
+    ("name", "behind"),
+    [("set_narrowed", 1), ("set_asked", 0), ("set_asked", 1), ("narrowed", 1), ("adopt_after_loss", 1)],
+)
+def test_a_failure_of_the_store_leaves_no_item_uncharged_and_none_charged_twice(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str, behind: int, committed: bool
+) -> None:
+    """The push loop goes on in the same process, and the hub has deleted the receipts since."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            items = [await behind_two_lost(env)]
+            if name == "narrowed":
+                await env.enqueue("metrics", METRICS)  # as the hub has it, so nothing meets another conflict
+            elif behind:
+                items.append(combined_runtime(session_id=uuid()))
+                await env.enqueue("runtime", items[-1])
+            prune_at_a_conflict(env)
+            if name == "narrowed":
+                await env.sync.pusher.push_once()
+                restart(env)
+            fail_once(monkeypatch, name, committed)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            assert charged() == expected(*items)
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+@pytest.mark.parametrize("age", [0, 3000], ids=["young", "old"])
+@pytest.mark.parametrize("name", ["set_asked", "set_narrowed"])
+def test_a_conflict_the_store_failed_to_keep_is_kept_with_the_next_push(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str, age: int
+) -> None:
+    """The finding of Review 1 of #5263: the write failed once, the same process met the conflict again, and only then
+    the runner restarted and the receipts went. The later process knows of the conflict all the same."""
+    key, value = (outbox.ASKED, "2 first") if name == "set_asked" else (outbox.NARROWED, "3")
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await behind_two_lost(env)
+            if name == "set_narrowed":
+                await env.enqueue("metrics", METRICS)
+            fail_once(monkeypatch, name, committed=False)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.push_once()
+            env.hub.tamper = [LOST]  # kept before the push, not by its answer
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                assert await outbox.get_state(conn, key) == value
+            await env.sync.pusher.push_once()
+            restart(env)
+            await written_ago(env, age)
+            env.hub.prune()
+            if age:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                assert "runner.sync conflict_fatal reason=unproven\n" in env.log()
+                assert charged() == []
+            else:
+                await env.sync.pusher.drain()
+                assert charged() == expected(sent)
+
+    run(body)
+
+
+def test_a_conflict_of_several_items_is_settled_once_the_hub_stored_something(harness: Harness) -> None:
+    """Every item is too old for its receipt, so none of them says which one it was: the next conflict is another."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            await env.enqueue("metrics", METRICS)
+            await written_ago(env, 4000)
+            prune_at_a_conflict(env)
+            await env.sync.pusher.push_once()
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn:
+                assert (await outbox.narrowed(conn, 2), await outbox.narrowed(conn, 3)) == (3, None)
+                await env.sync.pusher.drain()
+                assert await outbox.get_state(conn, outbox.NARROWED) is None
+            assert "runtime_asked" not in env.log()
+            assert await state(env) == (4, None)
+
+    run(body)
+
+
+RESTORE_S = 11.0
+"""A hub is away longer than `push.SERIES_S` when it is restored."""
+
+
+def pass_time(env: Env, seconds: float) -> None:
+    """Time passes that the monotonic clock of the push loop may not show, because the host slept."""
+    before = env.sync.pusher.elapsed
+    env.sync.pusher.elapsed = lambda: before() + seconds
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+@pytest.mark.parametrize("age", [300, 4000], ids=["hub-clock-set-forward-and-back", "offline-for-an-hour"])
+def test_an_item_that_met_no_conflict_is_done_without_its_receipt(harness: Harness, age: int, restarted: bool) -> None:
+    """The finding of Review 2 of #5263: only the answer got lost, and the receipt is gone, also for a young item when
+    the hub's clock was wrong for a while. Nothing ever met a conflict, so `replayed` is the acknowledgement."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            await written_ago(env, age)
+            env.hub.prune()
+            if restarted:
+                restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runtime_asked" not in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("age", [300, 4000], ids=["hub-clock-set-forward-and-back", "offline-for-an-hour"])
+@pytest.mark.parametrize("foreign", [False, True], ids=["late-push", "foreign"])
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+def test_an_undivided_item_whose_receipt_goes_while_it_is_asked_for_is_done(
+    harness: Harness, restarted: bool, foreign: bool, age: int
+) -> None:
+    """The first tick met the combined item of a late push. That is no conflict of the combined item either. A foreign
+    item there cannot be told from it any more: the documents name this runtime as uncharged."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = combined_runtime(session_id=uuid())
+            bodies = [("runtime", sent), ("metrics", METRICS)]
+            for kind, one in bodies:
+                await env.enqueue(kind, one)
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_ticks = True
+            had = [bodies[1]] * 2 if foreign else bodies
+            items = [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(had, 1)]
+            assert env.hub.outbox({"items": items, "needs": ["ticks"]})[0] == 200
+            env.hub.takes_ticks = False
+            await env.sync.pusher.push_once()
+            assert env.log().endswith("runner.sync runtime_asked origin_seq=1 question=combined\n")
+            pass_time(env, age)
+            await written_ago(env, age)
+            env.hub.prune()
+            if restarted:
+                restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == ([] if foreign else expected(sent))
+            assert "runner.sync runtime_taken origin_seq=1 as=unproven\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+def answers_take(env: Env, seconds: float) -> None:
+    """Every answer of the hub, also the one with its position, takes this long."""
+    route = env.hub.route
+
+    def slow(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        pass_time(env, seconds)
+        return route(method, target, body)
+
+    env.hub.route = slow  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(("seconds", "asked"), [(4.0, 3), (6.0, 12), (30.0, 12)], ids=["4-s", "6-s", "30-s"])
+@pytest.mark.parametrize("foreign", [True, False], ids=["foreign", "the-hub-has-it"])
+def test_slow_answers_decide_in_the_end(harness: Harness, foreign: bool, seconds: float, asked: int) -> None:
+    """Up to half of the 10 s per answer three of them decide, above it twelve. The asking always ends. When the hub
+    has item 2, the new item 3 met the conflict of both, and is asked for after it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            if foreign:
+                items = [await behind_two_lost(env)]
+                charged = book(env)
+            else:
+                charged = book(env)
+                items = await in_front_of_a_lost_one(env)
+            answers_take(env, seconds)
+            for _ in range((asked + 4) * len(items)):
+                await env.sync.pusher.push_once()
+            assert charged() == expected(*items)
+            # the last answer needs no further question; a hub that has the item is asked until one is `replayed`
+            questions = env.log().count("runner.sync runtime_asked origin_seq=2 ")
+            assert questions in ((asked - 1,) if foreign else (asked - 1, asked))
+            assert (await state(env))[1] is None
+            assert "conflict_recovered" in env.log()
+
+    run(body)
+
+
+@pytest.mark.parametrize("broken", ["failed-request", "refused-request", "pause"])
+def test_a_hub_that_may_have_been_away_is_asked_from_the_beginning(harness: Harness, broken: str) -> None:
+    """Eleven slow answers agreed. Then a request fails or is refused, or the host sleeps: the hub may have been
+    restored since, and only twelve more answers decide."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            answers_take(env, 6.0)
+            for _ in range(11):
+                await env.sync.pusher.push_once()
+            if broken == "pause":
+                pass_time(env, RESTORE_S)
+            elif broken == "refused-request":
+                env.hub.scripted.append((429, {"error": "rate_limited"}, {"Retry-After": "1"}))
+                with pytest.raises(HubRefusal):
+                    await env.sync.pusher.push_once()
+            else:
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+            for _ in range(11):
+                await env.sync.pusher.push_once()
+            assert "conflict_recovered" not in env.log()
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+
+    run(body)
+
+
+@pytest.mark.parametrize("late", [True, False], ids=["late-push", "no-late-push"])
+def test_a_hub_restored_while_it_is_asked_for_its_position_charges_the_item_once(harness: Harness, late: bool) -> None:
+    """Three conflicts said that the hub has a foreign item. Its position comes late: the hub was restored since to the
+    item before, and took the item itself from a push that was still under way, or has nothing there."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            route, restored = env.hub.route, list[int]()
+
+            def restoring(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                if method != "GET" or restored:
+                    return route(method, target, body)
+                restored.append(env.hub.last)
+                before = route(method, target, body)
+                env.hub.stored = {1: env.hub.stored[1]}
+                pass_time(env, RESTORE_S)
+                if not late:
+                    return route(method, target, body)
+                under_way = [{"origin_seq": 2, "item_kind": "runtime", "body": sent}]
+                assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+                return before
+
+            env.hub.route = restoring  # type: ignore[method-assign]
+            await env.sync.pusher.drain()
+            assert restored == [3]
+            assert charged() == expected(sent)
+            assert "runner.sync position_late origin_seq=2\n" in env.log()
+            assert "conflict_recovered" not in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("held", "late", "slept"),
+    [(12, "combined", False), (16, "combined", True), (None, "combined", False), (None, "first", False)],
+    ids=["twelfth-push", "twelfth-push-after-a-sleep", "position", "position-first-tick"],
+)
+def test_a_request_held_while_a_slow_hub_is_restored_charges_the_item_once(
+    harness: Harness, held: int | None, late: str, slept: bool
+) -> None:
+    """The last answer the decision needs does not fail: it is given after the restore, when the hub took the item from
+    a push that was still under way. The host's own sleep before does not make the hub one that always needs so long."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            answers_take(env, 6.0)
+            route, asked, restored = env.hub.route, list[str](), list[int]()
+
+            def holding(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                asked.append(method)
+                if not restored and (method == "GET" if held is None else len(asked) == held):
+                    restored.append(env.hub.last)
+                    env.hub.stored = {1: env.hub.stored[1]}
+                    pass_time(env, RESTORE_S)
+                    had = sent if late == "combined" else resync.per_tick(sent)[0]
+                    under_way = [{"origin_seq": 2, "item_kind": "runtime", "body": had}]
+                    assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+                return route(method, target, body)
+
+            env.hub.route = holding  # type: ignore[method-assign]
+            if slept:
+                for _ in range(4):
+                    await env.sync.pusher.push_once()
+                pass_time(env, RESTORE_S)
+            await env.sync.pusher.drain()
+            assert restored == [3]
+            assert charged() == expected(sent)
+            assert ("runner.sync position_late origin_seq=2\n" in env.log()) == (held is None)
+            assert "conflict_recovered" not in env.log()
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+def test_the_asking_ends_when_only_the_position_comes_slowly(harness: Harness) -> None:
+    """Every push is answered at once and every position after 12 s: twelve answers agree all the same, counted from
+    the first slow one, because an answer with the position ends the pause before the next push."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            route = env.hub.route
+
+            def slow(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                pass_time(env, 12.0 if method == "GET" else 0.0)
+                return route(method, target, body)
+
+            env.hub.route = slow  # type: ignore[method-assign]
+            for _ in range(16):
+                await env.sync.pusher.push_once()
+            assert charged() == expected(sent)
+            # three pushes at once agree each time, until the twelfth after the first slow position
+            assert env.log().count("runner.sync position_late origin_seq=2\n") == 4
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def test_the_time_between_two_answers_counts_the_sleep_of_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux has `CLOCK_BOOTTIME`; on macOS `CLOCK_MONOTONIC` goes on, and `time.monotonic` reads another clock."""
+    asked: list[int] = []
+
+    def reading(clock: int) -> float:
+        asked.append(clock)
+        return 0.0
+
+    monkeypatch.setattr(time, "clock_gettime", reading)
+    monkeypatch.setattr(time, "CLOCK_BOOTTIME", 7, raising=False)
+    awake_or_not()
+    monkeypatch.delattr(time, "CLOCK_BOOTTIME")
+    awake_or_not()
+    assert asked == [7, time.CLOCK_MONOTONIC]
+
+
+@pytest.mark.parametrize("beyond", [False, True], ids=["at-the-item", "beyond-it"])
+@pytest.mark.parametrize("late", ["combined", "first"])
+@ASKING
+def test_an_item_a_restored_hub_takes_from_a_late_push_is_not_charged_again(
+    harness: Harness, *, behind: int, pushes: int, question: str, late: str, beyond: bool
+) -> None:
+    """The finding of Review 2 of #5215: the hub was restored to the item before while the runner asked, and then took
+    a push that was still under way. Its item in conflict is another one than before, so the answers from before the
+    restore say nothing about it and never let the item move behind the hub's position."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await until_asked(env, behind, pushes, question)
+            env.hub.stored = {1: env.hub.stored[1]}
+            env.hub.pruned.clear()
+            pass_time(env, RESTORE_S)
+            had = sent if late == "combined" else resync.per_tick(sent)[0]
+            under_way = [("runtime", had), ("metrics", METRICS)][: 1 + beyond]
+            vars(env.hub).pop("outbox")  # no longer `prune_at_a_conflict`
+            charged = book(env)
+            items = [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(under_way, 2)]
+            assert env.hub.outbox({"items": items, "needs": ["ticks"]})[0] == 200
+            if not behind and beyond:
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            # with an item behind the first tick nobody knows which of the others the hub has: none follows
+            assert charged() == (expected(sent)[:1] if late == "first" and beyond else expected(sent))
+            assert "conflict_recovered" not in env.log()
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("beyond", [False, True], ids=["at-the-item", "beyond-it"])
+def test_a_first_tick_a_restored_hub_takes_from_a_late_push_is_not_charged_again(
+    harness: Harness, beyond: bool
+) -> None:
+    """The same while the runner asks for the combined item, because the first tick of a divided one met a conflict."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_ticks = True
+            env.hub.outbox({"items": [{"origin_seq": 1, "item_kind": "runtime", "body": sent}], "needs": ["ticks"]})
+            env.hub.takes_ticks = False
+            await env.sync.pusher.push_once()
+            assert env.log().endswith("runner.sync runtime_asked origin_seq=1 question=combined\n")
+            env.hub.stored.clear()
+            pass_time(env, RESTORE_S)
+            charged = book(env)
+            under_way = [("runtime", resync.per_tick(sent)[0]), ("metrics", METRICS)][: 1 + beyond]
+            items = [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(under_way, 1)]
+            assert env.hub.outbox({"items": items})[0] == 200
+            await env.sync.pusher.drain()
+            assert charged() == (expected(sent)[:1] if beyond else expected(sent))
+            assert "conflict_recovered" not in env.log()
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+def test_a_receipt_a_restored_hub_has_again_does_not_settle_the_item(harness: Harness) -> None:
+    """The receipt of a foreign item was deleted before the first tick was asked for, and a restored hub has it again:
+    the conflict of the combined item then is no proof that the first tick was compared."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await until_asked(env, 0, 2, "combined")
+            vars(env.hub).pop("outbox")  # no longer `prune_at_a_conflict`
+            env.hub.pruned.clear()
+            charged = book(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+            assert "runtime_taken" not in env.log()
+
+    run(body)
+
+
+def test_the_item_asked_for_is_the_first_after_the_position(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env, env.pool.connection() as conn:
+            # the version before stored more words, and splits what it reads into a number and one of them
+            for word, met in (("first", "first"), ("again", "first"), ("check", "check"), ("back", "back")):
+                await outbox.set_state(conn, outbox.ASKED, f"2 {word}")
+                assert (await outbox.asked(conn, 1), await outbox.asked(conn, 2)) == ((2, met), None)
+                await outbox.set_asked(conn, 2, met)
+                assert await outbox.get_state(conn, outbox.ASKED) == f"2 {met}"
+
+    run(body)
+
+
+def test_an_item_whose_receipt_went_long_ago_is_no_conflict(harness: Harness) -> None:
+    """The store kept the combined item 2 without its acknowledgement and lost item 3, and the device comes back after
+    more than an hour. Only the receipt of item 3, at the hub's position, is left: item 2 is done, the new item 3
+    moves."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            kept, new = combined_runtime(session_id=uuid()), combined_runtime(session_id=uuid())
+            for kind, sent in (("metrics", METRICS), ("runtime", kept), ("metrics", METRICS)):
+                await env.enqueue(kind, sent)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=2, acked=1)
+            await written_ago(env, 4000)
+            env.hub.prune()
+            restart(env)
+            await env.enqueue("runtime", new)
+            await env.sync.pusher.drain()
+            assert charged() == expected(kept, new)
+            assert "runner.alert outbox_conflict_recovered pushed=2 hub=3 lost=1\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+@pytest.mark.parametrize("newer", ["before-the-flush", "after-the-restart"])
+@pytest.mark.parametrize("flushed", [True, False], ids=["flushed", "not-flushed"])
+def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness, flushed: bool, newer: str) -> None:
+    """The runbook: once the marker is cleared, the hub answers the item `replayed` and pushing goes on, also when a
+    new item meets the receipt at the hub's position. The daemon that set the marker still runs then, and pushes once
+    more when the restart ends it (`agent_runner.shutdown`)."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            await behind_two_lost(env)
+            await written_ago(env, 3000)
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            new = combined_runtime(session_id=uuid())
+            if newer == "before-the-flush":
+                await env.enqueue("runtime", new)
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            if flushed:
+                await env.sync.pusher.drain()
+                assert (await state(env))[1] is None
+            restart(env)
+            if newer == "after-the-restart":
+                await env.enqueue("runtime", new)
+            await env.sync.pusher.drain()
+            assert charged() == expected(new)
+            assert env.log().count("runner.sync conflict_fatal ") == 1
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def test_a_combined_item_the_hub_has_in_front_of_a_lost_one_is_not_moved(harness: Harness) -> None:
+    """The store kept the combined item 2 and lost item 3 and the acknowledgements. Alone, item 2 is `replayed` by a hub
+    beyond it, and the conflict of its first tick proves that it was compared: only the new item 3 moves."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            items = await in_front_of_a_lost_one(env)
+            for _ in range(2):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                # not `first`: the version before would move the item, the conflict of its first tick being foreign then
+                assert await outbox.get_state(conn, outbox.ASKED) == "2 check"
+            await env.sync.pusher.drain()
+            assert charged() == expected(*items)
+            log = env.log()
+            assert "runner.sync runtime_taken origin_seq=2 as=combined\n" in log
+            assert "runner.alert outbox_conflict_recovered pushed=2 hub=3 lost=1\n" in log
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("answered", "age", "reason"),
+    [(True, 0, "after_answer"), (False, 3000, "unproven"), (False, -600, "unproven")],
+    ids=["answered-before", "old", "clock-set"],
+)
+def test_a_conflict_whose_receipt_is_gone_stays_fatal_when_nothing_settles_it(
+    harness: Harness, answered: bool, age: int, reason: str
+) -> None:
+    """Two devices with one identity, or an item old enough to be the one the deleted receipt belonged to."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            await behind_two_lost(env)
+            env.sync.pusher.conflict_repairable = not answered
+            await written_ago(env, age)
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert f"runner.sync conflict_fatal reason={reason}\n" in env.log()
+            assert charged() == []
+            assert await state(env) == (1, "origin_seq_conflict")  # still in the outbox, for an operator
+
+    run(body)
+
+
+@pytest.mark.parametrize("behind", [0, 1], ids=["alone", "with-another"])
+@pytest.mark.parametrize("pruned", [False, True], ids=["receipt-there", "receipt-deleted"])
+def test_a_first_tick_with_items_behind_it_is_never_charged_again(harness: Harness, pruned: bool, behind: int) -> None:
+    """The store lost the division, the other ticks and the acknowledgements, and the hub has an item behind the first
+    tick. While the receipt is there a conflict of the combined item proves that the first tick was compared. The item
+    is compared alone, so the conflict is its own also with another one behind it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = combined_runtime(session_id=uuid())
+            had = [("runtime", resync.per_tick(sent)[0]), ("metrics", METRICS)]
+            env.hub.takes_ticks = False
+            env.hub.outbox(
+                {"items": [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(had, 1)]}
+            )
+            await env.enqueue("runtime", sent)
+            for _ in range(behind):
+                await env.enqueue("metrics", METRICS)
+            if pruned:
+                await written_ago(env, 3601)  # before the receipt, which is an hour old
+                prune_at_a_conflict(env)
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+            else:
+                await env.sync.pusher.drain()
+                assert "runner.sync runtime_taken origin_seq=1 as=first\n" in env.log()
+            assert charged() == expected(sent)[:1]
+            assert await state(env) == ((0, "origin_seq_conflict") if pruned else (1 + behind, None))
+
+    run(body)
+
+
+@pytest.mark.parametrize("lost", [1, 2], ids=["whole-hub", "the-tail"])
+@pytest.mark.parametrize("asked", ["first", "combined"])
+def test_a_hub_restored_while_the_runner_asks_charges_the_item_once(harness: Harness, asked: str, lost: int) -> None:
+    """What the hub held under the number is gone, so the item is new to it, in the form this hub reads."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            prune_at_a_conflict(env)
+            await env.sync.pusher.push_once()
+            if asked == "combined":
+                await env.sync.pusher.push_once()
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+            assert f"runner.sync runtime_asked origin_seq=2 question={asked}\n" in env.log()
+            env.hub.stored = {seq: raw for seq, raw in env.hub.stored.items() if seq < lost}
+            env.hub.pruned.clear()
+            env.hub.takes_ticks = False
+            charged = book(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert (env.sync.pusher.rejected, (await state(env))[1]) == (0, None)
+
+    run(body)
+
+
+def test_ticks_lost_with_their_commit_are_not_charged_twice(harness: Harness) -> None:
+    """The store lost the commit that wrote the other ticks after an item behind the first was pushed. Nothing proves
+    which of them the hub has, so none is sent: a measured loss, and never a double charge."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            for _ in range(2):
+                await env.sync.pusher.push_once()  # refused and divided, then the first tick
+            env.hub.stores = 1
+            await env.sync.pusher.push_once()
+            env.hub.stores = None
+            assert env.hub.last == 2
+            await power_cut(env, keep=2, acked=0)
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.outbox SET sealed = %s WHERE origin_seq = 1", (Jsonb(sent),)
+                )  # divided, its other ticks not written yet
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)[:1]
+            assert "runner.sync runtime_undivided origin_seq=1\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+def restore_after(env: Env, status: int, stored: dict[int, bytes]) -> None:
+    """The hub is restored to `stored`, every receipt included, right after its next answer with `status`."""
+    push, waiting = env.hub.outbox, [stored]
+
+    def restoring(body: Any) -> tuple[int, dict[str, Any]]:
+        answer = push(body)
+        if answer[0] == status and waiting:
+            env.hub.stored = waiting.pop()
+            env.hub.pruned.clear()
+        return answer
+
+    env.hub.outbox = restoring  # type: ignore[method-assign]
+
+
+def test_a_hub_restored_to_the_item_after_its_answer_charges_it_once(harness: Harness) -> None:
+    """The finding of Review 2 of #5019: the hub has the combined item and one behind it, and answers the first tick
+    `replayed` without a receipt. Then it is restored to the combined item. Its position now names the item, although
+    the first tick was never compared, so only the position in the answer itself may be used."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = combined_runtime(session_id=uuid())
+            bodies = [("runtime", sent), ("metrics", METRICS)]
+            for kind, one in bodies:
+                await env.enqueue(kind, one)
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_ticks = True
+            under_way = [
+                {"origin_seq": seq, "item_kind": kind, "body": one} for seq, (kind, one) in enumerate(bodies, 1)
+            ]
+            assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+            env.hub.takes_ticks = False
+            env.hub.prune()
+            restore_after(env, 200, {1: env.hub.stored[1]})
+            await env.sync.pusher.drain()
+            assert env.hub.last == 2  # the item behind it came again
+            assert charged() == expected(sent)
+            assert "runner.sync runtime_undivided origin_seq=1\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["answered", "answer-lost"])
+def test_a_hub_restored_after_it_named_its_position_never_stores_the_item(harness: Harness, lost: bool) -> None:
+    """The finding of Review 2 of #5019: the older hub named a position at the combined item and was restored to the one
+    before it. It must not refuse the item alone, which a lost answer would hide for good."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)
+            assert "runner.sync runtime_divided hub=2 items=0\n" in env.log()
+            del env.hub.stored[2]
+            charged = book(env)  # the restored hub forgot what it had charged
+            if lost:
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+                assert env.hub.last == 1
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert env.sync.pusher.rejected == 0
+            assert all("ticks" not in item["body"] for item in env.hub.items())
+
+    run(body)
+
+
+def test_items_the_hub_has_are_compared_one_by_one_and_the_others_go_together(harness: Harness) -> None:
+    """Only a combined item is compared alone: what stands before it and behind it goes as always."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            for kind, one in (("metrics", METRICS), ("runtime", sent[0]), ("runtime", sent[1]), ("metrics", METRICS)):
+                await env.enqueue(kind, one)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_ticks = False
+            await env.enqueue("metrics", METRICS)
+            env.hub.requests.clear()
+            await env.sync.pusher.drain()
+            pushes = [request.body for request in env.hub.requests if request.method == "POST"]
+            numbers = [[item["origin_seq"] for item in push["items"]] for push in pushes]
+            # once each: nothing met a conflict, so `replayed` is the acknowledgement
+            compared = [[number, 2**53 - 1] for number in (2, 3)]
+            assert numbers == [[1, 2, 3, 4, 5], [1], *compared, *numbers[4:]]
+            assert sorted({number for push in numbers[4:] for number in push}) == [4, 5]
+            assert [push.get("needs") for push in pushes] == [["ticks"], *[None] * (len(pushes) - 1)]
+            assert charged() == expected(*sent)
+            assert await state(env) == (5, None)
+
+    run(body)
+
+
+async def _hold(conn: Any, key: bytes) -> object:
+    return await outbox.hold(conn, key, 1)
+
+
+async def _realign(conn: Any, key: bytes) -> object:
+    await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = 1")
+    return await outbox.realign(conn, key, 1)
+
+
+async def _lost_tail(conn: Any, key: bytes) -> object:
+    return await outbox.adopt_after_loss(conn, key, 5)
+
+
+async def _purge(conn: Any, key: bytes) -> object:
+    return await outbox.purge_recordings(conn, key, 0)
+
+
+async def _position(conn: Any, key: bytes) -> object:
+    await outbox.delete_state(conn, outbox.PUSHED)
+    return await outbox.adopt_hub_position(conn, key, 10)
+
+
+@pytest.mark.parametrize(
+    ("renumber", "number"),
+    [(_hold, 1), (_realign, 1), (_lost_tail, 7), (_purge, 1), (_position, 12)],
+    ids=["hold", "realign", "lost-tail", "purge", "position"],
+)
+def test_a_divided_item_stays_divided_under_another_number(
+    harness: Harness, renumber: Callable[[Any, bytes], Awaitable[object]], number: int
+) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            key, sent = env.sync.storage_key, combined_runtime(session_id=uuid())
+            ticks = resync.per_tick(sent)
+            await env.enqueue("event", recording())
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.divide(conn, key, "runtime", 0, resync.per_tick) == 1
+                assert await renumber(conn, key)
+                moved = [item for item in await outbox.load_batch(conn, key, 0, 9) if item.item_kind == "runtime"]
+                assert moved == [outbox.StoredItem(number, "runtime", ticks[0], sent)]
+                assert await outbox.follow(conn, key, number, resync.per_tick) == len(ticks) - 1
+                after = [item for item in await outbox.load_batch(conn, key, 0, 99) if item.item_kind == "runtime"]
+            assert [(item.body, item.divided) for item in after] == [(tick, False) for tick in ticks]
+
+    run(body)
+
+
+def test_the_other_ticks_are_stored_with_the_acknowledgement_or_not_at_all(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent, follow, tries = combined_runtime(session_id=uuid()), outbox.follow, list[int]()
+
+            async def failing(*args: Any) -> int:
+                tries.append(await follow(*args))
+                if len(tries) == 1:
+                    raise psycopg.OperationalError("the store is away")
+                return tries[-1]
+
+            monkeypatch.setattr(outbox, "follow", failing)
+            await env.enqueue("runtime", sent)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.drain()
+            assert await state(env) == (0, None)
+            async with env.pool.connection() as conn:
+                assert await outbox.last_origin_seq(conn) == 1
+            await env.sync.pusher.drain()
+            assert (tries, charged()) == ([2, 2], expected(sent))
+            async with env.pool.connection() as conn:
+                assert await outbox.follow(conn, env.sync.storage_key, 1, resync.per_tick) == 0  # never twice
+
+    run(body)
+
+
+def test_a_hub_restored_after_a_lost_comparison_charges_the_item_once(harness: Harness) -> None:
+    """The hub named its position and compared the item, but that answer got lost; then it was restored to an older
+    position. The comparison goes once more and says so."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            del env.hub.stored[2]
+            charged = book(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert env.sync.pusher.rejected == 0
+
+    run(body)
+
+
+def test_a_restored_hub_is_asked_again_which_items_it_has(harness: Harness) -> None:
+    """`origin_seq_gap` says that the hub lost items: what it had when it refused `needs` proves nothing any more."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            first, second = combined_runtime(session_id=uuid()), combined_runtime(session_id=uuid())
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await env.enqueue("runtime", first)
+            await env.enqueue("runtime", second)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)
+            assert "runner.sync runtime_divided hub=3 items=0\n" in env.log()
+            env.hub.stored.clear()
+            charged = book(env)  # the restored hub forgot what it had charged
+            await env.sync.pusher.drain()
+            assert charged() == expected(first, second)
+            assert env.sync.pusher.rejected == 0
+
+    run(body)
+
+
+def test_a_corrupt_item_met_by_the_division_is_fatal(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.hub.takes_ticks = False
+            restart(env, max_items=1)  # the second item is first opened by the division
+            for _ in range(2):
+                await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.outbox SET body_ct = 'x'::bytea WHERE origin_seq = 2")
+            with pytest.raises(SyncFatal, match="outbox_corrupt"):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                kept = await outbox.load_batch(conn, env.sync.storage_key, 0, 1)
+                assert ("ticks" in kept[0].body, await outbox.last_origin_seq(conn)) == (True, 2)  # rolled back
+
+    run(body)
+
+
+def test_the_ticks_of_the_expected_sum_are_the_item() -> None:
+    """The comparison above is worth something: the ticks join without a gap and add up to the item."""
+    sent = combined_runtime(session_id=uuid())
+    ticks = expected(sent)
+    assert [begin for begin, _end, _share in ticks][1:] == [end for _begin, end, _share in ticks][:-1]
+    assert (ticks[0][0], ticks[-1][1]) == (sent["from"], sent["to"])
+    assert sum(share for *_span, share in ticks) == sent["runtime_ms"]
+    assert all(datetime.fromisoformat(begin) < datetime.fromisoformat(end) for begin, end, _share in ticks)

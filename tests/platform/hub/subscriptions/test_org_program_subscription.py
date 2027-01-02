@@ -15,6 +15,7 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import timedelta
@@ -2092,11 +2093,11 @@ def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk:
 
 def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2401 at 4f20202b, finding 2: two writes of the organization's record both pass the preliminary
-    writer check before either takes the organization's row `FOR UPDATE` (`records.lock_owner`, held at a barrier
-    until both arrived). The preliminary check reads the organization without a lock, so neither holds its row shared
-    and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored, the other one
-    waits for it on the organization's row (`_lock_wait`), checks the writer and the request again under the lock and
-    is refused as a stale version."""
+    writer check before either takes the organization's row `FOR NO KEY UPDATE` (`records.lock_owner`, held at a
+    barrier until both arrived). The preliminary check reads the organization without a lock, so neither holds its
+    row shared and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored,
+    the other one waits for it on the organization's row (`_lock_wait`), checks the writer and the request again
+    under the lock and is refused as a stale version."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -2475,10 +2476,11 @@ def _stored_request(studio: Studio, sender: Any, *, org: bool) -> UUID:
     request_id, now = UUID(uuid7()), studio.hub.clock()
     studio.execute(
         "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id)"
-        " VALUES (%s, %s, %s, 'program.login', 'pending', 'sealed', %s, %s + interval '15 minutes', %s)",
+        " VALUES (%s, %s, %s, 'program.login', 'pending', %s, %s, %s + interval '15 minutes', %s)",
         request_id,
         sender.id,
         studio.scene.device.id,
+        json.dumps({"header": {"user": str(sender.id), "follows": ""}}),
         now,
         now,
         studio.org if org else None,

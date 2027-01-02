@@ -357,6 +357,58 @@ def test_a_clean_repository_and_a_missing_workspace_leave_nothing_unsaved(
     assert (head["workspace"], head["workspace_files"], head["unsaved"]["changed"]) == ("none", 0, 0)
 
 
+def test_a_changed_execute_bit_or_file_type_is_unsaved_where_the_trees_name_the_modes(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The contents of all files are the committed ones: an execute bit that was set or removed and a link in the place
+    of a file are work a close would lose (ADR-4681 section 8). Trees without ``executable`` (the runner does not know
+    the modes) compare contents only."""
+    base = build_session(manager, context)
+    shutil.rmtree(base / "work")
+    repo = base / "work" / REPO_DIR
+    repo.mkdir(parents=True)
+    committed = {"README.md": b"# r\n", "run.sh": b"#!/bin/sh\n", "target": b"README.md"}
+    for name, data in committed.items():
+        (repo / name).write_bytes(data)
+        (repo / name).chmod(0o700 if name == "run.sh" else 0o600)
+    tree = {"dir": REPO_DIR, "files": {name: blob(data) for name, data in committed.items()}}
+    known = {**tree, "executable": ["run.sh"]}
+
+    def changed(trees: dict[str, Any]) -> list[str]:
+        body = {**LIMITS, "trees": [trees]}
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body)
+        assert reply.status == 200
+        found = json.loads(members(reply.body)["context.json"])["unsaved"]
+        assert (found["deleted"], found["outside"], found["unread"]) == (0, 0, 0)
+        assert found["changed"] == len(found["paths"])
+        return [path.removeprefix(f"{REPO_DIR}/") for path in found["paths"]]
+
+    assert changed(known) == []
+    (repo / "README.md").chmod(0o700)
+    assert changed(known) == ["README.md"]
+    (repo / "run.sh").chmod(0o600)
+    assert changed(known) == ["README.md", "run.sh"]
+    (repo / "target").unlink()
+    (repo / "target").symlink_to("README.md")  # git would hold the same blob for it, as another type
+    assert changed(known) == ["README.md", "run.sh", "target"]
+    assert changed(tree) == []
+    # the same modes as one bit per path (``CONTEXT-MODE-BITS``): the second of the three is executable
+    assert changed({**tree, "executable_bits": "Ag"}) == ["README.md", "run.sh", "target"]
+    (repo / "README.md").chmod(0o600)
+    (repo / "run.sh").chmod(0o700)
+    assert changed({**tree, "executable_bits": "Ag"}) == ["target"]
+
+
+def test_the_mode_bits_count_every_path_of_the_request() -> None:
+    """A protected name is left out of the tree only after the bits were read; text that is no base64url is refused
+    also without the contract before it."""
+    paths = {"AGENTS.md": "1" * 40, "run.sh": "2" * 40}
+    [tree] = contexts.trees_of([{"dir": "d", "files": paths, "executable_bits": "Ag"}])
+    assert (set(tree.files), tree.executable) == ({"run.sh"}, frozenset({"run.sh"}))
+    with pytest.raises(FilesError):
+        contexts.executable_of("A", ["a"])
+
+
 def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
     manager: sessions.SessionManager,
     context: ControlContext,
@@ -423,6 +475,12 @@ def test_the_export_request_refuses_malformed_trees(
         [{"dir": "d", "files": {"a": "nosha"}}],
         [{"dir": "d", "files": {}, "format": "md5"}],
         [{"dir": "d", "files": {}, "extra": 1}],
+        [{"dir": "d", "files": {}, "executable": {"a": "100755"}}],
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": ""}],  # no byte for the path
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "AQA"}],  # one byte too many
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "Ag"}],  # a bit behind the last path
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "AQ=="}],
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable": ["a"], "executable_bits": "AQ"}],
     ):
         reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
         assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
@@ -1396,7 +1454,7 @@ def test_a_session_without_its_conversation_is_a_state_conflict(
 
 
 @pytest.mark.parametrize("damage", ["no-id", "no-file", "too-large"])
-@pytest.mark.parametrize("workspace", ["clean", "missing", "unsaved", "uncounted"])
+@pytest.mark.parametrize("workspace", ["clean", "missing", "unsaved", "chmod", "uncounted"])
 def test_a_refusal_for_the_conversation_names_what_git_holds(
     manager: sessions.SessionManager,
     context: ControlContext,
@@ -1407,7 +1465,8 @@ def test_a_refusal_for_the_conversation_names_what_git_holds(
     workspace: str,
 ) -> None:
     """A conversation that cannot be saved says nothing about the workspace: with ``trees`` the refusal names it, so a
-    finished task whose files git holds can close (ADR-4681 section 8). Not counted: no cause."""
+    finished task whose files git holds can close (ADR-4681 section 8). A changed execute bit alone is unsaved. Not
+    counted: no cause."""
     base = build_session(manager, context, claude=None if damage == "no-id" else CID)
     trees: list[dict[str, Any]] = []
     if workspace == "unsaved":
@@ -1418,7 +1477,8 @@ def test_a_refusal_for_the_conversation_names_what_git_holds(
             repo = base / "work" / REPO_DIR
             repo.mkdir(parents=True)
             (repo / "README.md").write_bytes(b"# r\n")
-            trees = [{"dir": REPO_DIR, "files": {"README.md": blob(b"# r\n")}}]
+            (repo / "README.md").chmod(0o700 if workspace == "chmod" else 0o600)
+            trees = [{"dir": REPO_DIR, "files": {"README.md": blob(b"# r\n")}, "executable": []}]
     if workspace == "uncounted":
 
         def count(self: files._Export, more: int = 1) -> None:
@@ -1430,7 +1490,8 @@ def test_a_refusal_for_the_conversation_names_what_git_holds(
     limits = {**LIMITS, "transcript_max_bytes": 1} if damage == "too-large" else LIMITS
     reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**limits, "trees": trees})
     status, error = (413, "size_exceeded") if damage == "too-large" else (409, "state_conflict")
-    causes = {"clean": "workspace_clean", "missing": "workspace_clean", "unsaved": "workspace_unsaved"}
+    causes = {"clean": "workspace_clean", "missing": "workspace_clean"}
+    causes |= {"unsaved": "workspace_unsaved", "chmod": "workspace_unsaved"}
     expected: dict[str, Any] = {"error": error}
     if workspace in causes:
         expected["detail"] = {"cause": causes[workspace]}

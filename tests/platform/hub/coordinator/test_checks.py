@@ -216,6 +216,15 @@ def test_nothing_is_re_run_where_the_model_has_to_look(
 ) -> None:
     found = triage(Answers(answers), head_runs, **change)
     assert (found["red"], found["rerun"], found["going"]) == (True, [], False)
+    failed_read = any(isinstance(answer, GitHubAppError) for answer in answers.values())
+    assert found.get("unread", False) is failed_read  # every other empty list is a read one: no run starts again
+
+
+def test_a_red_status_beside_an_unread_run_leaves_nothing_unread() -> None:
+    """The head needs its fix whatever the run says, so a job `rerun` that was lost never waits for that read."""
+    read = Answers({notes(1): GitHubAppError("unavailable", 502)})
+    assert triage(read, [run_(1)])["unread"] is True
+    assert "unread" not in triage(read, [run_(1)], statuses=[{"context": "agent/ci", "state": "error"}])
 
 
 def test_the_verdicts_are_no_red_runs_and_are_not_read() -> None:
@@ -343,6 +352,21 @@ def test_a_run_whose_annotations_fill_the_page_is_not_started_again(first: str, 
     assert ended() == {"time_limit": []}
     read.answers[notes(1)] = page[:-1]  # all of them were read
     assert ended() == named
+
+
+LIMIT = {"message": "The job has exceeded the maximum execution time of 20 minutes."}
+NEWER_RUN = {"message": "Canceling since a higher priority waiting request for 'x' exists"}
+
+
+@pytest.mark.parametrize("cancelled", [BY_A_PERSON, NEWER_RUN])
+@pytest.mark.parametrize("other", [LIMIT, {"message": LOST}])
+def test_a_cancelled_run_is_not_started_again_whatever_else_ended_it(
+    cancelled: dict[str, str], other: dict[str, str]
+) -> None:
+    """Red before for the time limit: it was asked first, so the cancellation beside it did not count."""
+    for page in ([cancelled, other], [other, cancelled]):
+        read = Answers({notes(1): page})
+        assert asyncio.run(checks.ended_outside(read, REPO, [run_(1, "cancelled")], VERDICTS)) == {"time_limit": []}
 
 
 def test_a_plain_failure_whose_annotations_fill_the_page_is_not_re_run() -> None:

@@ -154,6 +154,8 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly role: 'main' | 'subagent';
   readonly depth: number;
   readonly state: string;
+  /** What the session does, stored by the hub (ADR-4759, `sessions/shown.ts`); undefined from an older hub. */
+  readonly meaning?: unknown;
   readonly modelId: string | null;
   /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
   readonly modelLabel?: unknown;
@@ -491,6 +493,7 @@ function session(row: Record<string, unknown>): SessionRow | null {
     role,
     depth: depth!,
     state: row.state,
+    ...(row.meaning !== undefined && { meaning: row.meaning }),
     modelId,
     modelLabel: row.model_label,
     runtimeMs: runtimeMs!,

@@ -158,9 +158,11 @@ def wake(name: str, after: float = 0.0) -> bool:
 
 
 def next_pass(name: str, seconds: float) -> None:
-    """From within a pass of the wakeable job `name`: its next pass begins `seconds` after this one ends, never later
-    than its interval (module docstring, "An earlier next pass"); the last call of the pass counts. Without a running
-    loop of the job it does nothing."""
+    """From within a pass of the wakeable job `name`: its next pass begins `seconds` after this one ends, a negative
+    number as 0, but never later than its interval after that end and never earlier than its `spacing_seconds` after
+    the beginning of this pass (module docstring, "An earlier next pass"). A wake meanwhile begins it sooner, within the
+    same spacing. The last call of the pass counts, for that one wait. Without a running loop of the job it does
+    nothing."""
     with _LOOPS_LOCK:
         if name in _LOOPS:
             _NEXT[name] = max(0.0, seconds)

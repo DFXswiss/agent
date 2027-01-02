@@ -58,6 +58,7 @@ import type { Label } from '../../../core/tasks/labels';
 import { loadTasks, PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
   clientFiltered,
+  inHubOrder,
   loadOverview,
   loadOverviewMore,
   type OverviewQueryPart,
@@ -132,6 +133,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import {
   arranged,
   entryKey,
+  entryTask,
   groupEntries,
   type GroupEntry,
   type GroupProps,
@@ -323,7 +325,7 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
-  // the task state in the design's order of the five states
+  // the task state in the design's order of the seven states
   if (column === STATE_COLUMN) return WORK_STATES.indexOf(value as WorkState);
   if (column === 'created' || column === 'activity') return value as string;
   const field = names.field(column);
@@ -1541,6 +1543,9 @@ export function TableView(props: TableViewProps) {
       <WindowedList
         listId="tasks.overview"
         items={entries}
+        {...(sort !== null && { order: `${sort.column} ${sort.direction}` })}
+        sent={inHubOrder(filtered, view.merged)}
+        idOf={entryTask}
         loaded={view.merged.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted

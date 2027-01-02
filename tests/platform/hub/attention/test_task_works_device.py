@@ -1,15 +1,19 @@
 """U-HUB-tasks (ADR-4581, the follow-up of its reviews): the task state follows a device through the real paths - the
 device socket that connects, sends a heartbeat and goes away (`agent_hub.stream.service`) and the route that retires a
 device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the comparison of the job of the
-operations runs in every pass of `operations.expire`, corrects at most a batch per pass and logs only what it
-corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
-without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins, and the
-refused last turn of the task's main session whatever its row names. A heartbeat announces no presence."""
+operations runs in every pass of `operations.expire`, corrects every task in transactions bounded by the time they hold
+the audit lock and logs only what it corrected, once and outside the audit lock; a session row keeps the stop of its
+last turn through a pause and a resume without a turn; and `GET /v1/tasks/{task}` names the continuation the
+runner scheduled whichever record wins, and the refused last turn of the task's main session whatever its row names. A
+heartbeat that clears an offline time announces the device as a connect does, and the tasks that depend on the device
+follow at once, also one that has no running operation and whose session is being woken."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_all
 from dataclasses import fields
@@ -25,12 +29,14 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import derive
+from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions import transitions as session_transitions
 from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task, settle_all
 from agent_hub.stream import presence
+from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import read
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_task_works import _resting_with_operation, _state
@@ -44,7 +50,8 @@ LIVE_PORT_OFFSET = 14
 TASKS = 5
 BATCH = 2
 """The batch the tests set: `TASKS` tasks then take three batches, as more than ten take several of ten."""
-IDLE, WORKING = ("idle", None), ("working", None)
+IDLE, WORKING, SILENT = ("idle", None), ("working", None), ("unknown", "device_silent")
+WAITS_FOR_VM = ("pending", "test_vm")
 
 
 def _resting(situation: Situation, count: int = TASKS) -> list[str]:
@@ -82,19 +89,25 @@ def _lagging_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def _corrects_and_names_both_causes(context: Any, caplog: pytest.LogCaptureFixture, tasks: list[str]) -> None:
-    """The comparison corrects `tasks` in one pass and finds nothing in the next; its one line says what is true of a
-    correction: the event path lost the task, or a heartbeat cleared the offline time of its device, for which there
-    is no event by decision."""
+def _finds_nothing(context: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """The comparison has nothing to correct and logs nothing: the event path settled every task."""
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
-        assert operation_jobs.settle_lagging(context) == len(tasks)
         assert operation_jobs.settle_lagging(context) == 0
-    lines = _lagging_lines(caplog)
-    assert len(lines) == 1
-    assert sorted(lines[0].split("tasks=")[1].split(":")[0].split(",")) == sorted(tasks)
-    assert "the event path lost it, or a heartbeat cleared the offline time of the device" in lines[0]
-    assert "no event by decision (ADR-4581 section 1)" in lines[0]
+    assert _lagging_lines(caplog) == []
+
+
+def _announcements(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, bool]]:
+    """Every `device.presence` the hub announces from now on, in order; each is still announced."""
+    announced: list[tuple[UUID, bool]] = []
+    real = presence.announce_presence
+
+    def announce(device_id: UUID, online: bool) -> None:
+        announced.append((device_id, online))
+        real(device_id, online)
+
+    monkeypatch.setattr(presence, "announce_presence", announce)
+    return announced
 
 
 def _offline_unseen(situation: Situation) -> None:
@@ -106,7 +119,7 @@ def _offline_unseen(situation: Situation) -> None:
 # --- the device socket (agent_hub.stream.service) ---
 
 
-def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_announces_no_presence(
+def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_that_clears_an_offline_time(
     situation: Situation,
     hub: HubHarness,
     bound: None,
@@ -114,23 +127,16 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The real path of `device.presence`: the socket of the device closes and opens again. Each change reaches the
-    subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat is no such
-    change: with an offline time left on the device row while its connection lives (what a connect through a hub
-    process of an older release leaves; the sweep that marks a device offline ends the row of its connection as well)
-    it clears the time, announces no presence and moves no task; the comparison of the job follows those tasks, and
-    its log line names that case beside a loss of the event path."""
+    subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat that finds
+    an offline time left on the device row while its connection lives (what a connect through a hub process of an
+    older release leaves; the sweep that marks a device offline ends the row of its connection as well) clears the
+    time and announces the device as a connect does: its tasks follow at once by that event, the comparison of the job
+    has nothing left to correct, and a heartbeat that clears nothing announces nothing."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
     seen = _batches(monkeypatch, session_signals)
-    announced: list[tuple[UUID, bool]] = []
-    real_announce = presence.announce_presence
-
-    def announce(device_id: UUID, online: bool) -> None:
-        announced.append((device_id, online))
-        real_announce(device_id, online)
-
-    monkeypatch.setattr(presence, "announce_presence", announce)
+    announced = _announcements(monkeypatch)
     device = situation.scene.device
     key = device_key(hub.keys, device, situation.desk.org)
     with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
@@ -140,13 +146,13 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         notification_signals.wait()
         assert seen == []
         first.close()
-        assert wait_for(lambda: _states(situation, tasks) == [IDLE] * TASKS)
+        assert wait_for(lambda: _states(situation, tasks) == [SILENT] * TASKS)  # not idle: the hub cannot know
         notification_signals.wait()
         assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
         assert situation.desk.rows("SELECT offline_since IS NOT NULL FROM hub.device WHERE id = %s", device.id) == [
             (True,)
         ]
-        assert {situation.kind(task) for task in tasks} == {("done", "idle")}
+        assert {situation.kind(task) for task in tasks} == {("unknown", "device_silent")}
         # the device returns: the connect clears the offline time and announces it
         seen.clear()
         second = live.device(key)
@@ -156,32 +162,219 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
         assert {situation.kind(task) for task in tasks} == {("working", "operation")}
         # an offline time left on the device row while its connection lives (a connect through a hub process of an
-        # older release): the heartbeat clears it, announces no presence and moves no task
+        # older release): the heartbeat clears it and announces the device, and its tasks follow at once by that event
         _offline_unseen(situation)
         assert session_signals.follow_device(hub.app.state.hub, UUID(device.id)) == TASKS
-        assert _states(situation, tasks) == [IDLE] * TASKS
+        assert _states(situation, tasks) == [SILENT] * TASKS
         seen.clear()
         announced.clear()
         second.heartbeat()
-        cleared = "SELECT offline_since IS NULL FROM hub.device WHERE id = %s"
-        assert wait_for(lambda: situation.desk.rows(cleared, device.id) == [(True,)])
-        # the socket handles its frames in order: once the next heartbeat is stored, the one before it is done with
+        assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+        assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device.id) == [(None,)]
+        assert {situation.kind(task) for task in tasks} == {("working", "operation")}
+        # no pass of the job was needed: the comparison finds nothing to correct and logs no loss of the event path
+        _finds_nothing(hub.app.state.hub, caplog)
+        # a heartbeat that clears nothing announces nothing; the socket handles its frames in order, so once the
+        # heartbeat after it is stored it is done with
+        seen.clear()
+        announced.clear()
+        second.heartbeat()
         second.heartbeat({**CAPACITY, "pool_ready": 3})
         ready = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
         assert wait_for(lambda: situation.desk.rows(ready, device.id) == [("3",)])
         notification_signals.wait()
         assert announced == []
         assert seen == []
-        assert _states(situation, tasks) == [IDLE] * TASKS
-        # the comparison of the job follows the tasks of such a device, as before the heartbeat announced anything
-        # and one line for the pass names both causes: for this one there is no event by decision
-        _corrects_and_names_both_causes(hub.app.state.hub, caplog, tasks)
         assert _states(situation, tasks) == [WORKING] * TASKS
 
 
+def test_a_task_that_is_only_being_woken_follows_the_heartbeat_that_clears_an_offline_time(
+    situation: Situation,
+    hub: HubHarness,
+    bound: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A task without a running operation whose resting main session is being woken for the end of a step (ADR-4685):
+    its state is `idle` whatever its device does, and only its attention record says whether the device can be asked
+    (`blocked/wake_pending`) or not (`blocked/wake_unknown`). The comparison of the job starts from the running
+    operations and compares the task state, so it never finds such a task; the subscriber of the device's signal reads
+    the open wakes as well. So the heartbeat that clears an offline time reaches it by its event, at once."""
+    task, operation = _resting_with_operation(situation)
+    situation.ops.finish(operation)
+    assert _state(situation, task) == IDLE
+    assert situation.kind(task) == ("blocked", "wake_pending")
+    running = "SELECT count(*) FROM hub.operation WHERE task_id = %s AND state IN ('accepted', 'executing')"
+    assert situation.desk.rows(running, task) == [(0,)]
+    context = hub.app.state.hub
+    device = situation.scene.device
+    seen = _batches(monkeypatch, session_signals)
+    announced = _announcements(monkeypatch)
+    key = device_key(hub.keys, device, situation.desk.org)
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        socket = live.device(key)
+        assert socket.hint()["type"] == "hello"
+        notification_signals.wait()
+        assert seen == []
+        # the device row says the device is away and no signal told it: the record is stale, and the comparison does
+        # not find the task, since its stored state does not disagree with the derivation
+        _offline_unseen(situation)
+        _finds_nothing(context, caplog)
+        assert situation.kind(task) == ("blocked", "wake_pending")
+        assert session_signals.follow_device(context, UUID(device.id)) == 1
+        assert situation.kind(task) == ("blocked", "wake_unknown")
+        # the heartbeat clears the offline time and announces the device: the record follows by the event
+        seen.clear()
+        announced.clear()
+        socket.heartbeat()
+        assert wait_for(lambda: situation.kind(task) == ("blocked", "wake_pending"))
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [[task]]
+        assert _state(situation, task) == IDLE  # a wait for the wake is never stored as work
+        _finds_nothing(context, caplog)
+
+
+def _stored_after(situation: Situation, task: str, seq: int) -> list[tuple[str, str | None]]:
+    """Every state the hub stored for the task after its transition `seq`, in order."""
+    later = "SELECT state, reason FROM hub.task_transition WHERE task_id = %s AND seq > %s ORDER BY seq"
+    return [tuple(row) for row in situation.desk.rows(later, task, seq)]
+
+
+def _last_transition(situation: Situation, task: str) -> int:
+    ((seq,),) = situation.desk.rows("SELECT max(seq) FROM hub.task_transition WHERE task_id = %s", task)
+    return int(seq)
+
+
+def _pushed(published: MemoryPublisher, task: str) -> list[tuple[str, str | None]]:
+    """The state and the reason of every `task` frame of the task the hub pushed, in order."""
+    frames = [item.data for item in published.items() if item.frame == "task"]
+    return [(frame["state"], frame["state_reason"]) for frame in frames if str(frame["task_id"]) == task]
+
+
+def test_a_resting_task_whose_accepted_test_waits_for_its_vm_is_never_working_when_its_device_returns(
+    situation: Situation,
+    bound: None,
+    published: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """KONZEPT E-106 on the event path of the heartbeat (the second review of the pull request that put the
+    announcement back): the main session ended its turn, and its `test.run` is `accepted` and only waits for a VM. A
+    heartbeat that clears an offline time announces the device and the task follows by that event, but a wait is
+    never stored and never pushed as work: the task is `pending` with the cause `test_vm`, before and after the
+    return. The counterpart: once the runner reports that the command runs, the task works, and the same return of
+    the device stores and pushes it as `working`."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    situation.step(session, "idle")
+    assert situation.ops.state(operation) == "accepted"
+    assert _state(situation, task) == WAITS_FOR_VM
+    assert situation.kind(task) == WAITS_FOR_VM
+    hub: HubHarness = situation.hub
+    context = hub.app.state.hub
+    device = situation.scene.device
+    seen = _batches(monkeypatch, session_signals)
+    announced = _announcements(monkeypatch)
+    key = device_key(hub.keys, device, situation.desk.org)
+
+    def away_and_back(socket: Any, expected: tuple[str, str | None]) -> None:
+        """The device row says the device is away, the task is unknown, and the heartbeat brings it back."""
+        _offline_unseen(situation)
+        assert session_signals.follow_device(context, UUID(device.id)) == 1
+        assert _state(situation, task) == SILENT
+        before = _last_transition(situation, task)
+        published.clear()
+        seen.clear()
+        announced.clear()
+        socket.heartbeat()
+        assert wait_for(lambda: _state(situation, task) == expected)
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [[task]]
+        # exactly one state was stored for the return, the one the derivation gives, and no frame pushed another one
+        assert _stored_after(situation, task, before) == [expected]
+        pushed = _pushed(published, task)
+        assert pushed
+        assert set(pushed) == {expected}
+        _finds_nothing(context, caplog)
+
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        socket = live.device(key)
+        assert socket.hint()["type"] == "hello"
+        notification_signals.wait()
+        away_and_back(socket, WAITS_FOR_VM)
+        assert situation.kind(task) == WAITS_FOR_VM
+        ((waits,),) = situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+        assert [(wait["cause"], wait["operation_id"]) for wait in waits] == [("test_vm", operation)]
+        # the run really runs: the runner's report alone makes the task work
+        statuses = situation.ops.step(operation, "executing", test_vm="running")
+        assert [status for _seq, status, _error in statuses] == ["ok"]
+        assert _state(situation, task) == WORKING
+        assert situation.kind(task) == ("working", "operation")
+        away_and_back(socket, WORKING)
+        assert situation.kind(task) == ("working", "operation")
+
+
+def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_subscriber_finds_it_settled(
+    situation: Situation, bound: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A healthy signal can still wait in the queue of the notification worker when the comparison of the job wins the
+    audit lock: the comparison corrects the task and logs a lag, whose line names both causes and claims no proven
+    loss. The queued work then runs, reads the task and finds nothing left to store: the transitions are counted
+    before the worker is released, so no write of the subscriber escapes, and its `settle_all` corrects no task."""
+    task, _operation = _resting_with_operation(situation)
+    context = situation.hub.app.state.hub
+    device = UUID(situation.scene.device.id)
+    seen = _batches(monkeypatch, session_signals)
+    corrected: list[list[UUID]] = []
+    subscriber: Any = session_signals
+    recorded = subscriber.settle_all  # the recording call of `_batches`
+
+    def kept(*call: Any) -> list[UUID]:
+        found: list[UUID] = recorded(*call)
+        corrected.append(found)
+        return found
+
+    monkeypatch.setattr(session_signals, "settle_all", kept)
+    gate = threading.Event()
+
+    def busy(_context: Any) -> None:
+        gate.wait(30)
+
+    assert notification_signals.queue(busy)
+    try:
+        _offline_unseen(situation)
+        presence.announce_presence(device, False)  # the signal is emitted and its work waits behind the busy worker
+        assert device in session_signals._pending
+        with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+            assert operation_jobs.settle_lagging(context) == 1
+        assert _state(situation, task) == SILENT
+        assert seen == []  # the subscriber has not run yet
+        before = _last_transition(situation, task)  # read while the worker is still held: nothing of it is missed
+    finally:
+        gate.set()
+    (line,) = _lagging_lines(caplog)
+    assert f"tasks={task}:" in line
+    assert "the signal of the change was still queued or the event path lost it" in line
+    assert "defect" not in line
+    notification_signals.wait()
+    assert seen == [[task]]
+    assert corrected == [[]]  # the subscriber read the task and corrected nothing
+    assert session_signals._pending == set()
+    assert _stored_after(situation, task, before) == []
+    assert _state(situation, task) == SILENT
+    _finds_nothing(context, caplog)
+
+
 def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_device(situation: Situation) -> None:
-    """The heartbeat of the device's connection clears an offline time left on its row and says nothing about it: its
-    outcome names no return of the device. A heartbeat of a connection that is no longer the device's clears nothing."""
+    """The heartbeat of the device's connection clears an offline time left on its row and says so once (`returned`):
+    the heartbeats before and after it clear nothing and name no return. A heartbeat of a connection that is no longer
+    the device's clears nothing and names none."""
     device = UUID(situation.scene.device.id)
     now = situation.hub.clock()
     row = situation.desk.rows("SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", device)
@@ -193,15 +386,16 @@ def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_devic
                 connection, device, instance=instance, connected_at=connected_at, now=now, capacity={}
             )
 
-    def outcome(found: presence.Heartbeat) -> tuple[bool, bool]:
-        return found.current, found.revoked
+    def outcome(found: presence.Heartbeat) -> tuple[bool, bool, bool]:
+        return found.current, found.revoked, found.returned
 
-    assert [field.name for field in fields(presence.Heartbeat)] == ["current", "revoked", "capacity_changed"]
-    assert outcome(beat()) == (True, False)
+    names = [field.name for field in fields(presence.Heartbeat)]
+    assert names == ["current", "revoked", "capacity_changed", "returned"]
+    assert outcome(beat()) == (True, False, False)
     _offline_unseen(situation)
-    assert outcome(beat()) == (True, False)
+    assert outcome(beat()) == (True, False, True)
     assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device) == [(None,)]
-    assert outcome(beat()) == (True, False)
+    assert outcome(beat()) == (True, False, False)
     # a heartbeat of a connection that is no longer the device's clears nothing
     _offline_unseen(situation)
     with situation.hub.pool.connection() as connection, connection.transaction():
@@ -264,7 +458,6 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     tasks with a running operation on the device rest. The second of three batches fails: it is logged with its tasks,
     the batch after it still runs, and the comparison of the job corrects what is left and logs it."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
-    monkeypatch.setattr(operation_jobs, "BATCH", BATCH)
     tasks = _resting(situation)
     device = situation.scene.device
     unbound()  # the sweep of the scheduler's subscriber would end the sessions: the states follow the device alone here
@@ -293,9 +486,29 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
         assert operation_jobs.settle_lagging(context) == 2
         assert operation_jobs.settle_lagging(context) == 0
     assert _states(situation, tasks) == [IDLE] * TASKS
-    lines = _lagging_lines(caplog)
-    assert len(lines) == 1
-    assert f"tasks={','.join(tasks[2:4])}:" in lines[0]
+    assert _logged(caplog) == [[tasks[2]], [tasks[3]]]  # the first part has one task, the second what is left
+
+
+def test_a_retired_device_ends_its_resting_sessions_at_once(
+    situation: Situation, world: World, fleet: Fleet, *, bound: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A session that merely rests on the device, without a running operation or a wake, has ended for the hub with the
+    retirement: the signal alone stores that, and the comparison has nothing left to correct."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    device = situation.scene.device
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    assert situation.desk.rows(meaning, session) == [("rest",)]
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # a device in use: nothing of it depends on it
+    unbound()  # as above: the sweep of the scheduler's subscriber would end the session
+    situation.desk.offline(device)
+    assert retire(operator(world, fleet, situation.desk), device)["changed"] is True
+    notification_signals.wait()
+    assert situation.desk.rows(meaning, session) == [("end",)]
+    assert _state(situation, task) == IDLE
+    _finds_nothing(context, caplog)
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # stored as ended: read no more
 
 
 # --- one piece of work per device (agent_hub.sessions.signals) ---
@@ -376,7 +589,7 @@ def test_every_pass_of_the_expiry_job_runs_the_comparison(
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.expire(context) == 0  # nothing expired
     assert situation.ops.state(operation) == "executing"
-    assert _state(situation, task) == IDLE
+    assert _state(situation, task) == SILENT
     assert len(_lagging_lines(caplog)) == 1
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
@@ -384,30 +597,173 @@ def test_every_pass_of_the_expiry_job_runs_the_comparison(
     assert _lagging_lines(caplog) == []
 
 
-def test_more_lagging_tasks_than_a_batch_take_several_passes_each_logged_once(
-    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+class Clock:
+    """The clock of the comparison in place of `time`: it goes on only with a pause, which then calls `paused`, and
+    with the time a test adds."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.paused: Callable[[], None] = lambda: None
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.paused()
+
+
+def _timed(monkeypatch: pytest.MonkeyPatch, *seconds: float) -> tuple[Clock, list[str]]:
+    """The comparison on a `Clock` by which each task takes `seconds` under the audit lock, one value per part and the
+    last one for all further parts; the tasks it settled, in their order."""
+    clock = Clock()
+    seen: list[str] = []
+    per_task = itertools.chain(seconds, itertools.repeat(seconds[-1]))
+
+    def settled(connection: Any, tasks: Any, now: datetime, actor: Any, effects: Effects) -> list[UUID]:
+        seen.extend(str(task) for task in tasks)
+        clock.now += next(per_task) * len(tasks)
+        return settle_all(connection, tasks, now, actor, effects)
+
+    monkeypatch.setattr(operation_jobs, "time", clock)
+    monkeypatch.setattr(operation_jobs, "settle_all", settled)
+    return clock, seen
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[list[str]]:
+    """The tasks of each line of the comparison."""
+    return [line.split("tasks=")[1].split(":")[0].split(",") for line in _lagging_lines(caplog)]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "batch", "sizes"),
+    [
+        ([0.001], 10, [1, 4]),  # after the first task all others fit into one hold
+        ([0.001], BATCH, [1, 2, 2]),  # no part has more tasks than a batch
+        ([0.02], 10, [1, 2, 2]),  # a third task would end after the bound
+        ([0.3], 10, [1, 1, 1, 1, 1]),  # a task longer than the bound is a part of its own
+        ([0.02, 0.06, 0.02], 10, [1, 2, 1, 1]),  # a part that held the lock too long makes the next one smaller
+    ],
+)
+def test_the_comparison_holds_the_audit_lock_by_time_and_corrects_every_task_in_one_pass(
+    situation: Situation,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    seconds: list[float],
+    batch: int,
+    sizes: list[int],
 ) -> None:
-    monkeypatch.setattr(operation_jobs, "BATCH", BATCH)
+    """However many tasks lag, a part has as many as fit into the bound by the time the part before took. Between two
+    parts the lock is free and what the part corrected is committed; each part is logged once."""
+    monkeypatch.setattr(operation_jobs, "BATCH", batch)
     tasks = _resting(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
-    passes = []
+    clock, seen = _timed(monkeypatch, *seconds)
+    committed: list[int] = []
+
+    def between() -> None:
+        with situation.hub.pool.connection() as other, other.transaction():
+            chain.try_audit_lock(other)  # raises while the comparison holds the lock
+        states = _states(situation, tasks)
+        assert states == [SILENT] * len(seen) + [WORKING] * (TASKS - len(seen))
+        committed.append(len(seen))
+
+    clock.paused = between
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
-        for expected in ([IDLE, IDLE, WORKING, WORKING, WORKING], [IDLE] * 4 + [WORKING], [IDLE] * 5, [IDLE] * 5):
-            passes.append(operation_jobs.settle_lagging(context))
-            assert _states(situation, tasks) == expected
-    assert passes == [2, 2, 1, 0]
-    lines = _lagging_lines(caplog)
-    assert [line.split("tasks=")[1].split(":")[0] for line in lines] == [
-        ",".join(tasks[0:2]),
-        ",".join(tasks[2:4]),
-        tasks[4],
-    ]
+        assert operation_jobs.settle_lagging(context) == TASKS
+        assert _states(situation, tasks) == [SILENT] * TASKS
+        assert operation_jobs.settle_lagging(context) == 0
+    assert seen == tasks
+    ends = list(itertools.accumulate(sizes))
+    assert committed == ends[:-1]
+    assert _logged(caplog) == [tasks[end - size : end] for end, size in zip(ends, sizes, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "held", "size"),
+    [
+        (1, 0.0, 10),  # too short to measure: a whole batch, never more
+        (1, 0.004, 10),
+        (1, 0.01, 5),
+        (4, 0.01, 10),
+        (10, 0.1, 5),
+        (10, 2.0, 1),  # never less than one task
+    ],
+)
+def test_the_size_of_the_next_part_follows_the_time_per_task_of_the_part_before(
+    tasks: int, held: float, size: int
+) -> None:
+    assert operation_jobs.HOLD_SECONDS * 1000 < chain.BRIEF_WAIT_MS
+    assert operation_jobs._size(tasks, held) == size
+
+
+def test_a_held_audit_lock_does_not_end_the_comparison_before_its_retry_time(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another writer holds the lock for 0.9 s before every part, longer in all than `RETRY_SECONDS`: the time counts
+    from the last part, so the same pass still corrects every task."""
+    tasks = _resting(situation)
+    _offline_unseen(situation)
+    context = situation.hub.app.state.hub
+    clock, seen = _timed(monkeypatch, 0.3)
+    with situation.hub.pool.connection() as holder:
+        holder.autocommit = True
+        busy = {"until": 0.9, "parts": 0}
+
+        def writer() -> None:
+            if busy["until"] and clock.now >= busy["until"]:
+                holder.execute("SELECT pg_advisory_unlock(%s)", (AUDIT_LOCK,))
+                busy["until"] = 0.0
+            elif not busy["until"] and len(seen) > busy["parts"]:
+                holder.execute("SELECT pg_advisory_lock(%s)", (AUDIT_LOCK,))
+                busy.update(until=clock.now + 0.9, parts=len(seen))
+
+        clock.paused = writer
+        holder.execute("SELECT pg_advisory_lock(%s)", (AUDIT_LOCK,))
+        try:
+            with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+                assert operation_jobs.settle_lagging(context) == TASKS
+        finally:
+            holder.execute("SELECT pg_advisory_unlock_all()")
+            holder.autocommit = False
+    assert seen == tasks
+    assert clock.now > TASKS * 0.9
+    assert _states(situation, tasks) == [SILENT] * TASKS
+    assert _logged(caplog) == [[task] for task in tasks]
+
+
+def test_the_comparison_takes_no_audit_lock_for_tasks_that_were_settled_after_the_search(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each part is compared once more without a lock, so what the event path settled meanwhile costs no writer a
+    wait and is no finding."""
+    tasks = _resting(situation)
+    _offline_unseen(situation)
+    context = situation.hub.app.state.hub
+    search = operation_jobs._lagging
+
+    def searched(found_by: Any, now: datetime) -> dict[UUID, bool]:
+        found = search(found_by, now)
+        assert session_signals.follow_device(context, UUID(situation.scene.device.id)) == TASKS
+        return found
+
+    def tried(_connection: Any) -> None:
+        raise AssertionError("the comparison tried the audit lock")
+
+    monkeypatch.setattr(operation_jobs, "_lagging", searched)
+    monkeypatch.setattr(operation_jobs, "try_audit_lock", tried)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(context) == 0
+    assert _states(situation, tasks) == [SILENT] * TASKS
+    assert _lagging_lines(caplog) == []
 
 
 def test_the_comparison_never_waits_for_the_audit_lock_and_logs_nothing_while_it_is_held(
     situation: Situation, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """It only tries the lock, again and again for `RETRY_SECONDS`, and then leaves the task to the next pass."""
     task, _operation = _resting_with_operation(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
@@ -423,7 +779,7 @@ def test_the_comparison_never_waits_for_the_audit_lock_and_logs_nothing_while_it
         assert _lagging_lines(caplog) == []
         # the next pass finds the task again and corrects it
         assert operation_jobs.settle_lagging(context) == 1
-    assert _state(situation, task) == IDLE
+    assert _state(situation, task) == SILENT
     assert len(_lagging_lines(caplog)) == 1
 
 
@@ -452,7 +808,7 @@ def test_a_task_an_event_settled_between_the_search_and_the_lock_is_no_finding(
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.settle_lagging(context) == 1
     assert stolen == [tasks[0]]
-    assert _states(situation, tasks) == [IDLE, IDLE]
+    assert _states(situation, tasks) == [SILENT, SILENT]
     lines = _lagging_lines(caplog)
     assert len(lines) == 1
     assert f"tasks={tasks[1]}:" in lines[0]
@@ -485,7 +841,7 @@ def test_the_comparison_logs_after_its_commit_and_outside_the_audit_lock(situati
         assert operation_jobs.settle_lagging(context) == 1
     finally:
         operation_jobs.LOG.removeHandler(probe)
-    assert seen == [(True, IDLE)]
+    assert seen == [(True, SILENT)]
 
 
 # --- the stop a session row keeps (agent_hub.sessions.transitions) ---
@@ -547,6 +903,7 @@ def test_a_session_row_takes_the_reason_an_idle_reports_itself(situation: Situat
     an older one."""
     task, session = situation.working()
     situation.step(session, "idle", "model_overloaded")
+    situation.hub.clock.advance(60)  # no continuation was reported: nothing continues the turn any more
     situation.step(session, "suspended", "credit_exhausted")
     assert _session(situation, session) == ("suspended", "credit_exhausted")
     assert _state(situation, task) == ("idle", "model_overloaded")  # the task reads the transitions, not the row
@@ -579,6 +936,67 @@ def _get(situation: Situation, task: str) -> dict[str, Any]:
     return body
 
 
+def _meaning(situation: Situation, task: str, session: str) -> dict[str, Any]:
+    """What the row of the session says it does, in the task's answer; the session's own answer and the frame's row say
+    the same."""
+    (listed,) = [row for row in _get(situation, task)["sessions"] if row["session"]["session_id"] == session]
+    response = situation.scene.writer.browser.get(f"/v1/sessions/{session}")
+    contracts_registry().validate("api/session-get.response.json", response.json())
+    with situation.hub.pool.connection() as connection:
+        frame = session_rows.session_frame(connection, session)["session"]
+    found: dict[str, Any] = listed["session"]["meaning"]
+    assert response.json()["session"]["meaning"] == frame["meaning"] == found
+    return found
+
+
+def test_the_row_of_a_session_says_what_it_does(situation: Situation) -> None:
+    """Each meaning in the row the Agent API serves: work, the wait of a held session, a device that does not answer,
+    rest after the turn, and the end."""
+    task, session = situation.working()
+    nothing = {"cause": None, "since": None}
+    assert _meaning(situation, task, session) == {"kind": "work", **nothing}
+    device = situation.scene.device.id
+    context = situation.hub.app.state.hub
+    away = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", away, device)
+    assert session_signals.follow_device(context, UUID(device)) == 1
+    silent = {"kind": "unknown", "cause": "device_silent", "since": format_time(away)}
+    assert _meaning(situation, task, session) == silent
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    session_signals.follow_device(context, UUID(device))
+    assert _meaning(situation, task, session) == {"kind": "work", **nothing}
+    until = away + timedelta(hours=1)
+    held = "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s"
+    situation.desk.execute(held, until, away, session)
+    assert operation_jobs.settle_lagging(context) == 1  # the comparison covers the meaning of a session as well
+    assert _meaning(situation, task, session) == {"kind": "wait", "cause": "quota_wait", "since": format_time(away)}
+    situation.desk.execute(held, None, None, session)
+    situation.hub.clock.advance(1)
+    situation.step(session, "idle")
+    assert _meaning(situation, task, session) == {"kind": "rest", **nothing}
+    situation.step(session, "stopped")
+    assert _meaning(situation, task, session) == {"kind": "end", **nothing}
+
+
+def test_the_frame_of_a_transition_carries_the_new_meaning(situation: Situation) -> None:
+    """The frame is recorded before the task is derived: it takes the meaning the derivation stores, without a read of
+    its own, and a session whose meaning changes without a transition gets a frame."""
+    task, session = situation.working()
+    situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, task)
+        assert row is not None
+        effects.org_frame(row.org_id, "session", session_rows.session_frame(connection, session))
+        refresh_task(connection, row, situation.hub.clock(), HUB, effects)
+        again = Effects()
+        connection.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", (session,))
+        refresh_task(connection, row, situation.hub.clock(), HUB, again)
+    for recorded, kind in ((effects, "rest"), (again, "work")):
+        frames = [data["session"] for _to, name, data, _wg in recorded.frames if name == "session"]
+        assert [(frame["session_id"], frame["meaning"]["kind"]) for frame in frames] == [(session, kind)]
+
+
 def test_the_task_names_the_continuation_whichever_record_wins(situation: Situation) -> None:
     task, session = situation.working()
     assert _get(situation, task)["retry_at"] is None
@@ -587,7 +1005,7 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     assert _get(situation, task)["retry_at"] is None  # the runner reported no continuation yet
     due = situation.hub.clock() + timedelta(minutes=3)
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
-    assert situation.refresh(task)
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
     body = _get(situation, task)
     assert (body["attention"]["category"], body["attention"]["reason"]) == ("blocked", "model_retry")
     assert body["retry_at"] == body["attention"]["wait_until"] == format_time(due)
@@ -732,7 +1150,8 @@ def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_tu
     situation.step(session, "idle")
     situation.step(child, "idle", "model_overloaded")
     body = _get(situation, task)
-    assert (body["task"]["state"], body["task"]["state_reason"]) == ("idle", "model_overloaded")
+    # the runner's report of the continuation is still expected: the task waits for nothing else (ADR-4759)
+    assert (body["task"]["state"], body["task"]["state_reason"]) == ("pending", "model_retry")
     assert body["main_stop"] is None
     # the main session's own refusal is named, and its end takes it away
     situation.step(session, "working")

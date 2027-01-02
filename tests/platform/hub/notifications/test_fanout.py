@@ -5,12 +5,17 @@ and its device one `ping` hint, and the audit row `whiteboard.notify` (03-api.md
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.notifications import rules, signals
+import pytest
+
+from agent_hub.db import kept
+from agent_hub.notifications import pings, rules, signals
 from agent_hub.push import store
 from agent_hub.stream import publish
+from agent_runner.reconcile import engine
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Scene
@@ -57,7 +62,7 @@ def test_each_frame_carries_the_recipients_unread_count(
         board.posted(scene.writer, board.entry(scene.writer), notify=[True])
         signals.wait()
         assert [item.data["unread"] for item in _frames(published, "notification")[-2:]] == [expected, expected]
-    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json()["unread"] == 0
     board.posted(scene.writer, board.entry(scene.writer), notify=[True])
     signals.wait()
     frames = {str(item.audience.id): item.data["unread"] for item in _frames(published, "notification")[-2:]}
@@ -82,7 +87,7 @@ def test_the_count_of_a_frame_is_read_after_the_commit(
         written = rules.row(found)
         assert store.unread(writing, UUID(reader.id)) == 2  # what the writing transaction sees
         # meanwhile the reader marks every row read (the row being written is not committed yet)
-        assert reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+        assert reader.browser.post("/v1/notifications/read", json={"all": True}).json()["unread"] == 0
     rules.publish_rows([written], hub.pool)
     (frame,) = _frames(published, "notification")
     assert frame.data["unread"] == 1 == reader.browser.get("/v1/me").json()["unread_notifications"]
@@ -290,5 +295,376 @@ def test_pings_of_a_stopping_session_stay_listed(board: Board, hub: HubHarness) 
     board.posted(scene.writer, board.entry(scene.writer), notify=[True])
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (session,))
-    pings = Fleet(scene.world).client(scene.device).get("/v1/device/state").json()["pings"]
-    assert [ping["session_id"] for ping in pings] == [session]
+    listed = Fleet(scene.world).client(scene.device).get("/v1/device/state").json()["pings"]
+    assert [ping["session_id"] for ping in listed] == [session]
+
+
+def test_given_up_wakes_leave_room_for_newer_pings(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full page holds the newest open wake and the newest whiteboard ping although older ones and wakes the hub gave
+    up wait too; the given-up ones come last (to-do of ADR-4685)."""
+    scene = board.scene
+    _task, session = _session(scene)
+    names = ("gave-up-1", "gave-up-2", "entry-1", "entry-2", "wake-1", "wake-2")  # from the oldest to the newest
+    with hub.pool.connection() as connection, connection.transaction():
+        for age, name in enumerate(names):
+            step, gave_up = not name.startswith("entry"), name.startswith("gave-up")
+            at = hub.clock() - timedelta(minutes=len(names) - age)
+            connection.execute(
+                "INSERT INTO hub.session_ping"
+                " (id, session_id, kind, level, ref, created_at, attempts, gave_up_at, gave_up_reason)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    session,
+                    "operation.finished" if step else "whiteboard.entry",
+                    None if step else "workgroup",
+                    name,
+                    at,
+                    1 if step and name != "wake-2" else None,  # that one was not asked for yet
+                    at if gave_up else None,
+                    "undelivered" if gave_up else None,
+                ),
+            )
+
+    assert _page(board, hub) == ["wake-1", "wake-2", "entry-1", "entry-2", "gave-up-1", "gave-up-2"]
+    monkeypatch.setattr(pings, "STATE_LIMIT", 3)
+    assert _page(board, hub) == ["wake-1", "wake-2", "entry-2"]
+    monkeypatch.setattr(pings, "STATE_LIMIT", 5)  # the last place goes through the given-up ones
+    pages = _rounds(board, hub, 2)
+    assert all(page[:4] == ["wake-1", "wake-2", "entry-1", "entry-2"] and len(page) == 5 for page in pages)
+    assert {page[4] for page in pages} == {"gave-up-1", "gave-up-2"}
+
+
+def test_more_given_up_wakes_than_a_page_holds_hide_no_newer_ping(board: Board, hub: HubHarness) -> None:
+    """More than `STATE_LIMIT` older wakes the hub gave up stay undelivered for good: the newest wake and the newest
+    whiteboard ping are listed on every page all the same, the newest given-up ones fill the front of the page, and the
+    older ones have their turn in its last part."""
+    scene = board.scene
+    _task, session = _session(scene)
+    given_up = pings.STATE_LIMIT + 100
+    insert = (
+        "INSERT INTO hub.session_ping"
+        " (id, session_id, kind, level, ref, created_at, attempts, gave_up_at, gave_up_reason)"
+    )
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            f"{insert} SELECT md5('given-up-' || n)::uuid, %s, 'operation.finished', NULL, 'given-up-' || n,"
+            " %s - make_interval(secs => 10000 - n), 3, %s, 'undelivered' FROM generate_series(1, %s) n",
+            (session, now, now, given_up),
+        )
+        for kind, level, ref in (("operation.finished", None, "wake"), ("whiteboard.entry", "workgroup", "entry")):
+            connection.execute(
+                f"{insert} VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, NULL)",
+                (new_id(), session, kind, level, ref, now, None if level else 1),
+            )
+    front = pings.STATE_LIMIT - pings.STATE_LIMIT // pings.TURNING_SHARE
+    newest = [f"given-up-{n}" for n in range(given_up - front + 3, given_up + 1)]
+    pages = _rounds(board, hub, given_up + 2 - front)
+    assert len(pages[0]) == pings.STATE_LIMIT  # the last turn of a round shows the rest, here fewer than it could
+    for page in pages:
+        assert (page[:2], page[-len(newest) :]) == (["wake", "entry"], newest)
+    assert {ref for page in pages for ref in page} == {"wake", "entry", *(f"given-up-{n + 1}" for n in range(given_up))}
+
+
+def _waiting(hub: HubHarness, session: str, name: str, count: int, *, entry: bool = False, age: int = 0) -> None:
+    """`count` undelivered pings `<name>-<n>` of the session, a second apart, the newest (`n` = `count`) `age` seconds
+    old: open wakes, or whiteboard pings (`entry`)."""
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
+            " SELECT md5(%(name)s::text || '-' || n)::uuid, %(session)s::uuid, %(kind)s, %(level)s,"
+            " %(name)s::text || '-' || n,"
+            " %(now)s::timestamptz - make_interval(secs => %(age)s + %(count)s - n)"
+            " FROM generate_series(1, %(count)s::int) n",
+            {
+                "name": name,
+                "session": session,
+                "kind": "whiteboard.entry" if entry else "operation.finished",
+                "level": "workgroup" if entry else None,
+                "now": hub.clock(),
+                "age": age,
+                "count": count,
+            },
+        )
+
+
+def _page(board: Board, hub: HubHarness, *, after: float = 0) -> list[str]:
+    """The refs of the page the scene's device gets `after` seconds: what `GET /v1/device/state` reads and stores for
+    it. The read alone changes nothing, so a second one gives the same page."""
+    now, device = hub.clock() + timedelta(seconds=after), UUID(board.scene.device.id)
+    with hub.pool.connection() as connection:
+        rows = kept.rows(connection, pings.undelivered_read(device, now))
+        page = pings.listed(rows)
+        assert page == pings.undelivered(connection, device, now)
+        turn = pings.next_turn(rows, now)
+        if turn is not None:
+            pings.keep_turn(connection, device, turn)
+    assert len({item["ping_id"] for item in page}) == len(page) <= pings.STATE_LIMIT
+    return [item["ref"] for item in page]
+
+
+def _two_rounds(left_out: int, distance: int = pings.TURN_SECONDS) -> int:
+    """The seconds of two rounds through `left_out` pings for a device that reads every `distance` seconds: a turn goes
+    on until the first read after its end, the first one of a round lasts up to twice as long, and the next round
+    begins with the read after that."""
+    turns = -(-left_out // (pings.STATE_LIMIT // pings.TURNING_SHARE))
+    turn, first = (-(-seconds // distance) * distance for seconds in (pings.TURN_SECONDS, 2 * pings.TURN_SECONDS))
+    return 2 * (first + (turns - 1) * turn + distance)
+
+
+def _rounds(board: Board, hub: HubHarness, left_out: int, *, begin: int = 0) -> list[list[str]]:
+    """The pages of two rounds through the `left_out` pings from `begin` on, one read per turn; nobody acknowledges any
+    of them."""
+    end = begin + _two_rounds(left_out)
+    return [_page(board, hub, after=after) for after in range(begin, end, pings.TURN_SECONDS)]
+
+
+@pytest.mark.parametrize("hold", ["credit_exhausted", "budget_exceeded", "refused turn"])
+def test_the_wakes_of_a_session_that_holds_its_prompts_hide_no_other_ping(
+    board: Board, hub: HubHarness, hold: str
+) -> None:
+    """A session that holds its prompts keeps its wakes open without an attempt and without an end: more than a page of
+    them, all newer, hides neither an older whiteboard ping nor an older wake of other sessions, and they still fill
+    the room that is left. When the hold ends, its newest wake is listed and the others still are."""
+    _task, held = _session(board.scene, state="idle")
+    _task, other = _session(board.scene)
+    hold_sql = "UPDATE hub.session SET state_reason = %s, retry_wait_until = %s WHERE id = %s"
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            hold_sql, (None, hub.clock() + timedelta(hours=1), held) if hold == "refused turn" else (hold, None, held)
+        )
+    newest = pings.STATE_LIMIT + 100
+    _waiting(hub, held, "held", newest)
+    _waiting(hub, other, "entry", 1, entry=True, age=86_400)
+    _waiting(hub, other, "wake", 1, age=86_400)
+    listed = _page(board, hub)
+    assert len(listed) == pings.STATE_LIMIT
+    assert {"entry-1", "wake-1", f"held-{newest}"} <= set(listed)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(hold_sql, (None, None, held))
+    listed = _page(board, hub)
+    assert len(listed) == pings.STATE_LIMIT
+    assert {"entry-1", "wake-1", f"held-{newest}"} <= set(listed)
+
+
+def test_a_session_suspended_without_a_reason_holds_nothing_while_its_access_order_waits(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reason the session is not paused for model quota, so its wake goes before the newer ones of a session
+    that holds its prompts."""
+    _task, held = _session(board.scene, state="idle")
+    _task, plain = _session(board.scene, state="suspended")
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET state_reason = 'credit_exhausted' WHERE id = %s", (held,))
+        connection.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", (plain,))
+        connection.execute(
+            "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+            " VALUES (%s, 1, NULL, NULL, NULL, jsonb_build_object('until', NULL, 'dfx_choice', false), '{}', true, %s)"
+            " ON CONFLICT (session_id) DO UPDATE SET seq = hub.session_access.seq + 1, kind = NULL, source = NULL,"
+            " key = NULL, wait = EXCLUDED.wait",
+            (plain, hub.clock()),
+        )
+    _waiting(hub, held, "held", 3)
+    _waiting(hub, plain, "plain", 1, age=3600)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 1)
+    assert _page(board, hub) == ["plain-1"]
+
+
+def test_every_kind_and_every_session_has_its_turn_on_a_full_page(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session with many newer pings of both kinds hides no older one of another session, and a resting session,
+    which reads a whiteboard ping only with its next prompt, gives way in the same turn."""
+    _task, busy = _session(board.scene)
+    _task, quiet = _session(board.scene, state="idle")
+    _waiting(hub, busy, "busy-wake", 10)
+    _waiting(hub, busy, "busy-entry", 10, entry=True)
+    _waiting(hub, quiet, "quiet-wake", 1, age=3600)
+    _waiting(hub, quiet, "quiet-entry", 1, entry=True, age=3600)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)  # two of them go through the pings left out
+    front = ["quiet-wake-1", "busy-wake-9", "busy-wake-10", "quiet-entry-1", "busy-entry-9", "busy-entry-10"]
+    for page in _rounds(board, hub, 16):
+        assert ([ref for ref in page if ref in front], len(page)) == (front, 8)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 2)
+    _waiting(hub, quiet, "new-entry", 1, entry=True)
+    assert _page(board, hub) == ["busy-wake-10", "busy-entry-10"]
+
+
+def test_the_close_of_an_open_step_is_listed_as_a_wake(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ping that a person closed a step a resting session recorded has the end of the step and wakes the session:
+    newer whiteboard entries of other sessions hide it on no page, while a ping of an entry of a task stays one."""
+    step, _session_of_it = _session(board.scene)
+    _task, resting = _session(board.scene, state="idle")
+    _task, busy = _session(board.scene)
+    entry = new_id()
+    with hub.pool.connection() as connection, connection.transaction():
+        at = hub.clock() - timedelta(hours=1)
+        for ref, ended in ((step, at), (entry, None)):
+            connection.execute(
+                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s, %s)",
+                (new_id(), resting, str(ref), at, ended),
+            )
+    _waiting(hub, busy, "entry", 10, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 2)
+    assert _page(board, hub) == [str(step), "entry-10"]
+
+
+def test_a_kind_alone_takes_the_whole_page(board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The share of a kind is no fixed part: what the other kind does not need is not left empty."""
+    _task, session = _session(board.scene)
+    _waiting(hub, session, "entry", 10, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 6)
+    pages = _rounds(board, hub, 5)
+    assert all(page[1:] == [f"entry-{n}" for n in range(6, 11)] for page in pages)
+    assert {page[0] for page in pages} == {f"entry-{n}" for n in range(1, 6)}
+
+
+def _stalled(board: Board, hub: HubHarness) -> tuple[str, str]:
+    """A page of eight pings nobody acknowledges: the newer closes of an open step for four suspended sessions whose VM
+    finds no room, and newer whiteboard pings of four resting ones. Behind it waits an older close of a step for a
+    resting session that can run. The refs of the newer closes' step and of the older one."""
+    newer, older = (_session(board.scene)[0] for _ in range(2))
+    suspended = [_session(board.scene, state="suspended")[1] for _ in range(4)]
+    resting = [_session(board.scene, state="idle")[1] for _ in range(4)]
+    _task, runnable = _session(board.scene, state="idle")
+    with hub.pool.connection() as connection, connection.transaction():
+        for session, ref, age in (*((session, newer, 60) for session in suspended), (runnable, older, 7200)):
+            at = hub.clock() - timedelta(seconds=age)
+            connection.execute(
+                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s, %s)",
+                (new_id(), session, ref, at, at),
+            )
+    for number, session in enumerate(resting):
+        _waiting(hub, session, f"entry-{number}", 1, entry=True, age=60)
+    return newer, older
+
+
+@pytest.mark.parametrize("distance", [30, 31, 45, 60, 75, 90])
+def test_an_older_close_behind_a_stalled_page_is_listed_without_an_acknowledgement(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, distance: int
+) -> None:
+    """The page is read again and again and nobody acknowledges anything: the older close of the session that can run is
+    listed within two rounds, whatever the distance between two reads is, and comes again later."""
+    _newer, older = _stalled(board, hub)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    bound = _two_rounds(3, distance)
+    pages = {after: _page(board, hub, after=after) for after in range(0, 2 * bound, distance)}
+    assert {len(page) for page in pages.values()} == {7, 8}  # two of the three left out, then the third
+    assert any(older in page for after, page in pages.items() if after < bound)
+    assert any(older in page for after, page in pages.items() if after >= bound)
+    assert board.rows("SELECT count(*) FROM hub.session_ping WHERE delivered_at IS NOT NULL") == [(0,)]
+
+
+def test_a_fresh_wake_is_on_every_page_while_a_stalled_one_turns(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turning part takes no place of a fresh ping: a wake and a whiteboard ping written now are on the next page
+    and on every later one of the round."""
+    _stalled(board, hub)
+    _task, session = _session(board.scene, state="idle")
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    assert len(_page(board, hub)) == 8
+    _waiting(hub, session, "fresh-wake", 1)
+    _waiting(hub, session, "fresh-entry", 1, entry=True)
+    assert all({"fresh-wake-1", "fresh-entry-1"} <= set(page) for page in _rounds(board, hub, 5))
+
+
+def test_a_given_up_wake_behind_unread_entries_of_resting_sessions_is_listed(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device that comes back gets the wake the hub gave up although more unread whiteboard entries than a page holds
+    wait for sessions that rest."""
+    _task, resting = _session(board.scene, state="idle")
+    _task, missed = _session(board.scene, state="idle")
+    _waiting(hub, resting, "entry", 20, entry=True)
+    _waiting(hub, missed, "given-up", 1, age=7200)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.session_ping SET gave_up_at = %s, gave_up_reason = 'device_offline' WHERE session_id = %s",
+            (hub.clock(), missed),
+        )
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    assert any("given-up-1" in page for page in _rounds(board, hub, 15))
+
+
+def test_a_round_grows_with_the_pings_left_out(board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A round has a turn for each of the pings left out, also after one more was written."""
+    _task, session = _session(board.scene, state="idle")
+    _waiting(hub, session, "entry", 40, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    expected = {f"entry-{n}" for n in range(1, 41)}
+    pages = _rounds(board, hub, 34)
+    assert {ref for page in pages for ref in page} == expected
+    assert all(len(page) == 8 for page in pages)
+    _waiting(hub, session, "newer", 1, entry=True)
+    assert {ref for page in _rounds(board, hub, 35, begin=_two_rounds(34)) for ref in page} == {*expected, "newer-1"}
+
+
+@pytest.mark.parametrize("distance", [30, 31, 33, 45, 55, 66, 89, 90])
+def test_reads_at_any_distance_up_to_a_turn_list_every_ping_within_two_rounds(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, distance: int
+) -> None:
+    """Many more pings are left out than two turns hold (34 with two at each turn): with every steady rhythm of the
+    reads each of them is listed within the bound."""
+    _task, session = _session(board.scene, state="idle")
+    _waiting(hub, session, "entry", 40, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    pages = [_page(board, hub, after=after) for after in range(0, _two_rounds(34, distance), distance)]
+    assert {ref for page in pages for ref in page} == {f"entry-{n}" for n in range(1, 41)}
+
+
+@pytest.mark.parametrize("distance", [180, 270, 300, 540])
+def test_a_slow_device_gets_another_turn_with_every_read(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, distance: int
+) -> None:
+    """Six pings left out need three turns. A device that reads less often than once per turn skips none: the turn goes
+    on from the last ping it was shown, so after two rounds of reads it got each of them."""
+    _task, session = _session(board.scene, state="idle")
+    _waiting(hub, session, "entry", 12, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 8)
+    pages = [_page(board, hub, after=read * distance) for read in range(8)]
+    assert {ref for page in pages for ref in page} == {f"entry-{n}" for n in range(1, 13)}
+
+
+def test_a_turn_lasts_as_long_as_a_runner_with_a_run_of_a_minute_needs_between_two_reads() -> None:
+    """A runner stores the pings of a state at the end of a run, so it applies a page of every turn while its runs take
+    up to a minute."""
+    assert engine.PERIOD_S + 60 == pings.TURN_SECONDS
+
+
+def test_every_ping_gets_its_page_while_the_held_ones_stay(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Page after page is delivered, the first acknowledgement of each page twice: every ping of a session that can take
+    it was listed in the end, although the held ones are never delivered."""
+    _task, held = _session(board.scene, state="idle")
+    sessions = [_session(board.scene)[1] for _ in range(3)]
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET state_reason = 'credit_exhausted' WHERE id = %s", (held,))
+    _waiting(hub, held, "held", 20)
+    expected: set[str] = set()
+    for number, session in enumerate(sessions):
+        for name, entry in ((f"wake-{number}", False), (f"entry-{number}", True)):
+            _waiting(hub, session, name, 3, entry=entry, age=3600 * number)
+            expected |= {f"{name}-{n}" for n in range(1, 4)}
+    monkeypatch.setattr(pings, "STATE_LIMIT", 4)
+    seen: set[str] = set()
+    for _ in range(6):  # 18 pings, three at the front of a page
+        page = [ref for ref in _page(board, hub) if not ref.startswith("held")]
+        assert not seen & set(page)
+        seen |= set(page)
+        with hub.pool.connection() as connection, connection.transaction():
+            for refs in (page[:1], page):
+                connection.execute(
+                    "UPDATE hub.session_ping SET delivered_at = %s WHERE ref = ANY(%s) AND delivered_at IS NULL",
+                    (hub.clock(), refs),
+                )
+    assert seen == expected
+    assert all(ref.startswith("held") for ref in _page(board, hub))

@@ -54,7 +54,7 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 5. Nobody reopened the task since that turn began.
 6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
 7. No to-do of it is open.
-8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
+8. The early-stop check has no case for that turn end, or found it legitimate, no early stop of an earlier turn is unsettled, and the guest proved that it checked that end (section 7).
 9. No wake for what that turn left at work may still come (`agent_hub.tasks.pending.unread_sql`).
    An operation or a subagent that ended after the turn wakes the agent, which has not read the result before: the record is `blocked/result_unread`, and the next turn ends it.
    The rule of the ended pull requests asks the same, since that wake may arrive after the merge.
@@ -102,6 +102,8 @@ Both jobs run every minute, and each reads its candidates with one statement ove
 - A pass looks at a task only during five minutes after something of it changed or its waiting time passed: its state, its attention record, a to-do, or the bound of an undelivered wake.
 - An event elsewhere that may have finished a resting task names it and begins the pass at once (`agent_hub.tasks.looks`, `agent_hub.tasks.signals`): a final decision of the early-stop check, the end of a pull request the task took part in, the return of its device, the report of its rest (section 8) and a change of its working mode.
   An event names a task only; the pass decides from the rows as they are.
+  The return of a device and the end of a pull request name a task without an open to-do once it rested 15 minutes, because no close is due before, and one with an open to-do at any time, because its wake is due two minutes after the end of the turn.
+  A change of the working mode names its own task at any time, also without a to-do.
 - Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a lost event and for a hub that did not run.
   What that look alone finds is logged as an error, because the event that should have shown it was lost ([E-105](../KONZEPT.md#e-105)).
   The first hour of a hub process is excepted, since it makes up for the time no hub ran.
@@ -146,17 +148,31 @@ Every rule that closes a task shares one check of it (`agent_hub.tasks.completio
 A turn that ends with a question in plain text, an announced step or open work has not finished its task.
 The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to-the-end.md)) and the hub keeps it as a case.
 
-- After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the turn as its beginning.
+- An early stop holds its task until something settles it, whatever turns follow.
+  The newest early stop of the task's main sessions counts, and one of these settles it:
+  - a later turn whose end the guest checked without a finding, while the last instruction of a person asked for work (`session.turn_checked {scope: work}`, `hub.session.worked_turn_seq`): a continuation of the hub or a person's order to go on; a later session of the task counts as well;
+  - the hub's decision that the end was `legitimate`, or that the session has rules of its own for when it rests;
+  - a close of the task after the stopped turn ended, also when the hub received the case later: who opens it again asks for something new.
+- What settles none: the answer to a mere question, a plan or a stop (`scope: only`), a turn of the platform after it, a turn whose end nobody checked, and a report of an older guest or runner that names no scope.
+  A person who asks for the state after an early stop has not said that the work is done.
+- So the task never waits without a reason and an end: its record names the early stop, or `blocked/end_unchecked` where nobody checked the last turn, and a person's order to go on, the agent's own report or a close of the task ends it.
+- After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the last turn as its beginning.
   Like most `blocked` records it tells the task's owner once.
-- A case the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
+- A case of the last turn the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
-  The agent's own report still does: with it, the agent named the end.
-- The absence of a case proves nothing by itself: the session may have started without the rule, the guest's process may have started again, the report named an ambiguous time, or the switch `work_through` is off.
+  The agent's own report still does when the agent made it after the stopped turn, whatever the scope of its turn: with it, the agent named the end of the work that stop left open.
+  A report made before or in the stopped turn does not close a task with that record.
+- The guest keeps what the last instruction of a person asked for, as the one word `work` or `only`, in its journal database, so a wake after a suspend, a stop of the VM or a restart of its control process is checked like any other turn.
+  Before, every wake after a stop of the VM for idleness stayed `blocked/end_unchecked`.
+- After a restored checkpoint, and after a start without the rule, that word is unknown, because an instruction may have come elsewhere.
+  The guest then reads the turn as strictly as one of work: a finding is an early stop, and a clean end is checked but settles no earlier early stop.
+  The word was not added to the checkpoint, since runners refuse a checkpoint with a key they do not know.
+- The absence of a case proves nothing by itself: the session may have started without the rule, its guest may be older, the check may have failed, the report named an ambiguous time, or the switch `work_through` is off.
   That switch is on in every environment (`agent_hub/features.json`), and it exists per environment only, so no organization can switch it off.
-  The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
+  The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule, scope}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
 - A turn with neither a case nor that proof is `blocked/end_unchecked` and is not closed as a delivered result.
-  The rule of the ended pull requests closes it as before, since the merge is its proof.
+  The rule of the ended pull requests closes it as before, since the merge is its proof, unless an earlier early stop is not settled.
 - An older guest or runner sends no such report, so its turns stay unchecked; the version of a runner decides nothing here.
 - The job `contexts.pulls_done` writes both records, since time makes them and no event; the page, the CLI and the Agent API read the one stored row.
 
@@ -172,20 +188,74 @@ The first of these that holds keeps the task open and is the reason of its recor
 |---|---|---|
 | `pull_missing` | a session changed a repository, and no pull request of the task is open or merged | a pull request, or a person closes the task |
 | `files_unknown` | the device has not reported this rest, cannot say what git holds, or a subagent with files of its own is live | the report of the device, or the end of the subagent |
-| `terminal_open` | a terminal is attached | it is closed |
+| `terminal_open` | a terminal is attached, or was and the workspace is not checked since | it is closed, and the device reports the next check |
 | `files_unsaved` | files or commits git does not hold | they are pushed, or a person closes the task |
 
-- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal}`, once after the checkpoint of the turn's end and again when an answer changes.
+- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal, attaches}`, once after the checkpoint of the turn's end and again when an answer changes.
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
-  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists.
+  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the session is idle or suspended and its VM exists.
+  A session that ended is not asked again, nor one that is or was the main orchestrator.
+  Asking ended sessions by the same schedule was not chosen: a device adds no retry of its own ([ADR-820](820-a-device-decides-nothing.md)), and the end of the session was its last request.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
+  That holds only when no report is queued behind the transitions of a later turn.
+  So the runner queues each report in a transaction of its own that first locks the row of the session and reads it again; the begin and the end of a turn write the same row in the transaction of their transitions, and the outbox numbers its items in the order of the commits.
+  A number of the turn in the report was not chosen: it would repeat what the order already proves, and the hub would need a second count of turns.
+- An open terminal holds the task before anybody can type into it.
+  The device counts each terminal of a main session in its store before it grants it, and names the number when it joins the tunnel (header `Agent-Terminal-Attach`).
+  The hub stores that number under the lock every close takes, and only then pairs the two ends; a task that was closed first refuses the join.
+  The hold ends with a report that covers the number (`attaches`), which the runner sends only after the terminal is gone and the workspace was checked again.
+  So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
+  A time limit for the hold was not chosen, since a person may think longer than any limit.
+- The session of a main orchestrator is a main session like every other here: its terminal is counted, and nobody gets it before the hub holds the task.
+  An exception was not chosen: the delivered result leaves an orchestrator's task open, but the other two rules do not, and a session may have reported `git` before it became the orchestrator.
+  No checkpoint is ever taken of it ([05-runner.md](../spec/05-runner.md) §17.6), so nothing can check the files the person leaves.
+  The terminal therefore ends the answer of before, and the runner reports `unknown` with the number at once: the task stays `files_unknown` until a person closes it.
+- The device grants the terminal only once the hub holds the task: it joins the tunnel first, and the hub's answer names the stored number (header `Agent-Terminal-Held`).
+  Without that answer nobody gets the terminal: the hub is of an older release (`flow_unavailable`), or it cannot be reached (`upstream_unreachable`).
+  The window names the reason and tries again by itself.
+- Nothing else counts as the proof, since each other sign can be there while the hold is not:
+  - a hub with `contexts.api` 4 from before this header stores the number, but forgets a session that never worked as soon as a report covers its terminal;
+  - an acknowledged report may have been rejected, because the outbox of the device moves on behind a rejected item as well;
+  - an open task in the device state is open only at that moment.
+- A hub that closes no task by itself (`contexts.api` below 3) is refused like every older one.
+  The device cannot tell it apart safely: the number it read may be old, and a hub updated later knows nothing of the terminal and would leave out a session that never worked, with the files the person left.
+- The release brings the hub before the runners, so the refusal appears only beside a hub that was set back, and ends with its update.
+- A stored hold changes what the record says, so the join announces it (`terminal.held`) and the record and its frame follow after the commit, outside the request ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 6).
+  The report that ends the hold derives the record itself.
+- Git holds a file only with its content, its execute bit and its type: a tracked file whose execute bit changed, or that became a link, is unsaved like one whose content changed (`files_unsaved`).
+  The runner keeps the executable files of the commit a directory stands on and sends them with the export.
+  Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
+  This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
+  The modes go as one bit per path (`CONTEXT-MODE-BITS`), since the paths by name could take a large repository over the limit of the request, and then nothing of it was counted.
+  When the bits do not fit the names are tried, which are shorter for few executable files.
+  Known modes that fit in no form the guest takes leave the workspace uncounted (`files_unsaved`), which also holds the switch of the VM: without the modes a changed execute bit would count as saved, and the switch would delete the only copy.
+  A `git` stored before the update may rest on contents alone, so the update ends each one: the device reports `unknown` at once, behind every report that still waits, and then checks the workspace again while its VM exists.
+  The queued correction triggers that check, not a time: the runner orders nothing by a schedule of its own.
+  The old answer of a session that ended before the update is not checked again: the session may have been the main orchestrator, which is never checkpointed.
+  It stays `files_unknown`, like a resting session whose VM is gone; a person closes its task.
+  A checkpoint still due for such a session stays due where the verified log of its organization says that it is not private, since only a private organization has an orchestrator: otherwise the next session of the task would lose the conversation.
+  It also stays due on a device of an organization itself, where no session can be the orchestrator, and for a session without a mark that ended after the runner began to keep the lasting mark.
+  The order of the transactions in the runner's store decides that, not a stored time, because the clock of a device can be set back; the data model lists every kind of session (`runner.orchestrator_session`).
+  A session whose row was written again since the mark came proves no order and keeps its due checkpoint too.
+  Everywhere else it ends; the next session continues from the newest one taken before and from the messages of the task.
+  A checkpoint taken before the update still goes up, and when the hub dropped its interrupted upload the cached archive is sent again as a new object, without an export.
+  The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session still gets the last checkpoint its end asks for.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
-- A task whose main sessions never worked has no files and needs no proof.
-- The booking of the agent's own report at the end of its turn stays as it is: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+- A task whose main sessions never worked and never had a terminal has no files and needs no proof.
+  A terminal changes that: its person may leave files in a session that never worked, so the session counts until a report that covers the terminal says that git holds them all.
+  After that report it counts no more, so it hides no unsaved files of an earlier session.
+- The booking of the agent's own report at the end of its turn needs no proof: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+  Only the transition that ends the reporting turn itself is that booking (`working` to `idle`, and not a turn that was cut).
+  Every later refresh of the task asks for the proof, whatever caused it: a suspension of the resting session, the end of an operation or of a subagent, or the end of a wait for a pull request.
+  The hub looks again right after the device's report of the rest, so a clean task closes without waiting for the next pass.
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
+  A runner whose report names no `attaches` proves nothing either: its tasks stay `files_unknown`.
+  A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
+- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal.
+  A session whose VM is stopped stays `files_unknown` until the VM runs again.
 
 These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) are no result:
 
@@ -209,16 +279,16 @@ For every row a person can close the task at once, and the close by the hub foll
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
 | A silent device | every rule | the return of the device; a retired one never returns, so a person closes the task |
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
-| `ended_early`: the turn stopped before its work was finished | delivered result, ended pull requests | the next turn, or the check's decision that the end was legitimate; no limit |
-| `end_unchecked`: nobody checked the end of the turn | the delivered result | the next checked turn; no limit |
+| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests, an own report made before that turn ended | a later turn checked as the end of work, or the check's decision that the end was legitimate (section 7); no limit |
+| `end_unchecked`: nobody checked the end of the turn | the delivered result; the ended pull requests only with an earlier early stop that is not settled | the next checked turn, with such an early stop one that was checked as the end of work; no limit |
 | `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives the wake up after the times below the table |
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
 | `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
 | `pull_missing` | every later close | a pull request of the task; no limit |
-| `terminal_open` | every later close | the person who closes the terminal; no limit |
+| `terminal_open` | every later close | the person who closes the terminal, and the check of the device after it; no limit |
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
-| `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
+| `files_unknown`, a dropped checkpoint | every later close | the device, every hour while the session is idle or suspended and the VM exists; after its end a person |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
 | `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |
@@ -235,8 +305,10 @@ For every row a person can close the task at once, and the close by the hub foll
   This holds for an operation of an ended session too; there is no limit for `executing` in the mode `coordinator`.
 - The hub gives up a wake after 22 minutes while the device is online and after one hour while it is offline, at most about 90 minutes when it changes.
   There is no limit while the session holds its prompts on purpose (credit, budget, model quota).
-- The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, or when the VM is gone before it answered.
-- "Every later close" are the three rules of section 8; the booking of the agent's own report at the end of its turn asks none of these questions.
+- The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, when the file modes of a repository cannot be compared, or when the VM is gone before it answered.
+  The modes are known again after the next `github.checkout` on an updated device.
+  It can never say it for the session of a main orchestrator after a terminal; a person closes that task.
+- "Every later close" are the three rules of section 8; the booking of the agent's own report by the transition that ends its turn asks none of these questions, and every later booking of it asks all of them.
 - The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
 
 ## Consequences
@@ -256,7 +328,10 @@ For every row a person can close the task at once, and the close by the hub foll
 - Where an environment switched `work_through` off, no turn there would be checked: no task without a pull request would close as a delivered result, and each would count as stuck and unknown after 15 minutes.
   Tasks whose pull requests all ended would still close.
 - Tasks of ended pull requests closed without a look at the device before; one with a live subagent, a result its agent has not read, unsaved files or a device not updated yet now stays open with its reason.
-- The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
+- The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes unless an earlier early stop is not settled.
+- A task whose agent stopped early and whose person then only asked for the state stays open although the platform wakes its agent later: those turns keep the scope of the question.
+  The person's next order to work, the agent's own report or a close ends it.
+- An open task with an early stop from before this rule stays open until its next turn on an updated device: whether a turn since then ended work was not kept.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
 
 ## Alternatives

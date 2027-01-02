@@ -114,11 +114,26 @@ describe('unread count', () => {
     expect(selectUnread(store.getState())).toBe(0);
   });
 
+  it('ends a notice the hub marked read by itself, with its toast and the count of the frame (ADR-4686)', () => {
+    const store = createStore();
+    setProfile(store, { unread_notifications: 0 });
+    const login = { kind: 'subscription.attention', org_id: null, target: { kind: 'subscriptions' } };
+    receive(store, frame('n1', 2, login));
+    receive(store, frame('n2', 2));
+    expect(store.getState().notifications.toasts).toEqual(['n1', 'n2']);
+    const ended = frame('n1', 1, { ...login, read_at: '2026-11-21T13:00:00.000Z' });
+    expect(applyFrame(store, 'notification', ended, 0)).toBeGreaterThan(0);
+    expect(store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T13:00:00.000Z');
+    expect(store.getState().notifications.rows.n2!.read_at).toBeNull();
+    expect(store.getState().notifications.toasts).toEqual(['n2']);
+    expect(selectUnread(store.getState())).toBe(1);
+  });
+
   it('takes the count of the read answer when rows are marked read, one by one or all', () => {
     const store = createStore();
     setProfile(store, { unread_notifications: 1 });
     putPage(store, [notification('n1'), notification('n2'), notification('n3', { read_at: 'x' })], null);
-    markRead(store, ['n1', 'n3', 'unknown'], '2026-11-21T13:00:00.000Z', 4);
+    markRead(store, ['n1', 'n3', 'unknown'], '2026-11-21T13:00:00.000Z', { count: 4, at: null });
     expect(store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T13:00:00.000Z');
     expect(store.getState().notifications.rows.n3!.read_at).toBe('x');
     expect(selectUnread(store.getState())).toBe(4);
@@ -128,12 +143,37 @@ describe('unread count', () => {
     expect(selectUnread(store.getState())).toBe(4);
     receive(store, frame('n4', 5));
     expect(selectUnread(store.getState())).toBe(5);
-    markAllRead(store, 'end', 0);
+    markAllRead(store, 'end', { count: 0, at: null });
     expect(selectUnread(store.getState())).toBe(0);
     expect(Object.values(store.getState().notifications.rows).every((row) => row.read_at !== null)).toBe(true);
     expect(store.getState().notifications.rows.n3!.read_at).toBe('x');
     markAllRead(store, 'again', null);
     expect(selectUnread(store.getState())).toBe(0);
+  });
+
+  it('shows the count counted last when a frame and a read answer overtake each other', () => {
+    const store = createStore();
+    setProfile(store, { unread_notifications: 1 });
+    putPage(store, [notification('n1')], null);
+    const counted = (id: string, unread: number, at: unknown) => ({ ...frame(id, unread), counted_at: at });
+    receive(store, counted('n2', 1, 20));
+    // the answer of a marking that counted before the frame marks its row and leaves the bell
+    markRead(store, ['n1'], '2026-11-21T13:00:00.000Z', { count: 0, at: 10 });
+    expect(store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T13:00:00.000Z');
+    expect(selectUnread(store.getState())).toBe(1);
+    markAllRead(store, 'end', { count: 0, at: 30 });
+    expect(selectUnread(store.getState())).toBe(0);
+    // a late frame counted before that marking adds its row and leaves the bell
+    receive(store, counted('n3', 2, 25));
+    expect(store.getState().notifications.rows.n3).toEqual(notification('n3'));
+    expect(selectUnread(store.getState())).toBe(0);
+    // a count without a time is the latest and forgets no time
+    receive(store, counted('n4', 1, 'soon'));
+    expect(selectUnread(store.getState())).toBe(1);
+    receive(store, counted('n5', 7, 29));
+    expect(selectUnread(store.getState())).toBe(1);
+    receive(store, counted('n5', 2, 30));
+    expect(selectUnread(store.getState())).toBe(2);
   });
 });
 

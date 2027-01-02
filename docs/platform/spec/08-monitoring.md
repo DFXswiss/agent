@@ -474,8 +474,11 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
   - Type: counter
   - Labels: `reason`
+- Metric: `agent_hub_git_mirror_signals_total` (signals to the Git mirror that a covered repository changed, since the start of the hub process that runs the relay; `failed` is no alert, the mirror compares itself with GitHub; hub textfile, ADR-4717, `agent_hub.gitmirror.signal`)
+  - Type: counter
+  - Labels: `outcome` (`sent`, `failed`)
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
-  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
 - Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
@@ -486,11 +489,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (decisions of a task these passes completed, not one that failed nor one of a task another transaction held) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.coordinator.passes`; every bucket and counter is written from 0 on
   - Not counted: a pass that tried no task
-  - Reading: the passes longer than a minute are `agent_hub_coordinator_pass_seconds_count - agent_hub_coordinator_pass_seconds_bucket{le="60.0"}` of the same job
+  - Buckets: 0.1, 0.5, 1, 5, 10, 20, 30, 60 and 120 seconds and `+Inf`; the hub writes `le="60.0"`, and a collector may store it as `le="60"`, so a query matches both with `le=~"60([.]0)?"`
+  - Reading: the passes longer than a minute since the start of the hub process are `agent_hub_coordinator_pass_seconds_count - ignoring (le) agent_hub_coordinator_pass_seconds_bucket{le=~"60([.]0)?"}` of the same job
+  - Reading over a period, also across a start of the hub: the queries of the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.3
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
-- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
+- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that ended at the limit of their parts with items left, which the runner sends with its next push);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
+  - The limit: at most 4 parts that hold an event or took the audit lock (`agent_hub.outbox.process.PARTS`) and beside them at most 4 quiet ones (`QUIET_PARTS`)
+  - Buckets: one per number of parts a push may store, `le` 1 to 8 (1 to 4 while a push ran at most four parts) and `+Inf`
   - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
   - Not counted: a push that stored nothing, because its first part failed, was refused, or ended before its first new item (another push holds the item's work VM, or the event asks for a reseal)
   - A push that a later part ended, by a failure or without storing an item, counts with the parts before it and not as limited
@@ -520,10 +527,14 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
-- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
-  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds and once more when the start is decided: `order` for a child on a device without its access order, `placement` for a main session the scheduler has not judged yet, an automatic attempt among them from its time on;
+  a session that waits for a named reason counts in neither;
+  both lines, 0 without such a start, while the newest measurement is at most 4 minutes old, after that only the kinds that were decided late since; hub textfile, `agent_hub.sessions.start_figures`)
   - Type: gauge
   - Labels: `kind`
+- Metric: `agent_hub_start_measured_age_seconds` (the age of the newest of these measurements; no line before the first one; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: –
 - Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
   - Type: gauge / gauge / gauge
   - Labels: none
@@ -689,8 +700,10 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - `hub.request method= route= kind= status= ms= max_ms= budget=ok|over statements= db_ms=`; `max_ms` is the maximum of the route, and `budget` is `over` when `ms` is above it
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
-  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
-  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.
+  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= turn_wait_ms= outbound_ms= outbound= in_flight=`
+  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop.
+    `turn_wait_ms` is the wait of a device call that takes the lock of the audit chain for its turn in the process (`agent_hub.audit.turns`), during which it holds no thread and no connection; of a request that ends, also cancelled, while its work still waits, it is the wait up to the request's end.
+    `outbound_ms` and `outbound` are the time and number of its calls to the log store and to GitHub.
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
@@ -699,11 +712,12 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
   - The worker threads have four lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count all lanes, `device_threads_*` the device lane alone.
   - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
+    The registrations of operations (`POST /v1/device/operations`) run on it as well: at most six at once have their turn (`agent_hub.audit.turns`), and none of them waits for a thread behind the polls.
   - The work starts (`POST /v1/device/work-start`), which every waiting start repeats every few seconds, run on a start lane of their own with half as many threads, `start_threads_*`, so a device reads and confirms the VMs placed on it without waiting behind them.
     A queue there means that many starts wait, not that a device call waits.
   - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
     So a stream opens while every thread of the device calls is taken.
-  - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
+  - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 18, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than the default maximum of 500 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
@@ -719,7 +733,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
 - **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
-  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - `prepared` and `unprepared` count the connections of the device lane (18 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
   - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
     It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.
@@ -1082,6 +1096,9 @@ The rules:
   - For: 2m
 - Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
   - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
+  - For: 0m
+- Rule: `agent-hub-start-unmeasured` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_start_measured_age_seconds) > 120` - the job `sessions.first_start` measures every 5 seconds and has not for more than 2 minutes; the rule before it then knows of no start that still waits, so its silence says nothing
   - For: 0m
 - Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
   - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
@@ -1558,7 +1575,8 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 - The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
 - Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
 - A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
-- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for three of the intervals their source was registered with, at most 26 hours.
+- An environment registered without a log store has no result of the log access at all.
 - The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
 - The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
 
@@ -1575,7 +1593,30 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
-  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted; that of `agent-runner-hub-disconnected` does not, because the hub holds since when a device is lost.
+- A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
+
+**When a rule is evaluated.**
+
+- Once a minute: every rule, because the figures they are written over are sampled once a minute.
+- With its event: `agent-runner-hub-disconnected` ([E-105](../KONZEPT.md#e-105)).
+  The signal that a device was certified, connected, lost its connection or left wakes the job `alerts.connections`, which judges this rule alone; the state is stored and told within a second.
+  Two of its passes begin at least 0.2 seconds apart, so many devices that reconnect together are at most five passes and frames a second.
+  A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
+  The job also wakes itself at the moment a pending row has lasted the rule's `for`.
+  A device is lost since its connection ended or since its last heartbeat was older than 30 s, whichever was earlier, and never before its newest certification; every pass takes that from the stored times anew.
+  It is pending for ten minutes from then on, and then firing.
+  So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
+  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
+  The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
+  Where a row it judges has a later time stored, the pass judges the states at that one, so time never runs backwards for a stored alert; the age of a heartbeat or a figure it always takes from the clock.
+  A firing period that takes the place of another begins at the very time that one ended, or with its pass when that is later.
+  In the first pass of a new release over the rows of the one before, a period that goes on can be split once into two; no device and no alert is lost by it.
+  A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
+  A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
+  On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
+- The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
+  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and, while more than 20 devices are lost, a loss and the return or leaving of a device outside the list are not logged (ADR-4754 has the table).
 
 **Inputs.**
 
@@ -1588,7 +1629,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` hold no number of their own: as the two rules do, the pass compares the longest duration of each series in 15 minutes with the largest maximum the hub wrote for the same series in that time (`agent_hub_request_limit_seconds`, `agent_hub_statement_limit_seconds`).
   Of each measurement it keeps only the durations over their maximum, each with that maximum.
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
-- The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
+- The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
 **The rules the hub evaluates (34).**
 
@@ -1654,7 +1695,11 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
 - `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
 - `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
-- `changed_at`: since when the item has this state and colour; `write` keeps it
+- `changed_at`: since when the item has this state and colour without a gap; `write` keeps it, and begins anew after the row had ended
+
+Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
+Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement.
+This also holds once that one has ended and a pass without any figure said `unknown`: the row keeps the time of its last measurement.
 
 A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
 Which items exist lives only in the database.
@@ -1668,7 +1713,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub` | `ok` green | `version`, `commit` | 60 s |
 | `database` | `ok` green | - | 60 s |
 | `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
-| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the end of the read of its status file |
 | `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
 | `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
@@ -1694,9 +1739,11 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 
 - `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
-- `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
-  It is `unknown` when the hub never evaluated and when the last evaluation has ended.
-  It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
+- `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
+  Each of these rules counts by its own row, and the line is as old as the oldest of them: a pass over one rule alone, as over the connections, never prolongs it.
+  It is `unknown` when the hub never evaluated and when one of these rows has ended.
+  The age of an evaluation only says whether it is too old: one dated after the time of the pass counts as made now, for the line and for each alert.
+  It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
   While an alert fires and every measured rule was judged, the row is absent: the alerts speak for themselves.
@@ -1720,14 +1767,17 @@ Comparing a stored time with the clock is no computation of a state at request t
 
 ### 8.4 The event
 
-A pass that wrote anything sends the frame `platform_operations` without content to every person with a live platform role, after the commit, once per pass and person.
+A pass that wrote anything sends the frame `platform_operations` without content to every platform admin, the people who may read the page, after the commit, once per pass and person.
 It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
 So new times reach an open page by the event as well, and the page never asks at an interval.
 A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+Of a later figure found before the turn (§8.1) such a row keeps the time of the measurement alone: its end stays the one the open pages know, and no frame is sent.
 
 A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
 
 - a device that connects, closes its connection or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device that connects anew while it is still online, perhaps with another runner version or name (the signal `device.renewed`)
+  - it wakes the job of the alerts as well, as `device.presence` does: the line of an alert shows the name of its device
 - a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
 - an operator's change of a device and an enrolment
 - a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
@@ -1740,11 +1790,14 @@ The job `ops.sources` has wakes of its own: every stored report, every pass of `
 It also runs at the moment the first of its items ends, and every 60 seconds as the safety net.
 How fast a source itself is noticed is the matter of its probe and its reports ([ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
 
-Every stored evaluation of the alert rules wakes the job `ops.alerts`, which also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
-How fast an alert itself is noticed is the matter of the evaluation, once a minute (§6.5).
+Every pass of `alerts.evaluate` wakes the job `ops.alerts`, and so does one of `alerts.connections` that changed the list; it also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
+How fast an alert itself is noticed is the matter of the evaluation: once a minute, and for the rule about the connections with its event (§6.5).
 
 Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
+
+The timed pass of the three woken jobs is the safety net of these events.
+§8.5 says what it stores and what it logs.
 
 How many frames a person gets follows from that:
 
@@ -1773,3 +1826,35 @@ Four things reach the page no faster than the hub can notice them:
   - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
   - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
   - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup
+
+### 8.5 What a lost event costs
+
+The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
+A pass stores nothing older than what stands there while the clock runs forward: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
+Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
+In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
+Clocks that are set back or more than a second apart are not provided for.
+After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself.
+The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time until then: a violation that ends before the clock has caught up may never fire and is not kept, one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
+Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
+These are accepted limits.
+
+A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
+It is judged when the next pass begins, so an event that was still on its way counts.
+The watch counts the wakes of its job and not the changes, so the line is a hint and no proof.
+Of a source it remembers what was last reported of each result, since the line of the page shows only the one that decides:
+
+| The timed pass finds | Logged |
+|---|---|
+| a change, and no event came before the next pass | yes |
+| a change, and an event of any item came before the next pass | no |
+| a known state again after a pass had stored `unknown` | yes |
+| the same state in its colour again after its time had ended | no: nothing says something else |
+| a renewed measurement, the data volume, the version of the hub | no: these have no event |
+| `unknown` or `outdated` | no: time brings them, or a backup file that cannot be read; yes for the `unknown` the probe of a source reported |
+| a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
+| another result of a source, also one that does not decide its line | yes, with the key of the source |
+| a source whose next result decides after the first one ended, or that reports the same result again after its end | no: no other result was reported |
+
+A change that a pass woken by the event of another item finds is not logged, and neither is one the first pass of a process finds or the one after a failed pass an event woke.

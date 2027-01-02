@@ -12,6 +12,8 @@ Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-th
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, open for the owner's confirmation): a deploy target belongs to the repository at the level of the organization and is released per workgroup by an admin, no longer created by any member who writes to a workgroup (section 4).
 Each released workgroup gets a copy of it sealed with its own key, never one sealed with the organization's key.
 The mailbox, the keys and the approval stay as they are.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 1 to 6 and 10 are superseded where only a person's gesture approves; the hub and the receiving device also accept the own signature of an agent with full access, made with its own listed key and never recorded as the person's gesture.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, B1 to B4).
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -266,7 +268,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   The hub never sees label, repository or target string.
 - The page shows, before the target is stored, the three fingerprints of 3.1 next to the instruction to compare them with the output of the gate's installer at the device, and after it the reader's public key line for `reader.pub`.
 - **It holds no credential and gives no access to any target.**
-- **Retire instead of delete** ([E-66](../KONZEPT.md#e-66)): retiring sets `retired_at` and changes nothing else; a retired target accepts no entry, its people leave the attention of section 7, and its entries stay readable for members.
+- **Retire instead of delete** (a choice of this design; [E-66](../KONZEPT.md#e-66) does not forbid a deletion by a person): retiring sets `retired_at` and changes nothing else; a retired target accepts no entry, its people leave the attention of section 7, and its entries stay readable for members.
   Changing the people to ask is a new version of the plaintext row with the audit item of section 8; changing a key or the sealed body means retiring the target and creating a new one.
 
 ### 5. Approval passkeys
@@ -297,7 +299,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - The hub keeps them in a table of their own, `approval_passkey`, never among the sign-in passkeys, so the sign-in and a fresh proof never know them (03-api.md section 4.1b).
 - For each approval passkey the section shows the **allowed-signers line** `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal left for the operators to fill, and its **SHA-256 fingerprint**; the operators install a line by hand after comparing the fingerprint with the person outside the platform.
   **The platform never writes an allowed-signers list.**
-- Retiring an approval passkey is possible at any time; the hub keeps it marked retired and never offers it again (E-66), and the section says that its line must also be removed from every device, because the platform cannot do it.
+- Retiring an approval passkey is possible at any time; the hub keeps it marked retired and never offers it again, and the section says that its line must also be removed from every device, because the platform cannot do it.
 
 ### 6. Requirements on the device (the gate of DFXServer/server)
 The gate meets these already or gets them in its own repository; this decision only names them, so the platform's side and the device's side fit:

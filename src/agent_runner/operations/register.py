@@ -139,6 +139,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   address of the pull request's page without its number while its switch is on and it coordinates the repository
   (`Decision.pull_page`), which the pipeline keeps with the checks; the executor puts that line first in the text it
   writes.
+- `git_mirror` (ADR-4717): for a `github.checkout`, `github.bundle` or `github.merge_base` that passed the local checks,
+  the repository as the session named it, only towards a hub with `limits.api` 24 or more that answers this device
+  tickets (`limits.git_mirror` true; `github.gitmirror_facts`). The hub answers `{url, ticket}` of the Git mirror for a
+  repository it covers (`Decision.git_mirror`), which the pipeline keeps with the checks; without it the executor reads
+  from GitHub.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -171,6 +176,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
 from agent_runner.github import (
+    gitmirror_facts,
     identity,
     label_ci,
     merge_release,
@@ -360,6 +366,9 @@ class Decision:
     pull_page: str | None = None
     """`github.create_pull_request` / `github.update_pull_request` (PR-2279): the address of the pull request's page
     without its number, which the executor puts first in the text it writes; None when the hub answers none."""
+    git_mirror: dict[str, str] | None = None
+    """`github.checkout`, `github.bundle`, `github.merge_base` (ADR-4717): the address of the Git mirror and the ticket
+    for the operation's repository, `{url, ticket}`; None when the hub answers none."""
     mac_refused: str | None = None
     """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
     contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
@@ -475,6 +484,7 @@ async def build(
     mirror_targets: bool = False,
     rerun_targets: bool = False,
     review_pulls: bool = False,
+    git_mirror: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
@@ -492,7 +502,8 @@ async def build(
     `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `mirror_targets`: the hub takes `mirror_target`
     (`github.rights.hub_takes`, ADR-2032); `rerun_targets`: the hub takes `rerun_target`
     (`github.rerun_facts.hub_takes`, ADR-3800); `review_pulls`: the hub takes `review_pull`
-    (`operations.review_pull.hub_takes`, ADR-4487); `taken`: the kinds of record whose facts the hub
+    (`operations.review_pull.hub_takes`, ADR-4487); `git_mirror`: the hub answers tickets of the Git mirror
+    (`github.gitmirror_facts.hub_takes`, ADR-4717); `taken`: the kinds of record whose facts the hub
     takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
@@ -592,6 +603,7 @@ async def build(
             | page_field(op.type, params, enabled=page_facts)
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
+            | gitmirror_facts.field(op.type, params, enabled=git_mirror)
         )
         body.update(await _read_field(conn, op, params, body) if record_fields.REVIEW_READ in taken else {})
         body.update(
@@ -924,6 +936,7 @@ DECISION_FIELDS = frozenset(
         notice_record.DATA,
         release_record.DATA,
         pull_page.DATA,
+        gitmirror_facts.DATA,
         rerun_facts.DATA,
         OUTDATED,
         REVIEW_ENDED,
@@ -1075,6 +1088,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
             release_record=release_record.parse(data.get(release_record.DATA)),
             pull_page=pull_page.parse(data.get(pull_page.DATA)),
+            git_mirror=gitmirror_facts.parse(data.get(gitmirror_facts.DATA)),
         )
     if state == "duplicate":
         original = data.get("original")

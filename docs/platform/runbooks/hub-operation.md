@@ -40,6 +40,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   token every request `401`.
 - **Keep the hub's clock right by slewing, and do not pause its host.**
   The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  Hub and every device with a CI controller slew their clock by at most 500 ppm: that bound is a requirement of this runbook, and the controller's allowance of 0.2 % is built on it (`CLOCK_DRIFT`).
+  `ntpd` and `systemd-timesyncd` keep the bound by themselves, as the kernel's own slewing does.
+  `chronyd` does not: its default is about 83333 ppm, so set `maxslewrate 500` in `chrony.conf` on both sides.
   A wall clock set back alone makes no start younger, nor does a suspended Linux host.
   Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
   On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
@@ -531,22 +534,89 @@ All names here are invented; the real ones are entered with the command and neve
 
 1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
    `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
-   `agent-platform platform source add --kind live_tests --name live-a`
+   `agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300`
+   - An environment without a log store gets `--no-log-store` in addition; the page then has no result of the log access for it.
+   - `--interval-seconds` says how often the live tests run, from 60 to 86400, a day without it; a run counts for three intervals, at most 26 hours.
+   - Each tested environment is a source of its own.
+   - Neither can be changed later: retire the source and register it again under the same name, with a new token.
+   - A hub from before these two options refuses them, so release the hub first and register the source then.
 2. Each command prints the report token once.
    Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
    It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
 3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
 4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
    - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
-   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The log access every 5 minutes, only where the environment has a log store: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
    - The live tests after each run, from the place that runs them:
      `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+     It may also name its single tests, at most 200 and the failed ones first: `"tests":[{"name":"signs in","group":"sign-in","result":"passed","duration_ms":1200}]`.
+     A hub from before that field answers `400`, or `413` above its limit of 2 KiB; a hub with it answers `413` above 64 KiB.
+     After either answer the reporter sends the same report without `tests`; one that does not may be released only after the hub.
 5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
    `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
 6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
 
 A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
 The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
+<a id="git-mirror"></a>
+
+### 2.8 The Git mirror of the local network
+
+The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+Two settings of the hub's service environment, read at the start of the hub:
+
+- `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
+  `http://` is refused while the hub's own public address is `https`, and so is a host of more than 253 characters.
+  Without it no ticket is given, no signal is sent and every device reads from GitHub.
+- `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
+  The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
+
+The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies as `key.pem` in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM.
+  The service checks the file itself: it ends at its start with exit code 2 and names the reason unless `key.pem` is a plain file and no symlink, belongs to the service's own user or root, and is closed to its group and others (mode 0600).
+  A renewed key that fails this check is not taken over, and the log says `the renewed certificate is not taken`.
+- That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
+- It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
+  The rebuild does not revoke the old certificate.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 330 s (next paragraph).
+  Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
+  After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
+
+Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
+From then on the hub gives no ticket and sends no signal.
+A ticket already given is taken by the mirror for up to 330 seconds after it was given, while the clocks agree: the hub signs a read ticket for 300 seconds (`FETCH_S` of `agent_hub.gitmirror.ticket`), and the mirror takes one until 30 seconds after its end, its allowance for a difference between the two clocks (`SKEW_SECONDS` of `agent_gitmirror.ticket`).
+The mirror judges the end of a ticket by its own clock, so a mirror whose clock runs behind the hub's takes a ticket longer by exactly that lag.
+So wait 330 seconds after the restart, and as much longer as the mirror's clock runs behind (compare `date -u` on the hub's host and in the mirror's VM), before you count on no device reading from the mirror; a read that began before goes on to its end.
+Where the wait must not depend on a clock, stop the mirror's service instead: then no ticket is taken at all.
+The mirror's service itself runs on and keeps fetching from GitHub until it is stopped.
+
+How to read whether it works:
+
+- **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
+- **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
+  A lost signal delays a repository only until the mirror's next comparison with GitHub.
+  A repository whose deliveries come from an App's hook alone gets no signal and follows with that comparison.
+- **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
+  `ms` includes the verification.
+- **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.
+- **The durations** of the three operations before and after the setting, by the size of the repository.
+  A bundle of a very large history gains nothing, because its verification takes most of a minute.
+
+| `mirror_fallback` | What to look at |
+| --- | --- |
+| `unreachable` | the mirror's VM, its forwarded port, the packet filter, the name's address |
+| `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
+| `refused` | the public key at the mirror, the clocks of hub and mirror |
+| `miss` | whether the mirror covers the repository, and its access to GitHub |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; for `cause=verification` see below |
+| `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
+`busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
 
 ## 3. Database and start
 
@@ -588,7 +658,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
   When the mirror process ends, however it ends, the hub takes them back by itself.
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
-  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, and key 1000 by every process that is connected, the hub included.
+  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, key 999 for a moment by the mirror process that writes its metrics file, and key 1000 by every process that is connected, the hub included.
 - A reader holds a shared lock of each reconciliation it has under way, named by the repository and its begin, so a dropped one is repeated only when nobody works on the one that overtook it any more (ADR-4716 section 4).
   Who works on the newest read of a repository: `SELECT l.pid FROM hub.core_repo r JOIN pg_locks l ON (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('core_repo_reconcile:' || r.id::text || ':' || (extract(epoch FROM r.read_at) * 1000000)::bigint::text, 0) WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND r.id = '<id of hub.core_repo>'`.
   Ending such a session loses no work: the reader goes on and takes the lock again.
@@ -596,7 +666,8 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
-  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover.
+  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover, and a minute later when both tried to write at the same moment.
+  Each write asks the database first whether the process still has that duty, so one that lost it replaces nothing of the new one.
 - `mirror link: <n> of <m> processes named no quota` in the log: another process is connected but did not answer within 2 seconds; this one goes on and learns its quota with the next message.
 - **A pass that never ends** ends the mirror process, which starts anew, but not the hub: the hub answers requests and does not end itself for one job.
   While it runs the jobs itself, such a pass holds the duty of that one job, and no mirror process gets it; the other four jobs and all requests go on.
@@ -709,6 +780,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-start-unmeasured` | the job `sessions.first_start` has not measured for 2 minutes, so the alert above is blind | the log line `job sessions.first_start failed`; without it a pass hangs or the jobs stand still: restart the hub |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 
@@ -780,18 +852,19 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 The lines of [08-monitoring.md §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements) are written on the hub's standard error, so the container's log and the log egress carry them.
 None of them holds a request's content, a path ID, a token, a client address or a query's values.
 
-- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`) and its outbound calls (`outbound_ms`).
-  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 outbound_ms=0.0 outbound=0 in_flight=41`.
+- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`), its wait for a turn among the device calls that take the audit lock (`turn_wait_ms`) and its outbound calls (`outbound_ms`).
+  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 turn_wait_ms=0.0 outbound_ms=0.0 outbound=0 in_flight=41`.
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
   Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=28 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0 start_threads_busy=0 start_threads_queued=0`
-  `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
+  `pool_size=18 pool_available=0 pool_waiting=7 pool_max=18 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (18 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
+  The registrations of operations (`POST /v1/device/operations`) use the same threads.
   The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
-  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 30 in all; a mirror process opens at most 9, two of them during a release 18.
+  So a hub process opens at most 28 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 38 in all; a mirror process opens at most 9, two of them during a release 18.
   One connection of the lanes, and one general one while an event's read of a repository is under way, sits idle with the locks of the running reconciliations (§3.1): that is no leak.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
@@ -817,12 +890,12 @@ None of them holds a request's content, a path ID, a token, a client address or 
   Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
   The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
   Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
-- `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
+- `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 18 connections of the device calls have the statements of `GET /v1/device/state` prepared.
   Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
   It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
   The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
-  `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
+  `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over its maximum of 500 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
   While the hub serves, a connection that replaces an expired one is prepared before it is lent, and the hub writes the line for it only when that failed.
   A WARNING with `prepared=0 unprepared=1` is such a connection and no start of the hub; `hub.start` names the starts.
   One that replaces a broken connection, or that a request already waits for, is lent unprepared and not counted, and a request that rolls back drops what was prepared on its connection.

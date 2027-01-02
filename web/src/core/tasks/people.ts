@@ -29,7 +29,7 @@ import { titleList } from './list';
 import { pagesKey } from './paged-list';
 import { pullEvents, type TasksContext } from './pull';
 import { taskAssignee } from './tickets';
-import { WORK_STATES, type WorkState } from './workStates';
+import { WAIT_STATES, WORK_STATES, type WorkState } from './workStates';
 
 /** The grouping by responsible person (not a `view_group_by`: a saved view does not keep it). */
 export const PERSON = 'person';
@@ -89,13 +89,17 @@ export function parsePeople(body: unknown): PeopleCounts | null {
 }
 
 /** `by_work_state` of an entry of `people`: `undefined` when absent (an older hub), null for any other form - a
- *  state missing or out of form, or more tasks than the entry's `open`. */
+ *  state missing or out of form, or more tasks than the entry's `open`; a state an older hub does not name
+ *  (`WAIT_STATES`) counts 0. */
 function personWorkStates(value: unknown, open: number): Record<WorkState, number> | null | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value) || !WORK_STATES.every((state) => isCount(value[state], 0))) return null;
-  const found = Object.fromEntries(WORK_STATES.map((state) => [state, value[state] as number]));
-  const sum = WORK_STATES.reduce((total, state) => total + (value[state] as number), 0);
-  return sum > open ? null : (found as Record<WorkState, number>);
+  if (!isRecord(value)) return null;
+  const entries = WORK_STATES.map(
+    (state) => [state, value[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const,
+  );
+  if (!entries.every(([, count]) => isCount(count, 0))) return null;
+  const sum = entries.reduce((total, [, count]) => total + (count as number), 0);
+  return sum > open ? null : (Object.fromEntries(entries) as Record<WorkState, number>);
 }
 
 /** The open tasks per responsible person of the shown organizations (and chosen workgroups) for the list key `filter`,

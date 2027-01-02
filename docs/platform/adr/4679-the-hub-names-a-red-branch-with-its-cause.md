@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-31), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
 It builds on the branches and checks of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md).
+Amended by [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md): the hub tells the responsible people of a red phase and of its end.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -22,11 +23,21 @@ The orders for open pull requests start from pull requests alone, and the note a
 ## Decision
 
 1. **The job `pulls.red_branches` judges every listed branch** (`agent_hub.pulls.redbranch`) from what the hub stores; it never asks GitHub.
-   A push, a result of a check, the end of a workflow run, a merge and a new list wake it for the branches of that repository.
+   A push, a result of a check, the end of a workflow run, a merge, a new list and a change of the listed branches wake it for the branches of that repository.
+   It ends the red phase of a branch taken off the list on that way too.
    Where a verdict only waits for a known time, the job is woken at that time.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
    The sweep is a net and no way to the page: what it finds although an event brought it is logged as a defect of the event's path, with IDs only.
-   What time alone brings, the first sweep after a start and an announcement still on its way are none.
+   What time alone brings, the first sweep after a start or after a lost connection to the mirror process, and an announcement still on its way are none.
+   Time alone brings only the end of a wait and a row that expired, each since the last sweep and where nothing else is new.
+   A run first seen after its time and a pull request named late beside a timeout are the work of an event.
+   A merge names its pull request in an open cause at once, also while the newest commit has no verdict yet.
+   That holds for a cause `rows` as well, whose first and last good commit stay as they are then.
+   A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
+   Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
+   A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
+   That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
+   Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
@@ -39,6 +50,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    That holds for a check that ended in an error without judging, unless another cause explains it.
 5. **A row that expires makes a green branch red**, since the next check of the branch fails for it.
    The hub compares the time a row stopped passing with the time the check of the lists ended or, if earlier, the time it first saw the head.
+   This one boundary opens the cause and ends it: a check that passed ends the cause of an expired row only on a head the hub saw after the row had expired.
 6. **Unknown closes nothing.**
    A head may leave a kind of cause open: the code behind a stopped run or behind a red list, the rows of a list the hub could not read.
    Such a head keeps an open cause of that kind until the checks or the list that named it pass, and it is no proof that a commit was free of the cause.
@@ -88,8 +100,9 @@ The orders for open pull requests start from pull requests alone, and the note a
    |---|---|
    | one still fails | goes on; the rows that fail beside it are marked as late |
    | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
-   | the check of their list passed after they failed | is over |
+   | the check of their list passed, and for an expired row on a head seen after it expired (point 5) | is over |
    | the check of their list has no result, and the list was read | is over once none of them fails there |
+   | a broken one is renewed, and only rows that expired by their age are left | goes on; the origin is looked up again and blames no commit, unless a row had expired before the last good one |
    | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | the check of a list named it, and the hub knows no row of that list | goes on until this check passes, also when the rows of the other list are renewed |
@@ -99,6 +112,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    An earlier head with a cause of the same kind need not have had this one, so its own stored checks tell: passed there, failed there, or not known.
+   A head that was green counts as free only of the kinds its green verdict did not leave open (`hub.core_branch_head.green_kinds`), so one that was green with an unknown list is no proof about its rows.
    An earlier head is free of a row where the check of its list passed there.
    Where that check failed, it had the cause only if the hub knows no row of the cause; else another row of the list may have failed there.
    Beside that the head judged before counts as free of a row only where the hub read the list there; else the way goes past that head.
@@ -113,10 +127,20 @@ The orders for open pull requests start from pull requests alone, and the note a
 10. **Where it shows:** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route of the API.
     A page shows one state per branch, the verdict, and the CI of the newest commit only while there is no verdict; `blocked` follows the same state.
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
-    No request computes anything.
-11. **What it does not do:** it orders nothing, tells nobody and holds no merge.
+    That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
+    `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
+    A pass waits for no repository another transaction holds while it stores `blocked`: it takes it again as it does a held branch (point 1), and its verdicts reach the page and the responsible people before.
+    After its commit the pass compares what it stored with the verdicts once more, because two hubs run beside each other during a rollout and neither sees what the other has not committed.
+    That migration runs in one transaction with the others of its release, which keeps the locks of all of them.
+    The migrations `20270101030200_quota_shown_lock_order`, `20270101030300_core_branch_notice_lock_order`, `20270101030400_core_branch_repair_lock_order` and `20270101030500_core_branch_lock_order` come before them, and the first takes every table they lock against a running hub together, so a migration and a request never wait for each other.
+    It added the two tables of the readings that [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) changes, and the second those of the notices.
+    The third added the tables of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md); like it, the first two queue for a vacuum of their tables before, which gives way only to somebody who queues.
+    A migration that joins the same release and locks a further table needs a lock step of its own before these, because a migration that ran anywhere is never changed.
+11. **What it does not do:** it orders nothing and holds no merge.
+    Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
+    Amended on 2027-01-01: [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) orders the repair of each cause, which this job only announces.
 
 ## Consequences
 
@@ -124,6 +148,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 - While the check of a list is red, a failure hidden inside a check that turns red with it shows only once the row is renewed.
 - The list statuses do not prove the consistency tests of `platform tests`, because the lists are judged after a failed one as well.
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2027-01-02: these tests have two checks of their own, `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2`.
+  No list turns them red, so a cause they name is over when they pass; for `platform tests` the sentence holds for the guards it still runs.
 - On `develop` the check `web checks and release build` works only in a run started by hand; in the run of a push it has nothing to do and passes.
   So a cause it named there ends at the next push without a proof that the defect is repaired, and an earlier pushed commit reads as free of it.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.
@@ -132,6 +158,9 @@ The orders for open pull requests start from pull requests alone, and the note a
 - The hub keeps the rows of the newest head alone.
   A row that failed later beside an open cause therefore names every pull request since the last commit on which the check of its list passed, once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.
+  A list the hub reads first on a later head counts its rows as having come with the cause, although a commit in between may have brought one of them.
+  The first head says only that the check of the list failed, so nothing stored tells the rows apart; the cause names every pull request since the last good commit instead.
+  Telling them apart would take the lists of every head, read from GitHub and kept: more reads and a further table for a case that needs a failed read of the list.
 - The heads before this release have no recorded order, so a branch that is red at the first pass has no last good commit.
 - A pushed head that merged several pull requests at once names only the one whose merge commit it is.
 - No route changes `hub.core_branch_rule` yet; a repository with other check names needs a migration until there is one.

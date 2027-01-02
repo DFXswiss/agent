@@ -515,7 +515,7 @@ def test_a_draft_whose_session_still_runs_review_2_is_taken_out_of_draft_once_it
 
 def test_a_reason_is_told_after_a_clean_review_1_only_where_review_2_follows() -> None:
     red = SimpleNamespace(review1="clean", review2="missing", light_missing=False, red_checks=True, checks="failure",
-                          guard="success", migrations="success")  # fmt: skip
+                          guard="success", migrations="success", checks_running=False, workflow_red=False)  # fmt: skip
     after = conditions.Conditions(review2_after=True)
     assert store._told("checks", red, after)  # type: ignore[arg-type]
     assert not store._told("checks", red, conditions.Conditions())  # type: ignore[arg-type]

@@ -10,13 +10,17 @@ Of the situation view that start page shows the numbers of the situations withou
 Amended 2026-12-17 by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §4: rule 6 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `needs_decision/merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
 Amended 2026-12-31 by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10: `blocked/pulls_unfinished` also holds for an idle task whose open pull request got every wake of its state without a change, until an agent no longer has its next step.
 The new reason `blocked/pulls_unheard` (ref: the main session), after `pulls_unfinished`, holds while the device of the main session takes no notice of the hub, and its `since` is the beginning of that silence.
+A failed task keeps the reason of its failure (rule 2); while its wakes are used up as well, its `blocked` record says so beside that reason (the field `pulls_unfinished` of the `attention_row`).
 Amended 2026-12-22 by [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) §7: an open deploy request has one attention record per person to ask (`hub.deploy_attention`, `needs_decision/approval`, notified once as `deploy.attention`), shown in the situation view and "Waiting for me" like a task's record and counted in `needs_decision` and `needs_decision_mine` (section 6).
 Amended 2026-12-26 by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md): no session asks a question any more (section 3), so `needs_decision/question` and `needs_decision/approval` of a task show only what was asked before; what only a person can do is a task that waits for that person (`needs_decision/assigned`) until it is closed.
 Amended 2026-12-26 by pull request #2861: an idle task with an open pull request of its own is `needs_decision/merge` only while a person's merge is all that is missing; else it is `done/pull_*`, which names what is missing (section 2, rule 6a).
 Amended 2026-12-31 by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): rule 6 gets the reason `blocked/wake_undelivered` (ref: the main session), before `conflict_untold`, for an idle task whose agent the hub could not wake for the end of a step.
 Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the main session, `since`: the end of the step, state word and situation `paused`) while the hub is still waking that agent, the second one while its device is away; neither notifies anybody.
-Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
+Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) builds it with the categories `pending` and `unknown`.
 [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
+Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): the record stores what the hub does next and since when nothing of the task has worked.
+`since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
+Rule 6 gets `pending/device` in place of `done/idle` and of an end nobody could prove while a prompt of the resting task waits for its computer (ADR-4783 section 2).
 Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
 Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
 These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
@@ -49,7 +53,9 @@ These five and `end_unchecked` have the state word `unknown`, count as `stuck` a
 - Table `hub.task_attention` (one row per task, migration `0021_task_attention`): `category`, `reason`, `ref_kind` +
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
-  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle), `subagents_total`,
+  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle; since
+  [ADR-4783](4783-a-task-says-why-it-stands-still.md) `since` is the beginning of the present reason: another reason
+  inside `needs_decision` / `blocked` begins its own, and so do a wait and the work after it), `subagents_total`,
   `subagents_active` and `updated_at`.
   It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.
@@ -146,6 +152,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: a late start of the hub, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
       A refresh of a record reads at most ten pages of the open links of its task, a little over 500, the newest first; the job `attention.recheck` reads every link, page by page.
       A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
+      The record of a failed task whose wakes are used up keeps its failure as the reason, so a refresh takes what it says beside it (`pulls_unfinished`) for the links it does not read, and the job reads every link of such a task whether the record says so or not.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
       A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub found this head ready before and the pull request was linked before the record was written, so neither a later head nor a later pull request ever takes it.

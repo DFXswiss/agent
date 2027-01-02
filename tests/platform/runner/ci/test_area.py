@@ -48,12 +48,12 @@ from agent_runner.ci.tail import TAIL_BYTES
 from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import creations
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -114,9 +114,8 @@ def head_archive() -> bytes:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 @pytest.fixture
@@ -165,19 +164,19 @@ async def _pull_operation(
     existing: bool = False,
     minute: int = 0,
     pull_id: int | None = 1,
-    undecided: bool = False,
+    undecided: str | None = None,
 ) -> None:
     """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
     already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated;
     `pull_id`: GitHub's ID of the pull request in the result, None for a result without one; `undecided`: found after a
-    lost answer while another session may have opened it (`operations.creations`)."""
+    lost answer while the `POST` of that row may have opened it (`operations.creations`)."""
     result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "draft": True}
     if pull_id is not None:
         result["id"] = pull_id
     if existing or undecided:
         result["existing"] = True
     if undecided:
-        result["undecided_at"] = START.isoformat()
+        result["undecided_by"] = [undecided]
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation"
@@ -344,30 +343,37 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
 
 
 def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: World) -> None:
-    """Review 2 of #4875: session A found its own creation again after a lost answer while session B ran for the same
-    head. Once B ended as having only found it, A is the creator CI asks for; while B runs, or where B is undecided as
-    well or failed without a result, nobody is. Another repository's rows stay as they are."""
+    """Session A found its own creation again after a lost answer while the `POST` of session B may have opened it. Once
+    B's is known to have opened nothing, A is the creator CI asks for; while it is on its way or its answer is lost,
+    nobody is, nor where B's opened it. Another repository's rows stay as they are."""
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         async def owner(repo: str) -> Any:
             return (await area.handle("pull", {"repo": repo, "number": 7}))["owner"]
 
-        await _pull_operation(area, REPO, 7, undecided=True)
-        await _pull_operation(area, REPO, 7, n=2, owner=OTHER_OWNER, state="executing")
-        await _pull_operation(area, "example-org/both", 7, n=3, undecided=True)
-        await _pull_operation(area, "example-org/both", 7, n=4, owner=OTHER_OWNER, undecided=True)
-        await _pull_operation(area, "example-org/lost", 7, n=5, undecided=True)
-        await _pull_operation(area, "example-org/lost", 7, n=6, owner=OTHER_OWNER, state="failed")
+        posts = {}
+        for n, repo in enumerate((REPO, "example-org/lost", "example-org/theirs"), 1):
+            posts[repo] = uuid7()
+            await _pull_operation(area, repo, 7, n=n, undecided=posts[repo])
+            async with area.db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+                    " VALUES (%s, %s, %s, %s, 'example-org:feature', 'develop', %s)",
+                    (posts[repo], uuid7(), OTHER_OWNER.session_id, repo.lower(), START),
+                )
+        told: list[str] = []
+        area.decided = lambda: told.append("told")
         assert await owner(REPO) is None
+        assert told == []
         async with area.db.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.operation SET state = 'succeeded', result = result || '{\"existing\": true}'"
-                " WHERE state = 'executing'"
-            )
+            await creations.end(conn, posts[REPO], "refused")
+            await creations.end(conn, posts["example-org/lost"], "sent")
+            await creations.end(conn, posts["example-org/theirs"], "opened", 1)
         assert await owner("Example-Org/Example-Repo") == OWNER
         assert await owner(REPO) == OWNER  # settled once, and stays
-        assert await owner("example-org/both") is None
         assert await owner("example-org/lost") is None
+        assert await owner("example-org/theirs") is None
+        assert told == ["told"]  # once, by the question that decided it: the hub learns it at once
 
     _run(world, body)
 

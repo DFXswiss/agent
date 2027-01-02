@@ -1,9 +1,10 @@
 """The structured detail and the target of a notification row (03-api.md section 4.9, rule E-58 of KONZEPT: a business
 figure, state or rule is computed once, by the hub).
 
-A row keeps its content-free reference `ref` (for clients of before E-58); the hub splits it once into `detail`, an
-object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients show the hub's
-values and split nothing themselves.
+A row keeps its reference `ref` (for clients of before E-58), which is made of IDs and fixed words; only that of
+`branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979). The hub splits it once
+into `detail`, an object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients
+show the hub's values and split nothing themselves.
 
 | kind | `ref` | `detail` |
 |---|---|---|
@@ -29,20 +30,23 @@ values and split nothing themselves.
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 | `deploy.attention` | `deploy:<target>:<request ID>` | `{target, request}` (ADR-849 section 7) |
-| `measuring.standstill` | the measuring run | `{run}` (ADR-2852) |
+| `measuring.standstill`, `measuring.standstill_over` | the measuring run | `{run}` (ADR-2852) |
 | `workgroup.merge_constraints` | `<cause>:<settings event>` | `{cause, scope_seq}` (ADR-1316 D-7) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
-such a kind names its task and opens it (`task`). The first four are those of `agent_hub.watchers.notification_kinds`.
+such a kind names its task and opens it (`task`), or its entry names the target (`target`: `branch.red` and
+`branch.green`, ADR-4979). The first four are those of `agent_hub.watchers.notification_kinds`.
 
-`detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
+`detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub); that of
+`branch.red` and `branch.green` is then not answered either (`reference`). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
 conversation with the sender of a direct message, ADR-1050 C5), `milestone` (`org`, `milestone`: its detail page,
 ADR-1049), `deploy` (`org`, `deploy_target`, `request`: the approval page `/deploy/<target>/<request ID>` of a
-`deploy.attention`, ADR-849 section 7), `measuring` (`org`: the page of its measuring runs, ADR-2852) and
+`deploy.attention`, ADR-849 section 7), `measuring` (`org`: the page of its measuring runs, ADR-2852),
+`repo_branches` (`org`, `owner`, `name`: the page of everything behind the red branches of a repository, ADR-4979) and
 `org_skills` (`org`: the page
 "Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
 active one first, ADR-433 section 6). Only the viewer's own check stays in
@@ -80,6 +84,7 @@ ACCOUNT_ACTIONS = frozenset(
         "device_request",
         "agent_paired_remote",
         "passkey_added",
+        "agent_act",
     }
 )
 """The account-changing actions of an agent (`agent_hub.agents.notify`)."""
@@ -276,6 +281,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "message.direct": _direct,
     "deploy.attention": _deploy,
     "measuring.standstill": _id("run"),
+    "measuring.standstill_over": _id("run"),
     "workgroup.merge_constraints": _constraints,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
@@ -288,6 +294,13 @@ def detail(kind: str, ref: str | None) -> Detail | None:
         registered = kinds.registered().get(kind)
         return None if registered is None else registered.detail(ref)
     return split(ref)
+
+
+def reference(kind: str, ref: str | None) -> str | None:
+    """The `ref` of a row as the API answers it: none for a kind with names from outside (`named`) whose `ref` has
+    another form, because no form of the contract admits it."""
+    registered = kinds.registered().get(kind)
+    return None if registered is not None and registered.named and registered.detail(ref) is None else ref
 
 
 def _text(value: UUID | None) -> str | None:
@@ -330,7 +343,15 @@ def _task_or_org(org: str, task: str | None) -> Detail:
 
 
 TASK_KINDS = frozenset(
-    {"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "monitor.alert", "host.waiting"}
+    {
+        "task.idle",
+        "task.failed",
+        "task.reply",
+        "model.switched",
+        "prompt.waiting_for_device",
+        "monitor.alert",
+        "host.waiting",
+    }
 )
 """Kinds that open their task (the org's home without one)."""
 ORG_PAGES = {
@@ -341,6 +362,7 @@ ORG_PAGES = {
     # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
     "skills.failed": "org_skills",
     "measuring.standstill": "measuring",
+    "measuring.standstill_over": "measuring",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
 
@@ -351,21 +373,19 @@ def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str 
         return (
             {"kind": "workgroups", "org": org} if wg is None else {"kind": "workgroup_settings", "org": org, "wg": wg}
         )
-    if kind == "whiteboard.entry":
+    # the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
+    conversation = kind == "task.reply" and ref != COMPLETED and task is not None and wg is not None
+    if kind == "whiteboard.entry" or conversation:
         return _board(org, wg, task)
-    if kind == "task.reply":
-        # the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
-        return (
-            _board(org, wg, task)
-            if task is not None and ref != COMPLETED and wg is not None
-            else _task_or_org(org, task)
-        )
     if kind == "task.attention":
         # a task assigned to the user opens at the task, where it is answered; every other occasion at the situation
         # view (the org's home)
         found = _attention(ref)
         return _task_or_org(org, task if found is not None and found["reason"] == ASSIGNED[1] else None)
-    if kind in TASK_KINDS or kind in kinds.registered():
+    registered = kinds.registered().get(kind)
+    if registered is not None and registered.target is not None:
+        return registered.target(org, ref)
+    if kind in TASK_KINDS or registered is not None:
         # a kind of work management tells of one task and opens it (ADR-906 section 9)
         return _task_or_org(org, task)
     return {"kind": ORG_PAGES.get(kind, "org"), "org": org}

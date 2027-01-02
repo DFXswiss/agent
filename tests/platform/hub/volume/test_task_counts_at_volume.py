@@ -6,7 +6,8 @@ statement behind them, and `GET /v1/orgs/{org}/tasks/counts/status` as well.
 and situation, 40 topics, one task of eleven without an attention record), its tasks spread over `PEOPLE` persons
 (`_people`, with the reader's share for `mine=1`), one main session per task, a pull request link for every third task
 and a task key for every task with a topic - the side tables the counters' and the lists' statements are planned with
--, then the whole database vacuumed and analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
+-, the stored state of every link as a live hub holds it (`_link_states`), then the whole database vacuumed and
+analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
 test process (`kept.run` until the workgroup is `ready`), timed per pass and per step, with task writes and reads of the
 kept counts beside it (`_Waits`); then `FOLDED` tasks change their person, topic and owner at once and the job folds
 them, each step timed, and the drift check runs; then the job starts the counts again with every kept table filled
@@ -52,6 +53,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -59,10 +61,12 @@ import httpx
 import psycopg
 import pytest
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub.attention.read import READABLE
-from agent_hub.db.pool import transaction
+from agent_hub.contexts import linkstates
+from agent_hub.db.pool import open_pool, transaction
 from agent_hub.events.chosen import CHOSEN_MAX
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.tasks import kept
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
@@ -177,9 +181,10 @@ def _people(database: HubDatabase, desk: Desk) -> None:
         )
 
 
-STEP_MS = 100.0
-"""The bound of one step of the job (one transaction, so also the longest time it holds its row locks) that the report
-names the steps over; it fails nothing (ADR-3753)."""
+STEP_MS = maximum.DEFAULT_MS
+"""The maximum of one step of the job (one transaction, so also the longest time it holds its row locks): a step has no
+figure of its own, so it is the default maximum of a piece of work (`agent_hub.http.maximum`). The report names the
+steps over it; it fails nothing (ADR-3753)."""
 FOLDED = 1000
 """The tasks written at once for the timed fold steps (`_fold`)."""
 
@@ -400,6 +405,26 @@ def _pinned(desk: Desk, database: HubDatabase, client: httpx.Client, monkeypatch
     return cell
 
 
+def _link_states(desk: Desk, database: HubDatabase) -> None:
+    """The stored state of every seeded link (`hub.pr_link_state`), worked out by the hub's own job
+    `contexts.link_states_fill` in the test process. A live hub holds it for each of its links: a pass works it out
+    when a link is made, and the fill did it once for the links of before the migration. The seed writes the links in
+    SQL without it, so every served hub of a test would do at its start, before its first request, what a live hub
+    did once - for all links of the scene, which takes longer than `served` waits for a start. On a pool of its own:
+    the seed is no statement of the hub under test."""
+    began = time.perf_counter()
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=2)
+    try:
+        context = SimpleNamespace(pool=pool, clock=desk.hub.clock, config=desk.hub.config)
+        filled = linkstates.fill(context)
+        took = time.perf_counter() - began
+        assert linkstates.fill(context) == 0, "links stayed without a state"
+    finally:
+        pool.close()
+    each = took * 1000 / filled if filled else 0.0
+    print(f"link states: {filled} links worked out in {took:.1f} s, {each:.2f} ms per link", flush=True)
+
+
 def _scene(desk: Desk, database: HubDatabase, *, spread: bool = False) -> None:
     """The scene of the module docstring; with `spread` its seeded tasks of even number moved into `_spread`'s
     workgroups before the analyze."""
@@ -416,6 +441,7 @@ def _scene(desk: Desk, database: HubDatabase, *, spread: bool = False) -> None:
     )
     if spread:
         _spread(database, desk)
+    _link_states(desk, database)
     quiet_whole(database)
     with psycopg.connect(database.writer_url) as connection:
         version = connection.execute("SHOW server_version").fetchone()

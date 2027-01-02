@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import base64
 import secrets
+import threading
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
@@ -50,6 +52,7 @@ from tests.platform.hub.automerge.test_merge_owners import (
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, recorded, switched
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import LIMIT, until_waiting
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.seeding import storing
@@ -746,6 +749,38 @@ def test_s4_a_sign_during_the_token_renewal_stops_the_send(checkpoints: Checkpoi
         assert request_row(checkpoints) == ("queued", "owner_changed", False)
 
 
+def test_the_check_right_before_the_send_asks_after_it_waited_for_the_request(checkpoints: Checkpoints) -> None:
+    """Follow-up of #5402: another transaction holds the request's row while the check right before the send runs
+    (`executor._proof`), and what the write rests on ends before that transaction does. The check waits for the row
+    first and asks then, so nothing is sent, and the request keeps no time of a send. Red before: it had asked, waited
+    for the row to keep the time of the send, and the merge was sent."""
+    handed(checkpoints)
+    pool, held = checkpoints.outbox.hub.pool, threading.Event()
+
+    def beside() -> None:
+        with pool.connection() as holder, holder.transaction():
+            holder.execute("SELECT id FROM hub.merge_request FOR UPDATE")
+            held.set()
+            until_waiting(pool, what="the check right before the send")
+            revoke(checkpoints, "ended")
+
+    with ThreadPoolExecutor(1) as other:
+        ended: list[Future[None]] = []
+
+        def renewed() -> None:
+            ended.append(other.submit(beside))
+            assert held.wait(LIMIT)
+
+        writer = Sending(during=renewed)
+        run(checkpoints, Owned(), writer)
+        [found] = ended
+        found.result()
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert request_row(checkpoints) == ("queued", "owner_changed", False)
+    # the time its first claim set, never the one of a send (`executor._UNTOUCHED`)
+    assert checkpoints.outbox.desk.rows("SELECT written_at = created_at FROM hub.merge_request") == [(True,)]
+
+
 @pytest.mark.parametrize("found", ["before the write", "right before the send", "in the merge queue"])
 def test_an_old_read_the_executor_finds_first_is_asked_for_at_once(checkpoints: Checkpoints, found: str) -> None:
     """Review 1 of #4556 (ADR-1153; KONZEPT E-105): where the executor itself finds that the newest kept read of the
@@ -755,12 +790,15 @@ def test_an_old_read_the_executor_finds_first_is_asked_for_at_once(checkpoints: 
     handed(checkpoints)
     repo = UUID(str(pull_of(checkpoints)[0]))
 
-    def aged() -> None:
+    def aged(seconds: float = heads.MAX_AGE_S + 1) -> None:
         asked.ASKED.clear()
-        checkpoints.outbox.hub.clock.advance(heads.MAX_AGE_S + 1)
+        checkpoints.outbox.hub.clock.advance(seconds)
 
     if found == "before the write":
-        run(checkpoints, Owned(during=aged), Writer())
+        # the read gets too old within the claim: an assessment longer than it (`LEASE_SECONDS`) would lose the request
+        last = executor.LEASE_SECONDS / 2
+        aged(heads.MAX_AGE_S + 1 - last)
+        run(checkpoints, Owned(during=lambda: aged(last)), Writer())
     elif found == "right before the send":
         run(checkpoints, Owned(), Sending(during=aged))
     else:

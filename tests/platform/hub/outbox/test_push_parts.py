@@ -3,15 +3,24 @@ with items left (`agent_hub.outbox.parts`), and its textfile shows both."""
 
 from __future__ import annotations
 
+import asyncio
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.audit import turns
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.outbox import parts, process, routes
 from agent_hub.storage import textfile
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import LIMIT, STEP
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox, item, sample
 
 ALERT = {"alert": "vm_budget_exceeded", "value": 2}
@@ -146,10 +155,65 @@ def test_a_later_part_of_nothing_but_resends_is_not_counted(
     assert counted(pushes) == ({1: 1}, 0)
 
 
+def test_a_later_part_sent_back_into_the_turn_runs_again_alone(
+    outbox: Outbox, pushes: parts.Pushes, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule 2d: a push without a turn finds a refused item in its second part while another transaction holds the audit
+    lock. The first part stays committed while the push waits for its turn; in it only the second part runs again, and
+    the results, the frames and the count hold each part once."""
+    monkeypatch.setattr(process, "FREE_KINDS", process.FREE_KINDS - {"usage"})  # as of a platform device: a part apart
+    session = outbox.session()[1]
+    items = [outbox.output(1, session), outbox.usage(2, session), outbox.usage(3, new_id())]
+    ran: list[tuple[int, bool, bool]] = []
+    asked, free = threading.Event(), threading.Event()
+    run = turns.PUSHES.run
+
+    def noted(*args: Any, **options: Any) -> Any:
+        before = options["before"]
+        ran.append((0 if before is None else before.acked_through, options["audited"], options["turn"]))
+        return process.process(*args, **options)
+
+    async def held(work: Callable[[], Any]) -> Any:
+        asked.set()
+        while not free.is_set():
+            await asyncio.sleep(STEP)
+        return await run(work)
+
+    monkeypatch.setattr(routes, "process", noted)
+    monkeypatch.setattr(turns.PUSHES, "run", held)
+    published.clear()
+    with ThreadPoolExecutor(1) as caller:
+        with outbox.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            answer = caller.submit(outbox.ok, *items)
+            try:
+                assert asked.wait(LIMIT), "the push never asked for a turn"
+                assert [receipt[0] for receipt in outbox.receipts()] == [1]
+                assert outbox.position() == 1
+                # the second part twice: without savepoints to the refused item, then with them to the held lock
+                assert ran == [(0, False, False), (1, False, False), (1, False, False)]
+            finally:
+                free.set()
+        answered = answer.result()
+    assert answered["acked_through"] == 3
+    assert [(one["origin_seq"], one["status"]) for one in answered["results"]] == [
+        (1, "ok"),
+        (2, "ok"),
+        (3, "rejected"),
+    ]
+    assert ran == [(0, False, False), (1, False, False), (1, False, False), (1, True, True)]
+    assert [receipt[0] for receipt in outbox.receipts()] == [1, 2, 3]
+    assert len(outbox.rejected_audit()) == 1
+    assert [entry.frame for entry in published.items()].count("event") == 1
+    assert counted(pushes) == ({2: 1}, 0)
+
+
 def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pushes) -> None:
-    assert [line.rsplit(" ", 1)[1] for line in pushes.lines() if not line.startswith("#")] == ["0"] * 8
-    for number, left in ((1, False), (1, False), (3, True), (4, False), (4, True)):
-        pushes.ended(number, left=left)
+    assert parts.MOST == process.PARTS + process.QUIET_PARTS == 8  # one bucket per number of parts a push may store
+    assert [line.rsplit(" ", 1)[1] for line in pushes.lines() if not line.startswith("#")] == ["0"] * (parts.MOST + 4)
+    # a later part that failed is no limit, and neither is a push of the most parts that left nothing
+    for number, limited in ((1, False), (1, False), (3, False), (4, False), (4, True), (6, False), (8, False)):
+        pushes.ended(number, limited=limited)
     assert pushes.lines() == [
         "# HELP agent_hub_outbox_push_parts Parts a push of the device outbox stored, one transaction each.",
         "# TYPE agent_hub_outbox_push_parts histogram",
@@ -157,9 +221,13 @@ def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pu
         'agent_hub_outbox_push_parts_bucket{le="2.0"} 2',
         'agent_hub_outbox_push_parts_bucket{le="3.0"} 3',
         'agent_hub_outbox_push_parts_bucket{le="4.0"} 5',
-        'agent_hub_outbox_push_parts_bucket{le="+Inf"} 5',
-        "agent_hub_outbox_push_parts_sum 13",
-        "agent_hub_outbox_push_parts_count 5",
+        'agent_hub_outbox_push_parts_bucket{le="5.0"} 5',
+        'agent_hub_outbox_push_parts_bucket{le="6.0"} 6',
+        'agent_hub_outbox_push_parts_bucket{le="7.0"} 6',
+        'agent_hub_outbox_push_parts_bucket{le="8.0"} 7',
+        'agent_hub_outbox_push_parts_bucket{le="+Inf"} 7',
+        "agent_hub_outbox_push_parts_sum 27",
+        "agent_hub_outbox_push_parts_count 7",
         "# HELP agent_hub_outbox_pushes_limited_total Pushes of the device outbox that ended at the limit of parts with"
         " items left.",
         "# TYPE agent_hub_outbox_pushes_limited_total counter",
@@ -170,7 +238,7 @@ def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pu
 def test_the_textfile_job_writes_the_figures(
     pushes: parts.Pushes, writer: psycopg.Connection[Any], tmp_path: Path
 ) -> None:
-    pushes.ended(process.PARTS, left=True)
+    pushes.ended(process.PARTS, limited=True)
     text = textfile.write(writer, tmp_path, 1.0).read_text(encoding="utf-8")
     assert "\n".join(pushes.lines()) in text
     assert "\nagent_hub_outbox_pushes_limited_total 1\n" in text

@@ -16,17 +16,11 @@ from agent_runner.subagents import remote, retries
 from ..reconcile.rig import Rig
 from ..sessions.kit import desired as main_desired
 from ..settle import until
-from .kit import Book, SKit, run
+from .kit import Book, SKit, knows_retry, run
 from .test_remote import CHILD_ORDER, _instruct, listed, routed, setup, state
 
 REFUSED = {"code": "capacity_exhausted", "detail": "disk"}
 """The reason of a child this device refused for lack of disk space (`_refused_child`)."""
-
-
-async def _knows_retry(found: SKit) -> None:
-    """The workgroup VM's guest has the contract change `SUBAGENT-RETRY`."""
-    async with found.env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.golden SET guest_changes = array_append(guest_changes, 'SUBAGENT-RETRY')")
 
 
 async def _refused_child(found: SKit) -> tuple[str, str, str]:
@@ -81,7 +75,7 @@ def test_a_refused_child_waits_for_the_hubs_decision_and_fails_when_no_attempt_f
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, _request = await _refused_child(found)
         state(found, refused_children=[])  # a hub that decides, which has not received the refusal yet
         found.advance(3600)
@@ -111,7 +105,7 @@ def test_the_hubs_decision_is_kept_after_it_is_no_longer_listed_and_a_restart(ri
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, _request = await _refused_child(found)
         state(found, refused_children=[{"session_id": child}])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
@@ -133,7 +127,7 @@ def test_the_hubs_decision_is_kept_after_it_is_no_longer_listed_and_a_restart(ri
 def test_an_older_hub_decides_nothing_so_the_end_counts_at_once(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, _request = await _refused_child(found)
         state(found)  # no `refused_children`
         await found.tick()
@@ -161,7 +155,7 @@ def test_an_older_guest_gets_its_answer_without_the_new_fields(rig: Rig) -> None
 def test_the_parent_follows_the_attempt_with_the_first_childs_id(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, request = await _refused_child(found)
         attempt = uuid7()
         wanted = [main_desired(1, session_id=parent, state="working")]
@@ -208,7 +202,7 @@ def test_a_stop_with_the_first_childs_id_goes_to_the_attempt(rig: Rig) -> None:
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, request = await _refused_child(found)
         attempt = uuid7()
         wanted = [main_desired(1, session_id=parent, state="working")]

@@ -14,9 +14,14 @@ is `404 not_found`. Rows carry metadata only - titles, prompts and output live i
   `pr_open`, the number of the task's linked pull requests and of those without an outcome
   (contracts/changes/PR-LINKS.md), and `agent_program`, the agent program the task runs, from the stored column
   `task.agent_program` (contracts/changes/TASK-AGENT-PROGRAM.md).
+- `task_state` is the task's state (ADR-4759) and `waits` its waits. `state` is the same, except that it says
+  `scheduling` without a reason for `pending` and `unknown`: a runner of before these states drops a row with a state it
+  does not know, and an agent would no longer see the task. A newer runner reads `task_state`.
 - The list is newest first (`created_at DESC, id DESC`, 02-data-model.md section 1 rule 5) with the optional filter
-  `state`, at most `limit` rows (default 50, max 200) and the opaque cursor `next_before` (b64u of the canonical
-  `{"at": <microseconds>, "id"}` of the last row); `before` continues after that row.
+  `state` - `scheduling` names every row whose `state` says it, so also the `pending` and `unknown` tasks; a runner that
+  reads `task_state` asks for these two by their own names -, at most `limit` rows (default 50, max 200) and the opaque
+  cursor `next_before` (b64u of the canonical `{"at": <microseconds>, "id"}` of the last row); `before` continues after
+  that row.
 - The task answer adds its sessions (the tree: by depth, then creation; each with its `agent_path`) and its operations
   (`{id, type, state, error_code, result_event_id}`, oldest first); a device whose runner does not know
   `runner_outdated` reads the code of the same refusal before, by the operation's type (`params_invalid`, for a
@@ -37,12 +42,15 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.sessions.derive import PENDING, UNKNOWN
+from agent_hub.sessions.derive import TASK_STATES as _TASK_STATES
+from agent_hub.sessions.work import served
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-TASK_STATES = frozenset({"scheduling", "starting", "working", "idle", "failed", "closed"})
+TASK_STATES = frozenset(_TASK_STATES)
 _TASK_COLUMNS = (
     "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
     " t.closed_at,"
@@ -55,12 +63,13 @@ _TASK_COLUMNS = (
     " ORDER BY e.scope_seq DESC LIMIT 1),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
-    " t.agent_program"
+    " t.agent_program,"
+    " t.waits"
 )
 _SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
-    " first_working_at, ended_at, agent_path"
+    " first_working_at, ended_at, agent_path, meaning"
 )
 _SESSION_FIELDS = (
     "session_id",
@@ -85,6 +94,7 @@ _SESSION_FIELDS = (
     "first_working_at",
     "ended_at",
     "agent_path",
+    "meaning",
 )
 
 
@@ -117,8 +127,19 @@ def task_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "pr_links",
         "pr_open",
         "agent_program",
+        "waits",
     )
-    return {name: _json(value) for name, value in zip(names, row, strict=True)}
+    found = {name: _json(value) for name, value in zip(names, row, strict=True)}
+    found["task_state"] = found["state"]
+    if found["state"] in NEW_STATES:
+        found["state"], found["state_reason"] = OLD_STATE, None
+    return found
+
+
+NEW_STATES = frozenset({PENDING, UNKNOWN})
+OLD_STATE = "scheduling"
+"""What `state` says for a state of `NEW_STATES` (module docstring): the state a runner of before ADR-4759 knows for a
+task that goes on by itself and does not work."""
 
 
 def encode_cursor(at: datetime, task: UUID | str) -> str:
@@ -169,8 +190,8 @@ def list_tasks(
     clauses = ["t.wg_id = %s"]
     params: list[Any] = [wg]
     if state is not None:
-        clauses.append("t.state = %s")
-        params.append(state)
+        clauses.append("t.state = ANY(%s)")
+        params.append([state, *sorted(NEW_STATES)] if state == OLD_STATE else [state])
     if before is not None:
         at, task = decode_cursor(before)
         clauses.append("(t.created_at, t.id) < (%s, %s)")
@@ -190,8 +211,25 @@ def list_tasks(
     }
 
 
-def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, Any]:
-    """A task of an assigned workgroup with its sessions and operations."""
+_OPERATIONS = (
+    "SELECT coalesce('[' || string_agg(row_to_json((SELECT r FROM (SELECT o.id, o.type, o.state,"
+    " CASE WHEN o.error_code = %s AND NOT " + compat.KNOWS_COLUMN + " THEN coalesce(%s::jsonb ->> o.type, %s)"
+    " ELSE o.error_code END AS error_code, o.result_event_id) r))::text, ',' ORDER BY o.created_at, o.id) || ']',"
+    " '[]') FROM hub.operation o WHERE o.task_id = %s"
+)
+"""The operations of a task as one JSON text, oldest first, with `runner_outdated` in the form the reading device knows
+(`agent_hub.compat.device_code`)."""
+
+
+def _operations_params(device: object, task: UUID) -> tuple[object, ...]:
+    others = json.dumps(compat.other_fallbacks())
+    return (compat.CODE, *compat.knows_params(device), others, compat.FALLBACK, task)
+
+
+def get_task(connection: Connection, view: DeviceView, task: UUID) -> bytes:
+    """A task of an assigned workgroup with its sessions and operations, as the JSON text of the answer. The database
+    writes the list of the operations (`_OPERATIONS`): a task has thousands of them, and every one made an object of
+    its own in the one hub process, which every other request waited for (V54 of the hub call inventory)."""
     row = connection.execute(f"SELECT {_TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", (task,)).fetchone()
     if row is None or not view.reads_wg(row[2]):
         raise HubError("not_found")
@@ -201,19 +239,10 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
             f"SELECT {_SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task,)
         )
     ]
-    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`): a column of the same statement
-    operations = [
-        {
-            "id": str(found[0]),
-            "type": found[1],
-            "state": found[2],
-            "error_code": compat.device_code(found[3], knows=bool(found[5]), op_type=found[1]),
-            "result_event_id": _json(found[4]),
-        }
-        for found in connection.execute(
-            f"SELECT id, type, state, error_code, result_event_id, {compat.KNOWS_COLUMN} FROM hub.operation"
-            " WHERE task_id = %s ORDER BY created_at, id",
-            (*compat.knows_params(view.device_id), task),
-        )
-    ]
-    return {"task": task_row(row), "sessions": sessions, "operations": operations}
+    for session in sessions:
+        session["meaning"] = served(session["state"], session["meaning"])
+    operations = connection.execute(_OPERATIONS, _operations_params(view.device_id, task)).fetchone()
+    assert operations is not None  # an aggregate without groups gives one row
+    answer = {"task": task_row(row), "sessions": sessions}
+    head = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return f'{head[:-1]},"operations":{operations[0]}}}'.encode()

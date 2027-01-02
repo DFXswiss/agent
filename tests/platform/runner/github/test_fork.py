@@ -34,6 +34,7 @@ from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.subagents import guest_features
 
+from ..operations import kit
 from ..sync.fakehub import CONTRACTS
 from . import run10_kit
 from .conftest import PUBLIC, REPO, GitHub
@@ -134,6 +135,7 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
             "sha": commit["commit_sha"],
             "url": f"{PUBLIC}/{FORK}/tree/work",
             "fork": FORK,
+            "fork_of": REPO,
             # FIX-03: GitHub's verification, read in the fork the commit was pushed to
             "commits": [{"sha": commit["commit_sha"], "verification": {"verified": True, "reason": "valid"}}],
             "before": upstream,  # the branch's head before the push (ADR-695, addendum of 2026-12-29)
@@ -270,14 +272,15 @@ def test_an_identity_with_the_right_to_push_writes_to_the_repository_as_before(
 
 
 def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repository(
-    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The head branch is a branch of the repository (someone with the right made it): no fork, or a fork without
-    it, leaves the pull request as it was."""
+    """The head branch is a branch of the repository (someone with the right made it), as the hub knows: the pull
+    request stays there, and the fork says nothing."""
     github = start_github(world=reader_world())
     mine = github.double.world.repo("octo-user", "hello-mine")
     assert mine is not None
     del mine.refs["refs/heads/topic"]  # the fork was made before the branch
+    monkeypatch.setattr(kit, "PULLS_HOME", "repository")
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -622,12 +625,20 @@ def test_the_pull_request_route_needs_a_fork_with_the_head() -> None:
     ref = ("GET", f"/repos/{FORK}/git/ref/heads/work")
 
     async def body() -> None:
-        async with client({}) as made:
-            assert await fork.pull_route(made, REPO, {"permissions": {"push": True}}, "work") is None
-        async with client({USER: LOGIN, ("GET", f"/repos/{REPO}/forks"): (200, [])}) as made:
-            assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # no fork at all
-        async with client({USER: LOGIN, own: (200, A_FORK)}) as made:
-            assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # the fork lacks the head
+        forks = ("GET", f"/repos/{REPO}/forks")
+        cases: list[tuple[dict[tuple[str, str], Answer | list[Answer]], str]] = [
+            ({USER: LOGIN, forks: (200, [])}, "that account has no fork of it"),
+            ({USER: LOGIN, own: (200, A_FORK)}, f"{FORK} has no branch of that name"),
+        ]
+        for answers, missing in cases:
+            async with client(answers) as made:
+                with pytest.raises(CheckFailed) as caught:
+                    await fork.pull_route(made, REPO, READ_ONLY, "work")
+                assert caught.value.code == "not_found"
+                message = caught.value.message or ""
+                assert missing in message
+                assert message.isascii()
+                assert len(message) <= 1024
         async with client({USER: LOGIN, own: (200, A_FORK), ref: A_TIP}) as made:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") == {"repo": FORK, "head": "octo-user:work"}
         async with client({USER: LOGIN, own: (200, A_FORK), ref: (502, "down")}) as made:

@@ -7,8 +7,8 @@ How the checks are chosen to stay within the budget says [Default CI budget](../
 `tests/platform/test_ci_budget.py` holds the same figures and fails when a table below differs from them, lacks an automatic job or names one that does not run.
 It also fails when the workflow files start another set of jobs than the figures name, so a change of a job or a figure changes the test and this file in the same pull request.
 
-The [workflow table](ci-workflows.md) names what starts each workflow on each branch.
-Its runtimes are means that count overlapping jobs once and only successful runs, so they are no budget evidence, and a runtime `—` there leaves every figure below unchanged.
+The [workflow table](ci-workflows.md) shows how long a run of each workflow takes from its start to its end, and holds the limits of 3 minutes per run and 10 minutes per column.
+Its times are means of successful runs that include the wait for a runner and count parallel jobs once, so they are no budget evidence, and a change there leaves every figure below unchanged.
 
 ## Limits
 
@@ -25,19 +25,21 @@ The time a job waits for a runner counts toward none of them.
 
 | Event | Seconds |
 | --- | ---: |
-| Feature pull request update after Review 1 | 530 |
-| Push to `develop` | 536 |
-| Push to `staging` | 455 |
-| Push to `main` | 277 |
+| Feature pull request update after Review 1 | 593 |
+| Push to `develop` | 589 |
+| Push to `staging` | 509 |
+| Push to `main` | 330 |
 
-The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them, and the estimate of the new job `earlier results`.
-Those runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum stays below the warning of `check` as well.
-They also did not have the check of the subscription kinds ([ADR-3383](platform/adr/3383-one-registry-names-the-subscription-kinds.md)), which runs beside the type check.
-Counted in full with its estimate it takes the sum over the warning of `check`, but not over the budget.
-With the longest cold run of `web checks and release build` since that job uses the cached environment, the sum stays below the warning too.
+The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them, and the estimates of the jobs no run has measured yet.
+It lies over the warning of `check`, so `check` warns of it.
+Two setups more than before stand in every sum, because `platform tests` and the two jobs of the consistency tests share the work of one former job ([ADR-1998](platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)).
+The measured runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)), nor the check of the subscription kinds ([ADR-3383](platform/adr/3383-one-registry-names-the-subscription-kinds.md)).
+With the estimates of both in [Basis of the estimates](#basis-of-the-estimates) the sum passes the budget.
+On a slow runner an update passes it in any case ([Slow runners](#slow-runners)).
 The figure of `web checks and release build` in it comes from a run before that job used the cached environment, and it stays because a shorter measurement lowers a figure only when the job itself changed in kind.
 The figure of `gate` comes from the second attempt of its run, which the gate's former time limit ended before a verdict, so a run that judges to the end can replace it.
 The sum of a push is partly estimated, because its jobs changed after their last measured push run ([ADR-2775](platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+The part `web checks and release build` of a push is measured: the longest of the eight newest successful push runs of each branch.
 
 ## Seconds per job
 
@@ -51,29 +53,37 @@ A push to `develop` counts the release gate in full, though it runs only when th
 | Feature pull request update after Review 1 | `ci-cancel.yml` | `cancel` | 0 | skipped, takes no runner |
 | Feature pull request update after Review 1 | `ci-after-review-1.yml` | `dispatch` | 13 | [51537943037](https://github.com/DFXswiss/agent/actions/runs/51537943037) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
-| Feature pull request update after Review 1 | `platform-pr-check.yml` | `platform tests` | 308 | [51930691708](https://github.com/DFXswiss/agent/actions/runs/51930691708) |
+| Feature pull request update after Review 1 | `platform-pr-check.yml` | `platform tests` | 129 | estimate, [basis](#basis-of-the-estimates) |
+| Feature pull request update after Review 1 | `platform-pr-check.yml` | `platform consistency tests 1 of 2` | 121 | estimate, [basis](#basis-of-the-estimates) |
+| Feature pull request update after Review 1 | `platform-pr-check.yml` | `platform consistency tests 2 of 2` | 121 | estimate, [basis](#basis-of-the-estimates) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `web checks and release build` | 194 | [51677963302](https://github.com/DFXswiss/agent/actions/runs/51677963302) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `check` | 9 | [51677963302](https://github.com/DFXswiss/agent/actions/runs/51677963302) |
 | Feature pull request update after Review 1 | `platform-static.yml` | `static` | 2 | [51930693701](https://github.com/DFXswiss/agent/actions/runs/51930693701) |
 | Push to `develop` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `develop` | `platform-pr-check.yml` | `platform tests` | 400 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `develop` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `develop` | `platform-pr-check.yml` | `platform tests` | 166 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `develop` | `platform-pr-check.yml` | `platform consistency tests 1 of 2` | 148 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `develop` | `platform-pr-check.yml` | `platform consistency tests 2 of 2` | 148 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `develop` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53137646266](https://github.com/DFXswiss/agent/actions/runs/53137646266) |
 | Push to `develop` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `develop` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `develop` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
 | Push to `develop` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `staging` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `staging` | `platform-pr-check.yml` | `platform tests` | 348 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `staging` | `platform-pr-check.yml` | `platform tests` | 129 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `staging` | `platform-pr-check.yml` | `platform consistency tests 1 of 2` | 141 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `staging` | `platform-pr-check.yml` | `platform consistency tests 2 of 2` | 141 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53133664333](https://github.com/DFXswiss/agent/actions/runs/53133664333) |
 | Push to `staging` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `staging` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `staging` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
 | Push to `staging` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `main` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `main` | `platform-pr-check.yml` | `platform tests` | 249 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `main` | `platform-pr-check.yml` | `platform tests` | 129 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `main` | `platform-pr-check.yml` | `platform consistency tests 1 of 2` | 91 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `main` | `platform-pr-check.yml` | `platform consistency tests 2 of 2` | 91 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53136916783](https://github.com/DFXswiss/agent/actions/runs/53136916783) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `main` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 
@@ -86,14 +96,15 @@ The sum of that push counts the second run too; the warning of `check` counts on
 
 ## Basis of the estimates
 
-A push run that measures one of these jobs replaces its estimate.
+A run that measures one of these jobs replaces its estimate.
 
 | Term of an estimate | Seconds | Basis |
 | --- | ---: | --- |
-| `web checks and release build` on a push | 15 | The job starts, decides that a push does not need its work and ends. |
 | `static` on a push | 5 | One head check and one shell step, without checkout or setup. |
 | `earlier results` on every event | 4 | Typical: the head check, one read of the statuses, at most two posts, no checkout. |
-| Setup the static checks no longer make | 31 | measured by run [51644832146](https://github.com/DFXswiss/agent/actions/runs/51644832146) |
+| Setup of a part | 31 | measured by run [51644832146](https://github.com/DFXswiss/agent/actions/runs/51644832146) |
+| Static checks with their setup | 109 | measured by run [51639683775](https://github.com/DFXswiss/agent/actions/runs/51639683775) |
+| The former one job `platform tests` of a pull request update | 308 | measured by run [51930691708](https://github.com/DFXswiss/agent/actions/runs/51930691708) |
 | Saves of the two caches | 20 | an allowance for the Python environment and mypy's results |
 | The two lists of the release gate on a push to `develop` | 10 | `scripts/list_checks.py` over the whole repository on one core, not measured by a run yet |
 | The check of the subscription kinds on a push to `develop` | 27 | `scripts/subscription_kinds.py` on one core, measured by test run tr-20a195ed259c; no run of the job yet |
@@ -101,22 +112,39 @@ A push run that measures one of these jobs replaces its estimate.
 `earlier results` took its read and its posts over from `platform tests`, whose figures still hold them, so the sums err on the long side.
 A dispatch on `develop` runs both of its steps: it reads the statuses twice and posts up to three contexts.
 Each read and each post is tried up to three times, two seconds apart, so a run in which GitHub refuses them takes longer than the estimate.
-`platform tests` runs the static checks since ADR-2775, which ran on a runner of their own before.
-Its estimate adds both jobs as measured before, takes off the setup the static checks no longer make and adds the saves of the two caches.
+`platform tests` runs the static checks since ADR-2775 and left the fast consistency tests to two jobs beside it.
+Its estimate adds the static checks with their setup and the saves of the two caches.
 On `develop` it also adds the step that judges the two lists of the release gate, which ends at once on `staging` and `main`, and the check of the subscription kinds, which these two branches get with the next release.
-With that check counted in full the estimate of `develop` stays below the warning of a part; the check runs beside the type check, so the part may take less.
+Each of the two jobs of the consistency tests counts half of what the one job took besides that work, and a setup of its own.
+On a pull request update that is the former one job less the static checks with their setup and the saves; on a push it is the former job from before the static checks joined it, less its setup.
+What the guards and the Markdown checks took stays in the halves, so they err on the long side.
 The runs of `staging` and `main` are from before these branches held the step `scripts/due_tests.py check`, so their estimates leave its time out.
 
-| Pushed branch | Platform tests before | Run of the platform tests | Static checks before | Run of the static checks | Estimate |
-| --- | ---: | --- | ---: | --- | ---: |
-| `develop` | 265 | [51646842928](https://github.com/DFXswiss/agent/actions/runs/51646842928) | 109 | [51639683775](https://github.com/DFXswiss/agent/actions/runs/51639683775) | 400 |
-| `staging` | 250 | [51611509571](https://github.com/DFXswiss/agent/actions/runs/51611509571) | 109 | [51639683775](https://github.com/DFXswiss/agent/actions/runs/51639683775) | 348 |
-| `main` | 151 | [51613397607](https://github.com/DFXswiss/agent/actions/runs/51613397607) | 109 | [51639683775](https://github.com/DFXswiss/agent/actions/runs/51639683775) | 249 |
+| Pushed branch | Platform tests before | Run of the platform tests | Estimate of `platform tests` | Estimate of each part of the consistency tests |
+| --- | ---: | --- | ---: | ---: |
+| `develop` | 265 | [51646842928](https://github.com/DFXswiss/agent/actions/runs/51646842928) | 166 | 148 |
+| `staging` | 250 | [51611509571](https://github.com/DFXswiss/agent/actions/runs/51611509571) | 129 | 141 |
+| `main` | 151 | [51613397607](https://github.com/DFXswiss/agent/actions/runs/51613397607) | 129 | 91 |
+
+## Slow runners
+
+The runners of GitHub differ by a factor of about two for the same work, and the checks have grown since the runs above.
+On 2 January 2027 the former one job `platform tests` therefore came up to its safety net on a slow runner, and the net cancelled it with nothing red in it.
+Three jobs share that work since then, so none of them comes near the net.
+The split shortens the wait for the result; it does not lower the sum of the event, which passes the budget on such a runner before the split and after it.
+
+| Work in the former one job | Seconds | Run |
+| --- | ---: | --- |
+| `The fast consistency tests of the platform` | 380 | [53222242515](https://github.com/DFXswiss/agent/actions/runs/53222242515) |
+| `Static checks for this branch` | 134 | [53222242515](https://github.com/DFXswiss/agent/actions/runs/53222242515) |
+| `The two lists of the release gate`, not finished | 56 | [53222242515](https://github.com/DFXswiss/agent/actions/runs/53222242515) |
+| The whole job `platform tests`, cancelled by its safety net | 603 | [53222242515](https://github.com/DFXswiss/agent/actions/runs/53222242515) |
 
 ## Warm pull request update
 
 The light jobs cache their Python environment and mypy's results, so an update that finds these caches takes less.
-The budget counts the cold figures; the warm run stands beside them and changes none.
+The budget counts cold figures; the warm run stands beside the cold ones of its time and changes none.
+Both are from when `platform tests` still ran the consistency tests.
 
 | Job of the update | Cold | Warm | Run of the warm figure |
 | --- | ---: | ---: | --- |

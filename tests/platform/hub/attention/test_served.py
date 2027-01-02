@@ -9,7 +9,9 @@ prints them."""
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +21,10 @@ from agent_hub.attention import store
 from agent_hub.attention.derive import (
     AGENT_STATES,
     CATEGORIES,
+    OVERVIEW,
     SINCE_KINDS,
+    SITUATIONS,
+    WORK_STATES,
     agent_state,
     next_action,
     waiting_action,
@@ -28,12 +33,14 @@ from agent_hub.attention.derive import (
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from agent_platform import diagnose
+from agent_platform import tasks as tool_tasks
 from tests.platform.hub.attention.support import Situation, attention_frames
 
 SHARED = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
 OWNER = UUID("0190f000-0000-7000-8000-0000000000a1")
 PERSON = UUID("0190f000-0000-7000-8000-0000000000a2")
-TIMES = ("since", "updated_at", "wait_until")
+TIMES = ("since", "updated_at", "wait_until", "stands_since")
 IDS = ("task_id", "ref_id")
 
 
@@ -48,7 +55,8 @@ def _raw(attention: dict[str, Any], owner: str) -> tuple[Any, ...]:
             return parse_time(value)
         return UUID(value) if name in IDS else value
 
-    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner))
+    need = "pulls_unfinished" if "pulls_unfinished" in attention else None
+    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner), need)
 
 
 def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:
@@ -97,12 +105,27 @@ BY_RECORD = {
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
-    "working/queued": "starting",
-    "working/starting": "starting",
+    "needs_decision/confirmation": "question",  # ADR-4759: a send waits until a person confirms it
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
-    "working/github_wait": "working",
+    # what the task waits for by itself, and a device that does not answer (ADR-4759)
+    "pending/queued": "starting",
+    "pending/starting": "starting",
+    "pending/operation": "waits",
+    "pending/test_vm": "waits",
+    "pending/work_vm": "waits",
+    "pending/github_wait": "waits",
+    "pending/checks": "waits",
+    "pending/mail": "waits",
+    "pending/host": "waits",
+    "pending/subagent": "waits",
+    "pending/quota_wait": "paused",
+    "pending/urgency_hold": "paused",
+    "pending/device": "waits",
+    "pending/repair_place": "waits",  # ADR-5456: a repair task the hub starts once one of the few places is free
+    "unknown/device_silent": "unknown",
+    "unknown/test_unreported": "unknown",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
@@ -180,6 +203,10 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
         ("blocked", "device_failed", None),
         ("working", "working", None),
+        ("pending", "queued", None),
+        ("unknown", "device_silent", None),
+        ("needs_decision", "model_refused", None),
+        ("needs_decision", "confirmation", None),
         ("done", "idle", None),
         ("done", "pull_review_missing", None),
     ],
@@ -205,8 +232,9 @@ def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | Non
     assert waiting_action(state, reason) == expected
 
 
-def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
+def test_a_record_waits_for_the_owner_or_the_person_it_names() -> None:
     assert waits_for(OWNER, "question", None) == OWNER
+    assert waits_for(OWNER, "confirmation", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", None) is None
 
@@ -239,6 +267,96 @@ def test_every_row_of_a_task_list_carries_its_record(situation: Situation) -> No
     assert listed.json()["items"][0]["attention"]["situation"] == "answer"
     task = situation.scene.writer.browser.get(f"/v1/tasks/{asked}").json()
     assert task["attention"]["overview"] == "waiting"
+
+
+def _told(situation: Situation, task: str) -> dict[str, Any]:
+    """What every surface says of the only task of the org: its page and `task show`, the lists it stands in, the
+    counters it counts in and the finding of `diagnose --task`."""
+    browser, org = situation.scene.writer.browser, situation.desk.org
+
+    def get(path: str, **params: str) -> dict[str, Any]:
+        response = browser.get(path, params=params)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    answer = get(f"/v1/tasks/{task}")
+    row, record = answer["task"], answer["attention"]
+    [listed] = _tasks(situation)
+    assert listed["attention"] == record
+    counts, summary = get(f"/v1/orgs/{org}/tasks/counts"), get(f"/v1/orgs/{org}/attention/summary")
+    overviews = [name for name in OVERVIEW if get(f"/v1/orgs/{org}/attention", overview=name)["items"]]
+    situations = [name for name in SITUATIONS if get(f"/v1/orgs/{org}/attention", situation=name)["items"]]
+    opened = {"open_total", *(f"open_{name}" for name in (*overviews, *situations))}
+    assert {name for name, number in summary.items() if number and name.startswith("open_")} == opened
+    states = [name for name in WORK_STATES if _tasks(situation, work_state=name)]
+    for group, names in (("by_work_state", states), ("by_overview", overviews), ("by_situation", situations)):
+        assert [name for name, number in counts[group].items() if number] == names, group
+    account: Any = SimpleNamespace(call=lambda _method, path: get(path))
+    return {
+        "page": (record["work_state"], record["overview"], record["situation"]),
+        "lists": (*states, *overviews, *situations),
+        "state": tool_tasks.record_field(row, record, "agent_state"),
+        "next": tool_tasks.standstill(row, record)["hub_next"],
+        "finding": diagnose._open(account, task, answer, row)["reason"],
+    }
+
+
+WAITS = ("noagent", "no_agent", "paused")
+WORKS = ("working", "working", "working")
+PENDING = ("pending", "pending", "pending")
+
+
+@pytest.mark.parametrize(
+    ("column", "shown", "state", "finding"),
+    [
+        ("github_wait_until", PENDING, "waits", "task_pending"),
+        ("retry_wait_until", WAITS, "paused", "task_continues"),
+    ],
+)
+def test_every_surface_tells_the_same_of_a_wait_and_of_the_work_beside_it(
+    situation: Situation, column: str, shown: tuple[str, ...], state: str, finding: str
+) -> None:
+    """KONZEPT E-106: one stored derivation, so the page, the lists, the counters, the tool and diagnose agree."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(hours=1)
+    situation.desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", until, session)
+    situation.refresh(task)
+    works = {"page": WORKS, "lists": WORKS, "state": "working", "next": "works", "finding": "task_running"}
+    assert _told(situation, task) == works
+    situation.step(session, "idle")
+    waits = {"page": shown, "lists": shown, "state": state, "next": "continues", "finding": finding}
+    assert _told(situation, task) == waits
+
+
+@pytest.mark.parametrize(
+    ("reason", "step", "finding"),
+    [
+        ("quota_wait", "continues", "task_continues"),
+        ("urgency_hold", "continues", "task_continues"),
+        ("wake_pending", "continues", "task_waking"),
+        ("wake_unknown", "unknown", "task_wake_unknown"),
+    ],
+)
+def test_every_surface_tells_the_same_of_the_other_waits(
+    situation: Situation, reason: str, step: str, finding: str
+) -> None:
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    situation.insert_record(task, wg, owner, ("blocked", reason), situation.hub.clock())
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = %s WHERE task_id = %s", step, task)
+    waits = {"page": WAITS, "lists": WAITS, "state": "paused", "next": step, "finding": finding}
+    assert _told(situation, task) == waits
+
+
+def test_every_surface_says_unknown_of_a_silent_device(situation: Situation) -> None:
+    """ADR-1517 section 10: nobody knows whether the agent works, so nothing says that it does, waits or failed."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    situation.insert_record(task, wg, owner, ("blocked", "pulls_unheard"), situation.hub.clock())
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = 'unknown' WHERE task_id = %s", task)
+    stuck = ("noagent", "no_agent", "stuck")
+    silent = {"page": stuck, "lists": stuck, "state": "unknown", "next": "unknown", "finding": "pulls_unheard"}
+    assert _told(situation, task) == silent
 
 
 def test_a_choice_of_device_sends_the_record_again(situation: Situation, published: MemoryPublisher) -> None:

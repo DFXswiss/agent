@@ -507,7 +507,8 @@ def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) 
 
 def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: Desk) -> None:
     """`report_lags` names every connected device with what `report_lag` says of it, and no other device: one that is
-    late, one beyond the cap, one on time and, once the report is no longer fresh, none."""
+    late, one beyond the cap, one on time and, once the report is no longer fresh, none. A device whose connection has
+    ended is left out, also while its last heartbeat is recent."""
     _task, first = desk.started()
     device = placed_on(desk, first)
     both = {str(desk.scene.device.id), str(desk.scene.other_device.id)}
@@ -527,6 +528,11 @@ def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: 
         old = watchdog.report_lags(connection, now + fresh, now - timedelta(seconds=30))
         assert old == dict.fromkeys(both, timedelta(0))
         assert watchdog.report_lags(connection, now, now) == {}  # no heartbeat after the moment: not connected
+    # its connection ended, its last heartbeat still is after the moment
+    desk.execute("UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", now, device.id)
+    with desk.hub.pool.connection() as connection:
+        left = watchdog.report_lags(connection, now, now - timedelta(seconds=30))
+        assert left == dict.fromkeys(both - {str(device.id)}, timedelta(0))
 
 
 def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> None:
@@ -595,6 +601,47 @@ def test_a_start_that_moved_on_is_held_back_up_to_the_bound(desk: Desk) -> None:
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+@pytest.mark.parametrize("named", ["idle", "suspended"])
+@pytest.mark.parametrize("state", ["requested", *START_CHAIN])
+def test_a_subagent_that_rests_after_its_first_turn_is_no_stalled_start(desk: Desk, state: str, named: str) -> None:
+    """The steps of a start pass the device's outbox, its first turn and the end of it do not (ADR-048): a subagent with
+    a short first turn is read in its start until the outbox catches up, which took two and a half hours on 2027-01-01.
+    Its device names it at rest: it is neither ended nor started again. One its device names in the very state the hub
+    reads hangs there, and its limit ends it."""
+    task, main = desk.started()
+    desk.walk(main, "vm_assigning", "prompt_delivering", "working")
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+        " agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'requested',"
+        " agent_kind, created_at FROM hub.session WHERE id = %s",
+        child,
+        main,
+    )
+    if state != "requested":
+        desk.transition(child, state)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS[state] + 2 * watchdog.HELD_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, child, named)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(child), desk.hub.clock(), Effects())
+    assert desk.session(child)["state"] == state
+    heartbeat_names(desk, child, state)
+    assert run(desk) == 1
+    assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("failed", "stalled")
+
+
+def test_rests() -> None:
+    """Only a subagent in its start chain: a main session may hold a prompt nobody delivered, and a resume keeps its
+    limit."""
+    assert watchdog.rests("prompt_delivering", 1, "idle")
+    assert not watchdog.rests("prompt_delivering", 0, "idle")
+    assert not watchdog.rests("resuming", 1, "idle")
+    assert not watchdog.rests("prompt_delivering", 1, "agent_starting")
+    assert not watchdog.rests("prompt_delivering", 1, None)
 
 
 @pytest.mark.parametrize("state", ["idle", "suspended"])

@@ -9,6 +9,7 @@ Who is needed:
 - An admin of the organization, who switches the setting of a workgroup; no agent of a session may do that.
 - A person with access to the monitoring, for the queries.
 - A platform admin (`platform:admin`), who reads one figure of the whole hub.
+- A person who can read the hub's log lines, or a platform operator with the hub's read-only owner connection, for the starts of the hub (section 6.1).
 
 Three values are written down for every stage and used by every command and query below:
 
@@ -172,7 +173,9 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 - While the stage runs, `--until` is left out and the period ends now; the verdict names `--until <end>`.
   At most 62 days fit into one question.
 - In stage 3 the command runs twice with the same `--since` and `--until`, once per workgroup with that workgroup's tasks.
-  Then `compare.<figure>.mode` of the trial's workgroup stands against `compare.<figure>.no_mode` of the other one; the other side of each answer is null.
+  Then `compare.<figure>.mode` of the trial's workgroup stands against `compare.<figure>.no_mode` of the other one; the other side of each answer is not used.
+  In the answer for the comparison workgroup that other side is null.
+  In the answer for the trial's workgroup it is null only once every task there has the mode: until then `no_mode` holds the tasks that are not enrolled yet, and to the end those given up before their first push.
 - The number of tasks of a group is counted from the answer: the entries of `tasks` whose `mode` is true, and those whose `mode` is false.
   At `<end>` both numbers have to be the ones written down, with every pair that joined.
   In stage 3 a task counts as one with the mode only after its enrolment, so the number is smaller before that.
@@ -185,10 +188,12 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 | Criterion | Value that fails it |
 |---|---|
 | No unnamed wait, stages 1 and 2 | `compare.waits.mode.count` above 0 |
-| the same, stage 3 | at least one wait that counts after the enrolment, as described below |
+| the same, stage 3 | at least one entry `wait` that counts after the enrolment, as described below |
 | No step lost, doubled or skipped | `compare.lost.mode.count` above 0 |
-| the same | `compare.doubled.mode.count` above 0 |
-| the same, and no merge without its reviews and checks | `compare.skipped.mode.count` above 0 |
+| the same, stages 1 and 2 | `compare.doubled.mode.count` above 0 |
+| the same, stage 3 | at least one entry `doubled` that counts after the enrolment |
+| the same, and no merge without its reviews and checks, stages 1 and 2 | `compare.skipped.mode.count` above 0 |
+| the same, stage 3 | at least one entry `skipped` that counts after the enrolment |
 | Not slower, from stage 2 on | `compare.merge.mode.median` above `compare.merge.no_mode.median` |
 | the same | `compare.merge.mode.p90` above `compare.merge.no_mode.p90` |
 | The budget of GitHub lasts: longest wait | `compare.github_waits.mode.max` above 600 |
@@ -197,18 +202,22 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 | No endpoint over its maximum, no pass over its minute | not in this answer: section 6 |
 | Nobody else slower | not in this answer: section 7 |
 
-The waits of stage 3: before its enrolment the hub does not lead a task, but `compare.waits.mode.count` holds the waits of that time too.
-Where that count is above 0, each entry `wait` in `items` whose task has `mode` true in `tasks` is compared with the time of the enrolment of its task (section 5.2):
+Stage 3: before its enrolment the hub does not lead a task, but the counts `mode` of `waits`, `doubled` and `skipped` hold what happened in that time too.
+Where one of them is above 0, each entry `wait`, `doubled` or `skipped` in `items` whose task has `mode` true in `tasks` is compared with the time of the enrolment of its task (section 5.2).
+An entry with `at` at or after the enrolment counts, and one with `at` before it is left out, with one exception for a wait:
 
-- `at` is the beginning of the wait; an entry with `at` at or after the enrolment counts.
-- An entry with `at` before the enrolment is left out.
-  Where it went on for more than 600 seconds after the enrolment (`at` plus `seconds`, less the time of the enrolment), that part counts as a wait of its own, because the hub led the task by then.
-- `items_left_out` has to be 0 for this, else the question is asked again for fewer tasks; a task whose time of enrolment is not known has every wait counted.
+- `wait`: `at` is the beginning of the wait.
+  Where a wait from before the enrolment went on for more than 600 seconds after it (`at` plus `seconds`, less the time of the enrolment), that part counts as a wait of its own, because the hub led the task by then.
+- `doubled`: `at` is the last time the step was done again, so an entry before the enrolment lies wholly before it.
+- `skipped`: `at` is the time of the merge.
+- `items_left_out` has to be 0 for this, else the question is asked again for fewer tasks; a task whose time of enrolment is not known has every entry counted.
+- `lost` needs no such comparison, because only the hub gives the jobs it counts.
 
 What the other values mean:
 
 - `repeated` fails nothing: the hub did a step again on purpose.
   Each one in `items` is still looked at, because a review job ordered again 15 minutes after its delivery counts there also while its review still ran.
+  The same 15 minutes hold when another task took the pull request over and orders the job again; earlier it is an entry `doubled`, unless no session had got the job.
   Two reviews of one head that ran at the same time are a doubled step and fail the criterion.
 - `permitted` fails nothing: the merge lacked only a review that a rule of the repository let follow or did not ask for.
   Each one in `items` is compared with that rule by hand.
@@ -225,11 +234,19 @@ It never counts as 0 and never as passed.
 | `cut` | ask again in parts with fewer tasks; if it stays, the criterion is not met |
 | `withheld` | a platform admin asks the same question; until then the criterion is not met |
 | `not_stored` in `github_waits`, `skipped` or `permitted` | the hub did not keep it; the criterion is not met |
+| `not_stored` in `waits`, `doubled` or `lost` | two pull requests of one task have the same number: see below; the criterion is not met |
+| `not_stored` in `repeated` or `jobs_at_once` | the same cause: see below; it is written down and fails nothing |
 | `not_stored` in `hub.sweep_passes`, `hub.requests_over_maximum` | always so: section 6 |
 | `no_pull`, `no_review`, `no_merge` | normal while the stage runs; at `<end>` the criterion is not met |
 | `no_mode` in `compare.<figure>.no_mode` | expected for `lost`, `jobs_at_once` and `jobs_told_again` |
 
 - The counts of several parts are added up; a median and a 90th percentile cannot be, so "Not slower" is not met when only parts answer.
+- `not_stored` in `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` comes from a task with pull requests of the same number in two repositories, one of which may be older than the period: a row of the coordinator without a head, or with one both had, does not say which of them it means.
+  - One such task leaves these figures without a number for its whole group; `left_out` says how many pull requests it concerns, and `items` names none of these findings for them.
+  - The task is the entry of `tasks` with the same `not_stored` in its own `figures`.
+  - The question is asked once more without these tasks, so that the others are judged: a value of theirs that fails a criterion fails it as usual.
+  - The events of those pull requests are looked at by hand on GitHub, and what was found is written down; the figures themselves stay unmeasured.
+  - A later question does not repair it, because the rows stay as they are; the stage is repeated with new tasks (section 10).
 - With `not_stored` in `skipped`, a person looks at the checks of each merge on GitHub and writes down what they found; the figure itself stays unmeasured.
 - `outside` of an entry of `tasks` above 0 means that pull requests older than the period were left out, so `<start>` was written down too late and is corrected.
 - An answer with `state` `computing` or `failed` is no result; the command is run again.
@@ -243,6 +260,7 @@ The figures of section 5.3 are read twice after each start of section 6.1, besid
    A job counts as lost only 2 hours after it was given, so the first look cannot show one that the start lost.
    When every pull request of the stage ended before that, the read at `<end>` takes its place, because a job is lost only while its pull request is open.
 
+In stage 3 an entry `doubled` or `skipped` from before the enrolment of its task is left out here too (section 5.4).
 A count above 0 fails its criterion as at any other time; the entry in `items` with its time is written down beside the start, so that its cause can be found.
 A figure without a number goes by section 5.5.
 
@@ -271,7 +289,20 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
 
 - Each rise of the graph is a start of the hub, a rise by two is two starts; the moment of the rise is the first complete file after it.
 - The other two queries count the rises.
-  Each can miss a start that comes in the same file in which an older one leaves its window, so the larger of the two has to be the number of starts in the list.
+  Each can miss a start that comes in the same file in which an older one leaves its window, so the list never holds fewer starts than the larger of the two.
+  Both miss the same start when in its file one older start leaves the hour and another one the 24 hours: then neither number rises, and no query of the monitoring shows it.
+- The list is therefore compared with the starts the hub recorded itself, in one of two ways: its log line `hub.start`, or its table `hub.hub_start` over the hub's read-only owner connection.
+  The first line below is the query for the log store, the second one the statement for the database, with both times in UTC, for example `2027-01-04T08:00:00Z`:
+
+  ```text
+  {<hub stream>} |= "hub.start oom_kill="
+  SELECT at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at >= '<start>' AND at <= '<end>' ORDER BY at;
+  ```
+
+  Each line and each row is one start; the audit holds no row of a start.
+  A start that no rise shows joins the list with that time.
+  Where neither can be read for the period, its starts are not known, and this point does not hold.
+  A process that ended before the first pass of its jobs, in its first moments, leaves neither a line nor a row; only the gap in the files shows it.
 - Each start is written down with its time and the commit that `/v1/health` names after it, and is compared with the releases of the hub to production, as the operator who made them recorded them.
   For an earlier period the commit comes from that record too.
   A release that turned red and took its way back can explain two starts.
@@ -289,6 +320,7 @@ One minute after each rise, as an instant query, in seconds:
 max_over_time((max(agent_hub_textfile_timestamp_seconds) - max(agent_hub_textfile_timestamp_seconds offset 15s))[2m:15s])
 ```
 
+- For a start that no rise shows, the query runs three minutes after its recorded time, with `[4m:15s]` in place of `[2m:15s]`.
 - The answer is the time from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
   Two starts with one rise have one gap; a gap over the edge of the period counts whole.
 - Each gap is at most 180 seconds.
@@ -331,6 +363,38 @@ The counters of the hub begin at 0 with each start.
   The passes of that time are then read from the log lines `coordinator.sweep pass seconds=`; where nobody can read them, "No pass over its minute" is not met.
 - Where the production logs can be read, the lines `hub.request` of each gap show what the queries miss, and a request over its maximum in them fails the criterion too.
 
+**A number over a limit is confirmed before it counts.**
+`increase` extends each counter to the edges of the period, but never below 0, so a counter near 0 is extended less than a larger one.
+The number over a limit is the difference of two counters, and without any start of the hub it can therefore be above 0 although nothing was over the limit.
+It is never too small for this reason, so only a number above 0 is confirmed, in one of two ways:
+
+- **Aligned raw counters**, in a period without a start of the hub: the raw queries of sections 6.2 and 6.3.
+  Both counters come from the same file of the hub, so their difference at one moment is the exact number over the limit since the start of the hub.
+  The difference between `<end>` and `<start>` is then a whole number: 0 clears the finding, and 1 or more confirms it.
+  At `<start>` the newest file can be up to about two minutes old, so the raw number can hold what ended just before the stage; only a log line with its time clears that.
+- **The log lines**, always in a period with a start of the hub: each request and each pass has one line, written when it ended.
+  A line over the limit with a time from `<start>` to `<end>` confirms the finding.
+  That there is none clears it only when the log is complete: the same query without its part from `| regexp` on returns lines over the whole period, without a gap other than those of the listed starts.
+  A pass has a line about every minute while a task has the mode, and none before that.
+
+Where neither way is open, the number above 0 stands and the criterion is not met.
+
+The log lines come from the log store, in parts of at most 24 hours; `<hub stream>` are the labels of the hub's stream there, and an answer as long as its limit is asked for again in shorter parts:
+
+```text
+{<hub stream>} |= "hub.request " != "kind=long_poll" | regexp " ms=(?P<ms>[0-9.]+)" | ms >= 500
+{<hub stream>} |= "coordinator.sweep pass seconds=" | regexp "seconds=(?P<seconds>[0-9.]+)" | seconds >= 60
+```
+
+Without a log store they come from the container's log, which holds only a few minutes and ends with each release; it is therefore followed from before `<start>`, and again after each release:
+
+```sh
+docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |coordinator\.sweep pass seconds=' >> coordinator-trial.log
+```
+
+- The lines are rounded: a request of `ms=500.0` is over 500 ms when it says `budget=over`, and a pass of `seconds=60.000` counts as over 60 seconds.
+- A request with a higher maximum is compared with that one (section 6.2).
+
 ### 6.2 No endpoint over its maximum
 
 ```text
@@ -340,27 +404,54 @@ sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_
 ```
 
 - The first query gives the longest request of each endpoint in seconds, the second one the number of its requests over 500 ms, the third one the longest run of each statement of a request.
-- Both queries of the requests decide, each alone: an endpoint fails the criterion when its longest request is above 0.5, or when its number, rounded to a whole one, is above 0.
+- Both queries of the requests decide, each alone: an endpoint fails the criterion when its longest request is above 0.5, or when its number, rounded to a whole one, is above 0 and not cleared as section 6.1 says.
   In a period with a start of the hub the number can be too large or too small, so there the lines `hub.request` of the endpoint decide about it (section 6.1); the longest request always counts.
 - A statement above 0.5 fails the criterion.
 - A higher maximum counts only with a written reason.
   It stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
   Without these columns, without a value or without a reason 500 ms hold.
-- An endpoint with a higher maximum is asked for alone in the second query, with the smallest `le` of `1`, `2.5`, `5` and `10` that is not below its maximum; its longest request is compared with the maximum itself.
+- An endpoint with a higher maximum is asked for alone in the second query, with the smallest limit of 1, 2.5, 5 and 10 seconds that is not below its maximum; its longest request is compared with the maximum itself.
+  The limit takes the place of `le="0.5"` as `le=~"1([.]0)?"`, `le="2.5"`, `le=~"5([.]0)?"` or `le=~"10([.]0)?"`.
+- A whole number in `le` is stored as `1` or as `1.0`, depending on the collector, so every query here with a whole limit matches both; `0.5` and `2.5` have one spelling.
 - The same queries for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
+
+The raw query that confirms the number of the second one, in a period without a start of the hub; it stands on several lines and is one query:
+
+```text
+sort_desc(
+  (sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"}) - sum by (method, route, kind) (agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"}))
+  -
+  (
+    (sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"} offset <range>) - sum by (method, route, kind) (agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"} offset <range>))
+    or
+    0 * sum by (method, route, kind) (agent_hub_request_duration_seconds_count{kind!="long_poll"})
+  )
+)
+```
+
+- An endpoint without a value at `<start>` had no request since the start of the hub, so its counters began at 0; the part after `or` says so.
+- For an endpoint with a higher maximum the limit is replaced in both places.
 
 ### 6.3 No pass over its minute
 
 ```text
 sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>]))
-sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[<range>]))
+sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[<range>]))
 ```
 
 - The first value is the number of passes and has to be above 0, else nothing was measured.
-- The second one is the number of passes over 60 seconds; rounded to a whole number it has to be 0.
+- The second one is the number of passes over 60 seconds; rounded to a whole number it has to be 0, or a number above 0 is cleared as section 6.1 says.
   In a period with a start of the hub the lines `coordinator.sweep pass seconds=` decide about it (section 6.1).
 - Where the collector sets a label `job` of its own, the hub's label is called `exported_job`, and the queries name that one.
 - The comparison group has no such figure, because a pass without a task in the mode is not counted.
+
+The raw query that confirms the second value, in a period without a start of the hub; it stands on several lines and is one query:
+
+```text
+(sum(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}) - sum(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}))
+-
+(sum(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"} offset <range>) - sum(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"} offset <range>))
+```
 
 ## 7. Nobody else slower
 
@@ -503,9 +594,11 @@ No pull request is closed, no branch deleted and no review repeated by these ste
 
 Whoever sees one of these stops the stage without asking first.
 An entry of `items` stops it only when its `task` has `mode` true in `tasks` of the same answer: `items` names the tasks without the mode too, and what happens there is no fault of the coordinator.
+In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its task stops nothing either (section 5.4).
 
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
+  Two sessions that both push for one job stop the stage also where the entry is `repeated`, because the job was ordered again 15 minutes or more after its delivery, in the same task or after a hand-over to another one (section 5.4).
 - An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
 - A pull request that rests for more than 30 minutes without a named reason: an entry `wait` with `seconds` above 1800.
   In stage 3 an entry with `at` before the enrolment of its task is left out; only what lasted more than 1800 seconds after the enrolment stops the stage (section 5.4).
@@ -515,8 +608,50 @@ An entry of `items` stops it only when its `task` has `mode` true in `tasks` of 
   Where a start of the hub lies within those 10 minutes, the lines `coordinator.sweep pass seconds=` decide (section 6.1); where nobody can read them at once, the answer stops the stage.
 
 ```text
-max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[10m])))[<range>:1m])
+max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[10m])))[<range - 10m>:1m])
 ```
+
+- `<range - 10m>` is `<range>` less 10 minutes, for example `25h50m` for `26h`: every window of 10 minutes then lies wholly within the stage.
+  With the whole `<range>` the first windows would hold passes from before the stage.
+- An answer of 2 or more is confirmed as section 6.1 says, with the 10 minutes of that window as the period; where that cannot be done at once, the answer stops the stage.
+- The query has no answer for the first 10 minutes of a stage, and its first window can miss a pass right after `<start>`.
+  The first 20 minutes are therefore read from the log lines with their times, from `<start>` to `<start + 20m>`, so that a pair that begins in the first window is seen whole:
+
+  ```text
+  {<hub stream>} |= "coordinator.sweep pass seconds=" | regexp "seconds=(?P<seconds>[0-9.]+)" | seconds >= 60
+  ```
+
+  Two lines at or after `<start>` whose times are at most 10 minutes apart stop the stage; a line before `<start>` does not count.
+- Where nobody can read these lines at once, the number of long passes since the start of the hub takes their place, read for every minute from `<start>` to `<start + 20m>`:
+
+  ```text
+  sum(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}) - sum(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"})
+  ```
+
+  Each rise by 1 is one long pass, at the minute that first shows it; where the number has no value at `<start>`, it began at 0.
+  A start of the hub sets the number back to 0, which the number alone does not always show, so the starts are read for the same minutes:
+
+  ```text
+  max(agent_hub_starts{window="1h"})
+  max(agent_hub_starts{window="24h"})
+  ```
+
+  A rise of either of these two numbers is a start of the hub (section 6.1).
+  Each of them can miss a start that comes in the same file in which an older one leaves its window, so both are read; a rise of both at the same minute is one start.
+  Both can stay flat at the same start (section 6.1), so a platform operator reads the table `hub.hub_start` with the statement of section 6.1, from `<start>` to `<start + 20m>`.
+  A row without a rise within the two minutes after its `at` is a start as well: every value of the long passes read two minutes or more after `at` is of the new process, and the first of them is compared with 0.
+- Where nobody can read the table at once, a platform admin reads `hub_starts.last_start`, the time of the newest start, at `<start + 20m>`.
+  They open `https://agent.dfx.swiss/platform/fleet` signed in and look, in the network view of the browser's developer tools, at the answer of the request `GET /v1/platform/fleet?part=overview`.
+  Neither the page itself nor `agent-platform platform fleet` shows it, and the address of the request cannot be opened by itself, because the hub takes only signed requests.
+  - A time before `<start>` proves that no start came in these minutes.
+  - A time at or after `<start>` is a start and is treated like a row of the table, but an earlier one beside it stays unknown.
+    When any reading of the long passes was above 0 as well, the stage is stopped, because an unknown start can hide a second long pass.
+- The first value of the long passes at or after a rise of the starts is compared with 0 and not with the value before: all of it are long passes since the start, at that minute.
+  For example, the long passes read 0, 1, 1 and the starts rise between the second and the third reading: the third one is a second long pass.
+  A long pass that ended in the last minute before a start can be missing in every reading, so the log lines are still read as soon as somebody can.
+  Two long passes within 10 minutes stop the stage here too, and two further apart do not.
+  A minute shows a pass up to about two minutes late (section 6.1), so two rises at most 12 minutes apart count as within 10 minutes.
+  A rise right after `<start>` can be a pass that ended just before it; it counts, which is the safe side.
 
 ## 10. Repeat a stage
 

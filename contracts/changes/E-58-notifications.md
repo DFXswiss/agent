@@ -25,6 +25,12 @@ opening it leads, and the unread count.
   commit of the row, once per recipient; the push payload of the row carries the same number (fixture
   `ws/sse/notification/invalid/old-frame-without-unread`).
 
+## Amendment of 2027-01-01: the order of two counts
+- `POST /v1/notifications/read` and `data_notification`: new optional `counted_at`, when `unread` was counted, in microseconds of the database's clock.
+  The hub counts in a transaction that begins after the commit of the change, so of two counts the one with the later time is right, in whatever order they arrive.
+  The web client keeps that one; a count without the time replaces the shown one as before.
+- Additive: a client of before ignores the field, and a hub of before sends none.
+
 ## Shared fixture
 - `notifications-list.response/valid/every-kind.json`: a row of every kind; the hub test produces it, the web client
   renders it and the agent tool prints it.

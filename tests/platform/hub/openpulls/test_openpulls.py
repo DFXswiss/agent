@@ -61,9 +61,19 @@ def _sweep(ops: Ops, now: datetime, switches: features.Switches | None = None) -
     return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
 
 
-def _pull(ops: Ops, task: str, *, role: str | None = "created", waits: str | None = None, name: str = REPO) -> str:
+def _pull(
+    ops: Ops,
+    task: str,
+    *,
+    role: str | None = "created",
+    waits: str | None = None,
+    name: str = REPO,
+    changed: datetime | None = None,
+) -> str:
     """An open pull request of a listed core repository `name` linked to the task (ADR-1137): by the task's operation
-    in `role`, or by its title (`role` None)."""
+    in `role`, or by its title (`role` None). Its newest change was at `changed`, or at the database's own time, which
+    is later than the test's clock: the guard waits up to `store.GUARD_AFTER` after it for the facts of a pull request
+    the hub builds facts of (ADR-1517 section 12)."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -76,12 +86,13 @@ def _pull(ops: Ops, task: str, *, role: str | None = "created", waits: str | Non
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
         " VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(),"
-        " 'draft', true, false, false, now(), 'reconcile')",
+        " 'draft', true, false, false, coalesce(%s::timestamptz, now()), 'reconcile')",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         HEAD,
+        changed,
     )
     if waits is not None:
         person_waits.wait(ops.desk, login=waits, repo_id=repo)
@@ -244,7 +255,7 @@ def test_a_pull_request_the_hub_takes_the_base_into_starts_no_session(
     """Rule 6 (ADR-1660 section 4): the hub leads a pull request that is only behind, so no turn of a model is spent."""
     now = _now(ops)
     task, session = ops.session()
-    repo = _pull(ops, task)
+    repo = _pull(ops, task, changed=now)
     _asked(ops, reason)
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"left": 1}
@@ -265,7 +276,7 @@ def test_a_pull_request_the_hub_takes_the_base_into_starts_no_session(
 def test_a_pull_request_the_hub_does_nothing_more_for_is_told_as_before(ops: Ops, reason: str, state: str) -> None:
     now = _now(ops)
     task, session = ops.session()
-    _pull(ops, task)
+    _pull(ops, task, changed=now)
     _asked(ops, reason, state)
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": 1}
@@ -771,7 +782,8 @@ def test_the_notice_records_and_texts_follow_the_switches(ops: Ops) -> None:
     device = UUID(str(ops.device.id))
     with ops.hub.pool.connection() as connection:
         texts = [
-            pull.listed(connection, device, 10, switches)[0]["text"] for switches in (off, kind_off, stored, decide)
+            pull.listed(connection, device, 10, switches, now + LATER)[0]["text"]
+            for switches in (off, kind_off, stored, decide)
         ]
     plain, recorded = pull.text("notice", REPO, NUMBER, HEAD), pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     assert texts == [plain, plain, plain, recorded]
@@ -791,7 +803,7 @@ def test_a_working_agent_and_the_coordinator_hold_the_guard_back(ops: Ops) -> No
     `coordinator` - no order; a link by a review names no responsible task."""
     now = _now(ops)
     task, session = ops.session()
-    repo = _pull(ops, task)
+    repo = _pull(ops, task, changed=now)
     assert _sweep(ops, now + LATER) == {"left": 1}  # the main session works
     _session(ops, session, "idle", now)
     child = str(uuid7())
@@ -828,8 +840,8 @@ def test_the_switch_off_orders_and_lists_nothing(ops: Ops) -> None:
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert len(_notices(ops)) == 1
     device = UUID(str(ops.device.id))
-    assert pull.listed(None, device, 10, features.Switches("prd")) == []  # off: nothing is read
-    assert pull.listed(None, device, 0, features.Switches("dev")) == []  # no room left in the answer
+    assert pull.listed(None, device, 10, features.Switches("prd"), now) == []  # off: nothing is read
+    assert pull.listed(None, device, 0, features.Switches("dev"), now) == []  # no room left in the answer
 
 
 def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:

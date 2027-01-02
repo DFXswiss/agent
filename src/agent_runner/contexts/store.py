@@ -13,11 +13,12 @@
   2026-12-12 none is sealed or sent, `Checkpointer.upload` refuses them; `objects_of_task` lists only checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
-  (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
+  (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
-A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
-`mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
-that was due before the session became the orchestrator).
+A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
+`runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
+`mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
+became the orchestrator). An export that began before asks `storable` before anything of it is stored.
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -91,8 +92,17 @@ OBJECT_COLUMNS = (
 )
 
 
-_NOT_ORCHESTRATOR = "NOT EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = {column})"
-"""The session `{column}` is not the main orchestrator (05-runner.md section 17.6)."""
+_ORCHESTRATOR = (
+    "EXISTS (SELECT 1 FROM (SELECT session_id FROM runner.orchestrator"
+    " UNION ALL SELECT session_id FROM runner.orchestrator_session) o WHERE o.session_id = {column})"
+)
+"""The session `{column}` is or was the main orchestrator (05-runner.md section 17.6): its row goes with the end of the
+session, the mark stays (`orchestrator.store.mark`)."""
+_NOT_ORCHESTRATOR = "NOT " + _ORCHESTRATOR
+NEVER_TAKEN = _ORCHESTRATOR.format(column="c.session_id")
+"""No request of the `context_session` row `c` is ever taken, so nothing waits for one (`contexts.rest`, `pending`,
+`taskwipe.wipe.GATES`). One can still stand there: a mark that waited for the row while the session became the
+orchestrator (`orchestrator.store.mark`) does not see that in its own statement."""
 _TURNS = "(SELECT count(*) FROM runner.prompt_delivery d WHERE d.session_id = {column} AND d.state = 'accepted')"
 """The prompts accepted for the session `{column}` on this device (HOT-24: a session with none never worked)."""
 _ON_VM = "(SELECT s.vm_id FROM runner.session s WHERE s.id = {column})"
@@ -179,25 +189,67 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
-    """A person's terminal was attached to the resting session: nothing known of its workspace holds any more, and a
-    session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`). A
+    checkpoint under way may have read the files before the person changed them, so its answer does not count (the next
+    `due_seq`), also for an orchestrator's session, which `mark_due` leaves out."""
     await conn.execute(
-        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
+        " due_seq = due_seq + 1, terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
+
+
+async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int | None:
+    """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
+    open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
+    restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
+    for until a report names it (ADR-4681 section 8); None for a subagent's session.
+
+    An orchestrator's session is counted too, but no checkpoint ever answers for its workspace (module docstring). So
+    what is known of it, maybe from before it became the orchestrator, ends here, also the answer of a checkpoint under
+    way (the next `due_seq`), and the next report says `unknown`. `terminal_open` stays false: its end would ask for a
+    checkpoint (`contexts.rest`), which a session that is no orchestrator any more would get."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open, turn_ended)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, k.saved,"
+        # no end of a turn was noted for an orchestrator without a row (`turn_ended`): it may rest already
+        " NOT k.saved AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
+        f" FROM runner.session s CROSS JOIN LATERAL (SELECT {_NOT_ORCHESTRATOR.format(column='s.id')} AS saved) k"
+        " WHERE s.id = %s AND s.depth = 0"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = EXCLUDED.terminal_open,"
+        " terminal_attaches = c.terminal_attaches + 1,"
+        " workspace_state = CASE WHEN EXCLUDED.terminal_open THEN c.workspace_state END,"
+        " rest_reported = CASE WHEN EXCLUDED.terminal_open THEN c.rest_reported END,"
+        " due_at = CASE WHEN EXCLUDED.terminal_open THEN c.due_at END,"
+        " due_seq = CASE WHEN EXCLUDED.terminal_open THEN c.due_seq ELSE c.due_seq + 1 END"
+        " RETURNING c.terminal_attaches",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). Returns how many became due."""
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: its end was its last request, and
+    the device makes no further one by a time of its own. Nor is one that ever was the main orchestrator
+    (`_NOT_ORCHESTRATOR`).
+
+    A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
+    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
+    earlier session of the task is never reported and waits for nothing. Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
-        " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
-        " WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
-        " AND v.state <> 'deleted' AND c.turn_ended AND c.due_at IS NULL"
-        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
+        " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
+        " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
+        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
+        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
+        " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"
+        " ELSE c.last_at <= %s END"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
@@ -216,7 +268,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     back each time, and prompts less than the interval apart would starve it. Only when the newest request was taken (a
     checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
     last turn was never saved keeps its old `last_at`, so its periodic checkpoint still comes at once. Every accepted
-    prompt ends the mark of an ended turn. Returns whether the clock moved."""
+    prompt ends the mark of an ended turn, and the one of an answer an update took back (`recheck`): that rest is over.
+    Returns whether the clock moved."""
     cur = await conn.execute(
         "UPDATE runner.context_session SET last_at = GREATEST(last_at, %s) WHERE session_id = %s AND turn_ended"
         " AND due_at IS NULL AND last_at IS NOT NULL AND checkpoint_state IS NOT NULL"
@@ -225,8 +278,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     )
     moved = cur.rowcount > 0
     await conn.execute(
-        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL,"
+        " recheck = false WHERE session_id = %s",
         (session_id,),
     )
     return moved
@@ -270,6 +323,18 @@ async def current(conn: AsyncConnection[Any], session_id: str) -> DueSession | N
     return None if row is None else DueSession(**row)
 
 
+async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
+    export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
+    becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
+    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    # a statement of its own: it sees what was committed while the one before waited for the lock
+    cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def mark_vm_due(conn: AsyncConnection[Any], vm_id: str, at: datetime) -> int:
     """Every main session on the VM that has not ended becomes due (before the VM stops or goes away, a new request:
     `_NEXT_REQUEST`), except one that can never be checkpointed and has not worked since (`_SETTLED`)."""
@@ -301,9 +366,11 @@ async def due_on_vm(conn: AsyncConnection[Any], vm_id: str, *, worked: bool = Fa
 
 
 async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
-    """Whether a checkpoint of the session is due (not taken, dropped or given up yet)."""
+    """Whether a checkpoint of the session is due (not taken, dropped or given up yet) and can be taken."""
     cur = await conn.execute(
-        "SELECT 1 FROM runner.context_session WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
+        "SELECT 1 FROM runner.context_session c WHERE c.session_id = %s AND c.due_at IS NOT NULL"
+        f" AND NOT {NEVER_TAKEN}",
+        (session_id,),
     )
     return await cur.fetchone() is not None
 
@@ -317,6 +384,7 @@ async def taken(
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
+    modes: bool = True,
 ) -> None:
     """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
     identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
@@ -326,8 +394,9 @@ async def taken(
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
     of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
     answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
-    the turn says nothing about its end."""
-    answer = workspace if workspace in WORKSPACE_ANSWERS else None
+    the turn says nothing about its end. `modes` False: the file modes were not compared, so `git` proves only the
+    contents and is no answer for the rest (ADR-4681 section 8); the checkpoint's own state stays `git`."""
+    answer = workspace if workspace in WORKSPACE_ANSWERS and (modes or workspace != "git") else None
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"
@@ -410,7 +479,10 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
     object in the local cache and no restore from that object failed here before) or when it has nothing to save
     (it never worked, or its newest request found no complete turn: `nothing`, HOT-24), else the hold reason
     `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete` (ADR-093 section 1) or `checkpoint_impossible`
-    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked."""
+    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked. One
+    that is or was the main orchestrator and worked is `workspace_incomplete`, whatever an earlier checkpoint said: its
+    turns make no request, so nothing tells what they left (05-runner.md section 17.6). A switch to a new golden still
+    moves the orchestrator whose state is kept (`orchestrator.vm_retire.checkpoints` vouches for it)."""
     if not session_ids:
         return {}
     cursor = conn.cursor(row_factory=dict_row)
@@ -418,6 +490,7 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
         "SELECT ids.sid::text AS session_id, c.session_id IS NOT NULL AS known, c.due_at IS NOT NULL AS due,"
         f" c.archive_sha256, c.checkpoint_state, {_TURNS.format(column='ids.sid')} AS turns,"
         f" c.impossible_vm_id IS NOT DISTINCT FROM {_ON_VM.format(column='ids.sid')} AS here,"
+        f" {_ORCHESTRATOR.format(column='ids.sid')} AS orchestrator,"
         " EXISTS (SELECT 1 FROM (SELECT o.object_id FROM runner.context_object o WHERE o.session_id = c.session_id"
         " AND o.kind = 'context' ORDER BY o.created_at DESC, o.object_id DESC LIMIT 1) newest"
         " WHERE NOT EXISTS (SELECT 1 FROM runner.context_session f WHERE f.task_id = c.task_id"
@@ -447,12 +520,13 @@ async def saved_since(conn: AsyncConnection[Any], session_ids: list[str], at: da
 def _hold(row: Mapping[str, Any]) -> str | None:
     """The hold reason of one row of `checkpoint_holds` (None: nothing holds)."""
     state = row["checkpoint_state"]
-    if row["turns"] == 0 or (row["known"] and not row["due"] and state == "nothing"):
+    saved_nothing = row["known"] and not row["due"] and state == "nothing" and not row["orchestrator"]
+    if row["turns"] == 0 or saved_nothing:
         return None  # it never worked, or its newest request found no complete turn: nothing to save
-    if not row["known"]:
-        return "checkpoint_missing"
-    if row["due"]:
-        return "checkpoint_due"
+    if row["orchestrator"]:
+        return "workspace_incomplete"  # no checkpoint will ever say more, so no start of the VM ends it
+    if not row["known"] or row["due"]:
+        return "checkpoint_due" if row["known"] else "checkpoint_missing"
     if state == "impossible" and row["here"]:
         return "checkpoint_impossible"  # on another VM (it moved) its guest may well export it: missing there
     if row["archive_sha256"] is None or state is None or state == "dropped" or not row["cached"]:
@@ -666,6 +740,20 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
     return await cur.fetchone() is not None
 
 
+async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
+    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session is or was
+    the main orchestrator or may have been (the mark in `runner.orchestrator_session`), so `mark_due` asks for no new
+    export, and no newer checkpoint of it is in the cache."""
+    cur = await conn.execute(
+        f"SELECT {_ORCHESTRATOR.format(column='%(session)s::uuid')}"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
+        " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
+        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def get_object(conn: AsyncConnection[Any], object_id: str) -> StoredObject | None:
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(f"SELECT {OBJECT_COLUMNS} FROM runner.context_object WHERE object_id = %s", (object_id,))
@@ -759,12 +847,13 @@ finding C of the review of #4532): a repository made anew under the same name nu
 so name and number alone take a new pull request for the session's own old one."""
 OWN_CREATION = (
     "EXISTS (SELECT 1 FROM runner.operation p WHERE p.type = 'github.create_pull_request' AND p.state = 'succeeded'"
-    " AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND p.id <> o.id AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
     " AND jsonb_typeof(p.params->'repo') = 'string' AND lower(p.params->>'repo') = lower(o.params->>'repo')"
     f" AND jsonb_typeof(p.result->'number') = 'number' AND p.result->'number' = o.result->'number' AND {SAME_PULL})"
 )
-"""The session of the operation `o` created that pull request itself (a succeeded `github.create_pull_request`
-without `existing` of the same name and number that names no other immutable ID, `SAME_PULL`); migration
+"""The session of the operation `o` created that pull request itself with another operation (a succeeded
+`github.create_pull_request` without `existing` of the same name and number that names no other immutable ID,
+`SAME_PULL`; never `o` itself, which `operations.creations.settle` may have made the creation since); migration
 `0070_adopted_pr_links` holds the text of its time, without `SAME_PULL`."""
 ADOPTED = "(o.result->'existing') IS NOT DISTINCT FROM 'true'::jsonb"
 
@@ -792,7 +881,9 @@ async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
 ADOPTED_WAIT_S = LINK_WAIT_S
 """How long after its operation an adopted pull request is registered at the earliest: the creating session of the
 same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
-outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
+outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The task
+waits for nothing: the hub links an adoption with its involvement row, sent at once, until the creator's row comes
+(`agent_hub.contexts.involvement`); this registration confirms the link and its epoch and tag on the device. The
 bound of a late link (`ci.bounds.LINK_WAIT_S`, spec 16 section 18.6), which the controller waits as well."""
 
 
@@ -837,6 +928,28 @@ async def pr_link_state(
     )
 
 
+async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Make a registration the hub refused or put off due at once (`involvement._registered`); whether there was
+    one."""
+    cursor = await conn.execute(
+        "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
+        " WHERE operation_id = %s AND (state = 'refused' OR (state = 'pending' AND next_at IS NOT NULL))",
+        (operation_id,),
+    )
+    return cursor.rowcount > 0
+
+
+async def involvement_open(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation's row is not at the hub yet and may still come (`prlinks.register`)."""
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.context_pr_involvement WHERE operation_id = %s"
+        " AND state <> 'pending')",
+        (operation_id,),
+    )
+    row = await cursor.fetchone()
+    return row is not None and bool(row[0])
+
+
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------
 
 INVOLVEMENT_TYPES = (
@@ -876,8 +989,9 @@ class Touch:
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
     """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
-    before ADR-650 (the back-fill). A pull request found while another session may have opened it waits
-    `ADOPTED_WAIT_S` for the decision (`operations.creations`), as its link does (`pr_link_work`)."""
+    before ADR-650 (the back-fill). A pull request found while another session may have opened it is due at once, as
+    adopted, so the hub knows who works on it; the decision who opened it makes it due again
+    (`operations.creations.settle`)."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -887,9 +1001,8 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
-        " AND NOT COALESCE(o.type = 'github.create_pull_request' AND o.result ? 'undecided_at'"
-        " AND o.updated_at > %s, false) ORDER BY o.created_at, o.id LIMIT %s",
-        (list(INVOLVEMENT_TYPES), at, at - timedelta(seconds=ADOPTED_WAIT_S), limit),
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, limit),
     )
     return [Touch(**row) for row in await cursor.fetchall()]
 
@@ -1072,12 +1185,14 @@ def _openings(rows: list[_Known]) -> list[_Known]:
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
     """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
     places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
-    by its facts."""
+    by its facts. Those that began at the same moment follow each other by what identifies them (`_known_by`), then by
+    their last proof, then by their facts, which no two of them share: never by the order the store gave the rows in,
+    which no statement defines."""
     opening = _openings(rows)
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[_Span] = []
+    found: list[tuple[int, list[tuple[str, ...]], _Span]] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -1086,9 +1201,23 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             proving = [row for row in members if _facts(row) != _NOTHING] or members
             begun = min(row.at for row in proving)
             opened = any(row.at == begun and row in opening for row in proving)
-            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
-    spans.sort(key=lambda span: span[0])
-    return spans, bare
+            facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
+            span = (begun, opened, max(row.at for row in proving), members if sound else None)
+            found.append((_known_by(members), facts, span))
+    found.sort(key=lambda pull: (pull[2][0], pull[0], pull[2][2], pull[1]))
+    return [span for _by, _named, span in found], bare
+
+
+def _known_by(members: list[_Known]) -> int:
+    """What identifies a pull request of `_joined`, for the order of those that began at the same moment (`_spans`): 0
+    its creations or adoptions alone, 1 an observation with an ID as well, 2 a creation by its branch alone, 3 an
+    observation by its branch alone. The next pull request of the number ends only its neighbour (`_pulls`), so a read
+    of another branch at the moment of an adoption, which may be stale, stands between the adoption and what follows."""
+    identified = [row for row in members if _facts(row)[0] is not None or None not in _facts(row)[1:]]
+    creations = [row.kind == "github.create_pull_request" for row in identified or members]
+    if identified:
+        return 0 if all(creations) else 1
+    return 2 if any(creations) else 3
 
 
 def _moments(rows: list[_Known]) -> list[datetime]:
@@ -1460,6 +1589,7 @@ async def pull_of_branch(
     | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
     | | the first row of the device after it that names it with the branch |
     | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
+    | order, equal | the lower number, then of one number the one that began first (`_spans`), never the ID of a row |
 
     "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
     cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
@@ -1522,8 +1652,8 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[_Place, int, tuple[str, ...]]] = []
-    unknown: list[tuple[_Place, int, tuple[str, ...]]] = []
+    fitting: list[tuple[_Place, int, int, tuple[str, ...]]] = []
+    unknown: list[tuple[_Place, int, int, tuple[str, ...]]] = []
     for number, rows in by_number.items():
         try:
             value = int(number)
@@ -1531,20 +1661,20 @@ async def proof_of_branch(
             continue
         if value < 1:
             continue
-        for pull, over, after in _pulls(rows):
+        for turn, (pull, over, after) in enumerate(_pulls(rows)):  # of one number in the order they began (`_spans`)
             place = _judged(pull, (over, after), branch, at, in_scope)
             if place is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
             proof = tuple(sorted(row.id for row in pull))
             if fits is True:
-                fitting.append((place, value, proof))
+                fitting.append((place, value, turn, proof))
             elif fits is None:
-                unknown.append((place, value, proof))
+                unknown.append((place, value, turn, proof))
     chosen = fitting or unknown
     if not chosen:
         return None
-    place, value, proof = min(chosen)
+    place, value, _turn, proof = min(chosen)
     return value, proof, place
 
 
@@ -1576,27 +1706,65 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
     """Whether the session read the same pull request before (`contexts.involvement` registers the first read): a read
     of the same name and number that names no other ID of the head's repository and no other head branch where both
     name one (follow-up of #4532, finding C of the review of #4532: the new #1 of a repository made anew under the same
-    name is another pull request than the old #1 the session read)."""
+    name is another pull request than the old #1 the session read). Where the session read one with another ID or
+    branch before, a read that does not name that fact may be one of that pull request, so it is no read of this one
+    (follow-up of #4598): then only a read that names the same ID or branch is."""
     head = touch.result.get("head") if touch.type == "github.get_pull_request" else None
     branch = head.get("ref") if isinstance(head, dict) else None
     head_id = touch.result.get("head_repo_id")
     cur = await conn.execute(
-        "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
-        " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
-        " AND (%s::text IS NULL OR COALESCE(result->>'head_repo_id', '') IN ('', %s::text))"
-        " AND (%s::text IS NULL OR type <> 'github.get_pull_request'"
-        " OR COALESCE(result->'head'->>'ref', '') IN ('', %s::text))"
-        " AND (created_at, id) < (%s, %s) LIMIT 1",
-        (
-            touch.session_id,
-            list(READ_TYPES),
-            repo,
-            number,
-            *[None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id)] * 2,
-            *[branch if isinstance(branch, str) and branch else None] * 2,
-            touch.created_at,
-            touch.operation_id,
-        ),
+        "WITH earlier AS MATERIALIZED (SELECT COALESCE(result->>'head_repo_id', '') AS head_id,"
+        " CASE type WHEN 'github.get_pull_request' THEN COALESCE(result->'head'->>'ref', '') ELSE '' END AS branch"
+        # the session's one task too: no index leads with the session, `operation_task` leads with the task
+        " FROM runner.operation WHERE task_id = %(task)s AND session_id = %(session)s AND type = ANY(%(types)s)"
+        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+        " AND params->'number' = to_jsonb(%(number)s::bigint)"
+        " AND (created_at, id) < (%(at)s, %(operation)s))"
+        " SELECT 1 FROM earlier e WHERE (%(head_id)s::text IS NULL OR e.head_id = %(head_id)s::text OR (e.head_id = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.head_id NOT IN ('', %(head_id)s::text))))"
+        " AND (%(branch)s::text IS NULL OR e.branch = %(branch)s::text OR (e.branch = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.branch NOT IN ('', %(branch)s::text)))) LIMIT 1",
+        {
+            "task": touch.task_id,
+            "session": touch.session_id,
+            "types": list(READ_TYPES),
+            "repo": repo,
+            "number": number,
+            "head_id": None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id),
+            "branch": branch if isinstance(branch, str) and branch else None,
+            "at": touch.created_at,
+            "operation": touch.operation_id,
+        },
+    )
+    return await cur.fetchone() is not None
+
+
+UNREPORTED_ROWS = 1000
+"""The newest operations of a task `unreported` looks at: it bounds the read for a task of any age."""
+
+
+async def unreported(conn: AsyncConnection[Any], task_id: str, repo: str, number: int, *, since: datetime) -> bool:
+    """Whether a succeeded operation of the task on this device that names the pull request by its number (every one of
+    `INVOLVEMENT_TYPES` but a push and a rebase, which name a branch) had not been registered at the hub at `since`: it
+    has no registration yet, a `pending` one, or one that was `done` only after it. The hub then knew no link of the
+    task by it, and a further read would not bring one sooner (a session's first read counts). One range of the index
+    `operation_task`, at most `UNREPORTED_ROWS` rows, each with its registration by key; an older one is not seen."""
+    cur = await conn.execute(
+        "SELECT 1 FROM (SELECT id, type, state, org_id, params, result FROM runner.operation WHERE task_id = %(task)s"
+        " ORDER BY created_at DESC LIMIT %(rows)s) o"
+        " LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
+        " WHERE o.type = ANY(%(types)s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        f" AND lower(params->>'repo') = lower(%(repo)s) AND ({NUMBER_OF}) = %(number)s"
+        " AND (i.operation_id IS NULL OR i.state = 'pending' OR (i.state = 'done' AND i.updated_at >= %(since)s))"
+        " LIMIT 1",
+        {
+            "task": task_id,
+            "rows": UNREPORTED_ROWS,
+            "types": list(INVOLVEMENT_TYPES),
+            "repo": repo,
+            "number": str(number),
+            "since": since,
+        },
     )
     return await cur.fetchone() is not None
 
@@ -1606,6 +1774,18 @@ async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
     such an adoption is no involvement of its own, the creation's `created` row says it (`contexts.involvement`)."""
     cur = await conn.execute(f"SELECT 1 FROM runner.operation o WHERE o.id = %s AND {OWN_CREATION}", (operation_id,))
     return await cur.fetchone() is not None
+
+
+async def still_adopted(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation a round registered as adopted is an adoption still; False once
+    `operations.creations.settle` made it its session's creation while the registration was on its way.
+    The row's share lock, held until the caller's transaction stored the registration's state, orders the two: `settle`
+    then finds that state and makes it due again, or this read finds what it decided."""
+    cur = await conn.execute(
+        f"SELECT {ADOPTED} FROM runner.operation o WHERE o.id = %s FOR SHARE OF o", (operation_id,)
+    )
+    row = await cur.fetchone()
+    return row is None or bool(row[0])
 
 
 async def involvement_state(

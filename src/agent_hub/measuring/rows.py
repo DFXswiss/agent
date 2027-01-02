@@ -1,23 +1,34 @@
 """The rows a measuring run renewed, carried into the lists of the newest head of develop (ADR-2852).
 
 A run measures one commit, and develop moves on while it does. The VM that entered the results reports each line of a
-list it changed, as it was and as it is; a line is replaced only where it still stands as it was. A row somebody renewed
-meanwhile keeps the newer line, so the commit never takes back a result of develop and never has a conflict in a list.
+list it changed, as it was and as it is. A row whose columns of the run (`_run`) are others on develop by now was
+renewed there and keeps its line, so the commit never takes back a result of develop and never has a conflict in a list.
+A line that differs in anything else, as after new columns of the list, gets the new values of the run alone (`_onto`).
+Its maximum may then be another one than the values were judged by. A duration the VM reported is judged by it anew. Any
+other value enters only while the row is still good, or still not good, as the VM's own line was (`_line`).
+The header is no row: no change replaces it, also not one of a row named like its first column.
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
-A line of develop that is not one readable record may be the line of any row whose name stands in it, so such a row
-gets no second one (`_names`).
+A row that left it is named as such and not as a newer one (`Carried.gone`).
+A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
+second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
+is none of the list (`lists.header`) nothing is entered at all, because nobody can say which columns a line needs there.
+No line enters with an ignore its row does not have on develop (`_line`). Without entries the line there says it. With
+them only the whole list does, because an entry may have taken back what the line still says; the hub knows that list
+from its last reading, and where develop's files are others by now, no line enters with an ignore at all.
+A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
-from agent_hub.measuring.rules import DEFAULT_MAXIMUM
+from agent_hub.measuring.rules import DEFAULT_MAXIMUM, good
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
 from agent_hub.pulls.lists import FORMS, TIMES
@@ -28,38 +39,139 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 
 
 @dataclass(frozen=True)
+class Ignored:
+    """The ends of the ignores the rows of a list of develop have with its entries, by the row's name, as the hub read
+    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it."""
+
+    mark: str | None
+    until: Mapping[str, datetime]
+
+
+@dataclass(frozen=True)
 class Carried:
-    """The text of the list with the changes, the entries whose line is another one by now, and the changes the list
-    does not take (`_fits`): those rows stay as they were."""
+    """The text of the list with the changes, the entries whose run is another one by now, the changes the list does
+    not take (`_line`), those of a row whose only line on develop, or the header above it, nobody can read, and those of
+    a row that is no longer in the list: these rows stay as they were."""
 
     text: str
     newer: tuple[str, ...]
     refused: tuple[Change, ...] = ()
+    unreadable: tuple[Change, ...] = ()
+    gone: tuple[Change, ...] = ()
 
 
-def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
-    """The list with the changes; `entries`: whether it has entries beside it (module docstring)."""
+def carry(
+    text: str, changes: Iterable[Change], *, entries: bool, ignored: Mapping[str, datetime] | None = None
+) -> Carried:
+    """The list with the changes; `entries`: whether it has entries beside it (module docstring), and `ignored` the ends
+    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them."""
     lines = text.split("\n")
-    places = {line: at for at, line in enumerate(lines)}
-    newer, refused, added = [], [], []
-    columns = len(_fields(lines[0]))
+    plain = _plain(lines)
+    places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
+    named, odd = _read(plain)
+    newer, refused, unreadable, gone, added = [], [], [], [], []
     for change in changes:
-        at = places.get(change.was)
-        if at is None and not (entries and _never(change.was) and not _named(lines, change.entry)):
+        header, at = lists.header(change.list, plain[0]), places.get(change.was)
+        if at is None:
+            at = _standing(plain, named.get(change.entry, ()), change)
+        held = None if at is None else plain[at]
+        until = (ignored or {}).get(change.entry) if entries else _until(change.list, held)
+        if header is None or (at is None and change.entry not in named and _in(odd, change.entry)):
+            unreadable.append(change)
+        elif at is None and change.entry in named:
             newer.append(change.entry)
-        elif not _fits(change, columns, new=at is None):
+        elif at is None and not (entries and _never(change.was)):
+            gone.append(change)
+        elif held is not None and held != change.was and not _formed(change.list, held, len(header)):
+            unreadable.append(change)
+        elif (line := _line(held, change, len(header), entries=entries, until=until)) is None:
             refused.append(change)
         elif at is None:
             added.append(change)
         else:
-            lines[at] = change.becomes
+            lines[at] = line + lines[at][len(plain[at]) :]
     for change in added:
-        _insert(lines, change, apart="\n\n" in text)
-    return Carried("\n".join(lines), tuple(newer), tuple(refused))
+        _insert(lines, change, apart="" in plain[1:-1])
+    return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable), tuple(gone))
+
+
+def _plain(lines: list[str]) -> list[str]:
+    """The lines of a text split at each LF, without the CR of a CRLF. Nothing ends the last one, so a CR stays there
+    as the control character it is."""
+    return [*(line.removesuffix("\r") for line in lines[:-1]), lines[-1]]
 
 
 def _fields(line: str) -> tuple[str, ...]:
     return lists.fields(line) or ()
+
+
+def _run(name: str, line: str) -> tuple[str, ...]:
+    """The columns of a line of the list `name` a run sets: those between the name of the row and its ignore."""
+    return _fields(line)[1 : len(FORMS[name].header) - 1]
+
+
+def _standing(lines: Sequence[str], places: Sequence[int], change: Change) -> int | None:
+    """The place of the one line of the row that still holds the run from before, whatever else of it changed."""
+    if len(places) != 1 or _fields(change.was)[:1] != (change.entry,):
+        return None
+    return places[0] if _run(change.list, lines[places[0]]) == _run(change.list, change.was) else None
+
+
+def _formed(name: str, line: str, columns: int) -> bool:
+    """Whether a line has a number of columns the list `name` knows, below a header of so many `columns`, and can be
+    taken apart as it is written."""
+    form, found = FORMS[name], lists.written(line)
+    width = len(form.header)
+    known = (width - 1, width, width + len(form.fixed))
+    return found is not None and len(found) in known and len(found) <= max(columns, width)
+
+
+def _line(held: str | None, change: Change, columns: int, *, entries: bool, until: datetime | None) -> str | None:
+    """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
+    line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
+    without one or where the hub does not know it: the line as it is written never has a later one. By its maximum
+    the line as it is written is good or not, as the change says (`Change.good`). Where it says nothing and the VM
+    reported no duration for it (`Change.measured`), the line as it is written is good exactly when the VM's own line
+    is."""
+    if held is None or held == change.was:
+        line = change.becomes if _fits(change, columns, new=held is None) else None
+    elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
+        line = _onto(held, change, entries=entries)
+    else:
+        line = None
+    row = None if line is None else lists.row_of(change.list, line)
+    if row is None or row.ignored_unreadable or change.good not in (None, good(row)):
+        return None
+    unsaid = change.good is None and not change.measured  # neither a reported duration nor what the hub says of it
+    if unsaid and good(row) != good(lists.row_of(change.list, change.becomes)):
+        return None
+    return line if row.ignored_until is None or (until is not None and row.ignored_until <= until) else None
+
+
+def _until(name: str, line: str | None) -> datetime | None:
+    """The end of the ignore a line of the list `name` says."""
+    row = None if line is None else lists.row_of(name, line)
+    return None if row is None else row.ignored_until
+
+
+def _onto(held: str, change: Change, *, entries: bool) -> str:
+    """Develop's line `held` of the row with the new values of the run. Everything else stays as develop has it: the
+    name, the maximum, its reason and the number of columns. A good result ends the ignore, judged by the maximum the
+    line has on develop. With any other one it is that of `held` in a list without entries. Beside entries `held` may
+    say one that was taken back, so there it is that of the new line, which was judged by the row with its entries
+    (`agent_hub.measuring.publish.sound`)."""
+    now, new = lists.written(held) or (), lists.written(change.becomes) or ()
+    width = len(FORMS[change.list].header)
+    run, fixed = (now[0], *new[1 : width - 1]), now[width:]
+    ended = good(lists.row_of(change.list, ",".join((*run, "", *fixed))))
+    ignore = "" if ended else _ignore(new if entries else now, width)
+    kept = (ignore, *fixed) if ignore or len(now) >= width else ()
+    return ",".join((*run, *kept))
+
+
+def _ignore(line: Sequence[str], width: int) -> str:
+    """The ignore among the columns of a line, empty for a line from before that column."""
+    return line[width - 1] if len(line) >= width else ""
 
 
 def _never(line: str) -> bool:
@@ -90,15 +202,24 @@ def _by_default(line: tuple[str, ...] | None, width: int, *, needed: bool) -> bo
     return _MAXIMUM.fullmatch(maximum) is not None and int(maximum) <= DEFAULT_MAXIMUM
 
 
-def _named(lines: Iterable[str], entry: str) -> bool:
-    return any(_names(line, entry) for line in lines)
+def _read(lines: Sequence[str]) -> tuple[dict[str, list[int]], list[str]]:
+    """The places of the readable lines below the header by their first field, and the other lines there as `_in`
+    compares them."""
+    named, odd = dict[str, list[int]](), list[str]()
+    for at, line in enumerate(lines[1:], 1):
+        found = lists.fields(line)
+        if found is None:
+            odd.append(_APART.sub("", line))
+        else:
+            named.setdefault(found[0], []).append(at)
+    return named, odd
 
 
-def _names(line: str, entry: str) -> bool:
-    """Whether the line is the one of the row: by its first field, and in a line that is not one readable record by the
-    name anywhere in it. That may take another row for this one, which then waits; no row ever gets a second line."""
-    found = lists.fields(line)
-    return _APART.sub("", entry) in _APART.sub("", line) if found is None else found[0] == entry
+def _in(odd: Iterable[str], entry: str) -> bool:
+    """Whether a line that is not one readable record has the name in it. It may be the line of another row whose name
+    holds this one, and this row then waits as well: no row ever gets a second line."""
+    own = _APART.sub("", entry)
+    return any(own in line for line in odd)
 
 
 def _order(entry: str, name: str) -> tuple[str, str]:
@@ -108,11 +229,17 @@ def _order(entry: str, name: str) -> tuple[str, str]:
 
 
 def _insert(lines: list[str], change: Change, *, apart: bool) -> None:
-    """Put the line of a new row at its place, with the blank line between two rows the file has."""
-    own = _order(change.entry, change.list)
-    for at, line in enumerate(lines[1:], 1):
+    """Put the line of a new row at its place, with the line end of the header and the blank line between two rows the
+    file has."""
+    own, plain = _order(change.entry, change.list), _plain(lines)
+    end = lines[0][len(plain[0]) :]
+    blank = [end] if apart else []
+    for at, line in enumerate(plain[1:], 1):
         if line and _order((_fields(line) or ("",))[0], change.list) > own:
-            lines[at:at] = [change.becomes, ""] if apart else [change.becomes]
+            lines[at:at] = [change.becomes + end, *blank]
             return
-    end = len(lines) - (lines[-1] == "")
-    lines[end:end] = ["", change.becomes] if apart else [change.becomes]
+    if lines[-1] == "":
+        lines[-1:] = [*blank, change.becomes + end, ""]
+    else:  # nothing ends the last line, so nothing ends the new one either
+        lines[-1] += end
+        lines += [*blank, change.becomes]

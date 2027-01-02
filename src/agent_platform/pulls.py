@@ -90,7 +90,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, mergeafter, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, refusals, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -156,6 +156,7 @@ AUTO_MERGE_REASONS = (
     "approvals",
     "named_checks",
     "quiet_time",
+    "files_unread",
     "heavy_rows",
     "summary_missing",
     "ready_writer_unavailable",
@@ -212,6 +213,7 @@ AUTO_MERGE_NEXT = {
     "merge_method": (
         "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
     ),
+    "files_unread": "the hub reads the changed files again; the task splits a pull request of 3,000 files or more",
     "heavy_rows": "the task enters the results of the heavy test runs",
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
@@ -223,8 +225,8 @@ AUTO_MERGE_NEXT = {
         "the hub tries again when the pull request changes, since GitHub or a check of the hub refused the merge"
     ),
     "outdated": (
-        "the hub checks again by itself: the last attempt ended without a decision on this head, or another merge"
-        " request or a merge freeze comes first"
+        "the hub checks again by itself: the last attempt ended without a decision on this head, the hub itself merged"
+        " the base into it, or another merge request or a merge freeze comes first"
     ),
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
@@ -828,12 +830,14 @@ def _with_auto_fix(account: Account, links: list[dict[str, Any]]) -> dict[str, A
         if not autofix.enabled(account):
             return result
     except PlatformError as error:
+        refusals.not_read("auto_fix", error)
         return {**result, "auto_fix_error": _error_code(error)}
     for org in dict.fromkeys(str(link["org_id"]) for link in named):
         mine = [link for link in named if link["org_id"] == org]
         try:
             found, dropped = autofix.read(account, org, [(str(link["repo"]), int(link["number"])) for link in mine])
         except PlatformError as error:
+            refusals.not_read("auto_fix", error, org_id=org)
             result["auto_fix_error"] = _error_code(error)
             continue
         result["auto_fix_unverified"] += dropped
@@ -1151,6 +1155,7 @@ def _auto_fix_of(account: Account, org: str, pull: autofix.Ref, setting: str | N
         return autofix.put(account, org, pull, setting)
     except PlatformError as error:
         if error.fields.get("reason") == autofix.NOT_KEPT:
+            refusals.settled(error)  # another organization keeps it, else the command fails (`pr_auto_fix`)
             return None
         raise
 

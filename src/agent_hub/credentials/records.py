@@ -178,6 +178,9 @@ of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which on
 (`program_records` of `agent_hub.subscriptions.routes.get_org_subscriptions`) and sealed again by it."""
 _PRIMARY = "owner_kind = %s AND is_primary"
 """`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
+_LOCK_ORG = "SELECT 1 FROM hub.org WHERE id = %s FOR NO KEY UPDATE"
+_LOCK_PRINCIPAL = "SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE"
+"""The row locks of `lock_owner`."""
 
 
 def primary_kind(owner_kind: str, kind: str) -> bool:
@@ -356,9 +359,14 @@ def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epo
 
 
 def lock_owner(connection: Connection, owner: UUID, owner_kind: str = USER) -> None:
-    """Serialise the credential writes of one owner (row lock on the user's principal or on the organization)."""
-    table = "hub.org" if owner_kind == ORG else "hub.principal"
-    connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))
+    """Serialise the credential writes of one owner (row lock on the user's principal or on the organization).
+
+    The organization's row is locked `FOR NO KEY UPDATE`: every stored event holds it `FOR KEY SHARE` until its commit,
+    also while it waits for the audit lock (`agent_hub.orgs.logs.org_row_shared`), and those holders overlap without a
+    gap on a busy hub, so a lock they exclude was never free and the writer waited for minutes. An append to the
+    organization's log (`FOR UPDATE`), a reader that decides by the log (`FOR SHARE`) and another credential write
+    still exclude this one."""
+    connection.execute(_LOCK_ORG if owner_kind == ORG else _LOCK_PRINCIPAL, (owner,))
 
 
 def _stored(
@@ -522,14 +530,23 @@ a renewal without a new login), or none any more, because its owner logged out."
 LOGGED_IN = "c.ended_version IS DISTINCT FROM c.version"
 """SQL over a credential `c`: its owner did not log out of it. The hub cannot open a record, so it keeps the version
 that ended the login (`ended_version`, hub migration `20261229090909_credential_ended_version`); every later version
-that keeps the login carries it (`STILL_ENDED`), and a login ends it, also one a hub from before the column stores,
+that keeps the login carries it (`SAME_LOGIN`), and a login ends it, also one a hub from before the column stores,
 which raises the version alone."""
-STILL_ENDED = "ended_version = CASE WHEN {c}.ended_version = {c}.version THEN {version} END"
-"""The assignment of a write that keeps the login: a record without one stays without one under the new `version`; `c`
-names the table's row before the write."""
+LOGIN_AT = "CASE WHEN c.login_kept_version = c.version THEN c.login_at ELSE c.updated_at END"
+"""SQL over a credential `c`: when the login it holds was written. That is the record's last write, unless that one kept
+the login (`SAME_LOGIN`): then the time it carried along (`login_at`, which counts while `login_kept_version` is the
+version, hub migration `20270101102500_credential_login_at`). A write of a hub from before the columns raises the
+version alone and counts as a login, as it did there."""
+SAME_LOGIN = (
+    "ended_version = CASE WHEN {c}.ended_version = {c}.version THEN {version} END,"
+    " login_at = CASE WHEN {c}.login_kept_version = {c}.version THEN {c}.login_at ELSE {c}.updated_at END,"
+    " login_kept_version = {version}"
+)
+"""The assignments of a write that keeps the login: a record without one stays without one under the new `version`, and
+the time of the login stays (`LOGIN_AT`); `c` names the table's row before the write. `version` stands there twice."""
 _ENDED = {
     "login": "ended_version = NULL",
-    "kept": STILL_ENDED.format(c="credential", version="%(version)s"),
+    "kept": SAME_LOGIN.format(c="credential", version="%(version)s"),
     "ended": "ended_version = %(version)s",
 }
 
@@ -1249,12 +1266,12 @@ def rotate(
     # account (`agent_hub.subscriptions.accounts.same`)
     connection.execute(_NAMED_SINCE, (now, owner.id))
     named = set(accounts.named_now(connection, owner.id)) & {values[-1] for values in updates}
-    kept = STILL_ENDED.format(c="credential", version="%s")
+    kept = SAME_LOGIN.format(c="credential", version="%s")
     for values in updates:
         connection.execute(
             f"UPDATE hub.credential SET {kept}, version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s,"
             " updated_at = %s WHERE id = %s",
-            (values[0], *values),
+            (values[0], values[0], *values),
         )
     claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(

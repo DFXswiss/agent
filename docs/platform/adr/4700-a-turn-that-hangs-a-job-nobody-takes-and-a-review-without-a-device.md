@@ -40,10 +40,20 @@ There is no feature switch.
    What keeps the hub from the replacement stands on the job (`Order.held`): `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
    The audit has one row for each new one, and the next step of the pull request shows it.
    It is cleared once the session has ended.
+   Since 2027-01-01 `session_busy` also names a turn that has not taken a job within 15 minutes, for example one that hangs: until point 1 ends it, nothing else said why the job waits.
+   A `parked` job (point 6) keeps its own name.
 3. **A review that waits for a device is named `review_waits_device`.**
    No second one is ordered while it waits, and its four hours (`REVIEW_WAIT`) begin with its first turn.
+   One the session started itself is tied to no head by a job, so it holds the first job for at most four hours after its creation while it waits (ADR-3486 point 10).
+   One created before the result of Review 1 is no Review 2: it holds neither Review 2 nor the job for migrations in its place, however long it waits.
+   A Review 1 that runs on after its result hides no Review 2 that waits for a device: the newest review after that result decides.
+   The list of open pull requests names the waiting review also beside a test run or other work of the session on that pull request.
 4. **A review a limit refused is no try.**
    The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
+   Until then the wait is named `review_refused`, never as a review that runs.
+   It is named so also beside an operation of the task that goes on, because no reviewer runs; that operation still keeps the run open as before, at the latest for its four hours.
+   Only the refused start of the review counts: a review that was refused a subagent of its own ran, so its end without a verdict is a try (`store.Touches.reviewer`).
+   The entry on GitHub (ADR-2915) names this wait and the one of point 3 for Review 1 as the page does.
 5. **The hub ends a finished review subagent** (`agent_hub.coordinator.given`).
    It gave its verdict in its newest turn, rests for 15 minutes, and has no operation and no subagent that goes on.
    Its answer and its record stay; only its place among the live sessions of the task becomes free.
@@ -63,10 +73,50 @@ There is no feature switch.
    It needs no bound of its own: one counted from each new operation or subagent would begin again and again in a task where something always runs.
 9. **The waits of [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (amendment of 2026-12-31) and the pause of [ADR-4718](4718-every-round-of-a-pull-request-counts.md) cost no round and hold only what they name.**
    - A head that waits for its turn for the heavy runs, or for a base that is red itself, counts no round, and no time of a job runs for it.
-   - The pause after many rounds holds the first Review 1 of a head alone, never a conflict or the job for migrations that do not fit the base.
+   - The pause after many rounds holds the first Review 1 of a head and the job for migrations that comes in its place, never a conflict.
    - A job for the heavy runs in a turn that hangs is judged as after the end of that turn (point 1), so it keeps the queue no longer than any job nobody works on.
    - A job that is parked (point 6) keeps its turn in the queue for 15 minutes, then the next pull request goes first.
+   - A pull request read as closed that was opened again during the pass, or whose session may still be in the turn of its job, keeps its turn in the queue (`store._turn_taken`).
    - The job for migrations does not overtake a review that waits for a device (point 3): the four hours of that review begin with its first turn here too.
+10. **A job lost with its session comes again within minutes** (`store._lost`, `machine.Facts.lost`; added on 2027-01-01).
+    A delivered job whose session ended came again at once only while no other main session of the task existed.
+    With a successor nothing saw the loss, and a review job waited its four hours behind any work the hub can tie to no pull request.
+    - The successor may go on with what it took over, so the job is left to it for the first 15 minutes of its first turn (`DELIVERY_BOUND`).
+    - Until then nothing else orders it again either, also when the successor works on another pull request: a review run does not count as ended, which would cost a try (`machine._left`).
+      That holds for every job, also for `ask` and for one that was offered twice already.
+      No other job takes its place that would not take it from a session at work, so the job for the other cause of a red head waits as well (`machine._red`).
+      What the job does not name yet, such as a conflict or a row refused since, is ordered at once, as beside a session at work.
+    - A successor that has not begun its first turn has the job too (`Facts.starting`), because its 15 minutes have not begun.
+      A start that never ends holds the job no longer than the longest wait of its step: `REVIEW_WAIT` for a review, `CHECKS_WAIT` for every other job.
+      That holds also where the task's last job was for the same pull request: a session that has not begun has no turn that could hold the machine (`Facts.turn_ended`).
+    - After that the job is offered again as an interrupted one: at most twice (`REOFFERS`), without a new round and without a try of the review.
+    - A job `rerun` is not offered again once its retry has shown: the newest run passed, or a later attempt failed and gets its fix.
+      It names only the runs that are still red, and ends also when that result comes before a session confirmed it, on its first offer as well.
+      It is offered again only while a run it names is proven red at the attempt it names, since GitHub starts the newest attempt once more and an offer without that proof could start a third one (added on 2027-01-02).
+      When another check is red beside its runs the head can have no retry any more, so its fix follows at once, whichever attempt is red.
+      While a check runs, the facts are stale or a read of the triage failed (`unread`), nobody knows the attempt: the job waits for the next facts, at the latest until six hours after its delivery (`CHECKS_WAIT`).
+    - While a job `rerun` is left to the successor, or waits for a check run or that proof before it is offered again, neither `fix_checks` nor the wait for the checks takes its place (`machine._rerun_left`).
+      While nobody knows the result of the checks no review takes it either, also when Review 1 of the head is still missing (`machine._rerun_held`).
+      Only what brings a new head anyway goes first: a conflict, a review with defects, and migrations that no longer fit the base.
+      Checks that are held or have no run end that wait, and the 15 minutes for them begin (`LIGHT_WAIT`).
+      The wait counts as the head's wait for its checks from the delivery of the job, so no second six hours follow it.
+      When such checks or a review moved the head on to another step meanwhile, the retry that never ran is offered from there once the triage names the same attempt as red again (`machine._rerun_again`).
+    - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
+    - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
+    - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.
+    - All other work of the task holds nothing, and a conflict that is over is not ordered again.
+    - A job that writes the head also waits for a check run of its head, at the latest until six hours after the delivery (`CHECKS_WAIT`).
+      A review needs no check, and where no main session is left the job is offered at once as before.
+    - What the step waits for decides, not the kind of the job: while it waits for a review that a job for a red check left running, the job is judged as a review job (`Touch.review`).
+11. **A subagent that may be for one of several jobs holds each of them** (`store.Touches.may_fix`; added on 2027-01-01).
+    The hub gives the jobs of several pull requests in one prompt or shortly one after the other, and only a push tells which one a subagent works for.
+    - Before, such a fix held none of them or only the newest job, so a job came again after 15 minutes while its fix still ran, and a second fix began beside it.
+    - Now a subagent that is no review and has no head yet holds every delivered job that waits for no review, also `ask`, and was delivered before the subagent was created.
+    - It holds no job that already began a subagent of its own, and none when the session itself wrote another pull request last.
+    - It holds a job for at most two hours after the delivery (`FIX_WAIT`), and 15 minutes after its own end within them, so a job the session dropped still comes again.
+    - It holds a job lost with its session (point 10) in the same way, whenever within those two hours the successor started it.
+      The 15 minutes after its end stop at those two hours there too, and the list names that time.
+    - The list of open pull requests shows the end of those two hours, not the six hours of point 8.
 
 ## Consequences
 
@@ -76,8 +126,8 @@ There is no feature switch.
 - A turn that computes locally for two hours without a single model request, operation or subagent is taken for one that hangs; its last checkpoint is kept and the next session goes on from there.
 - The end of a finished review subagent is a change of the task's sessions, so the quiet time of a job nobody works on may begin once more, by at most 15 minutes, when the hub ties that review to the pull request.
 - When one prompt brings the jobs of several pull requests, the hub cannot tell which of them a subagent started then works for until its first push.
-  Such a fix no longer holds the repeat, so its session may be told the same job once more while the fix runs; the job says that it came before.
-  That costs a turn, where a dropped job cost six hours.
+  It holds each of them for at most two hours (point 11), so a job the session dropped beside the fix of another one comes again after two hours instead of 15 minutes.
+  A fix that runs longer than that may be given a second time; the job says that it came before.
 
 ## Alternatives considered
 

@@ -552,6 +552,37 @@ def test_stale_facts_use_up_no_time_of_the_job_a_merge_request_takes_back(got: b
     assert (kept.step, order_of(kept).id) == ("asked", order_of(fresh).id)
 
 
+@pytest.mark.parametrize(("end", "until"), [(390, 460), (65, 455)], ids=["ended while stale", "ended before"])
+def test_the_hour_of_a_merge_request_beside_the_job_loses_no_stale_time(end: int, until: int) -> None:
+    """The facts are stale from minute 70 to 400, beside the job no session got. Red before: only `Order.hub_since`
+    moved, so a request that ended at minute 390 left the hub until minute 450, and one of minute 65 nothing."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    held = step(stale, late, 70 * MINUTE)
+    failed = ended(draft=False, merge_ended=NOW + end * MINUTE)
+    back = step(failed, held, 400 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    assert (back.hub_since, back.wait_until) == (NOW + 330 * MINUTE, NOW + until * MINUTE)
+    assert State.of(back.json(NOW)) == back
+    assert step(failed, back, until * MINUTE).order is None
+    assert order_of(step(failed, back, (until + 1) * MINUTE)).reason == "not_merged"
+    # also where a later pass is the first to see that end, up to the same minute
+    fresh = step(ended(draft=False), held, 400 * MINUTE)
+    assert State.of(fresh.json(NOW)) == fresh
+    assert step(failed, fresh, until * MINUTE).wait_until == NOW + until * MINUTE
+    assert order_of(step(failed, fresh, (until + 1) * MINUTE)).id == order_of(fresh).id
+
+
+def test_an_end_the_job_was_ordered_after_takes_it_back_in_no_pass_after_stale_facts() -> None:
+    """The stale time moves the hour of that end and the job alike."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    failed = ended(draft=False, merge_ended=NOW + 30 * MINUTE)
+    late = step(failed, step(ended(draft=False), DONE), 91 * MINUTE)
+    assert order_of(late).reason == "not_merged"
+    fresh = step(failed, step(stale, late, 92 * MINUTE), 200 * MINUTE)
+    assert (fresh.step, order_of(fresh).id) == ("asked", order_of(late).id)
+
+
 def test_a_job_that_ends_while_the_facts_are_stale_leaves_the_head_in_checks() -> None:
     """The stale time beside the job is not the one of a head in `done`, which would stay in its step."""
     stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
@@ -669,7 +700,8 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
     kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
-    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
+    named = {conditions.FILES_UNREAD, *(reason for reason, _test in conditions.CHECKS)}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= named
     assert not machine.PERSON_HOLDS & set(machine.JOB_HOLDS)
 
 
@@ -858,7 +890,7 @@ def test_the_pages_of_a_wide_ring_are_measured_at_volume(
     `WORK finish.named_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
     size = FULL_PAGES * finish.RING_MAX
     _task, _session, repo = rows.finished(ops, after_pulls=rows.WIDE)
-    rows.wide_ring(ops, repo, size)
+    rows.wide_ring(ops, owner, repo, size)
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"

@@ -3,19 +3,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
 
 from agent_runner.credentials import acting
-from agent_runner.pings import reconcile, subagent_finished, wake
+from agent_runner.pings import reconcile, same_end, subagent_finished, wake
 from agent_runner.pings.send import Pinger, install
 from agent_runner.subagents import instructions, turns
 from agent_runner.subagents.extensions import FinishedPing
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import NOW, session_id
-from .kit import PKit, ping_id, run
+from .kit import ORG, TASK, WG, PKit, ping_id, run
 
 AT = "2026-12-31T10:00:00.000Z"
 CHILD = session_id(20)
@@ -187,6 +188,76 @@ def test_an_end_the_hub_listed_first_is_not_pinged_a_second_time(rig: Rig) -> No
     run(rig, body)
 
 
+async def may_wake(p: PKit) -> list[str]:
+    """The pings a wake would be handed over for now (`wake.run_once`)."""
+    async with p.env.pool.connection() as conn:
+        cursor = await conn.execute(wake._CANDIDATES, wake._params())
+        return [row[0] for row in await cursor.fetchall()]
+
+
+async def one_end(p: PKit, parent: str, own: str) -> None:
+    """Both sides told the end: one ping went out, it alone wakes the session, and its delivery ends both IDs."""
+    assert sent(p) == [own]
+    assert [row[0] for row in await p.rows()] == [own]
+    assert await may_wake(p) == [own]
+    await sees(p, parent, own)
+    assert await acknowledged(p) == [(own, "hook"), (ping_id(1), "hook")]
+    assert await may_wake(p) == []
+
+
+async def given_up(p: PKit, _parent: str) -> None:
+    """The runner gave the subagent up: its session failed, the turn itself never got an end."""
+    assert await p.session(20, state="failed", ended_ago_s=1, vm=False) == CHILD
+
+
+async def ended_elsewhere(p: PKit, parent: str) -> None:
+    """The subagent ran on another device and ended there; this device saw no end of the turn."""
+    async with p.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id, state,"
+            " ended_at) VALUES (%s, %s, %s, %s, %s, %s, 'stopped', now() - interval '1 second')",
+            (CHILD, parent, TASK, ORG, WG, FIRST),
+        )
+
+
+@pytest.mark.parametrize("listed_first", [False, True], ids=["handled-first", "listed-first"])
+@pytest.mark.parametrize("ends", [given_up, ended_elsewhere])
+def test_a_subagent_that_ended_without_an_end_of_its_turn_is_one_end(
+    rig: Rig, ends: Callable[[PKit, str], Awaitable[None]], listed_first: bool
+) -> None:
+    """The turn has no end of its own, so the end of the subagent stands for it."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1, state="idle")
+        own = await instructed(p, parent, FIRST, ended=False)
+        await ends(p, parent)
+        if listed_first:
+            await lists(p, parent, 1)
+            await tells(p, parent, own)
+        else:
+            await tells(p, parent, own)
+            await lists(p, parent, 1)
+        await one_end(p, parent, own)
+
+    run(rig, body)
+
+
+def test_an_end_handled_before_its_time_is_stored_is_one_end(rig: Rig) -> None:
+    """The turn still counts as running when the end is handled: no listed ping can tell it yet, so this device sends
+    its own, and the end the hub lists afterwards takes that one."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1, state="idle")
+        own = await instructed(p, parent, FIRST, ended=False)
+        assert not await same_end.told(p.env.context, FinishedPing(parent, CHILD, own))
+        await tells(p, parent, own)
+        await over(p, FIRST)
+        await lists(p, parent, 1)
+        await one_end(p, parent, own)
+
+    run(rig, body)
+
+
 def test_an_earlier_end_listed_late_hides_no_later_one(rig: Rig) -> None:
     """While the subagent works on its second instruction the hub lists the end of the first: the end of the second is
     another one and gets its own ping."""
@@ -205,6 +276,49 @@ def test_an_earlier_end_listed_late_hides_no_later_one(rig: Rig) -> None:
         await over(p, SECOND)
         await tells(p, parent, second)
         assert sent(p) == [ping_id(1), second]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+@pytest.mark.parametrize("ended", [False, True], ids=["second-runs", "second-ended"])
+def test_an_adopted_end_listed_again_after_another_instruction_stays_with_its_ping(
+    rig: Rig, ended: bool, restarted: bool
+) -> None:
+    """The hub lists the end of the first turn until it is told the delivery, also after the subagent got its next
+    instruction: no second ping comes of it, and the end of the second turn does not take its ID."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1)
+        first = await instructed(p, parent, FIRST)
+        await lists(p, parent, 1)
+        second = await instructed(p, parent, SECOND, ended=False)
+        async with p.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.subagent_instruction SET created_at = created_at + interval '1 second'"
+                " WHERE operation_id = %s",
+                (SECOND,),
+            )
+        if ended:
+            await over(p, SECOND)
+        if restarted:
+            p.pinger = install(p.env.context, Pinger(p.kit.session_env))
+        await lists(p, parent, 1)
+        await lists(p, parent, 1)
+        assert sent(p) == [first]
+        if not ended:
+            await over(p, SECOND)
+        await tells(p, parent, second)
+        await lists(p, parent, 1)
+        assert sent(p) == [first, second]
+        assert await p.env.rows("SELECT id::text, hub_id::text FROM runner.ping ORDER BY hub_id NULLS LAST") == [
+            (first, ping_id(1)),
+            (second, None),
+        ]
+        await sees(p, parent, second)
+        assert await acknowledged(p) == [(second, "hook")]
+        await sees(p, parent, first)
+        assert await acknowledged(p) == [(second, "hook"), (first, "hook"), (ping_id(1), "hook")]
 
     run(rig, body)
 

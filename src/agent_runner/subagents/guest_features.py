@@ -94,8 +94,12 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   A guest before `TODO_TEXTS` knows neither `text` nor `text_state` of a to-do in the result of `task.todo_list`
   (#4476): `without_todo_texts(answer)` leaves both out, so its sessions get the list they always got.
+  A guest before `MIRROR_SOURCE` knows neither `source` nor `mirror_fallback` in the results of `github.checkout`,
+  `github.bundle` and `github.merge_base` (ADR-4717): `without_mirror_source(answer)` leaves both out.
   A guest before `FORK_NOTICE` knows no `fork_notice` in the results of `github.create_branch` and
   `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
+  A guest before `FORK_OF` knows no `fork_of` in the result of `github.push` (the same addendum, point 12):
+  `without_fork_of(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -314,9 +318,9 @@ async def answer_for(
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
-    `without_fork_notice` before `FORK_NOTICE`), in the order of
-    `older_forms`; `without_outdated_codes` names
-    `runner_outdated` by `op_type`."""
+    `without_mirror_source` before `MIRROR_SOURCE`, `without_fork_notice` before `FORK_NOTICE`, `without_fork_of`
+    before `FORK_OF`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by
+    `op_type`."""
     out = dict(answer)
     for feature, form in older_forms(op_type):
         if not await current_guest(db_or_conn, vm_id, feature):
@@ -362,7 +366,9 @@ def older_forms(
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
         (TODO_TEXTS, without_todo_texts),
+        (MIRROR_SOURCE, without_mirror_source),
         (FORK_NOTICE, without_fork_notice),
+        (FORK_OF, without_fork_of),
     )
 
 
@@ -427,6 +433,11 @@ WAITING_BOUNDS = Change("E-92-V5-WAITING-LIMITS")
 """The guest change that knows the optional `subagent_max_task_live` and `subagent_max_device_waiting` in
 `get_context.limits` (E-92-V5, ADR-088 section 2): a guest without it gets the limits without them
 (`agent_runner.subagents.limits.context_limits`), as its contract allows no further field."""
+
+WAITS = Change("ADR-4759")
+"""The guest change that knows the task states `pending` and `unknown` and the `meaning` of a session in `get_context`,
+`list_tasks`, `get_task` and `get_usage` (ADR-4759): a guest without it refuses the whole answer, so these reads name
+the state `queries.device_api.older_state` and leave `meaning` out for it (`queries.common.knows_waits`)."""
 
 
 def move_code(code: Any) -> Any:
@@ -669,6 +680,13 @@ NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
 the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
 the former request and still exports its workspace, which the runner leaves out before it seals anything
 (`contexts.gitpart.strip`)."""
+TREE_MODES = Change("CONTEXT-TREE-MODES")
+"""The guest change that takes the `executable` files of each of those `trees` and counts a changed execute bit or file
+type as unsaved (ADR-4681 section 8). An older guest compares contents only and refuses the field, so it gets none, and
+its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
+MODE_BITS = Change("CONTEXT-MODE-BITS")
+"""The guest change that takes the executable files of a tree as `executable_bits`, one bit per path in code point
+order, so the length of the paths adds nothing to the modes. A guest with `TREE_MODES` alone gets them by name."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")
@@ -717,6 +735,23 @@ def without_todo_texts(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+MIRROR_SOURCE = Change("ADR-4717")
+"""The guest change that knows where the commits of a `github.checkout`, `github.bundle` or `github.merge_base` were
+read (`MIRROR_FIELDS` of their results, ADR-4717)."""
+MIRROR_FIELDS = frozenset({"source", "mirror_fallback"})
+"""The fields of those results a guest before `MIRROR_SOURCE` does not know."""
+
+
+def without_mirror_source(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `MIRROR_SOURCE` accepts: a result that names the commits' source
+    (`github.gitmirror.Reads.result`) without `MIRROR_FIELDS`; every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "repo" in result and result.get("source") in ("mirror", "github"):
+        out["result"] = {key: value for key, value in result.items() if key not in MIRROR_FIELDS}
+    return out
+
+
 FORK_NOTICE = Change("HOT-33-fork-notice")
 """The guest change that knows `fork_notice` in the results of `github.create_branch` and `github.create_pull_request`
 (HOT-33 addendum of 2026-12-31)."""
@@ -729,6 +764,20 @@ def without_fork_notice(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "fork_notice" in result:
         out["result"] = {key: value for key, value in result.items() if key != "fork_notice"}
+    return out
+
+
+FORK_OF = Change("HOT-33-fork-of")
+"""The guest change that knows `fork_of` in the result of `github.push` (HOT-33 addendum of 2026-12-31, point 12)."""
+
+
+def without_fork_of(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `FORK_OF` accepts: a result without `fork_of` (its `fork` still
+    names the fork); every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "fork_of" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "fork_of"}
     return out
 
 
@@ -882,6 +931,9 @@ CONTINUATION_AGAIN = HANDOVER
 that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
 or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
 (Review 1 of #2335 at 820195a, finding 3)."""
+JOBS_ATTEMPT = Change("COORDINATOR-ATTEMPT")
+"""The gate of the attempt of a prompt with jobs of the coordinator (`agent_runner.notices.delivery._keeping`, #4786):
+the guest takes `attempt` also without `turn` and names it in its refusal; an older guest refuses the registration."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

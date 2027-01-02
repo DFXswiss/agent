@@ -63,7 +63,7 @@ ACTIONS = ("stop", "interrupt")
 OPERATION_KINDS = "operation.params,operation.result"
 OPERATIONS_LIMIT = 50
 TASK_PAGE = 50
-TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+TASK_STATES = ("scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed")
 OVERVIEW_PAGES = 20
 OPEN = "open"
 """The list state of `task overview` for every task state but `closed`."""
@@ -77,13 +77,15 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], row)
 
 
-def task_close(account: Account, task: str) -> dict[str, Any]:
+def task_close(account: Account, task: str, *, unprompted: bool = False) -> dict[str, Any]:
     """`task close`: the hub's row of the closed task with its link (`url`). The task's row is read and its
     organization resolved before the close is sent, so a refused read or lookup closes nothing; the answer's row must
-    name the task and the same workgroup."""
+    name the task and the same workgroup. With `unprompted` the hub closes it only for its owner and only while it holds
+    no prompt (`409 conflict` `owner` or `started` otherwise)."""
     found = task_row(account, task)
     wg, org = str(found["wg_id"]), weblinks.org_of(account, found)
-    answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
+    body = {"unprompted": True} if unprompted else {}
+    answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", body)
     row = answer.get("task")
     if not isinstance(row, dict) or row.get("task_id") != task or row.get("wg_id") != wg:
         raise unverified("response_invalid")
@@ -482,10 +484,11 @@ def _counts(
     }
 
 
-OVERVIEW_KEYS = ("working", "waiting", "no_agent")
+OVERVIEW_KEYS = ("working", "pending", "unknown", "waiting", "no_agent")
 OVERVIEW_HELP = (
-    "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
-    " situation of the start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
+    "only open tasks: in progress (working), waiting for something other than a person (pending), on a device that does"
+    " not answer (unknown), waiting for a question (waiting), without an agent (no-agent), or one situation of the"
+    " start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
 )
 LIST_OVERVIEW_HELP = (
     OVERVIEW_HELP + ", or stalled: idle tasks whose agent announced further work of its own (read in the task's chat)"

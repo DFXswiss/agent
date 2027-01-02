@@ -653,7 +653,8 @@
       "name": "hub/github",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/github/"
+        "tests/platform/hub/github/",
+        "tests/platform/hub/gitmirror/"
       ]
     },
     {
@@ -662,7 +663,8 @@
       "paths": [
         "tests/platform/hub/ghmirror/",
         "tests/platform/hub/mirror/",
-        "tests/platform/hub/openpulls/"
+        "tests/platform/hub/openpulls/",
+        "tests/platform/hub/redrepair/"
       ]
     },
     {
@@ -959,7 +961,9 @@
       "name": "hub/pulls",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/pulls/"
+        "tests/platform/hub/pulls/",
+        "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py::test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read",
+        "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py::test_the_relay_makes_no_hand_off_statement_for_an_app_hook"
       ]
     },
     {
@@ -1379,6 +1383,13 @@
       ]
     },
     {
+      "name": "repository/git mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/gitmirror/"
+      ]
+    },
+    {
       "name": "repository/harness evals",
       "kind": "platform",
       "paths": [
@@ -1505,6 +1516,8 @@
         "tests/platform/runner/github/test_fork*",
         "tests/platform/runner/github/test_gitobj*",
         "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_gitmirror*",
+        "tests/platform/runner/github/test_gitwhole*",
         "tests/platform/runner/github/test_push*",
         "tests/platform/runner/github/test_signing*",
         "tests/platform/runner/github/test_sha256*",
@@ -1919,6 +1932,8 @@
         "tests/platform/tool/test_starts*",
         "tests/platform/tool/test_stalled*",
         "tests/platform/tool/test_terminal*",
+        "tests/platform/tool/test_operate*",
+        "tests/platform/tool/test_hubend*",
         "tests/platform/tool/test_vnc*",
         "tests/platform/tool/test_long_tasks*",
         "tests/platform/tool/test_procprofile*",
@@ -2543,6 +2558,26 @@
     "src/agent_doubles/": [
       "tests/platform/doubles/"
     ],
+    "src/agent_gitmirror/": [
+      "tests/platform/gitmirror/"
+    ],
+    "src/agent_gitmirror/apptoken.py": [
+      "tests/platform/gitmirror/test_apptoken.py"
+    ],
+    "src/agent_gitmirror/settings.py": [
+      "tests/platform/gitmirror/test_settings.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/ticket.py": [
+      "tests/platform/gitmirror/test_ticket.py",
+      "tests/platform/hub/gitmirror/test_settings_and_ticket.py",
+      "tests/platform/hub/monitoring/test_git_mirror_signal.py",
+      "tests/platform/hub/operations/test_git_mirror.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/wire.py": [
+      "tests/platform/gitmirror/test_wire.py"
+    ],
     "src/agent_guest/": [
       "tests/platform/guest/"
     ],
@@ -2843,6 +2878,7 @@
     "src/agent_hub/ghmirror/cireports.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py",
       "tests/platform/hub/contexts/test_mirror_ci_reports.py",
+      "tests/platform/hub/monitoring/test_delivery_reserve.py",
       "tests/platform/runner/ci/test_check_run_life.py"
     ],
     "src/agent_hub/github_calls.py": [
@@ -2972,6 +3008,9 @@
     "web/src/core/attention/load.ts": [
       "web/tests/core/attention/load.test.ts",
       "web/tests/core/work/rows.test.ts"
+    ],
+    "web/src/core/attention/organizations.ts": [
+      "web/tests/core/attention/organizations.test.ts"
     ],
     "web/src/core/attention/situation.ts": [
       "web/tests/core/attention/situation.test.ts",

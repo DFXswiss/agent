@@ -1,8 +1,10 @@
 """Routes of the platform area (03-api.md sections 4.1 to 4.3).
 
 - `POST /v1/platform/log` (root): append root-signed entries (`agent_hub.platform.log`); after commit the hint
-  `decertified` to every newly decertified device and the signal `device.decertified`, and a certification or
-  decertification of a device is laid over the stored answer of the platform overview (`_lay_over_fleet`);
+  `decertified` to every newly decertified device and the signal `device.decertified`, for a certified one the signal
+  `device.certified`, and a certification or decertification of a device is laid over the stored answer of the platform
+  overview (`_lay_over_fleet`); a change of the support roster wakes the job that tells the organizations with a
+  release (`agent_hub.support.people`);
 - `GET /v1/platform/log` (browser, `user`): `?after=&limit=` gives entries ascending, `head` and `next_after`;
 - `GET /v1/platform/enrollments` (root): verified pending enrollments and the platform log (at most
   `paging.CAP_LARGE` entries with `truncated: true` when cut, or one page `?after=&limit=` with `next_after`,
@@ -81,6 +83,7 @@ from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.sessions import work_cap
 from agent_hub.stream.publish import Audience, close_keys, publish
+from agent_hub.support import people as support_people
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -202,16 +205,20 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
     org_logs.PLATFORM_LOGS.put(result.state)
     # committed: the prepared candidate lists of the platform mode are built right after the answer (ADR-1963)
     candidate_rows.moved(platform=1)
+    if result.support_due is not None:  # the job tells the organizations with a release at once, one by one (ADR-096)
+        support_people.wake_for(result.support_due)
     for device in result.decertified:
         try:  # after commit: a failing fan-out must not turn a stored append into an error (the CLI would retry)
             publish(Audience(kind="device", id=UUID(device)), "decertified", {})
         except Exception:
             LOG.error("platform log: the decertified hint could not be published", exc_info=True)
         signals.emit("device.decertified", device=UUID(device))
+    for _seq, entry in result.appended:
+        if entry["type"] == "device_certify":
+            signals.emit("device.certified", device=UUID(cast(str, entry["device"])))
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
-    await publish_rows_async(context, result.notices)
     # last: a slow, failing or cancelled overlay delays and skips nothing above, first of all no end of a revoked key
     if any(entry["type"] in ("device_certify", "device_decertify") for _seq, entry in result.appended):
         await _lay_over_fleet(request, context)

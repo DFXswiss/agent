@@ -43,6 +43,8 @@ ORG = UUID("01930000-0000-7000-8000-000000000004")
 OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
 RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
 """Two more organizations: each organization's own writer decides where the hub writes for it."""
+ALLOWED_AT = datetime.fromisoformat("2026-12-31T10:00:00+00:00")
+"""The times of a build of the kept facts (`live._kept_runs`)."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
@@ -165,16 +167,73 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
                 writer.write(write)
 
 
-@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
+def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
+    """One recorded before the intent kept that time needs the time of its record; no other write asks for a proof."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00.123456+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=5)
+    marks = {"records": "true", plan.NO_RUN: "true"}
+
+    def proves(until: datetime | None, detail: dict[str, str], kind: str = "ci_recover") -> bool:
+        row = (ORG, ORG, 7, HEAD, kind, "k", detail, recorded)
+        return live._proves(dataclasses.replace(ALLOWING, proven_at=until), row)
+
+    for needed, detail in ((at, {**marks, plan.PROVEN: at.isoformat()}), (recorded, marks)):
+        found = [proves(until, detail) for until in (None, needed - second, needed, needed + second)]
+        assert found == [False, False, True, True]
+    assert proves(None, {"records": "true"})
+    assert proves(None, {"records": "true", "reason": plan.TIME_LIMIT})
+    further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
+    assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
+    assert proves(None, {"records": "true"}, "ci_dispatch")
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["after the start before it", "without one"])
+def test_a_further_second_start_needs_facts_that_prove_the_whole_wait(
+    monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Whatever time the intent names: until `plan.CI_WAIT_SECONDS` after the start before it, and until the time of its
+    record where no start before it is found. No other start asks for it."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=12)
+    needed = at + timedelta(seconds=plan.CI_WAIT_SECONDS) if known else recorded
+    done = SimpleNamespace(restarted_at=at if known else None)
+    monkeypatch.setattr(store, "read_done", lambda *_args, **_named: done)
+    pull: Any = None
+
+    def waited(until: datetime | None, **detail: str) -> bool:
+        row = (ORG, ORG, 7, HEAD, "ci_recover", "k", {"records": "true", **detail}, recorded)
+        return live._waited_out(None, pull, row, dataclasses.replace(ALLOWING, proven_at=until))
+
+    named = {"reason": plan.TIME_LIMIT, plan.PROVEN: (at + timedelta(minutes=2)).isoformat()}
+    assert [waited(until, **named) for until in (None, needed - second, needed)] == [False, False, True]
+    assert waited(None, reason=plan.TIME_LIMIT)
+    assert waited(None, **{plan.NO_RUN: "true", plan.PROVEN: at.isoformat()})
+
+
+@pytest.mark.parametrize("further", [False, True], ids=["the second start", "the further one"])
+@pytest.mark.parametrize(
+    "kept",
+    [None, (None, ALLOWED_AT, ALLOWED_AT), (["passed"], ALLOWED_AT, ALLOWED_AT), ("passed", ALLOWED_AT, ALLOWED_AT)],
+    ids=["no facts", "null", "a list", "a text"],
+)
+def test_without_kept_details_a_second_start_leaves_no_workflow_out(
+    kept: tuple[Any, ...] | None, further: bool
+) -> None:
+    """No facts of the head, or ones whose details are null or no mapping, name no workflow that passed, runs or had its
+    second run."""
+    assert live._kept_going(kept, further=further) == ()
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"])
 def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
     """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
-    GitHub jobs, so the writer starts or re-runs none of its workflows, also with a list of them and for an intent
-    recorded before; it sends nothing."""
+    GitHub jobs, so the writer starts, re-runs or approves none of its runs, also with a list of them and for an intent
+    recorded before (Review 2 of #5132: an approval planned before the planner stopped to); it sends nothing."""
     fake = Fake()
     repo = "DFXswiss/Backend"
     writer = GitHubWriter(fake, {repo: ["api-pr.yaml"]})
     with pytest.raises(WriteRefused, match=f"^{live.PLATFORM_CI}$"):
-        writer.write(dataclasses.replace(_write(kind), repo=repo))
+        writer.write(dataclasses.replace(_write(kind), repo=repo, runs=(3,)))
     assert not fake.calls
 
 
@@ -749,6 +808,12 @@ def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started
     assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
     assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
     assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
+    # the further one of a head (`plan.PROVEN`) also needs that no lost workflow was started once more yet
+    first = live._restart_check({"reason": plan.TIME_LIMIT})
+    further = live._restart_check({"reason": plan.TIME_LIMIT, plan.PROVEN: "2026-12-31T10:00:00+00:00"})
+    assert (first(LIMITED), further(LIMITED)) == (True, False)
+    assert further(dataclasses.replace(LIMITED, light_first_loss=True))
+    assert not further(dataclasses.replace(LIMITED, light_first_loss=True, light_timed_out=False))
 
 
 @pytest.mark.parametrize(
