@@ -92,11 +92,9 @@ There is no feature switch.
     - After that the job is offered again as an interrupted one: at most twice (`REOFFERS`), without a new round and without a try of the review.
     - A job `rerun` is not offered again once its retry has shown: the newest run passed, or a later attempt failed and gets its fix.
       It names only the runs that are still red, and ends also when that result comes before a session confirmed it, on its first offer as well.
-      A red head whose triage names no run to re-run, as beside a red status, is judged by the newest attempt of each run, which the triage names as well (`attempts`, `machine.Facts.attempts`).
-    - It is offered again only while the hub knows its run still at the attempt the job names (`machine._still_red`), because the session takes the newest attempt: a later one would be a second retry of the head.
-      While checks are pending or nobody could read the attempts, the job waits, at the latest until six hours after the delivery (`CHECKS_WAIT`).
-    - While a job `rerun` is left to the successor, or waits for a check run or for the attempts before it is offered again, `fix_checks` does not take its place (`machine._rerun_left`).
-      That holds also when pending checks or a review moved the head on to another step meanwhile: the retry that never ran is offered from there (`machine._rerun_again`).
+      A red head whose triage names no run proves no retry: a read that failed or another red check leaves it empty too.
+    - While a job `rerun` is left to the successor, or waits for a check run before it is offered again, `fix_checks` does not take its place (`machine._rerun_left`).
+      That holds also when pending checks or a review moved the head on to another step meanwhile: once the triage names the same attempt as red again, the retry that never ran is offered from there (`machine._rerun_again`).
     - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
     - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
     - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.

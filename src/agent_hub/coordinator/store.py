@@ -414,13 +414,6 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
     return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
-def attempts_of(found: dict[str, Any] | None, triage: bool) -> machine.Runs:
-    """The newest attempt of every workflow run of the red head (`machine.Facts.attempts`), by the fact `triage` as in
-    `triage_of`; none while the hub does not know them."""
-    judged = found.get("triage") if found is not None and triage else None
-    return machine.runs_of(judged.get("attempts")) if isinstance(judged, dict) else ()
-
-
 _REVIEWS = {
     records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
     f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
@@ -1794,7 +1787,6 @@ def _facts_of(
         overlap=basemerge.taken(kept) if prepared and kept is not None else None,
         overlap_pending=prepared and not usable,
         rerun=rerun,
-        attempts=attempts_of(kept, triage),
         **(_hub_reruns(connection, pull, kept, switches) if ci == "failure" and rerun else {}),
         stale=stale,
         light=light_workflows,
