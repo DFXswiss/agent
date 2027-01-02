@@ -168,12 +168,27 @@ WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests o
 
 def reasons(desired: Mapping[str, Any] | None) -> frozenset[str]:
     """The reasons of a child's end the hub decides an attempt for: `RETRIED`, and those `retry_reasons` of the device
-    state names beside them (module docstring). A hub without the field, or with one that is no list of texts, names
-    none beside them."""
+    state names beside them (module docstring). A hub without the field names none beside them; neither does a field
+    that is no list, and an item that is no text is left out (`check_reasons` logs both)."""
     found = (desired or {}).get(REASONS_FIELD)
     if not isinstance(found, list):
         return RETRIED
     return RETRIED | {item for item in found if isinstance(item, str)}
+
+
+def check_reasons(desired: Mapping[str, Any] | None, log: Callable[[str], None]) -> None:
+    """Log a `retry_reasons` of the device state that `reasons` cannot read as the hub sent it: a field that is no
+    list (`cause=not_list`; the device then waits only after the two reasons of `RETRIED`) or an item that is no text
+    (`cause=not_text`; left out). A missing decision is logged (`decision_missing`), as the device treats every value
+    of the device state it cannot read (`listed_reason`); an absent field is none - the contract allows its omission."""
+    found = desired or {}
+    if REASONS_FIELD not in found:
+        return
+    value = found[REASONS_FIELD]
+    if not isinstance(value, list):
+        log(f"decision_missing field={REASONS_FIELD} cause=not_list")
+    elif not all(isinstance(item, str) for item in value):
+        log(f"decision_missing field={REASONS_FIELD} cause=not_text")
 
 
 def refused(child: LocalSession, desired: Mapping[str, Any] | None = None) -> bool:

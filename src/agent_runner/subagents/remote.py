@@ -985,6 +985,7 @@ class Remote:
         kept = [prompt.params_event_id for prompts in here.values() for prompt in prompts]
         now = datetime.fromtimestamp(self.env.wall(), UTC)
         ended: list[RemoteChild] = []
+        retries.check_reasons(desired, self.line)  # a list of the hub's reasons this device cannot read is logged
         async with self.env.transaction() as conn:
             # the hub's next attempts of children a device refused for capacity (`retries`, SUBAGENT-RETRY)
             for attempt in await retries.record(conn, listed, self.env.wall()):

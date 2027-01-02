@@ -480,3 +480,20 @@ def test_the_causes_of_a_reason_only_the_hub_names() -> None:
         "The subagent failed (stalled)." + retries.CAUSE_ALONE
     )
     assert retries.cause_of("capacity_exhausted", "disk", waiting=False, single=True).endswith(retries.CAUSE_ALONE)
+
+
+def test_a_list_of_reasons_the_device_cannot_read_is_logged_as_a_missing_decision() -> None:
+    """`retries.check_reasons` (E-76, ADR-820): an absent field and a list of texts log nothing; a field that is no
+    list, and an item that is no text, are logged, and `reasons` then names what it could read."""
+    lines: list[str] = []
+    retries.check_reasons(None, lines.append)
+    retries.check_reasons({}, lines.append)
+    retries.check_reasons({"retry_reasons": []}, lines.append)
+    retries.check_reasons({"retry_reasons": NAMED}, lines.append)
+    assert lines == []
+    retries.check_reasons({"retry_reasons": None}, lines.append)
+    retries.check_reasons({"retry_reasons": "device_shutdown"}, lines.append)
+    assert lines == ["decision_missing field=retry_reasons cause=not_list"] * 2
+    retries.check_reasons({"retry_reasons": ["device_shutdown", 7]}, lines.append)
+    assert lines[2:] == ["decision_missing field=retry_reasons cause=not_text"]
+    assert retries.reasons({"retry_reasons": ["device_shutdown", 7]}) == retries.RETRIED | {"device_shutdown"}

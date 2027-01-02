@@ -1031,7 +1031,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-67  Until when the answer about a child whose refused turn waits names the time of its next try
-- where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+- where: `src/agent_runner/subagents/retries.py` `STARTS_S` (126), `turn_refused` (333-360)
 - names: agent_runner.subagents.retries:STARTS_S
 - kind: threshold
 - decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards.
