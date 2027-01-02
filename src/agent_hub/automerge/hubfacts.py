@@ -5524,13 +5524,14 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - while
     the guard is `slow` one, and beside it only builds of the writer class (`_WRITER`), for which neither `slow` nor
     the pause holds: they alone go on in the reserve (`agent_hub.pulls.github_app.writer_class`) -, each after its
-    reads were asked beside each other (`warm`), kept in a transaction of its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
-    requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
-    (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
-    changes first, and renewed nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
-    `MAX_AGE_S` and every decision on them was `unknown`. While nothing of these is due and the budget is not scarce, up
-    to `OVERDUE_PER_CALL` builds go to the oldest overdue facts of any open pull request (`BOUND_S`). Failures as in
+    reads were asked beside each other (`warm`), kept in a transaction of its own and decided at once
+    (`hubdecide.decide_finished`). A pull request that changes again while it is built is built once more.
+    `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge requests and
+    reviewed pull requests without a failed check or a conflict, also while their checks still run (`_AWAITED`),
+    their renewals included. No other job renews these in time then: the reader builds one at a time, the changes
+    first, and renewed nothing while slow, so on 2026-12-27 the facts of finished pull requests passed `MAX_AGE_S`
+    and every decision on them was `unknown`. While nothing of these is due and the budget is not scarce, up to
+    `OVERDUE_PER_CALL` builds go to the oldest overdue facts of any open pull request (`BOUND_S`). Failures as in
     `build_due`. The number of builds kept."""
     if not org_of:
         return 0
