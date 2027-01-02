@@ -225,7 +225,8 @@ def _wanted(page: ordered.Wanted, wg: str | None) -> _Wanted:
 
 def org_support_page(connection: Any, org: UUID, user: UUID, wanted: _Wanted) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/support` with `limit` or `part`: at most `limit` rows of each list with its
-    number and what the organization still waits to be told of, or one page of the list `part`. The caller reads it in one snapshot (`agent_hub.db.snapshot`)."""
+    number and what the organization still waits to be told of, or one page of the list `part`. The caller reads it in
+    one snapshot (`agent_hub.db.snapshot`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     asked = wanted.page.part
     if asked is not None:

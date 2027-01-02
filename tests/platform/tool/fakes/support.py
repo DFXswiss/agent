@@ -1,7 +1,8 @@
 """Support routes of the hub fake as the hub runs them (`agent_hub.support.routes`, `agent_hub.orgs.routes`; ADR-096):
 
 - `GET /v1/orgs/{org}/support` (`org:member`): the active releases of the org's log with the position and time of
-  their entry, and the persons of the support roster of the platform log with the names of `Support.names`, and `Support.people_pending`;
+  their entry, the persons of the support roster of the platform log with the names of `Support.names`, and
+  `Support.people_pending`;
 - `GET /v1/orgs/{org}` (`org:member`): the org's head and `rotation_pending` as `Support.pending` keeps it (the hub
   marks released workgroups there after a person left support).
 

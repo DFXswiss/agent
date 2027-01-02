@@ -143,8 +143,8 @@ def _person(user: str, name: object) -> dict[str, Any]:
 
 
 def support_list(account: Account, wg: str | None) -> dict[str, Any]:
-    """The active releases of the verified logs, the current support persons and the orgs that still wait to be told of a
-    change of them (module docstring)."""
+    """The active releases of the verified logs, the current support persons and the orgs that still wait to be told of
+    a change of them (module docstring)."""
     orgs = _org_ids(account) if wg is None else [find_org(account, require_id(wg))]
     releases: list[dict[str, Any]] = []
     waiting: list[dict[str, Any]] = []

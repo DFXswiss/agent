@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/support` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |
+| GET | `/v1/orgs/{org}/support` | browser | plain | holds [M-PR5848](../M-PR5848.md) |

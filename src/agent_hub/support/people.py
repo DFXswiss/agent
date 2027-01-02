@@ -158,7 +158,8 @@ def note_failed(connection: Connection, due: UUID, org: UUID) -> None:
 
 def pending(connection: Connection, org: UUID) -> dict[str, Any] | None:
     """What the organization still waits to be told of: the time of the oldest waiting row that names it, and whether
-    the last try of one of its rows failed; None when nothing waits. The table holds only what waits, so it is read without an index."""
+    the last try of one of its rows failed; None when nothing waits. The table holds only what waits, so it is read
+    without an index."""
     since, failed = connection.execute(
         "SELECT min(at), bool_or(%(org)s = ANY(failed_ids)) FROM hub.support_people_due WHERE %(org)s = ANY(org_ids)",
         {"org": org},
