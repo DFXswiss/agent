@@ -1,0 +1,3 @@
+5772640c,2027-01-02T18:16:32.904Z,1.9,,GET /v1/device-requests/{id}
+5772640c,2027-01-02T18:16:41.284Z,4.5,,POST /v1/device-requests
+5772640c,2027-01-02T18:16:18.537Z,6.5,,POST /v1/device/sign-in-places

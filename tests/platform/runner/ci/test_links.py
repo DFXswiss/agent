@@ -12,7 +12,7 @@ import pytest
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.links import TARGET, HubPulls
+from agent_runner.ci.links import DENIED_S, TARGET, HubPulls
 from agent_runner.crypto import context as crypto
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -239,6 +239,172 @@ def test_a_link_alone_names_its_creator_unless_the_hub_says_otherwise(
         hub.link(NEW_KEY, WG, 2, number=8, session=OTHER_SESSION, **said)
         assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
         assert await pulls.find(REPO, 8) == Owner(ORG, WG, PR_TASK, OTHER_SESSION if counts else PR_SESSION)
+
+    _run(world, body, (ORG, WG))
+
+
+@pytest.mark.parametrize("older_first", [True, False])
+@pytest.mark.parametrize(("says", "counts"), [("created", True), (None, True), ("adopted", False), ("worked", False)])
+def test_the_answers_of_two_hub_versions_are_read_together(
+    world: World, says: str | None, *, counts: bool, older_first: bool
+) -> None:
+    """A rolling start: one of the session's two links is answered by a hub before `opened_as`. What the other answer
+    says of the session holds for both, whichever comes first, and only a hub that knows nothing of it says nothing."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        answers: list[dict[str, Any]] = [{}, {"opened_as": says}]
+        newest, oldest = answers if older_first else reversed(answers)
+        hub.link(NEW_KEY, WG, 2, **newest)
+        hub.link(OLD_KEY, WG, 1, **oldest)
+        assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
+
+    _run(world, body, (ORG, WG))
+
+
+@pytest.mark.parametrize("older_first", [True, False])
+@pytest.mark.parametrize(
+    ("older", "newer", "counts"),
+    [
+        ("created", "adopted", None),  # the older hub may name the creation of an older pull request of the number
+        ("created", "worked", None),
+        ("created", "created", True),
+        ("created", None, True),
+        ("adopted", "created", True),
+    ],
+)
+def test_a_hub_that_regards_the_pull_request_s_id_outweighs_one_that_does_not(
+    world: World, older: str, newer: str | None, *, counts: bool | None, older_first: bool
+) -> None:
+    """A rolling start: the session's link sealed as adopted and its newer one are answered by two hub versions, of
+    which only one says that it regards GitHub's ID of the pull request (`opened_as_by_id`). A creation it names
+    counts, whichever link it is of; where it knows nothing of the session, the other's answer does. A creation only the
+    other names against it (`counts` None) is undecided: the lookup is asked again, and once the newer hub answers both
+    links, its answer decides."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        answers: list[dict[str, Any]] = [{"opened_as": older}, {"opened_as": newer, "opened_as_by_id": True}]
+        newest, oldest = answers if older_first else reversed(answers)
+        hub.link(NEW_KEY, WG, 2, **newest)
+        hub.link(OLD_KEY, WG, 1, adopted=True, **oldest)
+        if counts is None:
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await pulls.find(REPO, 7)
+            hub.link(NEW_KEY, WG, 2, **answers[1])
+            hub.link(OLD_KEY, WG, 1, adopted=True, **answers[1])
+        assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_creation_two_hub_versions_disagree_on_waits_for_the_newer_one(world: World) -> None:
+    """The session created the pull request and worked on it after a rotation; the hub does not know the two links as
+    one pull request's. The older hub names the creation by the one link, the newer one the later work by the other:
+    nothing is decided, not even for another session whose link says nothing, until the newer hub answers both. A
+    creation of another session the newer hub names is the pull request's all the same."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        sure: dict[str, Any] = {"opened_as_by_id": True}
+        hub.link(OLD_KEY, WG, 1, opened_as="created")
+        hub.link(NEW_KEY, WG, 2, opened_as="worked", **sure)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        assert logs == ["runner.ci pull_link_undecided"]
+        hub.link(OTHER_KEY, OTHER_WG, 1, session=OTHER_SESSION, opened_as=None, **sure)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(OTHER_KEY, OTHER_WG, 1, session=OTHER_SESSION, opened_as="created", **sure)
+        assert await pulls.find(REPO, 7) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, OTHER_SESSION)
+        hub.rows.clear()
+        hub.link(OLD_KEY, WG, 1, opened_as="created", **sure)
+        hub.link(NEW_KEY, WG, 2, opened_as="worked", **sure)
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body)
+
+
+@pytest.mark.parametrize("first", ["both hubs", "the newer hub"])
+def test_a_lookup_only_older_hubs_answer_overrules_no_newer_one(world: World, first: str) -> None:
+    """A rolling start: the newer hub said that the session only adopted the pull request, beside an older one or alone,
+    and then only the older one answers, which takes the creation of an older pull request of the number for this one's.
+    The same head stays undecided until the newer hub answers again; a promotion it names counts at once, and its denial
+    ends after `DENIED_S`, where the hub was set back. Another pull request of the session is not touched."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        now = [0.0]
+        pulls.clock = lambda: now[0]
+        owner = Owner(ORG, WG, PR_TASK, PR_SESSION)
+        older: dict[str, Any] = {"opened_as": "created"}
+        newer: dict[str, Any] = {"opened_as": "adopted", "opened_as_by_id": True}
+
+        def answers(adoption: dict[str, Any], work: dict[str, Any]) -> None:
+            hub.link(OLD_KEY, WG, 1, adopted=True, **adoption)
+            hub.link(NEW_KEY, WG, 2, **work)
+
+        async def undecided() -> None:
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await pulls.find(REPO, 7)
+
+        if first == "both hubs":
+            answers(older, newer)
+            await undecided()
+        else:
+            answers(newer, newer)
+            assert await pulls.find(REPO, 7) is None
+        answers(older, older)
+        await undecided()
+        hub.link(NEW_KEY, WG, 2, number=8, **older)
+        assert await pulls.find(REPO, 8) == owner
+        answers(newer, newer)
+        assert await pulls.find(REPO, 7) is None
+        answers(older, older)
+        now[0] += DENIED_S - 1
+        await undecided()
+        now[0] += 1
+        assert await pulls.find(REPO, 7) == owner
+        answers(newer, newer)
+        assert await pulls.find(REPO, 7) is None
+        answers(older, {**newer, "opened_as": "created"})
+        assert await pulls.find(REPO, 7) == owner
+        answers(older, older)
+        assert await pulls.find(REPO, 7) == owner
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_hub_before_the_field_overrules_no_newer_one(world: World) -> None:
+    """The same with a hub that does not answer `opened_as` at all: the session only worked on the pull request by the
+    newer hub's answer, so its link decides nothing where the older one answers, beside the newer one or alone."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        now = [0.0]
+        pulls.clock = lambda: now[0]
+        newer: dict[str, Any] = {"opened_as": "worked", "opened_as_by_id": True}
+        hub.link(NEW_KEY, WG, 2, **newer)
+        assert await pulls.find(REPO, 7) is None
+        hub.link(NEW_KEY, WG, 2)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(OLD_KEY, WG, 1, **newer)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(NEW_KEY, WG, 2, **newer)
+        assert await pulls.find(REPO, 7) is None
+        hub.link(OLD_KEY, WG, 1)
+        hub.link(NEW_KEY, WG, 2)
+        now[0] += DENIED_S
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_link_from_before_the_rows_counts_beside_later_work(world: World) -> None:
+    """The hub has no row for the creation's link (null) and names the session's later work under the newer key: the
+    older link still names its creator."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, opened_as=None)
+        hub.link(NEW_KEY, WG, 2, opened_as="worked")
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
 
     _run(world, body, (ORG, WG))
 

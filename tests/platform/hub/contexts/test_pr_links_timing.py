@@ -194,7 +194,7 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_the_maximum(
 
 
 @pytest.mark.timing
-def test_every_link_of_a_task_answers_within_100_ms_in_both_orders(
+def test_every_link_of_a_task_answers_within_the_maximum_in_both_orders(
     checkpoints: Checkpoints, opened: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene, size = checkpoints.scene, 50

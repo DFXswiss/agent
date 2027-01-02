@@ -84,9 +84,15 @@ class Asked:
         self._lock = threading.Lock()
         self._names = Names()
         self._everyone = False
+        self._since = 0
+        self._personal = False
 
-    def add(self, names: Names | None = None, *, everyone: bool = False) -> None:
+    def add(self, names: Names | None = None, *, everyone: bool = False, personal: bool = False) -> None:
+        """Keep names, that every row is asked for, or that a change of a person was kept (`personal`)."""
         with self._lock:
+            if (personal or names) and not (self._personal or self._names):
+                self._since += 1  # the first work for the job `NAMED` since it took some
+            self._personal = self._personal or personal
             if names is not None:
                 self._names.add(names)
             self._everyone = self._everyone or everyone
@@ -99,6 +105,18 @@ class Asked:
         with self._lock:
             found, self._names = self._names, Names()
         return found
+
+    def take_personal(self) -> bool:
+        """Whether a change of a person was kept since the job `NAMED` last asked, which is forgotten with it."""
+        with self._lock:
+            found, self._personal = self._personal, False
+        return found
+
+    def waiting(self) -> int:
+        """0 while neither a named row nor a kept change of a person waits to be taken, else a number that stays the
+        same until the job `NAMED` has taken all of it; nothing is taken."""
+        with self._lock:
+            return self._since if self._names or self._personal else 0
 
     def take_everyone(self) -> bool:
         """Whether every row was named, which is forgotten with it (the job `SWEEP`)."""
@@ -160,7 +178,9 @@ def _tell(data: Mapping[str, Any]) -> None:
 
 def personal() -> None:
     """After the commit of rows of `hub.access_pending`: the job finds those that change a person's lists in the
-    database, so nothing is named; its pass begins now, here or in the processes that run it."""
+    database, so nothing is named; its pass begins now, here or in the processes that run it, and a pass that runs
+    does not pause past it (`ASKED`)."""
+    ASKED.add(personal=True)
     if not wake(NAMED):
         _tell({"personal": True})
 
@@ -168,6 +188,7 @@ def personal() -> None:
 def received(data: Mapping[str, Any]) -> None:
     """A message `LISTS_NAMED` of another hub process: keep its names and wake the jobs here. Never handed on."""
     if data.get("personal") is True:
+        ASKED.add(personal=True)
         wake(NAMED)
     names = Names(
         {UUID(str(value)) for value in data.get("orgs", ())},
