@@ -545,7 +545,9 @@ The decision is now:
    Since the follow-up of #5101 the place of that link is still the creator's: a `created` row of another session takes
    it over in its transaction, with the task, the session and the body, audited `pr.linked {epoch, replaced: true}`, and
    both tasks get their attention record and their `task` frame (`agent_hub.contexts.store.take_adopted`).
-   A person's link, and one of a session that created the pull request or worked on it without adopting it, stays.
+   A person's link, and one of a session that created the pull request, stays.
+   Since #5745 the link of a session that only brought the base in (`resolved_conflicts`) is the creator's in the same
+   way: its row may come first where the creator's device could not reach the hub.
    The link of an adopter is the creator's also where the adopter worked on the pull request, before or after, and
    where the adopter registered its link under a newer key than its row.
    (From the follow-up of #5050 to that one an `adopted` row linked nothing, so the adopting task waited 30 minutes.)

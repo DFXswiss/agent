@@ -930,7 +930,8 @@ def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], n
 
 
 def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
-    """Revoke every confirmed or active agent of the user at once; the IDs revoked."""
+    """Revoke every confirmed or active agent of the user at once, in a fixed number of statements (ADR-1191); the IDs
+    revoked."""
     fullaccess.lock_audit(connection)
     rows = connection.execute(
         "SELECT id FROM hub.agent WHERE user_id = %s AND state IN ('confirmed', 'active') ORDER BY id FOR UPDATE",
@@ -938,8 +939,7 @@ def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
     ).fetchall()
     if not rows:
         unchanged()
-    for (agent_id,) in rows:
-        revoke(connection, user, agent_id, now)
+    revoke_locked(connection, [(user, agent_id) for (agent_id,) in rows], now, reason="revoked")
     return [agent_id for (agent_id,) in rows]
 
 

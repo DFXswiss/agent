@@ -105,6 +105,7 @@ describe('the items of the operations page', () => {
           // shown, so exactly the hub's time, not one moved by the difference of the clocks
           measuredAt: Date.parse('2026-12-31T09:59:50.000Z'),
           staleAt: ASKED + 50_000,
+          clockAhead: 2 * 3_600_000,
         },
         expect.objectContaining({ key: 'backup', ref: null, name: null, measuredAt: null, staleAt: null }),
       ],

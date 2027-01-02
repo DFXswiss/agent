@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+from itertools import count
 from typing import Any
 from uuid import UUID
 
@@ -31,7 +32,7 @@ from agent_hub.coordinator import store as coordinator_store
 from agent_hub.ghmirror import compare
 from agent_hub.http import maximum
 from agent_hub.openpulls import store as openpulls_store
-from agent_hub.pulls import read, tasks
+from agent_hub.pulls import awaiting, derive, read, tasks
 from agent_hub.pulls import store as pulls_store
 from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
@@ -104,6 +105,22 @@ INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, s
 SELECT r.id, repeat('b', 40), %(org)s, 1, '{{ci.yml}}', 'success', 'passed', 'https://github.com/x', %(now)s,
   'check_run', 99
 FROM hub.core_repo r WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha,
+  CASE WHEN p.number %% 10 = 0 THEN '[["ci", "check-1", 1, "failure", null, false]]'::jsonb ELSE '[]'::jsonb END,
+  false, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
+UPDATE hub.core_repo r SET github_id = split_part(r.full_name, '-', 2)::bigint WHERE r.org_id = %(org)s;
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  owner, fact_digest, seq, as_of, written_at, source)
+SELECT CASE WHEN r = 26 AND n = 1 THEN 21 ELSE r * 100000 + n END, r, repeat('b', 40), 'check-1', r * 100000 + n,
+  15368, 'github-actions', 'completed', 'success', 'dfxswiss', sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery'
+FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {PULLS}) n;
+INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, check_suite_id, status, linked_numbers, owner,
+  workflow_name, fact_digest, seq, as_of, written_at, source)
+SELECT r * 100000 + n, r, repeat('b', 40), 1, r * 100000 + n, 'completed', '{{}}', 'dfxswiss', 'nightly',
+  sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery'
+FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {PULLS}) n;
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n,
   %(now)s + ((CASE WHEN n <= {IGNORED} THEN {LATE_MS} ELSE 0 END) + k * {PULLS} + n) * interval '1 millisecond',
@@ -140,7 +157,7 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts,
-  hub.core_pull_decision;
+  hub.core_pull_decision, hub.core_pull_awaited, hub.gh_check_run, hub.gh_workflow_run;
 """
 SEEDED = (
     "hub.core_repo",
@@ -156,6 +173,9 @@ SEEDED = (
     "hub.core_head_light",
     "hub.core_pull_facts",
     "hub.core_pull_decision",
+    "hub.core_pull_awaited",
+    "hub.gh_check_run",
+    "hub.gh_workflow_run",
     "hub.task",
 )
 """The tables `SEED`, `SOURCES` and `JUDGE` fill (with the tasks of `LINKS`), quieted before the first timed read
@@ -273,6 +293,16 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     judged = pulls_store.stored_pulls(owner, left, records=True).values()
     red = {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"}
     assert red == {(False, frozenset({21}))}
+    assert len(awaiting.of_repo(owner, repo.id)) == PULLS // 10
+    assert (21, "nightly") in {(run.github_id, run.workflow) for run in pulls_store.head_runs(owner, left, 500)[1]}
+    runs = frozenset({derive.CheckRow("check_run", "ci", "check-1", 1, "failure", FIXED_NOW)})
+    calls = count(1)
+
+    def keep(connection: psycopg.Connection[Any], number: int) -> None:
+        """Write what is awaited on a pull request, each time another row than the one before."""
+        now = awaiting.Awaited("b" * 40, runs, frozenset(), next(calls) % 2 == 0, FIXED_NOW)
+        awaiting.keep(connection, repo, number, None, now)
+
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -286,6 +316,11 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
             c, left, records=True
         ),
         "pulls.store.head_runs": lambda c: pulls_store.head_runs(c, repo, 500),
+        "pulls.store.head_runs (a run whose workflow the mirror names)": lambda c: pulls_store.head_runs(c, left, 500),
+        "pulls.awaiting.keep (a new row)": lambda c: keep(c, PULLS + next(calls)),
+        "pulls.awaiting.keep (a changed row)": lambda c: keep(c, 500),
+        "pulls.awaiting.of_pull": lambda c: awaiting.of_pull(c, repo.id, 500),
+        "pulls.awaiting.of_repo": lambda c: awaiting.of_repo(c, repo.id),
         "pulls.store.stored_pulls (one pull request)": lambda c: pulls_store.stored_pulls(c, repo, number=500),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
