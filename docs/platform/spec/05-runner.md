@@ -678,16 +678,19 @@ Steps (each idempotent):
   The time is taken from a clock that goes on while the host sleeps.
   A hub that answers more slowly is asked until 12 answers in a row agreed (`push.PATIENCE`), with no failed or refused request and no pause above 10 s between an answer and the next push: a hub that is away for longer fails one of them or answers it late.
   So an answer, also the one with the hub's position, that comes more than 10 s after the one before starts the count anew.
-  Once one request alone took longer than 10 s, later ones count, because this is how the hub answers; a pause of the runner before a request does not make the hub a slow one.
+  Once one request alone took longer than 10 s, later ones count, because this is how the hub answers; a short pause of the runner before a request does not make the hub a slow one.
+  They also count once 12 answers came more than 10 s after the one before, because this is the usual pace then.
   Only when such a hub is restored in just the last of these requests may a late push make the runner give a charged item another number.
   Where requests keep failing in between, 12 in a row may never come: after 24 answers about the item (`push.TRIES`) three agreeing answers in a row are enough, however long each takes.
-  After 48 answers without a decision the conflict is fatal (`conflict_fatal reason=unsettled`), so the asking always ends.
+  After 48 answers without a decision the conflict is fatal (`conflict_fatal reason=unsettled`).
+  While the answers agree and only the hub's position is missing, the runner goes on asking and the outbox does not stop.
   Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or that many answers in a row agreed; else the runner goes on asking (`position_late origin_seq=…`).
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone.
   When the item met a conflict, alone or as one of several, this is fatal whatever its age (`conflict_fatal reason=unproven`).
   The hub may have charged the item or its first measurement, or hold a foreign item there, and the age tells none of these apart, because the hub's clock may have been set forward for a while.
   So no item gets another number for a receipt that is missing, only after conflicts the hub compared.
+  The stop keeps the item's number in `outbox_asked` as one without a conflict: once an operator cleared the marker, `replayed` counts as its acknowledgement and does not stop the outbox again.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.

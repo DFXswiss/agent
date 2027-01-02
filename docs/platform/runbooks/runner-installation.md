@@ -395,8 +395,9 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
   - Meaning: the hub refused the outbox in a way the runner cannot repair.
     A conflict left by a power cut repairs itself (below) and sets the marker only as `unproven` or `unsettled`; the daemon log names the reason, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
     two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item before the runner knew whose it was, so nothing tells whether the hub charged the item or a part of it),
-    `unsettled` (48 answers about a `runtime` item gave no decision, because slow answers kept getting lost)
+    `unsettled` (48 answers about a `runtime` item gave no decision, because requests kept failing in between or the answers contradicted each other)
     With `unproven`, compare the item's time span with the charges of the hub before the marker is cleared: after that the hub answers the item `replayed` and charges nothing of it.
+    Another `runtime` item behind it whose receipt is gone as well can set the marker again; compare and clear that one in the same way.
     With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`

@@ -94,10 +94,12 @@ Answer handling:
   answers in a row agreed, each request following the answer before within `SERIES_S` and none failing. A hub that is
   away for longer meets one of them, which then fails, or is held and answered late: so an answer that comes more than
   `SERIES_S` after the one before starts the count anew (`_held`). Once one request alone took that long, later ones
-  count, or a hub that always needs so long would be asked without end; only when such a hub is restored in just the
-  last of these requests may a late push make the runner give a charged item another number. Where requests keep
+  count, and so they do once `PATIENCE` answers came that late, or a hub that always needs so long would be asked
+  without end; only when such a hub is restored in just the last of these requests may a late push make the runner
+  give a charged item another number. Where requests keep
   failing in between, `PATIENCE` is never reached: after `TRIES` answers about the item three in a row are enough, and
-  after twice as many without a decision the conflict is fatal (`unsettled`), so the asking always ends. Three
+  after twice as many without a decision the conflict is fatal (`unsettled`). While the answers agree and only the
+  hub's position is missing, the runner goes on asking and the outbox does not stop. Three
   conflicts: the hub has a foreign item there, and the conflict is one like any other; the hub's position, which the
   repair needs, must come as soon after the last of them, or after as many answers in a row as above, of which it is
   then the last (`position_late`: the runner asks on). A conflict between
@@ -106,8 +108,9 @@ Answer handling:
   nothing was compared (`_unproven`). When the combined item met a conflict (`_met`), alone or as one of several, this
   is fatal (`unproven`): the hub may have charged it or its first measurement, or have a foreign item there, and the
   age of the item tells none of these apart, since the hub's clock may have been set forward for a while. So an item
-  never gets another number for a receipt that is missing, and nothing is left out or charged twice unseen. When it met
-  none, only its receipt is gone, as after any hour without a connection: it
+  never gets another number for a receipt that is missing, and nothing is left out or charged twice unseen. The store
+  keeps its number as one without a conflict, so once an operator cleared the marker it is done. When it met none,
+  only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
 - The commit that divides an item after `replayed` for its first measurement also ends the question about it. When only
@@ -376,6 +379,8 @@ class Pusher:
         # when the last answer about it came, also the one with the hub's position, and whether a request took too long
         self._came = 0.0
         self._slow = False
+        # how many answers came more than `SERIES_S` after the one before (`_held`)
+        self._late = 0
         # whether the combined item itself met a conflict, or is suspected after one of several items
         self._met = outbox.UNMET
         # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
@@ -617,15 +622,22 @@ class Pusher:
         async with self.pool.connection() as conn:
             return await outbox.due(conn)
 
-    async def _fail(self, code: str) -> SyncFatal:
+    async def _fail(self, code: str, unproven: int | None = None) -> SyncFatal:
+        """Stop until an operator clears the marker. That settles every question; for the item `unproven` the store
+        says so, or a conflict of several items would make it suspected again: `replayed` is its acknowledgement."""
         self.fatal = code
         async with self.pool.connection() as conn:
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
             await outbox.forget_questions(conn)
-        # an operator who clears the marker has settled the question, also for the flush when this process ends
+            if unproven is not None:
+                await outbox.set_asked(conn, unproven, outbox.UNMET)
+        # the store is read again once the marker is cleared, also for the flush when this process ends
         self._acked = self._asked = self._narrowed = None
+        self._asked_read, self._unsaved = False, False
+        self._answers = []
+        self._row, self._given, self._late, self._slow = 0, 0, 0, False
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
@@ -675,7 +687,7 @@ class Pusher:
         one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then. This
         one knows it before, so it asks also when the store fails."""
         self._asked, self._question, self._answers = origin_seq, body, []
-        self._row, self._given, self._slow = 0, 0, False
+        self._row, self._given, self._late, self._slow = 0, 0, 0, False
         await self._remember(origin_seq, met)
         return await self._weigh(pushed, origin_seq, answer)
 
@@ -730,10 +742,13 @@ class Pusher:
     def _held(self, before: float, sent: float) -> bool:
         """Note that an answer came now to a request of `sent`, the answer before it at `before`, and tell whether that
         is longer than `SERIES_S`: the request may have been held while the hub was restored. Once a request alone took
-        that long, this is how the hub answers, and the next ones count (`PATIENCE`); a pause of the runner before the
-        request says nothing about the hub."""
+        that long, this is how the hub answers, and the next ones count (`PATIENCE`). A short pause of the runner before
+        the request says nothing about the hub; only when `PATIENCE` answers came that late, this is the usual pace
+        too."""
         self._came = self.elapsed()
-        first = self._came - before > SERIES_S and not self._slow
+        late = self._came - before > SERIES_S
+        first = late and not self._slow and self._late < PATIENCE
+        self._late += late
         self._slow = self._slow or self._came - sent > SERIES_S
         return first
 
@@ -798,12 +813,12 @@ class Pusher:
         """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
         if self._met == outbox.UNMET:
             return self._taken(origin_seq, UNPROVEN)
-        raise await self._stop(UNPROVEN)
+        raise await self._stop(UNPROVEN, origin_seq)
 
-    async def _stop(self, reason: str) -> SyncFatal:
+    async def _stop(self, reason: str, unproven: int | None = None) -> SyncFatal:
         """A conflict nothing settles: the outbox stops for an operator."""
         self.line(f"conflict_fatal reason={reason}")
-        return await self._fail(CONFLICT)
+        return await self._fail(CONFLICT, unproven)
 
     async def _young(self, origin_seq: int) -> bool:
         """Whether the hub, had it taken the item, should still have its receipt (`RECEIPT_S`)."""
@@ -886,6 +901,8 @@ class Pusher:
     async def _repair(self, pushed: int, first: int) -> PushOutcome:
         """The hub has a foreign item under the number `first`: repaired when it is a lost tail, else fatal."""
         self.probe, sent = False, self.elapsed()
+        # the answers agreed, and only the hub's position is missing: that never stops the outbox
+        self._given = min(self._given, TRIES)
         try:
             reason, hub_last = await self._conflict_reason(pushed, first)
         except (HubTransportError, HubRefusal):

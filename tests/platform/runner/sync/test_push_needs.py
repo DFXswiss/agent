@@ -793,6 +793,56 @@ def test_the_asking_ends_while_answers_keep_getting_lost(harness: Harness, every
     run(body)
 
 
+@pytest.mark.parametrize(("seconds", "pause"), [(9.95, 0.1), (8.0, 3.0), (6.0, 5.0)], ids=["9.95-s", "8-s", "6-s"])
+def test_answers_that_always_come_late_decide_in_the_end(harness: Harness, seconds: float, pause: float) -> None:
+    """No request takes 10 s, but with the runner's own time each answer comes more than 10 s after the one before."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            answers_take(env, seconds)
+            for _ in range(30):
+                pass_time(env, pause)
+                await env.sync.pusher.push_once()
+            assert charged() == expected(sent)
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+@pytest.mark.parametrize("seconds", [0.0, 6.0], ids=["at-once", "6-s"])
+def test_a_missing_position_never_stops_the_outbox(harness: Harness, seconds: float) -> None:
+    """Every push agrees on a foreign item and only the request for the hub's position fails, longer than `unsettled`
+    would take: once the position comes, the conflict is repaired."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            answers_take(env, seconds)
+            route, down = env.hub.route, [True]
+
+            def failing(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                if method == "GET" and down:
+                    return 200, {"state": "pending"}  # no position in it: `conflict_unconfirmed`
+                return route(method, target, body)
+
+            env.hub.route = failing  # type: ignore[method-assign]
+            for _ in range(150):
+                with contextlib.suppress(HubTransportError):
+                    await env.sync.pusher.push_once()
+            assert env.log().count("runner.sync conflict_unconfirmed\n") > 5
+            assert charged() == []
+            down.clear()
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
 @pytest.mark.parametrize("late", [True, False], ids=["late-push", "no-late-push"])
 def test_a_hub_restored_while_it_is_asked_for_its_position_charges_the_item_once(harness: Harness, late: bool) -> None:
     """Three conflicts said that the hub has a foreign item. Its position comes late: the hub was restored since to the
@@ -1045,7 +1095,10 @@ def test_an_item_whose_receipt_went_long_ago_is_no_conflict(harness: Harness) ->
 
 @pytest.mark.parametrize("newer", ["before-the-flush", "after-the-restart"])
 @pytest.mark.parametrize("flushed", [True, False], ids=["flushed", "not-flushed"])
-def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness, flushed: bool, newer: str) -> None:
+@pytest.mark.parametrize("age", [0, 3000], ids=["young", "old"])
+def test_an_unproven_conflict_ends_when_an_operator_clears_it(
+    harness: Harness, age: int, flushed: bool, newer: str
+) -> None:
     """The runbook: once the marker is cleared, the hub answers the item `replayed` and pushing goes on, also when a
     new item meets the receipt at the hub's position. The daemon that set the marker still runs then, and pushes once
     more when the restart ends it (`agent_runner.shutdown`)."""
@@ -1054,7 +1107,7 @@ def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness, 
         async with harness.env() as env:
             charged = book(env)
             await behind_two_lost(env)
-            await written_ago(env, 3000)
+            await written_ago(env, age)
             prune_at_a_conflict(env)
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
