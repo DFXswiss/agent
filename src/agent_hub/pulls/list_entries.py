@@ -17,7 +17,10 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
   had the row does not bring it back, only an entry with `NEW` after it does. The line with `GONE` has the time of the
   row in the CSV file, which stays gone then too, but one a later run wrote there counts again (`_stays`). So does the
   value of production (`Form.production`) in a row that came back without a run: the nightly measuring run writes it
-  there with its old time, and no run would ever replace the line (ADR-3245 point 3).
+  there with its old time, and no run would ever replace the line (ADR-3245 point 3). "After" is by the time of the
+  entries, and among those of one second a line with `GONE` is read first, then one with `NEW`, then the runs,
+  whatever their marks (`_turn`): two branches that take a row away and give it a run in the same second both keep
+  their runs, and the newest one counts.
 
 A line has the mark of its file first and the name last. git takes a removed file and an added one for a renamed file
 when half of the larger one is in the other, and a branch that removed a file conflicts with one where git took it for
@@ -36,7 +39,7 @@ in 107,927, so a large entry has many such pieces and one of 107,927 pieces coul
 call are as many entries as it takes for the lines of each to be at most `ENTRY` bytes (`_parts`), and `apart` counts
 as many pieces for chance as an entry of its size may meet, those that are the same as one piece. All entries of one
 call have the time of the call in their names, because a reader takes the time of an entry from there, and marks in
-ascending order, which keep the order a reader takes them in (`_named`).
+ascending order, which keep their order for a reader from before `_turn` (`_named`).
 
 Each line gets its own random characters, every line one piece more at a time and none more than `SALTED`: all of
 them behind one mark made that field longer than a CSV reader takes (131,072 characters) once an entry had some
@@ -325,6 +328,16 @@ def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
     return at is not None and at > _entered(file) and at != moment(gone[form.time])
 
 
+def _turn(file: str, values: Values) -> tuple[str, int, str]:
+    """Where the line `values` of the entry `file` stands among the lines of its row: by the time of its entry, and
+    of the entries of one second a line with `GONE` first, then one with `NEW`, then every other one, whatever their
+    marks are. A call writes what follows a removal with the time of that removal, and so does another branch in the
+    same second, whose marks say nothing of this one's: by the names alone the removal of one branch stood behind the
+    run of the other and took it away, although that run was the newer one. Among lines of one kind the name
+    decides."""
+    return file.partition("-")[0], (GONE, NEW, values[-1]).index(values[-1]), file
+
+
 def _is(form: Form, held: Values, real: Values | None) -> bool:
     """Whether the row `held` of the CSV file is its value of production `real`, whatever its `ignored_until`."""
     if real is None:
@@ -342,12 +355,14 @@ def _one(
     *,
     real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
-    """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
+    """The row `name` from the list file (`held`) and its `entries`, taken in the order of `_turn`, None when it is
     gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
     `ignored_until` an entry gives them for an overrun, both as `_when` compares them; `real` is the value of
     production of the row, if there is one."""
-    gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
-    live = [(file, values) for file, values in entries if file > gone]
+    placed = sorted(entries, key=lambda one: _turn(*one))
+    last = max((place for place, (_file, values) in enumerate(placed) if values[-1] == GONE), default=-1)
+    gone, line = placed[last] if last >= 0 else ("", form.never)
+    live = placed[last + 1 :]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
     if gone and not anew:
         return None, {gone}
@@ -591,9 +606,11 @@ def _named(
 ) -> dict[str, str]:
     """The texts of new entries by their names, in the order of `entries`. All of them have one time, the one of the
     call: a reader takes the time of an entry from its name (`_entered`), so a later second for a later entry of the
-    same call would take a measurement of that second for an older one (`_stays`). Their marks keep their order
-    instead, random and ascending, since entries are read in the order of their names. The time is later than every
-    entry before the call, so that of two calls in one second the second one decides."""
+    same call would take a measurement of that second for an older one (`_stays`). What a reader needs of their order
+    it takes from their lines (`_turn`): a removal before what follows it. Their marks, random and ascending, keep the
+    order of their names as well, for a reader from before that. The time is later than every entry before the call,
+    so that of two calls in one second the second one decides: only the second tells two calls apart, so such a call
+    is named ahead of its own time."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
     parts = [part for rows in filter(None, entries) for part in _parts(form, rows, tasks)]
     marks: set[str] = set()

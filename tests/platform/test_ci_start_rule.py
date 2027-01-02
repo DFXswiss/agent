@@ -163,7 +163,7 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "098fb95d146fbbe7baad2ab7dbdd29c02806a5c1a1a4c84e05e12647bf08abea",
     "scripts/heavy_tests.py": "b8e17498f399b213636fb6798f5a25528104823ae0621078275a3a54f438b1ed",
     "scripts/last_test_results.py": "41cb61cc200f45f8cde4d04f023bd814baec8fa75c49f1a8ee1a825df47336d7",
-    "scripts/list_entries.py": "e6473e065cd756a4ebfb82873101ec970bde248c8749a1af7c2d05ede6d09b1c",
+    "scripts/list_entries.py": "88cb3845f22c30d369684e18dee919e968ad8cff0d43004432a670967728abc8",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
     "scripts/response_times.py": "85e38a879fd6334060c05701eff9e949f6aee879c2986288f43bd27849f984db",
     "scripts/response_times_check.py": "8b725390c43f760e90211f160da147937278cd02c05c32fb1e94361cebc21980",

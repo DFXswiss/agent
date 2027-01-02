@@ -9,6 +9,7 @@ Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): th
 Amended on 2027-01-02 ([#5797](https://github.com/DFXswiss/agent/pull/5797)): each line of a new entry has its own random characters, because all of them behind the mark of the first line made that field longer than a CSV reader takes once an entry had some hundred long lines (point 4).
 Amended on 2027-01-02 ([#5863](https://github.com/DFXswiss/agent/pull/5863)): all entries of one call have the time of the call in their names and marks in ascending order, because a later second for a later entry took a run of that second for an older one, and pieces of an entry that are the same count as one (points 1 and 4).
 The rows of one call are several entries where their lines are more than 65,536 bytes, because a large entry meets too many pieces of another file by chance (point 4).
+Amended on 2027-01-02 ([#5944](https://github.com/DFXswiss/agent/pull/5944)): among the entries of one second a reader takes a line with `gone` first, then one with `new`, then every other one, whatever their marks, because two branches that corrected the same run in the same second lost the newer one after a clean merge (points 1 and 3).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -39,6 +40,8 @@ The rows of one call are several entries where their lines are more than 65,536 
    A reader takes the time of an entry from its name, so a later second for a later file of the call took a run the CSV file got within that second for an older one than the removal of its row, and the run was gone.
    That held from the first day on for the two files of a call that brings one row back and takes another away, and since the large calls are several files for any of their later ones.
    A call is named after every entry before it, at least one second later, so that of two calls in one second the second one decides.
+   Only the second in a name tells two calls of one branch apart, so the later call of one second is named ahead of its own time, as it was from the first day on; a counter of the calls would need another form of the name, which every reader knows.
+   The marks say nothing of another branch, so the order within one second that a reader needs comes from the lines themselves (point 3, amendment of 2027-01-02, [#5944](https://github.com/DFXswiss/agent/pull/5944)); the ascending marks stay for a reader from before that.
 2. **The list is the file with its entries** (`scripts/list_entries.py`).
    The newest run of a row counts; of two with the same time the worse one stays.
    A run more than five minutes ahead of its own entry comes from a wrong clock and counts as none.
@@ -50,6 +53,12 @@ The rows of one call are several entries where their lines are more than 65,536 
    `new` in that column gives a row that never ran, `gone` takes a row away.
    The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
    Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.
+   "Before" and "after" are by the time of the entries, and among the entries of one second a line with `gone` is read first, then one with `new`, then every other line, whatever the marks of their files (amendment of 2027-01-02, [#5944](https://github.com/DFXswiss/agent/pull/5944)).
+   Two branches that correct the same run of a clock that was ahead each take the row away, bring it back and give it their run, all with the time of their call.
+   When both did so in the same second, the names alone put the removal of one branch behind the run of the other: that run was gone, also when it was the newer one, and the next call removed its entry.
+   Before all entries of a call had one time, the removals of both stood in the first second and their runs in the third, so this order is the one the lists had, and it no longer depends on the marks.
+   A removal of a later second takes away what stood before it, as before.
+   The rule is one of the reader, so the hub's reader has another mark with it and every hub reads each list once more.
    A line with `gone` has the time of the row in the CSV file, so that a row that came back does not take that old run up again.
    One old run counts all the same (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)): the one that is the row's value in the `production-values.csv` beside the list, as long as no entry brings the row a newer run.
    The nightly measuring run writes such a value into the CSV file with its old time ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 18), and without this the row would hold no run for good, although its value is known.
