@@ -80,6 +80,12 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(controller.window === window)
         XCTAssertEqual(controller.state?.filters.situation, .stuck)
         window.setFrame(CGRect(origin: window.frame.origin, size: CGSize(width: 840, height: 565)), display: false)
+        // A small screen makes the window smaller when it comes to the front. That happens here once without the app,
+        // so the size before closing is the one to find again on every screen.
+        window.orderOut(nil)
+        window.makeKeyAndOrderFront(nil)
+        assertSize(of: window, CGSize(width: 840, height: 565))
+        let kept = window.frame.size
         window.performClose(nil)
         XCTAssertEqual(closed, 1)
         XCTAssertFalse(window.isVisible)
@@ -87,6 +93,7 @@ final class AppTests: XCTestCase {
         controller.open(.settings)
         XCTAssertTrue(controller.window === window)
         assertSize(of: window, CGSize(width: 840, height: 565))
+        XCTAssertEqual(window.frame.size, kept)
         XCTAssertEqual(controller.state?.page, .settings)
     }
 
