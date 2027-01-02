@@ -979,6 +979,133 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
     assert rows == [(2, "wrap", None)]
 
 
+TERMINAL_STEP = "20270101120500_terminal_attaches.sql"
+ENDED_STEP = "20270102042221_ended_session_terminal.sql"
+
+
+def rows_before_the_terminal_step(runner_dsn: str, steps: Path, rows: dict[str, tuple[str, str, str, bool]]) -> None:
+    """The store before `TERMINAL_STEP`, its migrations in `steps`, with one session at rest per row: its state, the
+    state of its VM, how its newest request ended, and whether one is due. Each ended an hour ago and holds `git`."""
+    steps.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < TERMINAL_STEP:
+            (steps / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, steps)
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        vms = {"running": "vm-00000001", "stopped": "vm-00000002"}
+        for vm_state, vm in vms.items():
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm, f"lima-{vm}", vm_state),
+            )
+        for session, (state, vm_state, outcome, due) in rows.items():
+            ids = (session, uid(), uid(), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() - interval '1 hour' END)",
+                (*ids, vms[vm_state], state, state in ("stopped", "failed")),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported, checkpoint_state, archive_state, due_seq, due_at)"
+                " VALUES (%s, %s, %s, %s, true, 'git', 'git', %s, 'git', 7,"
+                " CASE WHEN %s THEN now() - interval '1 hour' END)",
+                (*ids, outcome, due),
+            )
+
+
+def add_step(runner_dsn: str, steps: Path, name: str) -> None:
+    """Run the migration `name` alone: what later ones do to the same rows does not count."""
+    (steps / name).write_bytes((MIGRATIONS_DIR / name).read_bytes())
+    assert migrate(runner_dsn, steps) == MigrationResult("applied", count=1)
+
+
+def rests(runner_dsn: str) -> dict[str, tuple[object, ...]]:
+    """Per session: its terminal is noted as open, a request is due, what is known and was reported of its workspace,
+    how its newest request ended, its checkpoint's own state, and the number of its newest request."""
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT session_id::text, terminal_open, due_at IS NOT NULL, workspace_state, rest_reported,"
+            " checkpoint_state, archive_state, due_seq FROM runner.context_session"
+        ).fetchall()
+    return {str(row[0]): tuple(row[1:]) for row in rows}
+
+
+def test_an_ended_session_keeps_no_terminal_of_the_same_update(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102042221_ended_session_terminal` in one update with `20270101120500_terminal_attaches`. Red before: each
+    ended session was noted with an open terminal, so the first round asked for its checkpoint. A request that was due
+    already may save the conversation and stays, and a session that did not end is checked again as before."""
+    stopped, failed, saving, resting = uid(), uid(), uid(), uid()
+    steps = tmp_path / "steps"
+    rows_before_the_terminal_step(
+        runner_dsn,
+        steps,
+        {
+            stopped: ("stopped", "stopped", "git", False),
+            failed: ("failed", "running", "dropped", False),
+            saving: ("stopped", "stopped", "git", True),
+            resting: ("idle", "running", "git", False),
+        },
+    )
+    add_step(runner_dsn, steps, TERMINAL_STEP)
+    add_step(runner_dsn, steps, ENDED_STEP)
+    assert rests(runner_dsn) == {
+        stopped: (False, False, None, None, "git", "git", 8),
+        failed: (False, False, None, None, None, "git", 8),
+        saving: (False, True, None, None, "git", "git", 8),
+        resting: (True, False, "git", None, "git", "git", 7),
+    }
+
+
+def test_a_request_from_a_terminal_an_ended_session_never_had_ends(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102042221_ended_session_terminal` on a device whose rounds went on after
+    `20270101120500_terminal_attaches`. Red before: the request made from the noted terminal stayed due on a VM that
+    does not run, also when a later step noted the terminal again. A request from before that step, one of a session
+    that ended after it, and one of a session that did not end stay."""
+    waiting, noted, unseen, saving, later, resting = uid(), uid(), uid(), uid(), uid(), uid()
+    steps = tmp_path / "steps"
+    rows_before_the_terminal_step(
+        runner_dsn,
+        steps,
+        {
+            waiting: ("stopped", "stopped", "git", False),
+            noted: ("failed", "stopped", "dropped", False),
+            unseen: ("stopped", "running", "git", False),
+            saving: ("stopped", "stopped", "git", True),
+            later: ("idle", "stopped", "git", False),
+            resting: ("idle", "stopped", "git", False),
+        },
+    )
+    add_step(runner_dsn, steps, TERMINAL_STEP)
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        # the round after the update (`contexts.rest`); it looks at the newest session of a task only, not at `unseen`
+        conn.execute(
+            "UPDATE runner.context_session SET terminal_open = false, workspace_state = NULL,"
+            " due_at = LEAST(due_at, now()), due_seq = due_seq + 1, attempts = 2, next_at = now()"
+            " WHERE session_id <> %s",
+            (unseen,),
+        )
+        conn.execute("UPDATE runner.context_session SET terminal_open = true WHERE session_id = %s", (noted,))
+        conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = now() WHERE id = %s", (later,))
+    add_step(runner_dsn, steps, ENDED_STEP)
+    assert rests(runner_dsn) == {
+        waiting: (False, False, None, None, "git", "git", 9),
+        noted: (False, False, None, None, None, "git", 9),
+        unseen: (False, False, None, None, "git", "git", 8),
+        saving: (False, True, None, None, "git", "git", 8),
+        later: (False, True, None, None, "git", "git", 8),
+        resting: (False, True, None, None, "git", "git", 8),
+    }
+    with psycopg.connect(runner_dsn) as conn:
+        tries = conn.execute(
+            "SELECT session_id::text, attempts, next_at IS NULL FROM runner.context_session"
+            " WHERE session_id = ANY(%s::uuid[])",
+            ([waiting, saving],),
+        ).fetchall()
+    assert {row[0]: row[1:] for row in tries} == {waiting: (0, True), saving: (2, False)}
+
+
 def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101120500_terminal_attaches` (ADR-4681 section 8): the runner before may have forgotten a terminal, so a
     rest is checked again while the VM has files; without one only its report is made again, and a turn keeps all."""

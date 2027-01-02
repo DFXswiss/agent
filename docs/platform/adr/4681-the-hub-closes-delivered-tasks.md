@@ -238,8 +238,11 @@ The first of these that holds keeps the task open and is the reason of its recor
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
   A runner whose report names no `attaches` proves nothing either: its tasks stay `files_unknown`.
   A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
-- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal.
+- The update of a runner checks each resting session that did not end and whose VM still exists once more, because the runner before may have forgotten a terminal.
   A session whose VM is stopped stays `files_unknown` until the VM runs again.
+  One that ended before the update is not asked because of a terminal: it may have been the main orchestrator, which is never checkpointed, and once the runner deleted its orchestrator row nothing tells it apart.
+  It is `files_unknown`, unless a checkpoint that was due before the update still answers; a person can close its task at any time.
+  Runner migration `20270102042221_ended_session_terminal` also ends the requests an earlier update made for such sessions.
 
 These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) are no result:
 

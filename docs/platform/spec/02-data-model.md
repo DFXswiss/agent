@@ -966,6 +966,7 @@ A report from before the session's newest `working` transition says nothing abou
 `session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
 While the first is greater, or the report names none (an older runner), the hub closes no task on it.
 On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
+That migration set `terminal_open` on sessions that had ended as well; runner migration `20270102042221_ended_session_terminal` cleared it there, with each request made from it and what was known of the workspace.
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
 `git` is an answer only when the file modes were compared as well.
