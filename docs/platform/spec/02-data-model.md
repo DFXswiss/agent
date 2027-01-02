@@ -4867,6 +4867,10 @@ wipe never changes the identity (legacy rule).
     `unknown` is an operation from before the table that may have sent one: its own session claims nothing by it, and a find of another session stays undecided beside it.
     Each one that passed its checks and has no other row gets it, whatever its last failure was, and the rows of before name repository, head and base as the checks passed them to GitHub (runner migration `20270101124537_creation_post_repeated`).
     References only, never content; the rows of a task go with its operations when the task is deleted
+- Table: `orchestrator_session` (#5641, runner migration `20270102034527_orchestrator_session`)
+  - Columns: `session_id` PK, `marked_at`
+  - Notes: one row per session of this device that is or was the user's main orchestrator (`agent_runner.orchestrator.store.mark`).
+    It outlasts the row in `orchestrator`, so the session never gets a context checkpoint (`05-runner.md` §17.6), and goes only with the rows of its task.
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

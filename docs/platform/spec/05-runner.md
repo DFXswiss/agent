@@ -7472,6 +7472,10 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it).
 The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
 for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A session that once was the orchestrator never gets a checkpoint either: it keeps a mark in `runner.orchestrator_session` (runner migration `20270102034527_orchestrator_session`) that outlasts the row, so nothing that arrives late asks for one.
+The mark is written with the pairing, and for a takeover (§17.7) before the new session's guest gets the state.
+An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken.
 A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.

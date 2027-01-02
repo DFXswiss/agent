@@ -207,6 +207,7 @@ COVERED = [
     "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
     "test_run_files",  # ADR-2488: the size and times of a run's kept result files
     "placed_result",  # ADR-1776: the sealed result of a run placed on this device, kept until its source took it
+    "orchestrator_session",  # #5641: the mark of a session that is or was the main orchestrator
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -583,6 +584,7 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " VALUES (%s, %s, 'ended', %s)",
             (ids.main, ids.ping, AT),
         ),
+        ("INSERT INTO runner.orchestrator_session (session_id, marked_at) VALUES (%s, %s)", (ids.main, AT)),
         (
             "INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at)"
             " VALUES (%s, %s, %s, 1, '\\x00', 'vm-00000001', %s)",

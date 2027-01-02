@@ -15,9 +15,10 @@
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
   (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
-A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
-`mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
-that was due before the session became the orchestrator).
+A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
+`runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
+`mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
+became the orchestrator). An export that began before asks `storable` before anything of it is stored.
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -91,8 +92,15 @@ OBJECT_COLUMNS = (
 )
 
 
-_NOT_ORCHESTRATOR = "NOT EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = {column})"
-"""The session `{column}` is not the main orchestrator (05-runner.md section 17.6)."""
+_ORCHESTRATOR = (
+    "EXISTS (SELECT 1 FROM (SELECT session_id FROM runner.orchestrator"
+    " UNION ALL SELECT session_id FROM runner.orchestrator_session) o WHERE o.session_id = {column})"
+)
+"""The session `{column}` is or was the main orchestrator (05-runner.md section 17.6): its row goes with the end of the
+session, the mark stays (`orchestrator.store.mark`)."""
+_NOT_ORCHESTRATOR = "NOT " + _ORCHESTRATOR
+NEVER_TAKEN = _ORCHESTRATOR.format(column="c.session_id")
+"""No request of the `context_session` row `c` is ever taken, so nothing waits for one (`contexts.rest`)."""
 _TURNS = "(SELECT count(*) FROM runner.prompt_delivery d WHERE d.session_id = {column} AND d.state = 'accepted')"
 """The prompts accepted for the session `{column}` on this device (HOT-24: a session with none never worked)."""
 _ON_VM = "(SELECT s.vm_id FROM runner.session s WHERE s.id = {column})"
@@ -299,6 +307,18 @@ async def current(conn: AsyncConnection[Any], session_id: str) -> DueSession | N
     )
     row = await cursor.fetchone()
     return None if row is None else DueSession(**row)
+
+
+async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
+    export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
+    becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
+    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    # a statement of its own: it sees what was committed while the one before waited for the lock
+    cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def mark_vm_due(conn: AsyncConnection[Any], vm_id: str, at: datetime) -> int:
