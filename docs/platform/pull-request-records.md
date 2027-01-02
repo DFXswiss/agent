@@ -1128,7 +1128,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Where the newest read failed or could not tell the checks, that check ends the hold alone, whichever reason a hold without a build names (`outside_merge.CHECK_TOLD`).
   A read that began before that check and ends after it may show the hold again until that next read.
   A start of the light checks by the hub after its last read ends the hold too, until the next read, and no head is held while a start is being sent (`outside_merge._STARTED`).
-  One sent before that read says nothing any more, whatever else changes the row.
+  One sent before that read began says nothing any more, whatever else changes the row.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

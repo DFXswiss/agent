@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,7 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
-from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.automerge import hubfacts
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import wakes
@@ -113,6 +112,7 @@ def new_process(
     monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
     monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
     monkeypatch.setattr(outside_checks, "TOLD", outside_checks.Told())
+    monkeypatch.setattr(outside_merge, "OWN", outside_checks.Told())
     return Follower(ops, retried, caplog)
 
 
@@ -322,16 +322,14 @@ UNCHECKED = {**READ, "checks": "none"}
 """The hub's read of a pull request ready for its merge for whose head GitHub names no check."""
 
 
-ROW_WAIT = (
-    "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid AND a.datname = current_database()"
-    " WHERE l.locktype = 'transactionid' AND NOT l.granted"
-)
-"""A statement of this test's database waits for a row; the other workers of the server have databases of their own."""
-AUDIT_HELD = (
-    "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s"
-    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-)
-"""A transaction of this test's database holds the audit lock or waits for it."""
+def passes_over(ops: Ops, row: UUID) -> None:
+    """The reader's look at a row another transaction holds ends while that one goes on, and wakes the job."""
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    look = threading.Thread(target=outside_merge.unchecked, args=(context(ops, ON), row), daemon=True)
+    look.start()
+    look.join(10)
+    assert not look.is_alive(), "the reader waits for the row"
+    assert wakes(outside_hold.FOLLOW_JOB) > woken
 
 
 def finishes(ops: Ops, session: str) -> None:
@@ -397,12 +395,12 @@ def test_a_finished_head_another_transaction_holds_is_held_right_after_it(ops: O
     ],
     ids=["ended", "still true", "held anew at another base"],
 )
-def test_the_end_of_a_hold_waits_for_a_row_another_transaction_holds(
+def test_the_end_of_a_hold_reaches_a_row_another_transaction_held(
     ops: Ops, job: Follower, frames_sent: list[str], change: dict[str, str], after: tuple[str, str] | None
 ) -> None:
     """Review 1 of #5294 (KONZEPT E-105): the read passed over such a row and left the end to the job, which looked for
-    a missing hold alone, so the page named `no_checks` until the next read. It waits for the row without the audit
-    lock, and judges the row as the other transaction left it."""
+    a missing hold alone, so the page named `no_checks` until the next read. Now the job finds the end too, and judges
+    the row as the other transaction left it; the reader waits for nobody (Review 2 of #5598)."""
     kept(ops)
     read(ops, UNCHECKED)
     job()
@@ -410,21 +408,16 @@ def test_the_end_of_a_hold_waits_for_a_row_another_transaction_holds(
     read(ops, {**UNCHECKED, "checks": "pending"})
     frames_sent.clear()
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
-    end = threading.Thread(target=outside_merge.unchecked, args=(context(ops, ON), row), daemon=True)
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute("UPDATE hub.pull_record_pull SET facts = facts || %s", (Jsonb(change),))
-        end.start()
-        until = time.monotonic() + 10
-        while not ops.desk.rows(ROW_WAIT):
-            assert end.is_alive(), "the end did not wait for the row"
-            assert time.monotonic() < until
-            time.sleep(0.01)
-        assert ops.desk.rows(AUDIT_HELD, AUDIT_LOCK) == []
-        assert shown(ops) == ("no_checks", "hub")
-    end.join(10)
-    assert not end.is_alive()
+        passes_over(ops, row)
+        job()
+        assert (shown(ops), job.retried) == (("no_checks", "hub"), [outside_merge.RETRIES[0]])
+    job()
     assert shown(ops) == after
     assert frames_sent == ([] if after == ("no_checks", "hub") else [str(ops.desk.org)])
+    job()
+    assert (job.retried, job.lost()) == ([outside_merge.RETRIES[0]], [])
 
 
 STARTS = {"light_workflows": [".github/workflows/light.yaml"]}
@@ -520,6 +513,56 @@ def test_a_hold_judged_as_a_forks_is_judged_again_once_the_read_tells_the_own_br
     outside_merge.unchecked(context(ops, ON), row)
     assert frames_sent == [str(ops.desk.org)]
     assert holds_audited(ops) == [(reason, "person")]  # the reason is the same one
+
+
+def test_the_own_branch_reaches_a_row_another_transaction_held(ops: Ops, job: Follower, frames_sent: list[str]) -> None:
+    """Review 2 of #5513 (KONZEPT E-105): the read passed over such a row in silence, so the page named a person until
+    another read. Review 2 of #5598: a wait for the row held up every later read. So the job gets its ID and looks again
+    until the row is free."""
+    kept(ops)
+    read(ops, {**UNCHECKED, "head_ref": None})
+    job()
+    assert shown(ops) == ("no_checks", "person")
+    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    frames_sent.clear()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with row_held(ops):
+        passes_over(ops, row)
+        for _try in range(2):
+            job()
+        assert (shown(ops), frames_sent) == (("no_checks", "person"), [])
+    assert job.retried == list(outside_merge.RETRIES[:2])
+    job()
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    for _pass in range(2):
+        job()
+    assert (len(job.retried), job.lost(), frames_sent) == (2, [], [str(ops.desk.org)])
+    assert holds_audited(ops) == [("no_checks", "person")]  # the reason is the same one
+
+
+def test_a_failed_judgement_of_the_own_branch_in_the_job_is_tried_again(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job keeps the ID of a row until its judgement is written."""
+    kept(ops)
+    read(ops, {**UNCHECKED, "head_ref": None})
+    job()
+    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with row_held(ops):
+        passes_over(ops, row)
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the judgement of this row fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "merger_at", broken)
+        job()
+    assert (shown(ops), job.retried) == (("no_checks", "person"), [outside_merge.RETRIES[0]])
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    job()
+    assert job.lost() == []
 
 
 def test_a_merge_blocker_ends_the_hold_also_after_a_read_that_failed(
@@ -796,6 +839,31 @@ def test_a_failed_hold_leaves_nothing_behind_and_is_no_lost_event(
     for _pass in range(3):
         job()
     assert ops.desk.rows(HOLDS) == [("held:no_checks", False)] * 2
+    assert job.lost() == []
+
+
+def test_a_failed_row_that_is_locked_in_the_retry_is_no_lost_event(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5513: the retry counts as timed, and a row it found locked was no longer excused, so the next pass
+    logged it as lost although its wake had come."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the write of this row fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "_hold", broken)
+        job()
+    with row_held(ops):
+        for _pass in range(2):
+            job()
+    assert shown(ops) is None
+    for _pass in range(2):
+        job()
+    assert shown(ops) == ("no_checks", "hub")
     assert job.lost() == []
 
 

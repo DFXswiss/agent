@@ -698,6 +698,7 @@ MERGE_COMMIT = "e" * 40
 def test_the_read_names_the_merge_commit_of_a_merged_pull_request_alone(
     state: str, commit: object, kept_commit: str | None
 ) -> None:
+    assert "mergeCommit { oid }" in outside_read.QUERY  # the read asks GitHub for what `facts_of` reads here
     pull = {**ANSWER["repository"]["pullRequest"], "state": state, "mergeCommit": commit}
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None

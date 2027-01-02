@@ -202,6 +202,7 @@ WRITE: LiteralString = (
     " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
+    " light_at = CASE WHEN light_outcome = 'done' AND light_at >= %(began)s THEN %(now)s ELSE light_at END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
     f" OR {outside.MOVED} THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
 )
@@ -210,7 +211,9 @@ the time of the next read (module docstring, "The read budget", the old values o
 `OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
 with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
-(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts."""
+(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent
+after this read began counts as sent at its end: the read cannot tell the checks it brings
+(`outside_merge._STARTED`)."""
 
 
 class Budget:
