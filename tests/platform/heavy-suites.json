@@ -3005,6 +3005,10 @@
       "web/tests/core/attention/load.test.ts",
       "web/tests/core/work/rows.test.ts"
     ],
+    "web/src/core/attention/organizations.ts": [
+      "web/tests/core/attention/organizations.test.ts",
+      "web/tests/ui/attention.test.tsx"
+    ],
     "web/src/core/attention/situation.ts": [
       "web/tests/core/attention/situation.test.ts",
       "web/tests/ui/overview.test.tsx"
