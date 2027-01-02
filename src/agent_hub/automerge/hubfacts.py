@@ -5115,6 +5115,16 @@ def _remember(
     readied.DRAFTS.keep((job.pull.repo_id, job.pull.number), drafted)
 
 
+def _stood(
+    context: Any, read: AppRead, job: _Job, built: Built | None, asks: Collection[Ask], *, finished: bool, used: Used
+) -> None:
+    """`_remember`, and what the next change of the checks of the pull request alone is compared with (`_waits`):
+    nothing after a build that is not sure (`built` None) or left a fact unread."""
+    _remember(context, read, job, built, asks, finished=finished, used=used)
+    sound = built is not None and not _unread(built)
+    pendingwait.WAITS.built((job.pull.repo_id, job.pull.number), _ground(context, job) if sound else None)
+
+
 def _merge_of(pull: Mapping[str, Any]) -> str | None:
     """GitHub's merge commit of its answer, as `_check_facts` takes it."""
     found = pull.get("merge_commit_sha")
@@ -5434,10 +5444,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
     # the hub's own base merge is proven before the head is decided (`takenin`)
     unsure = not await takenin.prove(context, read.app, job.org_id, pull, built) or unsure
-    _remember(context, read, job, None if unsure else built, asks, finished=finished, used=used)
-    # what the next change of its checks alone is compared with (`_waits`); nothing after a build that is not sure
-    sound = built is not None and not unsure and not _unread(built)
-    pendingwait.WAITS.built((pull.repo_id, pull.number), _ground(context, job) if sound else None)
+    _stood(context, read, job, None if unsure else built, asks, finished=finished, used=used)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
         _note_uncomputed(state, (pull.repo_id, pull.number), built)

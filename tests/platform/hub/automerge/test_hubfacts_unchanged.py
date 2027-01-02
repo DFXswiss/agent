@@ -747,6 +747,7 @@ def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pyt
         told(lane, state, push=push)
         lane.due()
         lane.github.spent()
+        pendingwait.WAITS.clear()  # the requests of a build are counted, not when it runs (`test_pendingwait`)
         every = lane.build()
         found[step] = (every, len(lane.github.spent()))
         # the facts are those a build straight from GitHub's answers gives

@@ -10,9 +10,11 @@ deliveries in the mirror and the reader's rows."""
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -20,6 +22,7 @@ from uuid import uuid4
 import pytest
 
 from agent_hub.automerge import buildhours, hubfacts, mirrored, pendingwait
+from agent_hub.db import migrate
 from agent_hub.deliveryledger import ledger
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge.test_hubfacts_requests import BASE, HEAD, NUMBER, Desk, stored
@@ -40,6 +43,8 @@ REQUESTED = (
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE r.id = %s"
 )
 """A live merge request of the scene's pull request, as `test_hubfacts_requests` writes it."""
+TRIGGER = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION hub\.core_pull_changed\(\).*?\$\$(.*?)\$\$", re.DOTALL)
+"""The body of the trigger's function in a migration that defines it."""
 
 
 @pytest.fixture(autouse=True)
@@ -53,11 +58,21 @@ def fresh_memory() -> None:
 
 def test_the_wait_is_what_makes_a_later_build_provable() -> None:
     assert pendingwait.WAIT_S == mirrored.PROVEN_S + ledger.PASS_SECONDS
-    assert pendingwait.WAIT_S < min(hubfacts.LATE_S, hubfacts.REBUILD_S, hubfacts.MAX_AGE_S)
+    assert min(hubfacts.LATE_S, hubfacts.REBUILD_S, hubfacts.MAX_AGE_S) > pendingwait.WAIT_S
+
+
+def test_the_row_leaves_out_exactly_the_columns_the_trigger_does() -> None:
+    """`pendingwait.ROW_APART` against the newest migration that defines `hub.core_pull_changed()`, which names the
+    columns once for the new row and once for the old one."""
+    migrations = sorted(Path(migrate.__file__).with_name("migrations").glob("*.sql"))
+    bodies = [found[1] for path in migrations if (found := TRIGGER.search(path.read_text(encoding="utf-8")))]
+    lists = [re.findall(r"'(\w+)'", names) for names in re.findall(r"- ARRAY\[(.*?)\]", bodies[-1], re.DOTALL)]
+    assert [sorted(names) for names in lists] == [sorted(pendingwait.ROW_APART)] * 2
 
 
 def test_a_ground_needs_every_witness() -> None:
     found = pendingwait.ground("inputs", ROW, HELD, AT)
+    assert found is not None
     assert found == pendingwait.Ground("inputs", pendingwait.PENDING, HEAD, "row", BASE, "apart", AT)
     assert found.until() == AT + timedelta(seconds=pendingwait.WAIT_S)
     assert pendingwait.ground("inputs", None, HELD, AT) is None
@@ -79,7 +94,9 @@ def test_only_checks_changed_while_every_witness_is_the_same_and_the_checks_run(
     assert not pendingwait.only_checks(last, later(pendingwait.WAIT_S))
     assert not pendingwait.only_checks(None, later())
     assert not pendingwait.only_checks(last, None)
-    for change in ({"inputs": "other"}, {"sha": NEXT}, {"row": "other"}, {"tip": NEXT}, {"apart": "other"}):
+    others = {"inputs": "other", "sha": NEXT, "row": "other", "tip": NEXT, "apart": "other"}
+    for name, value in others.items():
+        change: dict[str, Any] = {name: value}
         assert not pendingwait.only_checks(last, later(**change)), change
     for state in ("success", "failure", "none"):
         assert not pendingwait.only_checks(last, later(ci=state)), state
@@ -119,7 +136,7 @@ def test_the_memory_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
         waits.built(key, last)
         waits.wait(key, AT, last.until())
     assert [waits.of(key) is None for key in keys] == [True, False, False]
-    assert waits.waiting(AT) == {key: AT for key in keys[1:]}
+    assert waits.waiting(AT) == dict.fromkeys(keys[1:], AT)
 
 
 # ------------------------------------------------------------------------------------------------ a taken pull request
@@ -181,6 +198,17 @@ def test_everything_else_is_built_at_once(name: str) -> None:
 def test_a_pull_request_without_a_known_build_is_built(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hubfacts, "_inputs", lambda _context, _job: "inputs")
     assert not hubfacts._waits(CONTEXT, hubfacts._Pass(), taken())
+
+
+@pytest.mark.usefixtures("built")
+def test_a_second_process_without_the_last_build_builds_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The memory is the process's: one that does not know the last build takes the same step for a build."""
+    assert hubfacts._waits(CONTEXT, hubfacts._Pass(), taken())
+    state, job, other = hubfacts._Pass(), taken(), pendingwait.Waits()
+    monkeypatch.setattr(pendingwait, "WAITS", other)
+    with buildhours.measured(buildhours.READ, job.pull.trigger) as build:
+        assert not hubfacts._waits(CONTEXT, state, job)
+    assert (state.waited, build.counted, other.count, other.waiting(job.at)) == (0, True, 0, {})
 
 
 def test_the_calls_log_what_they_left_to_wait(caplog: pytest.LogCaptureFixture) -> None:
@@ -254,7 +282,8 @@ def test_the_scene_is_the_reader_s_row_without_its_checks(stored: Desk, monkeypa
     assert read(lane) == replace(first, ci="failure")
     lane.scene.reader(title="Another title")
     other = read(lane)
-    assert other is not None and other.row != first.row
+    assert other is not None
+    assert other.row != first.row
     lane.branch("develop", NEXT)
     assert read(lane) == replace(other, tip=NEXT)
     lane.scene.execute(REQUESTED, str(lane.stored.repo))
@@ -347,6 +376,16 @@ def test_a_build_asked_for_once_more_does_not_wait(stored: Desk, monkeypatch: py
     assert passed(lane, told=True) == (0, 0)
     assert TOLD.again((lane.stored.repo, NUMBER))  # the first one is due at once
     assert passed(lane, told=True)[0] == 1
+
+
+def test_a_process_that_starts_builds_what_the_one_before_left_to_wait(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    hubfacts.reset()  # the memories of a process that starts
+    assert passed(lane)[0] == 1
 
 
 def test_a_failed_build_leaves_nothing_to_wait_on(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

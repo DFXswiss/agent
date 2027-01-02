@@ -752,13 +752,13 @@ def load(
         # the lists of an unknown commit are empty whatever the mirror stores of it
         (checks.reasons, newest) if checks.state == ci.UNKNOWN else None,
     )
-    sure = comments is not None and reviews is not None
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
         mergeable=row[10] if row[11] else None, head=None if lost or torn else head,
         doubted=head if lost or torn else None, now=now, proven_at=_reached(listed),
-        apart=hashlib.sha256(repr((sha, base, draft, *rows[:APART])).encode()).hexdigest() if sure else "",
+        apart="" if None in (comments, reviews)
+        else hashlib.sha256(repr((sha, base, draft, *rows[:APART])).encode()).hexdigest(),
     )  # fmt: skip
     if proven:
         found = replace(found, comments=comments, reviews=reviews, timeline=True)

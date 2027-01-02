@@ -93,7 +93,7 @@ class Calls:
         if isinstance(found, Exception):
             raise found
         state.taken.add((UUID(int=found), found))
-        return SimpleNamespace(number=found, pull=SimpleNamespace(trigger="changed"), held=None)
+        return SimpleNamespace(number=found, pull=SimpleNamespace(trigger="changed"), held=None, scene=None)
 
     async def build_one(self, _context: Any, _read: Any, _org_of: Any, state: Any, job: Any, **_named: Any) -> None:
         self.running += 1
