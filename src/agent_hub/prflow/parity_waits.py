@@ -174,8 +174,8 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         },
     ),
     # a second start of a light run whose time limit ended it; in the step of the job `rerun` a red run ends the wait,
-    # and one lost with its session holds the first review also while the checks are pending (`_rerun_held`): no row says
-    # whether it was lost
+    # and one lost with its session holds the first review also while the checks are pending (`_rerun_held`): no row
+    # says whether it was lost
     machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(OWN, unsure={"fix_checks", "review_1"})}),
     # in the step `checks`: the checks the coordinator read are not green; the same while the fix of a red check stays
     # the head's job and its checks are pending again (`_checking`)

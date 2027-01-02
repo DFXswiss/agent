@@ -3918,7 +3918,7 @@ def _red(
             return rerun
     # the fix of a review's findings brings a new head, whatever the retry of this one says (`_rerun_held`)
     until = None if comment_id is not None or findings else _rerun_left(facts, state, now)
-    open_ =bool(set(facts.rerun) & set(_awaited(state))) and now - _rerun_began(facts, state) <= RERUN_WAIT
+    open_ = bool(set(facts.rerun) & set(_awaited(state))) and now - _rerun_began(facts, state) <= RERUN_WAIT
     if open_ or until is not None:
         # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones,
         # or the next session may still go on with the job

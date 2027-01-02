@@ -1859,6 +1859,45 @@ def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Op
     assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
 
 
+@pytest.mark.parametrize("unknown", ["unread", "pending"])
+def test_a_rerun_is_listed_only_while_a_run_of_it_is_proven_red(ops: Ops, unknown: str) -> None:
+    """Red before: the device got the job with all its runs whatever the facts said, so a session that took it over
+    could start a third attempt."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    red: dict[str, Any] = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    nobody_knows: dict[str, dict[str, Any]] = {
+        "unread": {**red, "rerun": [], "unread": True},
+        "pending": {"stale": 0, "red": False, "checks": "pending", "rerun": []},
+    }
+
+    def built(triage: dict[str, Any]) -> None:
+        _checks(ops, repo, "failure", built=_now(ops), red=True, triage=triage)
+
+    built(red)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.runs) == ("rerun", ((77, 1),))
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(nobody_knows[unknown])
+    assert _jobs(ops) == []  # no pass ran yet
+    _sweep(ops, _now(ops))
+    hidden = _state(ops, task)
+    assert hidden.order is not None
+    assert (hidden.order.id, hidden.hidden_since is not None, _jobs(ops)) == (order.id, True, [])
+    built(red)
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]  # the same job
+    built({**red, "rerun": [[77, 2]]})
+    assert _jobs(ops) == []
+    _sweep(ops, _now(ops))
+    after = _state(ops, task).order
+    assert after is not None
+    assert (after.kind, [item["id"] for item in _jobs(ops)]) == ("fix_checks", [str(after.id)])
+
+
 @pytest.mark.parametrize("cause", ["push", "age", "failure"])
 def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
     """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes

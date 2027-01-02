@@ -14,7 +14,7 @@ the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`li
 coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
 hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
 starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head) and the
-newest start of that head (`live.STARTS`),
+newest start of that head (`live.STARTS`), the second starts of lost light runs (`live.RESTARTED`, `RUN` of one head),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`) and what orders the reads of a branch (`_branch_order`), the view the
@@ -337,6 +337,28 @@ def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[A
     _each_call("read_done of unclear attempts", lambda: store.read_done(writer, pull, now, live=True))
 
 
+def _second_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The second starts of lost light runs of a head (`live.RESTARTED`), `RUN` of them, each claimed and done, more
+    than a head ever gets (`plan.RESTARTS`)."""
+    number = PULLS // 5
+    head, at = f"{number:040x}", now - timedelta(minutes=5)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, 'ci_recover', encode(sha256(('z' || n)::bytea), 'hex'), 'live',"
+        ' \'{"cycle": "0", "records": "true", "reason": "time_limit"}\', %s FROM generate_series(1, %s::integer) AS n',
+        (ORG, repo, number, head, at, RUN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('z' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, at, RUN),
+    )
+    owner.execute("ANALYZE hub.core_pull_intent, hub.core_pull_intent_run")
+    assert live.restarted(writer, repo, number, head) == (at, RUN)
+    _each_call("newest second start", lambda: live.restarted(writer, repo, number, head))
+
+
 def _draft_changes(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     """The draft and ready changes of a pull request since a Ready (`facts.DRAFT_CHANGES`), of a pull request with
     `CHANGES` such changes beside as many other ones (`_seed`): since the newest, and since before all of them."""
@@ -520,7 +542,7 @@ def _statements(
     plan = writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall()
     _enters(plan, "core_pull_intent_start", "(recorded_at > ")
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
-    for measured in (_own_reruns, _hub_readies, _unclear_starts):
+    for measured in (_own_reruns, _hub_readies, _unclear_starts, _second_starts):
         measured(writer, owner, repo, now)
     _draft_changes(writer, repo, now)
     # the trusted light workflows of the head of the pull request 1, by the primary key of `hub.core_pull_facts`

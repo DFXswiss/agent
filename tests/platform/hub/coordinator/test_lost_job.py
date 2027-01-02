@@ -803,6 +803,187 @@ def test_a_first_rerun_whose_confirmation_was_lost_ends_with_its_result(minutes:
         assert order_of(step(found, first, minutes * MINUTE)).id == order_of(first).id
 
 
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_rerun_comes_again_only_by_facts_from_after_the_loss(end: str) -> None:
+    """The session may have started the retry just before it was gone, and GitHub's events come late. Red on the old
+    state: facts from before the loss still named the first attempt as red, so the job came again at once."""
+    red, given = _rerun_given()
+    ended: dict[str, Any] = {end: True}
+    lost = replace(red, **ended)
+    before = replace(lost, before_loss=True)
+    held = step(before, given, 20 * MINUTE)
+    assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+    assert held.wait_until == NOW + machine.CHECKS_WAIT
+    again = order_of(step(lost, held, 25 * MINUTE))
+    assert (again.kind, again.reoffered, again.runs) == ("rerun", 1, ((5, 1), (6, 1)))
+    assert order_of(step(replace(lost, rerun=((5, 2),)), held, 25 * MINUTE)).kind == "fix_checks"  # it ran and failed
+    assert order_of(step(before, held, machine.CHECKS_WAIT + MINUTE)).kind == "fix_checks"  # not without an end
+
+
+@pytest.mark.usefixtures("leads")
+def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
+    """From the stored rows (`hub.core_pull_facts.proven_at`). Red on the old state: facts built after the loss, but
+    proven only until before it, offered the first attempt again."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+
+    def swept(at: datetime, proven: datetime) -> dict[str, Any]:
+        _checks(ops, repo, "failure", built=at, red=True, triage=triage)
+        ops.desk.execute("UPDATE hub.core_pull_facts SET proven_at = %s WHERE repo_id = %s", proven, repo)
+        _sweep(ops, at)
+        return dict(_driver(ops, task)["order"])
+
+    given = swept(now, now)
+    assert given["kind"] == "rerun"
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _ended(ops, session, "failed", now + 2 * MINUTE)
+    after = _successor(ops, session, now + 3 * MINUTE, "working")  # its first turn began a minute later
+    _ended(ops, after, "idle", now + 6 * MINUTE)
+    # the job counts as lost at minute 19, 15 minutes after that turn began
+    assert swept(now + 21 * MINUTE, now + 18 * MINUTE)["id"] == given["id"]
+    assert _driver(ops, task)["wait_reason"] == machine.RERUN_PENDING
+    again = swept(now + 22 * MINUTE, now + 20 * MINUTE)
+    assert (again["kind"], again["reoffered"], again.get("delivered_at")) == ("rerun", 1, None)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_rerun_ends_with_the_first_wait_of_its_head_for_the_checks(end: str) -> None:
+    """Red on the old state: checks pending from the start and a job delivered at hour five were waited for until hour
+    eleven."""
+    five = timedelta(hours=5)
+    pending = replace(led(review1=clean(1), review2=clean(2), helpers_read=True), **PENDING)
+    waiting = step(pending, State())
+    assert (waiting.step, waiting.checks_since) == ("checks", NOW)
+    red = replace(pending, ci="failure", rerun=((5, 1),), wait=machine.NO_WHY)
+    first = step(red, waiting, five)
+    assert order_of(first).kind == "rerun"
+    given = replace(first, order=replace(order_of(first), delivered_at=NOW + five))
+    ended: dict[str, Any] = {end: True}
+    unread = replace(red, rerun=(), rerun_unread=True, **ended)
+    for found in (replace(pending, **ended), unread, replace(red, before_loss=True, **ended)):
+        held = step(found, given, five + 20 * MINUTE)
+        assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+        assert held.wait_until == NOW + machine.CHECKS_WAIT
+        over = order_of(step(found, held, machine.CHECKS_WAIT + MINUTE))
+        assert over.kind == ("ask" if found.ci == "pending" else "fix_checks")
+    # a retry that is proven still to come is offered also after that end
+    held = step(unread, given, five + 20 * MINUTE)
+    again = order_of(step(replace(red, **ended), held, machine.CHECKS_WAIT + MINUTE))
+    assert (again.kind, again.reoffered) == ("rerun", 1)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_the_findings_of_review_1_go_before_a_lost_rerun_whatever_the_checks_say(end: str) -> None:
+    """Red on the old state: on a red head whose attempts nobody could read the job was held for six hours although the
+    fix of the findings brings a new head."""
+    red, given = _rerun_given(review1=None, review2=None)
+    ended: dict[str, Any] = {end: True}
+    lost = replace(red, **ended)
+    unread = replace(lost, rerun=(), rerun_unread=True)
+    held = step(unread, given, 20 * MINUTE)
+    assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+    defects = machine.Review(machine.DEFECTS, 51, NOW)
+    for found, kind in (
+        (unread, "fix_checks"),
+        (replace(lost, before_loss=True), "fix_checks"),
+        (replace(lost, **PENDING), "fix_review"),
+    ):
+        order = order_of(step(replace(found, review1=defects), held, 25 * MINUTE))
+        assert (order.kind, order.comment_id, order.delivered_at) == (kind, 51, None)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_retry_waits_for_its_proof_also_in_the_step_held_checks_moved_it_to(end: str) -> None:
+    """Red on the old state: outside its own step `fix_checks` took the place of the retry at once while nobody knew the
+    red attempts."""
+    red, given = _rerun_given()
+    grace = replace(red, lost_at=NOW + 25 * MINUTE)
+    waiting = step(replace(grace, **HELD), given, 16 * MINUTE)
+    assert (waiting.step, order_of(waiting).id) == ("checks", order_of(given).id)
+    ended: dict[str, Any] = {end: True}
+    lost = replace(red, **ended)
+    for unproven in (replace(lost, rerun=(), rerun_unread=True), replace(lost, before_loss=True)):
+        held = step(unproven, waiting, 26 * MINUTE)
+        assert (order_of(held).id, held.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+        assert held.wait_until == NOW + machine.CHECKS_WAIT
+        again = step(lost, held, 30 * MINUTE)
+        assert (again.step, order_of(again).kind, order_of(again).reoffered) == ("rerun", "rerun", 1)
+        assert order_of(step(unproven, held, machine.CHECKS_WAIT + MINUTE)).kind == "fix_checks"
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_job_for_a_light_check_is_over_once_every_light_check_passed(end: str) -> None:
+    """Red on the old state: the job for the light check, which was green by then, came again in place of the one for
+    the rows."""
+    red = led(review1=clean(1), ci="failure", helpers_read=True)
+    given = delivered(step(red, State()))
+    assert (order_of(given).kind, order_of(given).reason) == ("fix_checks", None)
+    ended: dict[str, Any] = {end: True}
+    rows = replace(red, ci=machine.ROWS_OPEN, rows_open=True)
+    kept = step(replace(rows, lost_at=NOW + 25 * MINUTE), given, 16 * MINUTE)
+    assert order_of(kept).id == order_of(given).id
+    other = order_of(step(replace(rows, **ended), kept, 26 * MINUTE))
+    assert (other.kind, other.reason, other.reoffered) == ("fix_checks", machine.ROWS_OPEN, 0)
+    passed = step(replace(red, ci="success", review2=clean(2), **ended), kept, 26 * MINUTE)
+    assert passed.order is None or order_of(passed).reoffered == 0
+    # one that is red still comes again, and one for the findings of a review as well is not over with the checks
+    assert order_of(step(replace(red, **ended), kept, 26 * MINUTE)).reoffered == 1
+    for both in (replace(order_of(given), findings=True), replace(order_of(given), comment_id=51)):
+        assert not machine._checks_passed(rows, both)
+
+
+UNREAD: dict[str, Any] = {"rerun": (), "rerun_unread": True}
+
+
+@pytest.mark.parametrize("unknown", [UNREAD, PENDING], ids=["unread triage", "pending checks"])
+def test_a_rerun_no_session_got_is_hidden_until_a_run_of_it_is_proven_red(unknown: dict[str, Any]) -> None:
+    """Red on the old state: it stayed on offer with all its runs, so the next session could start a third attempt."""
+    red, _given = _rerun_given()
+    first = step(red, State())
+    found = replace(red, **unknown)
+    assert (machine.hidden(red, first), machine.hidden(found, first)) == (False, True)
+    began = NOW + 5 * MINUTE
+    waits = step(found, first, 5 * MINUTE)
+    assert (order_of(waits).id, waits.step, waits.hidden_since) == (order_of(first).id, "rerun", began)
+    assert (waits.wait_reason, waits.wait_until) == (machine.RERUN_PENDING, began + machine.CHECKS_WAIT)
+    assert State.of(waits.json(NOW)) == waits
+    shown_again = step(red, waits, 10 * MINUTE)  # the same job with the same ID, and its wait is over
+    assert (order_of(shown_again).id, order_of(shown_again).delivered_at) == (order_of(first).id, None)
+    assert (shown_again.hidden_since, shown_again.wait_reason) == (None, None)
+    assert order_of(step(replace(red, rerun=((5, 2),)), waits, 10 * MINUTE)).kind == "fix_checks"
+    assert order_of(step(replace(red, ci="success", rerun=()), waits, 10 * MINUTE)).kind == "closing"
+    # the longest wait ends it, and it stays the head's one retry, since a session may have had it
+    late = step(found, waits, 5 * MINUTE + machine.CHECKS_WAIT + MINUTE)
+    assert (order_of(late).kind, late.reran) == ("ask" if unknown is PENDING else "fix_checks", ((5, 1), (6, 1)))
+
+
+def test_a_hidden_rerun_makes_room_for_a_new_head_and_for_checks_nothing_turns_green() -> None:
+    red, _given = _rerun_given(review1=None, review2=None)
+    first = step(red, State())
+    pending = replace(red, **PENDING)
+    waits = step(pending, first, 5 * MINUTE)
+    assert order_of(waits).id == order_of(first).id
+    defects = machine.Review(machine.DEFECTS, 51, NOW)
+    for found, kind in (
+        (replace(pending, mergeable="conflict"), "conflict"),
+        (replace(pending, review1=defects), "fix_review"),
+        (replace(red, **UNREAD, review1=defects), "fix_checks"),
+        (replace(pending, unfit=True), "ask"),
+    ):
+        assert order_of(step(found, waits, 10 * MINUTE)).kind == kind
+    held = replace(red, review1=clean(1), review2=clean(2), **HELD)
+    stuck = step(held, waits, 10 * MINUTE)
+    assert (order_of(stuck).id, stuck.wait_until) == (order_of(first).id, NOW + 10 * MINUTE + machine.LIGHT_WAIT)
+    asked = order_of(step(held, stuck, 10 * MINUTE + machine.LIGHT_WAIT + MINUTE))
+    assert (asked.kind, asked.reason) == ("ask", machine.CHECKS_REASON)
+
+
 def test_a_lost_conflict_job_comes_again_only_while_the_conflict_stands() -> None:
     conflict = led(mergeable="conflict", helpers_read=True, may_work=True)
     given = delivered(step(conflict, State()))

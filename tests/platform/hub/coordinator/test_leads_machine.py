@@ -213,6 +213,24 @@ def test_a_light_run_lost_after_the_second_start_left_it_out_is_waited_for_once_
     assert order_of(step(red, waiting, after)).kind == "fix_checks"
 
 
+def test_the_wait_for_a_second_start_lasts_as_long_as_the_planner_waits_for_the_newest() -> None:
+    """Red before: the 15 minutes counted from the first loss alone, so the job `fix_checks` came minutes after the
+    further start of the hub, or before it, while its run was on its way."""
+    red = led(review1=clean(1), ci="failure", timed_out=(41, 42))
+    waiting = step(red, State())
+    until = NOW + 25 * MINUTE
+    started = replace(red, restart_until=until)
+    later = step(started, waiting, machine.RERUN_WAIT + MINUTE)
+    assert (later.wait_reason, later.order, later.limited_since) == ("rerun_pending", None, NOW)
+    assert (later.wait_until, State.of(later.json(NOW))) == (until, later)
+    assert step(started, later, 25 * MINUTE).order is None
+    assert order_of(step(started, later, 26 * MINUTE)).kind == "fix_checks"
+    # a start whose wait ends earlier shortens nothing
+    early = replace(red, restart_until=NOW + 5 * MINUTE)
+    assert step(early, waiting, machine.RERUN_WAIT).order is None
+    assert order_of(step(early, waiting, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+
+
 HELD: dict[str, object] = {"wait": (machine.CHECKS_HELD, None, ()), "rows_open": True}
 ABSENT: dict[str, object] = {"wait": (machine.LIGHT_MISSING, None, ()), "light_absent": True}
 PENDING: dict[str, object] = {"wait": (machine.CHECKS_PENDING, None, ())}

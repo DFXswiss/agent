@@ -1338,6 +1338,35 @@ def test_the_hub_says_when_it_re_ran_a_head_itself(owner: psycopg.Connection[Any
     assert live.reran_at(owner, repo, 7, NEXT) is None
 
 
+def test_the_hub_says_when_it_carried_out_a_second_start_of_lost_light_runs(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """`restarted`: the newest claim of a start that may have reached GitHub, and how many there were."""
+    repo = _seed(owner)
+
+    def start(outcome: str | None, at: datetime, *, records: bool = True, **marks: Any) -> None:
+        named = {"reason": "time_limit", "cycle": "0", **marks}
+        key = _intent(owner, repo, "ci_recover", at, records=records, **named)
+        if outcome is not None:
+            _ran(owner, key, outcome, at)
+
+    later = clock() + timedelta(minutes=9)
+    start(None, later)  # planned, not carried out
+    start("refused:unsent_timeout", later)
+    start("refused:limited_until", later)
+    start("done", later, records=False)  # one the comments asked for
+    start("done", later, reason=None)  # a recovery of a start that brought no run
+    start("done", later, cycle="1")
+    start("done", later, head=NEXT)
+    assert live.restarted(owner, repo, 7, HEAD) == (None, 0)
+    start("done", clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (clock(), 1)
+    start("refused:again_timeout", clock() + timedelta(minutes=2))
+    assert live.restarted(owner, repo, 7, HEAD) == (clock() + timedelta(minutes=2), 2)
+    _reopened(owner, repo, clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (later, 1)  # the one of the cycle that is open now
+
+
 def test_the_hub_owns_the_re_run_only_with_both_switches_and_a_registered_writer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

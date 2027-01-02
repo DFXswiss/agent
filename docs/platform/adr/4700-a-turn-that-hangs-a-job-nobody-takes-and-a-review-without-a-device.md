@@ -93,14 +93,20 @@ There is no feature switch.
     - A job `rerun` is not offered again once its retry has shown: the newest run passed, or a later attempt failed and gets its fix.
       It names only the runs that are still red, and ends also when that result comes before a session confirmed it, on its first offer as well.
       It is offered again only while a run it names is proven red at the attempt it names, since GitHub starts the newest attempt once more and an offer without that proof could start a third one (added on 2027-01-02).
+      The proof has to come from after the loss (`machine.Facts.before_loss`): the session may have started the retry just before it was gone, and facts that prove less than that time can still name the attempt before it.
       When another check is red beside its runs the head can have no retry any more, so its fix follows at once, whichever attempt is red.
       While a check runs, the facts are stale or a read of the triage failed (`unread`), nobody knows the attempt: the job waits for the next facts, at the latest until six hours after its delivery (`CHECKS_WAIT`).
     - While a job `rerun` is left to the successor, or waits for a check run or that proof before it is offered again, neither `fix_checks` nor the wait for the checks takes its place (`machine._rerun_left`).
       While nobody knows the result of the checks no review takes it either, also when Review 1 of the head is still missing (`machine._rerun_held`).
       Only what brings a new head anyway goes first: a conflict, a review with defects, and migrations that no longer fit the base.
+      So the one fix of a red check and of the findings of Review 1 comes at once, also while nobody can read the red attempts.
       Checks that are held or have no run end that wait, and the 15 minutes for them begin (`LIGHT_WAIT`).
-      The wait counts as the head's wait for its checks from the delivery of the job, so no second six hours follow it.
-      When such checks or a review moved the head on to another step meanwhile, the retry that never ran is offered from there once the triage names the same attempt as red again (`machine._rerun_again`).
+      The wait counts as the head's wait for its checks, from the delivery of the job or from where that wait began before it (`State.checks_since`), so the six hours are one deadline and no second ones follow it.
+      When such checks or a review moved the head on to another step meanwhile, a red head waits there for the same proof within the same deadline, and the retry that never ran is offered from there once it is given (`machine._rerun_again`).
+    - A job `rerun` no session got yet is hidden while nobody knows the red attempts (`machine.hidden`): no device gets it and no session is started for it.
+      It keeps its ID and is offered again once a run it names is proven red; the wait has the reason `rerun_pending` and ends after the same six hours, or `LIGHT_WAIT` where nothing makes the checks green.
+      Then the job is withdrawn and still counts as the head's one retry, since a session whose confirmation was lost may have had it.
+    - A job for a red light check alone is not offered again once every light check passed: the job for the rows of the heavy runs takes its place where these are open, else the next step of the head (`machine._checks_passed`).
     - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
     - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
     - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.

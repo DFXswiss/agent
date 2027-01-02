@@ -23,12 +23,12 @@ No session is replaced that
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
   `DELIVERY_BOUND` or longer, an operation of its own. The job names what keeps the session (`Order.held`), which the
   audit and the next step show. It also starts again when the newest contact of the device a pass saw
-  (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, none saw the outage, or stale facts hid the job that
+  (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, none saw the outage, or the facts hid the job that
   long (`machine.hidden`), so the hub cannot tell whether the session could take the job. A hold that began and ended
   between two passes that judge the session, or while the job was hidden, is not seen: a short one starts nothing again.
   Only a device back less than `DELIVERY_BOUND` after that contact, and at most `DELIVERY_BOUND` ago, keeps the time,
   also when it was lost again since: its outage was shorter, whenever the pass runs (`_watched`). So a session gets this
-  time to take the job in place, also when the order is hours old. Stale facts that hid the job for a shorter time do
+  time to take the job in place, also when the order is hours old. Facts that hid the job for a shorter time do
   not stop the time, so the job may have been listed for less than all of it (ADR-3478 point 9). A resume alone keeps
   the time (`resuming`), however long it takes and however often it fails; everything that starts the time again in rest
   does so during it as well;
