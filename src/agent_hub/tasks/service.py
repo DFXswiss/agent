@@ -68,7 +68,11 @@ task, so it starts no session of its own.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
-`stopped`. Closing a closed task answers it unchanged.
+`stopped`. Closing a closed task answers it unchanged. With `unprompted: true` (the sandbox of a person's tool,
+`agent-platform browser close`, ADR-5285) it is closed only for its owner and only while it holds no prompt, else `409
+conflict` `owner` or `started` and nothing changes; decided under the lock every prompt of the task takes first
+(`_prompt_time`), so a prompt that arrives at the same time either keeps the task open or comes after its end and
+reopens it as always.
 """
 
 from __future__ import annotations
@@ -1395,11 +1399,28 @@ def _stop_hint(session: SessionRow, effects: Effects) -> None:
         effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
 
 
-def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
+def _own_unprompted(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """`409 conflict` unless `user` owns the task and it holds no prompt, which stays so until the transaction ends
+    (module docstring)."""
+    writable(connection, user, task_id)
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    found = connection.execute(
+        "SELECT owner_id, EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt')"
+        " FROM hub.task t WHERE t.id = %s",
+        (task_id,),
+    ).fetchone()
+    owner, prompted = cast(tuple[UUID, bool], found)
+    if owner != user or prompted:
+        raise HubError("conflict", detail={"reason": "started" if owner == user else "owner"})
+
+
+def close(context: HubContext, user: UUID, task_id: UUID, *, unprompted: bool = False) -> Outcome:
     """`POST /v1/tasks/{task}/close` (module docstring)."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
+        if unprompted:
+            _own_unprompted(connection, user, task_id)
         task = task_for_write(connection, user, task_id)
         outcome = Outcome(body={})
         if task.state != "closed":

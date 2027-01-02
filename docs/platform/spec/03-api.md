@@ -1442,7 +1442,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `{}` → `{state:"withdrawn"|"withdrawing"}`; only the prompt's author (`403 forbidden`), only a prompt in the queue (`409 version_conflict`), `409 peer_outdated` when the device holding it has not announced `prompt.withdraw` - §4.6.4
 - Endpoint: `POST /v1/tasks/{task}/close`
   - Right: task:write
-  - Request → Response: `{}` → task (`closed`; all sessions `stopping`)
+  - Request → Response: `{unprompted?:bool}` → task (`closed`; all sessions `stopping`); with `unprompted:true` only the task's owner closes it and only while it holds no prompt, else `409 conflict` with reason `owner` or `started` (ADR-5285)
 - Endpoint: `POST /v1/tasks/{task}/model-consent`
   - Right: task:write
   - Request → Response: `{}` → `{task_id,model_consent:true}`: the task may use DFX access while its owner's own access is used up (card `quota_choice`); delivered as `model_consent` with the task's sessions in the device state; audit `task.model_consent` (KOR-50, ADR-081 §5)

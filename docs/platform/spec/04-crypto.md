@@ -1256,7 +1256,7 @@ A person's tool that types a field of a vault item into a sandbox browser seals 
 
 - the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
 - `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
-- the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
+- the helper opens it, types the value only into a field of a frame of exactly that origin, covers that field and masks the value everywhere else in every later answer.
 
 The public key has no signature.
 It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
