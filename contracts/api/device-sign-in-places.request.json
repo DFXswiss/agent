@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-sign-in-places.request.json",
+  "title": "POST /v1/device/sign-in-places request",
+  "description": "The device reports every automatic sign-in it holds and its free memory (03-api.md section 6.1, 05-runner.md section 11.3). The reports name the whole list: a sign-in they do not name has ended. A list longer than one report comes in several, one after the other: first the logins a person asked for, then the renewals, each by ascending id. Each is the whole list of its own range.",
+  "type": "object",
+  "properties": {
+    "memory_available_mib": {
+      "description": "the memory the device measures as free for its sign-ins, null where it cannot measure it",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sign_ins": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "the device request of a login a person asked for, else the device's own name of a renewal"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "request",
+              "renewal"
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": "the hub admitted it and the device runs it"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "running"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "after": {
+      "description": "the last sign-in of the report before, after which this one's range begins; null or left out: from the start of the list",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "request",
+                "renewal"
+              ]
+            },
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "more": {
+      "type": "boolean",
+      "description": "another report follows, so this one's range ends with its last sign-in; false or left out: it reaches the end of the list"
+    }
+  },
+  "required": [
+    "memory_available_mib",
+    "sign_ins"
+  ],
+  "additionalProperties": false
+}

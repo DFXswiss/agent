@@ -2,7 +2,8 @@
 expiry of 15 minutes (03-api.md sections 4.10 and 12; roots with their follow-ups) and fails the active requests whose
 device is no longer eligible for their user (`device_not_assigned`). Both are audited with the hub as actor. The same
 pass removes every relayed picture of a check for humans whose request is no longer active
-(`agent_hub.requests.store.drop_ended_pictures`, ADR-100 amendment of 2026-12-12).
+(`agent_hub.requests.store.drop_ended_pictures`, ADR-100 amendment of 2026-12-12) and the sign-ins a device that is gone
+still held or waited for (`agent_hub.requests.places.drop_unseen`).
 
 Each step runs in a short transaction of its own, so the job never holds a lock while it waits for another one (Review
 2 of #2401, Review 1 of #2419): the eligibility of each active request is decided in a transaction that only reads -
@@ -22,6 +23,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.requests.places import drop_unseen
 from agent_hub.requests.store import active_requests, drop_ended_pictures, expire_next, fail_request, serves
 
 EXPIRE_INTERVAL_SECONDS = 10.0
@@ -37,6 +39,8 @@ def expire(context: Any) -> int:
             closed += fail_request(connection, request_id, now)
     with transaction(context.pool) as connection:
         drop_ended_pictures(connection, now)
+    with transaction(context.pool) as connection:
+        drop_unseen(connection, now)
     return closed
 
 
