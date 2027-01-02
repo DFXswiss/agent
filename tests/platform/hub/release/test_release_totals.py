@@ -22,7 +22,7 @@ from agent_hub.jobs import runner as job_runner
 from agent_hub.pulls import frames
 from agent_hub.release import totals
 from agent_hub.release.jobs import JOBS
-from agent_hub.stream.bus import JOB_CHANNEL, STREAM_CHANNEL, decode
+from agent_hub.stream.bus import JOB_CHANNEL, ORGANIZATIONS_JOB, STREAM_CHANNEL, decode
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import REPO, repo_id
@@ -110,15 +110,22 @@ def test_an_empty_answer_has_the_totals_0_while_a_mark_stands(page: Page) -> Non
 
 WRITER, ORG = ("writer", None), (None, "org")
 GRANTED = " WHERE wg_id = %(wg)s AND person_id = %(writer)s"
+REMOVED = "UPDATE hub.org_member SET removed_seq = 99 WHERE principal_id = %(writer)s"
+MEMBER_GONE = "DELETE FROM hub.org_member WHERE principal_id = %(writer)s"
+REVOKED = "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %(wg)s AND user_id = %(writer)s"
+ACCESS_GONE = "DELETE FROM hub.wg_access WHERE wg_id = %(wg)s AND user_id = %(writer)s"
+ALSO_ATTENTION = (REMOVED, MEMBER_GONE, REVOKED, ACCESS_GONE)
+"""The changes that end a membership or an access: they move the person's tasks per organization as well, so the
+triggers of migration `20270102011540_attention_org_total` wake the job `attention.organizations` with the commit."""
 
 
 @pytest.mark.parametrize(
     ("statement", "expected", "after"),
     [
         # the membership
-        ("UPDATE hub.org_member SET removed_seq = 99 WHERE principal_id = %(writer)s", {WRITER}, (0, 0)),
+        (REMOVED, {WRITER}, (0, 0)),
         ("UPDATE hub.org_member SET role = 'admin' WHERE principal_id = %(writer)s", set(), (1, 1)),
-        ("DELETE FROM hub.org_member WHERE principal_id = %(writer)s", {WRITER}, (0, 0)),
+        (MEMBER_GONE, {WRITER}, (0, 0)),
         # the release
         ("UPDATE hub.core_pull SET release = false WHERE org_id = %(org)s", {ORG}, (0, 0)),
         ("UPDATE hub.core_pull SET base = 'develop' WHERE org_id = %(org)s", {ORG}, (0, 0)),
@@ -140,8 +147,8 @@ GRANTED = " WHERE wg_id = %(wg)s AND person_id = %(writer)s"
         ("UPDATE hub.merge_grant SET until = now() + interval '9 years'" + GRANTED, {WRITER}, (1, 1)),
         ("UPDATE hub.merge_grant SET set_at = now()" + GRANTED, set(), (1, 1)),
         ("UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(writer)s", {WRITER}, (1, 0)),
-        ("UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %(wg)s AND user_id = %(writer)s", {WRITER}, (1, 0)),
-        ("DELETE FROM hub.wg_access WHERE wg_id = %(wg)s AND user_id = %(writer)s", {WRITER}, (1, 0)),
+        (REVOKED, {WRITER}, (1, 0)),
+        (ACCESS_GONE, {WRITER}, (1, 0)),
         ("UPDATE hub.wg SET archived_seq = 99 WHERE id = %(wg)s", {ORG}, (1, 0)),
         ("UPDATE hub.wg SET session_vm_cpus = 2 WHERE id = %(wg)s", set(), (1, 1)),
     ],
@@ -153,7 +160,8 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
     expected: set[tuple[str | None, str | None]],
     after: tuple[int, int],
 ) -> None:
-    """A change that moves a total wakes the job with its commit, and no other change does."""
+    """A change that moves a total wakes the job with its commit, and no other change does. Only the end of a membership
+    or an access wakes one more job (`ALSO_ATTENTION`)."""
     desk = page.desk
     ids = {"writer": page.writer.id, "org": desk.org, "wg": desk.wg}
     values = {**ids, "repo": repo_id(page.checkpoints), "number": NUMBER, "head": HEAD}
@@ -165,7 +173,8 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
             connection.execute(statement, values)
             assert list(listener.notifies(timeout=0.05)) == []  # not before the commit
         woken = [found.payload for found in listener.notifies(timeout=0.2)]
-    assert woken == ([totals.JOB] if expected else [])
+    also = [ORGANIZATIONS_JOB] if statement in ALSO_ATTENTION else []
+    assert sorted(woken) == [*also, *([totals.JOB] if expected else [])]
     assert marks(page) == {(ids.get(person or ""), ids.get(org or "")) for person, org in expected}
     settle(page)
     assert named(page) == after
