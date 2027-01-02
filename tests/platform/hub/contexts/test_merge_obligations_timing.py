@@ -854,7 +854,7 @@ CONFIRMING_PAGES = 3
 
 
 @pytest.mark.timing
-def test_a_page_that_confirms_merges_the_hub_booked_answers_within_100_ms(
+def test_a_page_that_confirms_merges_the_hub_booked_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every merge the hub booked before (`WATCHED`), each with the very time

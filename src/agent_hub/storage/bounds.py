@@ -519,6 +519,26 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
         ),
+        "attention_org_total": (
+            "latest",
+            "one row per person, organization and situation: its newest number (KONZEPT E-101,"
+            " 20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "retention",
+            "one per change that moves such a number; the job attention.organizations counts and deletes them right"
+            " after its commit (KONZEPT E-101, 20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "latest",
+            "one row per pull request of a workgroup and task that took part: its newest time (KONZEPT E-101,"
+            " 20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "latest",
+            "one row per pull request of a workgroup: the number of these tasks (KONZEPT E-101,"
+            " 20270102011538_pr_task_part)",
+        ),
         "release_total": (
             "latest",
             "one row per person and release pull request an organization of the person keeps: its newest totals"
@@ -752,6 +772,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
             " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
+        ),
+        "support_people_due": (
+            "retention",
+            "the organizations still to be told of a change of the support roster: the job support.tell_people removes"
+            " a row with its last organization, within seconds (ADR-096 section 5, 20270102014000_support_people_due)",
         ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
