@@ -89,9 +89,9 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("done", "pull_person"), "idle", {"pull_open": True}, "person"),
         (Attention("done", "idle"), "idle", {}, "nothing"),
         # the hub still hands a prompt on, or is about to book the task as finished
-        (Attention("done", "idle"), "idle", {"prompt_waits": True}, "continues"),
+        (Attention("pending", "device"), "idle", {"prompt_waits": True}, "continues"),
         (Attention("done", "pull_checks_red"), "idle", {"prompt_waits": True, "pull_open": True}, "continues"),
-        (Attention("done", "idle"), "idle", {"prompt_waits": True, "silent_since": AT}, "unknown"),
+        (Attention("pending", "device"), "idle", {"prompt_waits": True, "silent_since": AT}, "unknown"),
         # also to a stuck task, and to one whose end is not proven
         (Attention("blocked", "ended_early"), "idle", {"prompt_waits": True}, "continues"),
         (Attention("blocked", "end_unchecked"), "idle", {"prompt_waits": True}, "continues"),
@@ -152,6 +152,31 @@ def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(
     assert ((record.category, record.reason) in QUIET_WAITS) is (reason == "model_retry")
 
 
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        ({"prompt_waits": True}, ("pending", "device", "waits", "pending", "continues")),
+        # the prompt's turn may still finish what the last one left open, so its end is not judged yet
+        ({"prompt_waits": True, "ended_early": True}, ("pending", "device", "waits", "pending", "continues")),
+        ({"prompt_waits": True, "end_unchecked": True}, ("pending", "device", "waits", "pending", "continues")),
+        ({"prompt_waits": True, "unsaved": "pull_missing"}, ("pending", "device", "waits", "pending", "continues")),
+        # what names more than the prompt stays first
+        ({"prompt_waits": True, "wake_since": AT}, ("blocked", "wake_pending", "paused", "paused", "continues")),
+        ({"prompt_waits": True, "pull": "pull_draft"}, ("done", "pull_draft", "pull", "pull", "continues")),
+        # without a prompt the turn left a result, also while the hub is about to book it
+        ({"closes": True}, ("done", "idle", "result", "result", "continues")),
+        ({}, ("done", "idle", "result", "result", "nothing")),
+    ],
+)
+def test_a_prompt_no_turn_took_is_a_wait_and_no_result(facts: dict[str, Any], expected: tuple[str, ...]) -> None:
+    """KONZEPT E-106: a resting task whose computer still has to hand a prompt on never reads "Result ready"."""
+    inputs = Inputs("idle", None, MAIN, "idle", **facts)
+    record = derive(inputs)
+    shown = served(record.category, record.reason, owner=MAIN, ref_id=None)
+    found = (record.category, record.reason, shown["agent_state"], shown["situation"], hub_next(inputs, record))
+    assert found == expected
+
+
 def test_no_record_says_that_it_works_and_that_it_waits() -> None:
     """Every record of every category: `works` stands exactly under the overview `working`, a paused record goes on by
     itself, and a record that waits for a person says so."""
@@ -199,8 +224,9 @@ STORED = store.Stored(
 def _store(current: store.Stored, record: Attention, *, state_at: datetime = AT, **facts: Any) -> store.Stored:
     """The record the hub stores at `AT` in place of `current`."""
     captured, waits_since = facts.pop("captured_at", None), facts.pop("waits_since", None)
+    prompt_at = facts.pop("prompt_at", None)
     inputs = Inputs(facts.pop("task_state", "idle"), facts.pop("task_reason", None), main_id=MAIN, **facts)
-    read = store.Read(inputs, 0, 0, state_at, captured, waits_since)
+    read = store.Read(inputs, 0, 0, state_at, captured, waits_since, prompt_at=prompt_at)
     return store._next(current, False, record, read, AT)
 
 
@@ -286,6 +312,26 @@ def test_a_wait_and_the_work_around_it_each_begin_with_themselves(reason: str, t
     again = _store(older, Attention("pending", reason), task_state=task_state, waits_since=asked)
     assert (again.since, again.stands_since, again.seq) == (asked, STARTED, waits.seq)
     assert _store(STORED, Attention("working", "working"), task_state="working").since == STARTED
+
+
+def test_a_waiting_prompt_begins_with_itself_or_with_the_end_of_its_turn() -> None:
+    """ADR-4783: the wait of a resting task begins with its prompt, with the end of the turn the prompt came in, and
+    anew after a later turn; another prompt beside it moves nothing."""
+    ended, came = AT - timedelta(minutes=30), AT - timedelta(minutes=10)
+    record = Attention("pending", "device")
+    rests = replace(STORED, category="done", reason="idle", hub_next="nothing", stands_since=ended)
+    waits = _store(rests, record, state_at=ended, prompt_at=came, prompt_waits=True)
+    assert (waits.since, waits.seq, waits.hub_next) == (came, rests.seq + 1, "continues")
+    assert waits.stands_since == ended  # the standstill began with the rest
+    second = _store(waits, record, state_at=ended, prompt_at=AT, prompt_waits=True)
+    assert (second.since, second.seq) == (came, waits.seq)
+    for sent in (STARTED, None):
+        assert _store(STORED, record, state_at=ended, prompt_at=sent, prompt_waits=True).since == ended
+    later = _store(waits, record, state_at=AT, prompt_at=came, prompt_waits=True)
+    assert (later.since, later.seq) == (AT, waits.seq)
+    # the same cause of a task that waits for a failed device keeps the beginning of that wait
+    failed = _store(rests, record, task_state="pending", waits_since=STARTED, prompt_at=came)
+    assert failed.since == STARTED
 
 
 def test_the_next_steps_of_a_record_are_exactly_those_the_derivation_gives() -> None:

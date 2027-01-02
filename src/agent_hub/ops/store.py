@@ -28,7 +28,8 @@ is stored, without an event.
 back is not provided for (08-monitoring.md section 8.5). `read` serves a row that has ended grey and orders it among the
 grey ones, and the summary not at all. That compares a stored time with the clock, as the fleet does for its stored
 answer (`outdated`); it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the
-same moment without asking. A search (`Search`) selects among all stored rows before the limit cuts them. The summary
+same moment without asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the cut
+takes what the text names exactly (`EXACT_SQL`) last. The summary
 and the items are two statements: the caller reads both from one snapshot (`agent_hub.db.snapshot.read`).
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
@@ -159,6 +160,14 @@ SEARCH_SQL = (
 """The condition of `Search`. It leaves out the labels the page does not show (`SILENT` of
 `web/src/ui/screens/platform-alerts/words.ts`): the ID of a device, whose name stands beside it, that of a statement,
 and that a rule is about the platform as a whole."""
+EXACT_SQL = (
+    "CASE WHEN lower(name) = lower(%(text)s::text) OR lower(concat_ws(' ', name, value ->> 'number'))"
+    " IN (lower(%(text)s::text), NULLIF(lower(%(numbered)s::text), '')) THEN 2"
+    " WHEN value ->> 'number' IN (%(text)s::text, %(numbered)s::text) THEN 1 ELSE 0 END"
+)
+"""How exactly the text of `Search` means a hit: 2 for its whole name or its name and number as the page shows them, 1
+for its number alone. The limit leaves such hits first, however many others stand before them; they keep their place in
+the order."""
 
 
 @dataclass(frozen=True)
@@ -212,7 +221,7 @@ def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
 
 
 def holds(stale_at: datetime | None, now: datetime) -> bool:
-    """Whether a measurement says something about `now`: it was made and has not ended."""
+    """Whether a measurement has not ended at `now`; one dated after `now` counts as new."""
     return stale_at is not None and now < stale_at
 
 
@@ -373,18 +382,20 @@ def read(
         named = {"kinds": list(search.kinds), "states": list(search.states), "rules": list(search.rules)}
         values |= {"text": search.text, "numbered": search.numbered, **named}
     rows = connection.execute(
-        "SELECT key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at FROM hub.ops_item"
+        "SELECT key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at,"
+        f" row_number() OVER (ORDER BY {ORDERS[order]}) AS place FROM hub.ops_item"
         f" WHERE key <> %(summary)s{'' if search is None else SEARCH_SQL}"
-        f" ORDER BY {ORDERS[order]} LIMIT %(limit)s",
+        f" ORDER BY {'' if search is None else EXACT_SQL + ' DESC, '}place LIMIT %(limit)s",
         values,
     ).fetchall()
     summary = None
     if found is not None:
         summary = {**found[0], "measured_at": format_time(found[1]), "stale_at": format_time(found[2])}
+    shown = sorted(rows[:limit], key=lambda row: row[-1])
     return {
         "as_of": format_time(now),
         "summary": summary,
-        "items": [_item(row, now) for row in rows[:limit]],
+        "items": [_item(row[:-1], now) for row in shown],
         "truncated": len(rows) > limit,
     }
 

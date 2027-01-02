@@ -16,7 +16,8 @@ from psycopg_pool import AsyncConnectionPool
 from agent_runner.profiles import check, model, session_request
 from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm.journal import BROWSER_RULES, Calls
+from agent_runner.workvm.browser_rules import BROWSER_RULES
+from agent_runner.workvm.journal import Calls
 from tests.platform.contracts.harness import CONTRACTS
 
 from .test_state import MAIN, NARROW, READ_ONLY, WG, _session, section
