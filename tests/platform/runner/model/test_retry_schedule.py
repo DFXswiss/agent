@@ -426,29 +426,30 @@ def test_the_sessions_on_one_access_share_one_answer(store_dsn: str) -> None:
 @pytest.mark.parametrize("child", [False, True])
 def test_the_hub_hears_the_end_of_every_hold_once(store_dsn: str, child: bool) -> None:
     """A due continuation that is held names the end of the hold, else the hub would show a wait for a person although
-    the platform goes on (KONZEPT E-106)."""
+    the platform goes on (KONZEPT E-106). The newest refusal on the access holds the sessions refused before it, so the
+    session refused last asks, also when another one is due first (ADR-4686 section 1)."""
 
     async def body(found: FKit) -> None:
         hub_sends(found, RETRY)
         env = found.kit.session_env
-        refused_at = {sid: T0 + n for n, sid in enumerate(await refused_together(found, ["operator:x"] * 2))}
+        waits_for, asks = await refused_together(found, ["operator:x"] * 2)  # refused at `T0` and a second later
+        assert due(waits_for, T0, 0) < due(asks, T0 + 1, 0)
         if child:
             async with found.env.pool.connection() as conn:
                 await conn.execute("UPDATE runner.session SET depth = 1")
-        asks, waits_for = sorted(refused_at, key=lambda sid: due(sid, refused_at[sid], 0))
-        failed_at = refused_at[waits_for]
         before = await waits(found)
         assert await continued(found, T0 + 100) == 1
-        ends = at(T0 + 100) + timedelta(seconds=60 + 60 * retry._fraction(waits_for, at(failed_at)))
-        first_hold = shown(ends.timestamp())
-        assert (await waits(found))[len(before) :] == [(asks, None), (waits_for, first_hold)]
-        for later in (105, 110):  # the same hold is named once, and the row keeps its own time
+        refusal_hold = (waits_for, shown(T0 + 1 + 300))
+        assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None)]
+        ends = at(T0 + 100) + timedelta(seconds=60 + 60 * retry._fraction(waits_for, at(T0)))
+        answer_hold = (waits_for, shown(ends.timestamp()))
+        for later in (105, 110):  # the hold moves to the awaited answer, named once, and the row keeps its own time
             assert await continued(found, T0 + later) == 1
-        assert len(await waits(found)) == len(before) + 2
-        assert (await row(found, waits_for) or ())[2:] == (due(waits_for, failed_at, 0), None)
+            assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None), answer_hold]
+        assert (await row(found, waits_for) or ())[2:] == (due(waits_for, T0, 0), None)
         retry._reported(env).clear()  # a restarted daemon names it once more
         assert await continued(found, T0 + 115) == 1
-        assert (await waits(found))[-1] == (waits_for, first_hold)
+        assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None), answer_hold, answer_hold]
         found.wall.now = T0 + 120
         await failed(found, asks)  # refused: the hold moves
         assert await continued(found, T0 + 125) == 1
