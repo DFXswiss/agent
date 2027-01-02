@@ -200,11 +200,14 @@ The state is derived at every write that can change it, and its frame is sent at
 - the placement, the start, the end and the cancellation of a test attempt (`run.placement`), after the commit that stores it;
 - the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there, and after a retirement for every task with an open session on it.
 
-The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
+The job of the operations compares the stored states every 30 seconds beside this path, repairs each difference and logs it as a lag it corrected, whose signal was still queued or lost by the path (ADR-4581 section 1).
+It finds the differences without a lock and repairs them in parts: each part is a transaction that begins no further task once it would hold the audit lock longer than 50 ms, and at least one task (`HOLD_SECONDS`).
+Between two parts the lock is free for 10 ms, so another writer waits for one part and not for the whole repair.
+The pass goes on until no difference it found is left; only when the audit lock stays held for one second in a row does it leave the rest to the next pass.
 Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.
 It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
 A lost change beside a passed end is logged.
-A heartbeat that clears an offline time left on the row of its device sends no signal (ADR-4581 section 1), so the comparison brings the tasks of that device along, with the log entry.
+A heartbeat that clears an offline time left on the row of its device announces the device through `device.presence` as a connect does (ADR-4581 section 1), so the tasks of that device follow by the event.
 The return of a device alone makes no task work: its parts are derived again, so an operation the runner carries out right now works again, and one that is only `accepted` or waits for its VM is a wait as before.
 An attempt whose lease ends before its start sends no signal either; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.

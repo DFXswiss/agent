@@ -89,9 +89,9 @@ def test_a_job_that_posts_neither_checks_out_nor_installs_and_the_others_hold_no
 
 
 def test_the_parts_that_run_code_of_the_branch_are_among_the_jobs_without_a_token() -> None:
-    """The rule is not empty: both parts check the branch out, install its package and run its files."""
+    """The rule is not empty: every part checks the branch out, installs its package and runs its files."""
     jobs = load("platform-pr-check.yml")["jobs"]
-    for part in ("platform", "web"):
+    for part in ("platform", "tests1", "tests2", "web"):
         text = json.dumps(jobs[part]["steps"])
         assert "actions/checkout@" in text
         assert "pip install -q -e" in text

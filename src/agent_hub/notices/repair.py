@@ -6,9 +6,10 @@ apart (`takes`).
 
 - `listed`: the undelivered messages of the tasks whose newest main session runs on the requesting device and waits for
   input: it ended its turn (`idle`, `suspended`), or it started without a prompt and waits for its first one
-  (`prompt_delivering` with no prompt routed to it). An `order` is listed only while its repair is at it; `ended` tells
-  the task once that the cause is over.
-- `outcome`: `delivered` marks the message once with the device and the session, audited `branch.repair`; `held` and
+  (`prompt_delivering` with no prompt routed to it). An `order` is listed only while its repair is at it, its cause is
+  open and the hub still watches the branch; `ended` tells the task once that the cause is over.
+- `outcome`: `delivered` marks the message once with the device and the session, audited `branch.repair`; when the
+  cause ended before that report, the task gets the message `ended` with it. `held` and
   `refused` change nothing, the message stays listed. A late report of an order whose attempt failed meanwhile changes
   nothing either: the next attempt has an order of its own. A message of another task or device, or for a session that
   is no longer its open task's newest main session, is `404 not_found`.
@@ -28,8 +29,9 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.redrepair.case import ATTEMPTS, DEVELOP
+from agent_hub.redrepair.case import ATTEMPTS, DEVELOP, WATCHED
 from agent_hub.sessions.prompts import routing_of
 
 from .note import KIND
@@ -55,9 +57,8 @@ _OPEN: LiteralString = (
     " JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b ON b.id = e.branch_id"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'prompt_delivering')"
-    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt)) AND "
-    + _NEWEST
-    + " ORDER BY o.ordered_at, o.id LIMIT %s"
+    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt AND c.ended_at IS NULL"
+    f" AND {WATCHED})) AND " + _NEWEST + " ORDER BY o.ordered_at, o.id LIMIT %s"
 )
 """From the device's waiting sessions, then one probe of `core_branch_repair_order_open` each."""
 _HANDED: LiteralString = (
@@ -73,6 +74,15 @@ _DELIVER: LiteralString = (
     "UPDATE hub.core_branch_repair_order SET delivered_at = %s, delivered_by = %s, session_id = %s"
     " WHERE id = %s AND delivered_at IS NULL AND failed_at IS NULL RETURNING id"
 )
+_LATE: LiteralString = (
+    "INSERT INTO hub.core_branch_repair_order (id, org_id, repair_id, kind, attempt, task_id, ordered_at)"
+    " SELECT %s, o.org_id, o.repair_id, 'ended', o.attempt, o.task_id, %s FROM hub.core_branch_repair_order o"
+    " JOIN hub.core_branch_repair p ON p.id = o.repair_id AND p.state = 'ended' WHERE o.id = %s AND o.kind = 'order'"
+    " ON CONFLICT DO NOTHING"
+)
+"""The message that the cause is over, for an order whose report came only after that: the end of the repair found it
+undelivered and told nobody. The update before it waited for the decision on the repair (`case.attempt_of`), so the
+state it reads is the one after that decision."""
 WHAT = {
     "code": "A check failed on code of the branch: find the defect and repair it.",
     "rows": (
@@ -222,6 +232,7 @@ def outcome(
     if connection.execute(_DELIVER, (now, device, session, key)).fetchone() is None:
         unchanged()  # a report of the same message, or the end of its attempt, took the row first
         return {"state": "delivered"}
+    connection.execute(_LATE, (UUID(uuid7(int(now.timestamp() * 1000))), now, key))
     append_audit(
         connection,
         AuditRow(

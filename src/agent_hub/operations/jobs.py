@@ -46,10 +46,14 @@ ended. The states follow a device or the place of
 a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
 heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
 waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
-after its commit, as a task that path lost (`settle_lagging`). It compares the stored task state alone: a resting task
+after its commit, as a lag it corrected: the signal of the change was still queued, or that path lost it
+(`settle_lagging`). It compares the stored task state alone: a resting task
 without a running operation whose session is being woken (ADR-4685) changes only its attention record with its device,
 is not found here and follows by the signal. It reads without a lock, `PAGE` tasks per statement, and takes the audit
-lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
+lock with a try only when it found a task. It corrects them in parts, each in a transaction of its own that begins no
+further task once it would hold the lock longer than `HOLD_SECONDS`, and goes on with the rest after
+`RETRY_PAUSE_SECONDS`, so the other writers get the lock in between. A held lock is tried again as below, for at most
+`RETRY_SECONDS` since the last part; only then the rest is left to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start and by `operation_executing` of those that execute, and
@@ -97,17 +101,23 @@ from agent_hub.sessions.work import RETIRED_SQL, UNSETTLED_SQL
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
 LAGGING_METRIC = "agent_task_state_lagging_total"
-"""The log metric of a task whose stored state the comparison of `settle_lagging` had to correct."""
+"""The log metric of a task whose stored state the comparison of `settle_lagging` had to correct: a lag, whose signal
+was still queued or lost."""
 INTERVAL_SECONDS = 30.0
 RETRY_PAUSE_SECONDS = 0.010
-"""The pause before the job tries again while another transaction holds the audit lock (module docstring)."""
+"""The pause before the job tries again while another transaction holds the audit lock (module docstring), and between
+two parts of the comparison (`settle_lagging`)."""
 RETRY_SECONDS = 1.0
-"""How long a pass tries again at most without expiring anything, more than the longest wait for that lock seen in
-production (730 ms, #2705)."""
+"""How long a pass tries again at most without expiring or comparing anything, more than the longest wait for that lock
+seen in production (730 ms, #2705)."""
+HOLD_SECONDS = 0.05
+"""How long a part of the comparison holds the audit lock at most, but for its first task and its commit (`_correct`):
+less than the steps of other jobs wait for that lock (`agent_hub.audit.chain.BRIEF_WAIT_MS`)."""
 RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
-"""Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock."""
+"""Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
+Also the most tasks of a part of the comparison, whose hold `HOLD_SECONDS` bounds."""
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
@@ -289,46 +299,84 @@ def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
 def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
     follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
-    has no event and is settled here without a log entry. Every other change has its writer or its signal
-    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, a heartbeat that clears an offline time
-    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. So a task
-    corrected here for anything but that passed end, also beside one, is one that path lost - a hub process that ended
-    before the work ran, a batch that failed, or a state stored before ADR-4759 -, which is a defect of that path and
-    logged as one (`LAGGING_METRIC`, ADR-4581 section 1).
+    has no event and is settled here without a log entry. Every other change the task state depends on has its writer
+    or its signal (`agent_hub.sessions.signals`): a disconnect that ends the device's connection, a connect that finds
+    no live connection of the device, a retirement, a heartbeat that clears an offline time left on the device row
+    (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. A connect that takes the place of a live
+    connection and the disconnect of a socket the hub refuses while it shuts down emit none: the first changes no
+    presence, and what the second leaves this comparison finds in the process that follows. A task corrected
+    here for anything but that passed end, also beside one, is therefore a lag and not a proven loss: the signal of
+    its change may still wait in the queue of the notification worker (this pass won the audit lock before that work),
+    or that path lost it - a hub process that ended before the work ran, a batch that failed, or a state stored before
+    ADR-4759. The line says both (`LAGGING_METRIC`, ADR-4581 section 1); lines that repeat for a task or come without
+    a restart are the defect of that path.
 
     The search compares the stored task state, so it does not find a resting task without a running operation whose
     session on the device is being woken (ADR-4685): the state of such a task does not depend on the device, only its
     attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and that record follows by the signal
     alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
 
-    Found without a lock and settled `BATCH` tasks per transaction under the audit lock, which is only tried: while
-    another transaction holds it, the pass leaves the rest to the next one and logs nothing of it. How many it
-    corrected.
+    Found without a lock and settled in parts. Before each part the next `BATCH` tasks are compared once more without a
+    lock, so the audit lock is taken only for tasks that still differ, not for those another writer settled meanwhile.
+    The transaction of a part corrects them one after the other for about `HOLD_SECONDS` (`_correct`); what it did not
+    reach stays at the front of the next part, after `RETRY_PAUSE_SECONDS`. The audit lock is only tried. A try never
+    passes a writer that waits for the lock, so whoever waits gets it between two parts. While another transaction
+    holds it, the pass tries again after the same pause, for at most `RETRY_SECONDS` since the search or the last part;
+    then it leaves the rest to the next pass and logs nothing of it. How many it corrected.
 
     Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
     reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
     is no finding, and a corrected task is not found again."""
-    lagging = _lagging(context, context.clock())
-    tasks, settled = list(lagging), 0
-    for start in range(0, len(tasks), BATCH):
-        effects = Effects()
-        try:
-            with context.pool.connection() as connection, connection.transaction():
-                try_audit_lock(connection)
-                corrected = settle_all(connection, tasks[start : start + BATCH], context.clock(), HUB, effects)
-        except AuditHeld:
-            break
-        effects.flush()
-        settled += len(corrected)
-        lost = [task for task in corrected if not lagging[task]]
-        if lost:
-            LOG.warning(
-                "metric %s tasks=%s: the stored state did not follow its parts and the event path lost it, a defect of"
-                " that path (ADR-4581 section 1)",
-                LAGGING_METRIC,
-                ",".join(str(task) for task in lost),
-            )
+    tasks, settled = list(_lagging(context, context.clock())), 0
+    until = time.monotonic() + RETRY_SECONDS
+    while tasks:
+        with context.pool.connection() as connection:
+            lagging = outdated(connection, tasks[:BATCH], context.clock())
+        part = list(lagging)
+        if part:
+            try:
+                reached, corrected = _correct(context, part)
+            except AuditHeld:
+                if time.monotonic() + RETRY_PAUSE_SECONDS > until:
+                    break
+                time.sleep(RETRY_PAUSE_SECONDS)
+                continue
+            settled += len(corrected)
+            lost = [task for task in corrected if not lagging[task]]
+            if lost:
+                LOG.warning(
+                    "metric %s tasks=%s: the stored state lagged behind its parts and the comparison corrected it; the"
+                    " signal of the change was still queued or the event path lost it (ADR-4581 section 1)",
+                    LAGGING_METRIC,
+                    ",".join(str(task) for task in lost),
+                )
+            part = part[reached:]
+        tasks = part + tasks[BATCH:]
+        until = time.monotonic() + RETRY_SECONDS
+        if tasks and lagging:
+            time.sleep(RETRY_PAUSE_SECONDS)  # a writer that comes now finds the lock free
     return settled
+
+
+def _correct(context: Any, tasks: list[UUID]) -> tuple[int, list[UUID]]:
+    """Settle `tasks`, at least one, in their order in one transaction under the audit lock, until the next one would
+    probably end after `HOLD_SECONDS`: how many it reached, and those it corrected. The first one is always settled,
+    so every part gets on, and a single slow task is all that can hold the lock longer. `AuditHeld`, with nothing
+    changed, while another transaction holds the audit lock."""
+    effects = Effects()
+    reached = 0
+    corrected: list[UUID] = []
+    with context.pool.connection() as connection, connection.transaction():
+        try_audit_lock(connection)
+        began = time.monotonic()
+        for task in tasks:
+            corrected += settle_all(connection, [task], context.clock(), HUB, effects)
+            reached += 1
+            held = time.monotonic() - began
+            if held + held / reached > HOLD_SECONDS:
+                break
+    effects.flush()
+    return reached, corrected
 
 
 def _held() -> None:
