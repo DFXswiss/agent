@@ -886,6 +886,38 @@ def test_a_failed_first_read_of_the_ages_is_repeated_soon(monkeypatch: pytest.Mo
     assert decide._UNREAD == [0]
 
 
+def test_a_repeated_first_read_keeps_a_notice_that_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5517. The first read fails, a look begins at 10 ms, another writer commits a view at 130 ms that
+    aged before that look, and an event begins a pass at 150 ms, whose read leaves the view out. Red before: that read
+    took the notice out, and within the spacing no look followed, so the mark came with the next batch."""
+    job, reads, original = Simulated(monkeypatch), list[float](), decide._expires_in
+
+    def read(*args: Any, **named: Any) -> list[float]:
+        reads.append(job.at)
+        found = original(*args, **named)
+        if len(reads) == 1:
+            raise RuntimeError("the read failed")
+        return found
+
+    monkeypatch.setattr(decide, "_expires_in", read)
+    job.read, job.ages_at, job.takes = 0.01, 0.005, (0.1,)
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+    decide.run(job.context)
+    assert decide._LOOKED[0][0] == pytest.approx(0.01)
+    job.stores_at = 0.13
+    job.spend(0.15 - job.at)
+    decide.again(REPO_ID, 0)
+    job.woken = float("inf")
+    decide.run(job.context)
+    while not job.marks:
+        job.wait()
+        decide.run(job.context)
+    late = job.marks[0] - 0.13
+    print(f"said before a repeated first read: marked {late * 1000:.0f} ms after its commit")
+    assert reads[:2] == [pytest.approx(0.0), pytest.approx(0.15)]
+    assert late == pytest.approx(0.02 + 0.01 + 0.1, abs=0.001), "until the event, the read and the look"
+
+
 def test_a_pass_that_raises_asks_for_the_next_look_all_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: where the statement after a look failed too, the pass ended without asking for its next one, so the
     job waited its whole interval whatever it knew. The batch itself keeps its interval."""
