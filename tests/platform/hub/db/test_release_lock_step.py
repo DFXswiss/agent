@@ -23,6 +23,8 @@ PENDING = frozenset(
     {
         "core_pull_order_lock_order",
         "core_pull_order_retired_session",
+        "org_model_list",
+        "model_list_indexes",
         "rules_release_lock_order",
         "rules_release_org_admin",
         "release_tables_lock_order",
