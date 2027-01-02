@@ -111,7 +111,9 @@
 # that commit would be red without any failure. The script keeps the order itself: a judging run first waits until no
 # older judging run of this workflow runs, and a run that finds a newer judging run - at its start, while it waits, or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
-# last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
+# last, and its verdict is the last one. Only the `pending` of an older run that broke can still come after it, when the
+# look for a newer run before that `pending` got no answer: the hub does not merge then, until this check runs again. A
+# judging run is one whose job `release gate run` was not skipped.
 # Two runs for one head are normal: the release automation dispatches one, and GitHub does not always hold the
 # `opened` run. The older one yields within seconds, so the newer one gives the verdict. An older run that still runs
 # after ORDER_WAIT_SECONDS holds nothing back: each of its verdicts follows a look for a newer run, and that look and
