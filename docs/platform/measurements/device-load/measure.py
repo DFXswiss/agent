@@ -33,7 +33,7 @@ port 8788; an older checkout by the path of this file with its `src` first in `P
     python docs/platform/measurements/device-load/measure.py --title develop --phases 0 1 1-profile 2
 
 `--full-pieces` sends beside the load of every phase, from one more client and one each `FULL_S`, the upload and the
-read of a checkpoint's piece of the largest size (2 MiB and 28 bytes) and the read of such a piece of a log (ADR-5846),
+read of a checkpoint's largest piece (2 MiB and 28 bytes) and the read of a log's largest (256 KiB and 28, ADR-5846),
 and prints what that client waited for the slowest of each; the hub's own figures of the two routes of a checkpoint
 hold the smaller pieces of the load as well:
 

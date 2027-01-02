@@ -89,7 +89,7 @@ An upload that loses the quota to another during its write leaves a file without
 
 An index whose file an archived row of the same object still names takes only the same bytes again; other bytes are a conflict (`409 id_conflict`), because they would replace the file of that row.
 
- distributed transaction is needed, because the order leaves only one kind of difference:
+No distributed transaction is needed, because the order leaves only one kind of difference:
 
 - the process or the host ends before the rename: a temporary file, which the sweep removes after an hour;
 - it ends, or the transaction fails, after the rename and before the commit: a file without a row, which the sweep sets aside and removes a day later; the retry of the device writes the file again and then the row;
@@ -164,7 +164,7 @@ The column `ct` can be dropped when both gauges are zero on every environment, w
 The four routes keep their maximum of 500 ms, and no statement reads or writes piece bytes any more.
 
 - `PUT /v1/device/contexts/{object}/chunks/{index}`: one statement less that carries 2 MiB, one file write of at most 2 MiB and 28 bytes with two `fsync` instead, and four more of directories for the first piece of an object in a process; no lock another object's upload waits for is held during them.
-- `GET /v1/device/contexts/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`: one small row, one file read of at most that size, one SHA-256.
+- `GET /v1/device/contexts/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`: one small row, one file read of at most that size (256 KiB and 28 bytes for a log, whose format has smaller pieces), one SHA-256.
 - `POST /v1/device/contexts/{object}/commit` and the reads of a task's contexts: rows only, unchanged.
 
 The file calls run in the worker thread of the request, like its statements, never on the event loop.

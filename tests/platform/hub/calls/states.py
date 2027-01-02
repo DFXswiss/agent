@@ -388,9 +388,9 @@ def piece_stored(stage: Stage) -> None:
 
 
 def log_piece_stored(stage: Stage) -> None:
-    """A complete log of one piece, the largest there is, whose bytes lie in the hub's store."""
+    """A complete log of one piece, the largest of a log (256 KiB), whose bytes lie in the hub's store."""
     task, session = stage.values["task"], stage.values["session"]
-    log = stage.checkpoints.outside(stage.checkpoints.logged(task, session, [secrets.token_bytes(runlog.CHUNK_BYTES)]))
+    log = stage.checkpoints.outside(stage.checkpoints.logged(task, session, secrets.token_bytes(runlog.CHUNK_BYTES)))
     stage.values.update(object=log.object_id, index="0")
 
 

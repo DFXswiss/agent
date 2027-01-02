@@ -303,13 +303,12 @@ def build(database: Any, pushes: int, *, full: bool = False) -> Scene:
                 (signer(platform), {"method": "POST", "url": "/v1/device/github-budgets", "json": {"budgets": []}}),
             ]
             if full:
-                from agent_hub.crypto import context
+                from agent_hub.crypto import context, runlog
                 from agent_hub.crypto.encoding import b64u_encode
 
-                largest = os.urandom(context.CHUNK_BYTES)
                 task, session = outbox.session()
-                saved = checkpoints.saved(task, session, [largest])
-                log = checkpoints.outside(checkpoints.logged(task, session, largest))
+                saved = checkpoints.saved(task, session, [os.urandom(context.CHUNK_BYTES)])
+                log = checkpoints.outside(checkpoints.logged(task, session, os.urandom(runlog.CHUNK_BYTES)))
                 reader = scene.reader.browser.auth
                 reader.clock = lambda: datetime.now(UTC)
                 sent = {"session_id": session, "ct": b64u_encode(os.urandom(context.CHUNK_CT_BYTES))}
