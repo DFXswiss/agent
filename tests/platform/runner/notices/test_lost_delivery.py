@@ -471,6 +471,42 @@ def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
     _run(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [
+        ("lost", None, [KEY, LATE]),  # `id_conflict`: the guest still holds the first text
+        ("lost", UNSENT, [KEY]),  # nothing tells which text it holds: only what both name
+        ("lost", INACTIVE, [KEY]),
+        (UNSENT, None, [KEY, THIRD]),  # `2xx`: the first text never reached it
+        (UNKNOWN, "lost", [KEY, THIRD]),  # the guest refused the first text, so it holds nothing of it
+    ],
+    ids=["id_conflict", "both unknown", "state_conflict", "second taken", "first refused"],
+)
+def test_a_notice_of_an_open_pull_request_reports_only_the_marks_its_session_surely_got(
+    store_dsn: str, rig: Any, hub: Any, first: Any, second: Any, kept: list[str]
+) -> None:
+    """The order is listed again before its session took it, and its text names another refused row by now. The report
+    from the runner's store names the rows by what the guest answered, also after a restart of the daemon."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([[]], [TAKEN])
+        await _idle(pool)
+        for fate, mark in ((first, LATE), (second, THIRD)):
+            env.answers, env.failure = fate != "lost", fate if isinstance(fate, Exception) else None
+            notice = delivery.notice_of({**_order(mark)[0], "text": f"{TEXT} {mark}"})
+            assert notice is not None
+            await delivery.hand(_context(), notice)
+        await _accepted(pool, PROMPT)
+        assert await _open(pool) == KEY
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found) == [("delivered", kept)]
+        assert (found.reports[0]["kind"], await _open(pool)) == ("pull", None)
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("answer", [None, INACTIVE, UNSENT], ids=["id_conflict", "state_conflict", "lost"])
 def test_a_job_added_after_an_update_is_not_reported_with_the_prompt_of_the_older_runner(
     store_dsn: str, rig: Any, hub: Any, answer: Exception | None

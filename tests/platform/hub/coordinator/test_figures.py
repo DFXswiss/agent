@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.coordinator import failing, figures, machine, store
 from agent_hub.coordinator.figures import Change, Check, Outside, Pull, Review, Start, Step, Task
+from agent_hub.coordinator.light import STATUS
 from agent_hub.pulls.derive import APART
 
 START = datetime(2026, 12, 1, 8, tzinfo=UTC)
@@ -450,8 +451,13 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         ((), (_ran("ci", "neutral"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("placeholder", "skipped", workflow="static")), True),
         (("static",), (_ran("static"),), True),  # a commit status has a name alone
-        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other")), False),
+        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other", workflow="other")), False),
         (("static", "pr"), (_ran("lint", workflow="static"),), False),
+        # a green run of an unknown workflow is of one alone, hides no red one and is no status known by its name
+        (("static", "pr"), (_ran("lint"),), False),
+        (("static",), (_ran("lint"), _ran("types", "failure")), False),
+        (("static",), (_ran("lint", "skipped"),), False),
+        ((STATUS,), (_ran("lint"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("types", None, workflow="static")), False),
         # a newer run of the same name replaces the cancelled one, one of another workflow does not
         ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="a", number=2)), True),
@@ -480,6 +486,10 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
         ((), (_ran("ci", "failure"), _ran("ci", number=2))),
         # the light check passed, unless the skipped run replaced it
         (("a",), (_ran("ci", workflow="a"), _ran("ci", "skipped", number=2), _ran("other"))),
+        # the green run may be of the light workflow without one. Red on the old state: the merge counted as skipped
+        (("a",), (_ran("lint"),)),
+        (("a", "b"), (_ran("lint", workflow="a"), _ran("types"))),
+        (("a", "b"), (_ran("lint"), _ran("types"))),
     ],
 )
 def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
@@ -828,8 +838,28 @@ def test_a_real_doubled_or_lost_step_is_found_after_a_hand_over_too(
     assert {item["task"] for item in found["items"] if item["kind"] in {"doubled", "lost"}} == {task}
 
 
+@pytest.mark.parametrize(
+    ("later", "kind"),
+    [
+        # the clean one of minute 80 counted no more. Red on the old state: the order counted as doubled
+        ((Review(at(85), 1, SECOND, "defects"),), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(86), 1, SECOND, "no_defect", record=False)), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(88), 1, SECOND, "no_defect")), "doubled"),
+        ((Review(at(95), 1, SECOND, "defects"),), "doubled"),  # it came after the order
+    ],
+    ids=["superseded", "the comment of an older one", "clean again", "superseded later"],
+)
+def test_the_newest_review_decides_whether_an_order_after_a_hand_over_is_doubled(
+    later: tuple[Review, ...], kind: str
+) -> None:
+    second = (Step(at(90), "review_1", "review_1", SECOND), Step(at(91), "review_1", delivery=True))
+    found = _sharing(second, STEPS[:4], **OPEN, reviews=(*_led_pull().reviews[:2], *later))
+    [item] = [item for item in found["items"] if item["what"] == "job_review_1"]
+    assert (item["kind"], item["task"], item["head"]) == (kind, "task-second", SECOND)
+
+
 FIXES = (
-    Step(at(61), "fixing", "fix_checks", SECOND, cause="light"),
+    Step(at(61),"fixing", "fix_checks", SECOND, cause="light"),
     Step(at(62), "fixing", delivery=True),
     Step(at(64), "fixing", "fix_checks", SECOND, cause="light_findings"),
 )

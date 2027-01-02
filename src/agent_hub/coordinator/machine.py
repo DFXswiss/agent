@@ -145,10 +145,12 @@ While the hub leads (ADR-4700 point 10) the same holds for a job whose session a
 (`Facts.lost`): that one is not gone, but it never got the job. It has `REVIEW_IDLE` of its first turn to go on with
 the work it took over (`Facts.lost_at`), and before that turn all the time of its start (`Facts.starting`), within the
 longest wait of the step. Until then the job is left to it (`_left`): nothing orders it again, however often it was
-offered, and no other job takes its place, also not `fix_checks` that of a `rerun` (`_rerun_left`). Work of the task
-that cannot be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red,
-and ends once their retry has shown, also before a session got it or confirmed it (`_rerun_over`, `_renewed`). A triage
-that names no run of a red head proves no retry.
+offered, and no other job takes its place that would not take it from a session at work: neither the job for the other
+cause of a red head (`_red`) nor `fix_checks` in place of a `rerun` (`_rerun_left`). What the job does not name yet, such
+as a conflict or a row refused since, is ordered at once, as beside a session at work. Work of the task that cannot be
+for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red, and ends once
+their retry has shown, also before a session got it or confirmed it (`_rerun_over`, `_renewed`). A triage that names no
+run of a red head proves no retry.
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
@@ -3722,18 +3724,19 @@ def _red(
     and so does a database change notice that fails only after it (`Facts.notice`). The rows of the heavy runs are
     another cause than a failed light check, so each of the two gives its job also after one for the other: at once when
     the other cause ended without a new head and nobody works on the pull request any more (`_worked`; work the hub ties
-    to no pull request, `Facts.untied`, holds it no more than it holds `_idle`), at the latest `CHECKS_WAIT` after the
-    job before. "Once" is one job per cause: the same job offered again is a new
-    delivery of it with a new ID and no further round (`_offered`), and the job for the rows counts one round per head,
-    also when it returns after a longer wait for the checks or after a job for a light check (`State.rows_got`)."""
+    to no pull request, `Facts.untied`, holds it no more than it holds `_idle`; a job left to the session of today,
+    `_left`, counts as worked on, and one that counts as lost, `Facts.lost`, does not), at the latest `CHECKS_WAIT`
+    after the job before. "Once" is one job per cause: the same job offered again is a new delivery of it with a new ID
+    and no further round (`_offered`), and the job for the rows counts one round per head, also when it returns after a
+    longer wait for the checks or after a job for a light check (`State.rows_got`)."""
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if why is None and _on_red_base(facts, state, now):
         return _based(state, now, left)
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
         told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
-        works = _worked(facts) and not facts.untied and now - _began(state) <= CHECKS_WAIT
-        if told and (works or why == before.reason):
+        works = _left(facts) or (_worked(facts) and not (facts.untied or facts.lost))
+        if told and ((works and now - _began(state) <= CHECKS_WAIT) or why == before.reason):
             return _unpushed(facts, state, now, make_id)
     limited_since = None if review else _second_start(facts, state, now)
     if limited_since is not None and now - limited_since <= RERUN_WAIT:

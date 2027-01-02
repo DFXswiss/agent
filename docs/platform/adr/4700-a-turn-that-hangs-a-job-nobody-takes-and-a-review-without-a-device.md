@@ -83,7 +83,9 @@ There is no feature switch.
     With a successor nothing saw the loss, and a review job waited its four hours behind any work the hub can tie to no pull request.
     - The successor may go on with what it took over, so the job is left to it for the first 15 minutes of its first turn (`DELIVERY_BOUND`).
     - Until then nothing else orders it again either, also when the successor works on another pull request: a review run does not count as ended, which would cost a try (`machine._left`).
-      That holds for every job, also for `ask` and for one that was offered twice already, and no other job takes its place.
+      That holds for every job, also for `ask` and for one that was offered twice already.
+      No other job takes its place that would not take it from a session at work, so the job for the other cause of a red head waits as well (`machine._red`).
+      What the job does not name yet, such as a conflict or a row refused since, is ordered at once, as beside a session at work.
     - A successor that has not begun its first turn has the job too (`Facts.starting`), because its 15 minutes have not begun.
       A start that never ends holds the job no longer than the longest wait of its step: `REVIEW_WAIT` for a review, `CHECKS_WAIT` for every other job.
     - After that the job is offered again as an interrupted one: at most twice (`REOFFERS`), without a new round and without a try of the review.

@@ -582,6 +582,45 @@ def test_a_rerun_is_left_to_the_next_session_before_a_fix_takes_its_place() -> N
     assert order_of(step(replace(lost, checking=True), often, 26 * MINUTE)).kind == "fix_checks"
 
 
+@pytest.mark.parametrize("first", ["failure", machine.ROWS_OPEN], ids=["a light check", "the rows"])
+def test_a_job_for_a_red_head_is_left_to_the_next_session_before_one_for_the_other_cause(first: str) -> None:
+    """Red on the old state: the job for the other cause came at once beside the one the next session may go on with."""
+    light = led(review1=clean(1), ci="failure", helpers_read=True)
+    rows = replace(light, ci=machine.ROWS_OPEN, rows_open=True)
+    before, after = (light, rows) if first == "failure" else (rows, light)
+    given = delivered(step(before, State()))
+    reason = None if first == machine.ROWS_OPEN else machine.ROWS_OPEN
+    assert (order_of(given).kind, order_of(given).reason != reason) == ("fix_checks", True)
+    for found in (replace(after, lost_at=NOW + 25 * MINUTE), replace(after, starting=True)):
+        for minutes in (5, 16):
+            assert order_of(step(found, given, minutes * MINUTE)).id == order_of(given).id
+    # not without an end, and without a successor as before
+    for found, later in ((replace(after, starting=True), machine.CHECKS_WAIT + MINUTE), (after, 5 * MINUTE)):
+        other = order_of(step(found, given, later))
+        assert (other.kind, other.reason, other.delivered_at) == ("fix_checks", reason, None)
+
+
+def test_work_of_the_task_keeps_no_lost_job_for_the_cause_that_is_over() -> None:
+    """Nobody works on a job that counts as lost. Red on the old state: an operation of the task kept the job for the
+    rows, which then came again although a light check was red."""
+    rows = led(review1=clean(1), ci=machine.ROWS_OPEN, rows_open=True, helpers_read=True)
+    given = delivered(step(rows, State()))
+    red = replace(rows, ci="failure", rows_open=False, operating=True)
+    assert order_of(step(red, given, 26 * MINUTE)).id == order_of(given).id
+    other = order_of(step(replace(red, lost=True), given, 26 * MINUTE))
+    assert (other.kind, other.reason, other.delivered_at) == ("fix_checks", None, None)
+
+
+def test_a_row_refused_since_is_ordered_also_beside_a_job_left_to_the_next_session() -> None:
+    """As beside a session at work: the job before does not name it, so no session knows of it."""
+    red = led(review1=clean(1), ci="failure", helpers_read=True)
+    given = delivered(step(red, State()))
+    refused = (("suite-one", "no reason"),)
+    found = replace(red, refused=refused, lost_at=NOW + 25 * MINUTE)
+    order = order_of(step(found, given, 5 * MINUTE))
+    assert (order.kind, order.refused, order.delivered_at) == ("fix_checks", refused, None)
+
+
 @pytest.mark.parametrize("minutes", [5, 20], ids=["before the delivery bound", "after it"])
 def test_a_first_rerun_whose_confirmation_was_lost_ends_with_its_result(minutes: int) -> None:
     """The session got the job and the hub's restart lost the confirmation. Red on the old state: the job was told again
