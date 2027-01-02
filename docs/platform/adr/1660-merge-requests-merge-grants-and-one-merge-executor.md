@@ -518,6 +518,18 @@ What existed before this decision:
   The older base merge goes first, so two never wait for each other, and each pull request reaches its merge after one base merge as long as only the hub merges.
   The place is held for 30 minutes at most, and it is free at once when the checks of the new head fail, the pull request closes or becomes a draft, or its request ends here.
   It is free too as soon as the facts of a head pushed since say that it is not the base merge: one with two parents, the ordered head and a commit of the base.
+- **Order**: a free place goes to the request that was created first of those that wait for the base, and a later one never takes it before (`basetake._OLDER`).
+  The executor claims in that order already, but only requests that are due: right after a merge the older one waits for new facts of its head, and a younger one with fresh facts could take the place each time.
+  So while an older one that came as far as the base can go on, a younger one waits with `base_place` too, whether its own head is behind or not.
+  An older one that cannot go on holds nobody: a draft, a failed check, a conflict, a moved head or base, a closed pull request, or work of a session or a conflict order on it.
+  Facts that do not come hold the others for 10 minutes, counted from the begin of that wait or from their newest read.
+  A person's merge waits for no place and no order.
+- **How long a request waits for its place at most**: each pull request that goes first costs the run of its light checks, a few minutes as a rule.
+  Its place is bounded by 30 minutes, and by three of them only where merges from outside the queue overtake it twice, with up to 10 minutes for its facts before.
+  So with n older requests the wait is n runs of the light checks as a rule, and about n times 40 minutes at most, or n times 100 where others keep moving the base.
+  The place of a pull request whose checks outlast it goes to the next one, and its new head then waits as a new request.
+- **A wait that does not advance shows**: every view shows `base_place` with the time the request was created.
+  Once it is 30 minutes old, the hub logs a warning with the repository, the pull request and the minutes each time the request is put behind another base merge (`executor._told_long`), so one line per place and none per pass.
 - **Never beside other work**: not while a push or a rebase stands for a task that works on the pull request, nor while an order to fix its conflict stands ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   A task that only read the pull request or commented on it does not count.
   The parameters of an operation are sealed for the hub, so it cannot tell a push of such a task to another repository; the bound below limits that wait.
@@ -548,7 +560,7 @@ What existed before this decision:
   | Reason | The request | What the hub does |
   | --- | --- | --- |
   | `base_taking` | waits | the base merge is ordered; the new head ends the request `stale_head` |
-  | `base_place` | waits | the base merge of another pull request holds the place of the base |
+  | `base_place` | waits | the base merge of another pull request holds the place of the base, or an older request is next |
   | `base_session` | waits | a session or a conflict order works on the head; due again as soon as that work ended |
   | `base_unread` | waits | whether the head is behind did not read; it is read again |
   | `base_unconfirmed` | waits | no new head after 10 minutes; nothing is sent until the head or the base moves, for 30 minutes at most |
@@ -565,6 +577,8 @@ What existed before this decision:
 
 - **Load**: no new job and no statement while nothing waits, but at most eleven in the first ten minutes of a process; while a request waits, each pass asks whether one still does and which waits ran out.
   A request about to be merged costs four statements more at most, and one more where it waited for the base before; one that waits for a place or for its new head costs none, because the row it waits for leaves it out of the pass (`waits_for`).
+  The order adds no statement: the one that reads the place also asks for an older request where the place is free.
+  One that waits for an older request without a row is claimed again in a later pass, as one that waits for its facts is looked at again.
   An ordered base merge costs one assessment and the check right before its send besides, and a pass claims at most six requests of a base, the later ones only behind some that wait.
 
 **The merge result is checked** (`agent_hub.merging.mergecheck`, amended on 2027-01-02 with #5748).

@@ -21,6 +21,12 @@ base: its merge would move the base and put the first one behind again. The olde
 never wait for each other. The waiting ones cost no statement: the row they wait for (`waits_for`) leaves them out of
 the executor's pass (`left_out`).
 
+**Order** (`_OLDER`). A free place goes to the request that was created first of those that wait for the base. The
+executor claims in that order, but only what is due: right after a merge the older one waits for new facts of its head,
+and a younger one with fresh facts would take the place again and again. So a younger one waits with `PLACE` too while
+an older one can go on, whether its own head is behind or not. One that cannot go on holds nobody: a draft, a failed
+check, a conflict, a head or a base that moved, a closed pull request, somebody's work on it, or facts that do not come.
+
 **During a freeze or without a writer** the executor claims no request, yet a wait ends all the same: `OVERDUE` finds
 those that lasted `HELD_SECONDS` and still go on, and they end with the reason `judge` would end them with
 (`executor._settle_overdue`), each judged once more under the lock of its base (`OVERDUE_NOW`). Asked only while a
@@ -150,22 +156,29 @@ def left_out(now: LiteralString) -> LiteralString:
     )
 
 
-def session_over() -> LiteralString:
-    """Whether nobody else works any more on the head the queued request `q` waits for with `BUSY` (`_busy`, in one
-    statement and without its lock): no operation of a task that works on the pull request may write the head, and no
-    order to fix it stands. Probed only for a request that waits so."""
+def _worked_on() -> LiteralString:
+    """Whether somebody else works on the head of the pull request `p` (`_busy`, in one expression and without its
+    lock): an operation of a task that works on it may write the head, or an order to fix it stands."""
     owning, pending, writes = (
         ", ".join(f"'{each}'" for each in names) for names in (requests.OWNING_ROLES, PENDING, WRITES_HEAD)
     )
     return (
-        "CASE WHEN q.reason = '" + BUSY + "' THEN NOT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull p"
-        " ON p.repo_id = r.id AND p.number = q.number WHERE r.org_id = q.org_id AND r.full_name = q.repo"
-        " AND r.unlisted_at IS NULL AND r.coordinated AND (EXISTS (SELECT 1 FROM hub.core_pull_task ct"
+        "(EXISTS (SELECT 1 FROM hub.core_pull_task ct"
         " JOIN hub.operation o ON o.task_id = ct.task_id WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
         " AND (ct.source = 'title' OR ct.role IN (" + owning + ")) AND o.state IN (" + pending + ")"
         " AND o.type IN (" + writes + ")) OR EXISTS (SELECT 1 FROM hub.pr_fix x"
         " WHERE x.pull_id = p.id AND x.head_sha = p.head_sha AND x.state IN ('ordered', 'handed', 'taken')"
-        " AND x.cleared_at IS NULL))) ELSE false END"
+        " AND x.cleared_at IS NULL))"
+    )
+
+
+def session_over() -> LiteralString:
+    """Whether nobody else works any more on the head the queued request `q` waits for with `BUSY` (`_worked_on`).
+    Probed only for a request that waits so."""
+    return (
+        "CASE WHEN q.reason = '" + BUSY + "' THEN NOT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull p"
+        " ON p.repo_id = r.id AND p.number = q.number WHERE r.org_id = q.org_id AND r.full_name = q.repo"
+        " AND r.unlisted_at IS NULL AND r.coordinated AND " + _worked_on() + ") ELSE false END"
     )
 
 
@@ -274,12 +287,34 @@ _TAKES = (
 )
 """The base merges ordered for one head: a prefix of `base_take_once`, at most `ROUNDS` rows and those of the calls
 that wrote nothing, one per base tip within `HELD_SECONDS`."""
-_HOLDER = (
-    "SELECT t.id, t.pull_id FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
-    " WHERE t.org_id = %(org)s AND t.repo = %(repo)s AND t.base = %(base)s AND " + holds("%(now)s::timestamptz") + ""
-    " ORDER BY t.taken_at, t.id LIMIT 1"
+_OLDER: LiteralString = (
+    "SELECT 1 FROM hub.merge_request q"
+    " JOIN hub.core_repo r ON r.org_id = q.org_id AND r.full_name = q.repo AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = q.number AND p.head_sha = q.head_sha AND p.base = q.base"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
+    " WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s AND q.state = 'queued'"
+    " AND (q.created_at, q.id) < (%(created)s::timestamptz, %(request)s::uuid)"
+    " AND q.enqueued_at IS NULL AND q.person_act IS NULL AND NOT q.cancel_requested"
+    " AND (q.reason = '" + PLACE + "' OR (q.reason = '" + policy.FACTS_PENDING + "'"
+    " AND COALESCE(q.base_since, q.facts_since) IS NOT NULL"
+    " AND GREATEST(COALESCE(q.base_since, q.facts_since), f.source_read_at) > %(now)s::timestamptz"
+    " - interval '10 minutes'))"
+    " AND " + OPEN_PULL + " AND p.ci <> 'failure'"
+    " AND NOT COALESCE(p.mergeable_current AND p.mergeable = 'conflict', false) AND NOT " + _worked_on() + ""
 )
-"""The oldest row that holds a place of the base (`base_take_place`)."""
+"""An older request that waits for the same base and can go on (module docstring, "Order"): it waits for the place, or
+it came as far as the base before and waits for the facts that say where its head stands now. Such facts hold the
+others for `CONFIRM_SECONDS` from the begin of that wait or from their newest read: a reader that goes on building them
+is about to answer. By `merge_request_queued` up to the request itself and unique keys."""
+_HOLDER = (
+    "SELECT h.id, h.pull_id, CASE WHEN h.id IS NULL THEN EXISTS (" + _OLDER + ") ELSE false END"
+    " FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT t.id, t.pull_id FROM hub.base_take t"
+    " JOIN hub.core_pull p ON p.id = t.pull_id"
+    " WHERE t.org_id = %(org)s AND t.repo = %(repo)s AND t.base = %(base)s AND " + holds("%(now)s::timestamptz") + ""
+    " ORDER BY t.taken_at, t.id LIMIT 1) h ON true"
+)
+"""The oldest row that holds a place of the base (`base_take_place`) and, only where none does, whether an older request
+goes first (`_OLDER`): always one row."""
 _SESSION = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.operation o ON o.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND (ct.source = 'title' OR ct.role = ANY(%s)) AND o.state = ANY(%s)"
@@ -434,11 +469,16 @@ def _busy(connection: Connection, repo_id: UUID, number: int, pull: UUID, head: 
     return autofix.repairing(connection, pull, head, conflict=True)
 
 
-def _before(connection: Connection, row: tuple[Any, ...], pull: UUID, now: datetime) -> UUID | None:
-    """The oldest row that holds the place of the base, None when there is none or it is this pull request's own."""
-    keys = {"org": row[1], "repo": row[3], "base": row[5], "now": now}
-    found = cast(tuple[UUID, UUID] | None, connection.execute(_HOLDER, keys).fetchone())
-    return None if found is None or found[1] == pull else found[0]
+def _before(connection: Connection, row: tuple[Any, ...], pull: UUID, now: datetime) -> Found | None:
+    """The wait for the place: for the oldest row that holds it, or, while the place is free, for an older request that
+    is next (`_OLDER`, no row to wait for, so this one is looked at again in the next pass). None where the place is
+    this pull request's own or nobody goes first."""
+    keys = {"org": row[1], "repo": row[3], "base": row[5], "now": now, "created": row[20], "request": row[0]}
+    found = connection.execute(_HOLDER, keys).fetchone()
+    holder, held, older = cast(tuple[UUID | None, UUID | None, bool], found)
+    if older:
+        return Found(PLACE)
+    return None if holder is None or held == pull else Found(PLACE, waits_for=holder)
 
 
 def free(connection: Connection, pull: UUID, now: datetime) -> None:
@@ -499,7 +539,7 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
         return _end(connection, pull, UNVERIFIED, now)
     before = _before(connection, row, pull, now)
     if before is not None:
-        return Found(PLACE, waits_for=before)
+        return before
     if not state.behind:
         _unheld(connection, row, found)
         return None

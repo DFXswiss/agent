@@ -624,6 +624,18 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
                 "app": list(basestate.APP),
             },
         ),
+        # who goes first on a base: the holder of its place, and without one an older request over its whole queue
+        "basetake._HOLDER": (
+            basetake._HOLDER,
+            {
+                "org": org,
+                "repo": "dfxswiss/front-api",
+                "base": "develop",
+                "now": now,
+                "created": now + timedelta(days=1),
+                "request": MEASURED_REQUEST,
+            },
+        ),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before
         # the person's next own merge (`requests._end_refused`, `requests.gives_way`) and the mark of the new request

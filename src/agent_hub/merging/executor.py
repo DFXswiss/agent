@@ -1827,6 +1827,8 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
     if found is None:
         return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
     _told_wait(found.reason)
+    if found.waits_for is not None and found.reason == basetake.PLACE:
+        _told_long(row, now)
     if found.again is not None:
         _reread(pool, found.again, now)
     if found.call is not None:
@@ -1842,6 +1844,18 @@ def _told_wait(reason: str) -> None:
         wake(mergecheck.CHECK_JOB)
     if reason in basetake.WAITS or reason == policy.FACTS_PENDING:
         basewait.waits()
+
+
+def _told_long(row: tuple[Any, ...], now: datetime) -> None:
+    """Log a request that is put behind one more base merge although it was created `basetake.HELD_SECONDS` ago or
+    earlier: a wait that never advances shows as a line per place, never per pass (`basetake.left_out`)."""
+    waited = now - cast(datetime, row[CREATED])
+    if waited >= timedelta(seconds=basetake.HELD_SECONDS):
+        minutes = int(waited.total_seconds() // 60)
+        LOG.warning(
+            "merging.execute repo=%s base=%s pull=%s waits for its place, queued for %d minutes",
+            *(row[REPO], row[BASE], row[NUMBER], minutes),
+        )
 
 
 def _reread(pool: Pool, pull: UUID, now: datetime) -> None:

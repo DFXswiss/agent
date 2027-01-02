@@ -433,6 +433,123 @@ def test_the_second_of_one_base_waits_until_the_first_is_merged(world_: World, *
     assert len(world_.writer.calls) == 2
 
 
+def _first_merges(world: World, *others: int) -> list[str]:
+    """Pull request 1 takes the base in and merges while `others` wait for the place; the requests of these."""
+    for number in (1, *others):
+        world.open(number, "a.py", f"own{number}.py")
+    world.push("a.py")
+    world.request(1)
+    waiting = [world.request(number) for number in others]
+    world.step()
+    assert [_ended(world, each) for each in waiting] == [("queued", basetake.PLACE)] * len(others)
+    world.step()
+    world.request(1)
+    world.step()
+    assert len(world.writer.calls) == 1
+    return waiting
+
+
+def _older_waits(world: World) -> str:
+    """Pull request 2 waited for the place of 1, which merged, and waits for the facts after that merge now."""
+    [older] = _first_merges(world, 2)
+    world.step(build=False)
+    assert _ended(world, older) == ("queued", policy.FACTS_PENDING)
+    return older
+
+
+def _younger(world: World) -> str:
+    """Pull request 3, opened now with fresh facts on the newest base: nothing of its own holds it back."""
+    world.open(3, "elsewhere.py")
+    ident = world.request(3)
+    world.build(3)
+    return ident
+
+
+def test_the_older_of_two_that_wait_is_next_although_the_younger_is_looked_at_first(world_: World) -> None:
+    older, younger = _first_merges(world_, 2, 3)
+    world_.desk.execute("UPDATE hub.merge_request SET looked_at = %s WHERE id = %s", world_.hub.clock(), older)
+    world_.step()  # only the younger one is due
+    assert [_ended(world_, each) for each in (older, younger)] == [("queued", basetake.PLACE)] * 2
+    assert [call[0] for call in world_.calls] == [1]
+    world_.step(executor.RECHECK_SECONDS)
+    assert _ended(world_, older) == ("queued", basetake.TAKING)
+    world_.finish()
+    assert [call[0] for call in world_.calls] == [1, 2, 3]
+
+
+def test_a_younger_request_does_not_overtake_the_older_one_that_waits(world_: World) -> None:
+    older = _older_waits(world_)
+    younger = _younger(world_)
+    world_.step(build=False)
+    assert _ended(world_, older) == ("queued", policy.FACTS_PENDING)
+    assert _ended(world_, younger) == ("queued", basetake.PLACE)
+    assert len(world_.writer.calls) == 1
+    world_.step()
+    assert _ended(world_, older) == ("queued", basetake.TAKING)
+    assert _ended(world_, younger) == ("queued", basetake.PLACE)
+    world_.finish()
+    assert [call[0] for call in world_.calls] == [1, 2, 3]
+
+
+def _closed(world: World) -> None:
+    world.pulls[2].open = False
+    set_pull(world.checkpoints, 2, state="closed")
+
+
+def _session_on_the_older(world: World) -> None:
+    [(task,)] = world.desk.rows("SELECT task_id::text FROM hub.core_pull_task WHERE number = 2")
+    _working(world, str(task))
+
+
+CANNOT_GO_ON: dict[str, Callable[[World], object]] = {
+    "draft": lambda world: set_pull(world.checkpoints, 2, draft=True),
+    "red": lambda world: set_pull(world.checkpoints, 2, ci="failure"),
+    "conflict": lambda world: set_pull(world.checkpoints, 2, mergeable="conflict", mergeable_current=True),
+    "moved head": lambda world: world.new_head(2, sha("somebody pushed"), [sha("somebody's commit")]),
+    "moved base": lambda world: set_pull(world.checkpoints, 2, base="staging"),
+    "closed": _closed,
+    "a session": _session_on_the_older,
+    "no facts": lambda world: world.hub.clock.advance(basetake.CONFIRM_SECONDS),
+}
+
+
+@pytest.mark.parametrize("why", CANNOT_GO_ON)
+def test_an_older_request_that_cannot_go_on_lets_the_younger_pass(world_: World, why: str) -> None:
+    _older_waits(world_)
+    CANNOT_GO_ON[why](world_)
+    younger = _younger(world_)
+    for _ in range(2):  # a pass that ends the older one takes no other request of the base
+        world_.step(build=False)
+    assert _ended(world_, younger) == ("merged", None)
+
+
+def test_a_persons_merge_waits_for_no_older_request(world_: World) -> None:
+    older = _older_waits(world_)
+    world_.open(3, "elsewhere.py")
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 3, head_sha=world_.pulls[3].head)
+    assert status == 200, body
+    world_.step(build=False)
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+    assert _ended(world_, older) == ("queued", policy.FACTS_PENDING)
+
+
+def test_a_long_wait_for_the_place_is_logged_once_per_place(world_: World, caplog: pytest.LogCaptureFixture) -> None:
+    for number in (1, 2, 3):
+        world_.open(number, "a.py")
+    world_.push("a.py")
+    last = [world_.request(number) for number in (1, 2, 3)][-1]
+    world_.step()
+    assert "waits for its place" not in caplog.text
+    world_.step(basetake.HELD_SECONDS)  # the place of 1 ran out, 2 takes it
+    for _ in range(3):
+        world_.step()
+    assert _ended(world_, last) == ("queued", basetake.PLACE)
+    [line] = [each.getMessage() for each in caplog.records if "waits for its place" in each.getMessage()]
+    assert "pull=3 " in line
+
+
 def _lost() -> None:
     raise RuntimeError("no answer")
 
@@ -2116,6 +2233,7 @@ def test_the_times_in_the_statements_are_the_constants() -> None:
     assert basetake.CONFIRM_SECONDS == executor.CONFIRM_SECONDS == 600
     assert basetake.holds("now()").count("interval '10 minutes'") == 1
     assert basetake.left_out("now()").count("interval '10 minutes'") == 2
+    assert basetake._OLDER.count("interval '10 minutes'") == 1
     assert basetake.left_out("now()").count(f"interval '{basetake.HELD_SECONDS // 60} minutes'") == 1
     assert f"interval '{executor.RECHECK_SECONDS} seconds'" in executor._PASS
     assert basetake.HELD_SECONDS == executor.FACTS_WAIT_SECONDS

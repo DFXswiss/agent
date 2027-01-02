@@ -173,8 +173,9 @@ REASON_TEXTS: dict[str, str] = {
         " the merge."
     ),
     "base_place": (
-        "Another pull request of the same base goes first: the hub ordered the merge of the base into it, and its light"
-        " checks have to pass again. This one follows by itself; each such place is held for 30 minutes at most."
+        "Another pull request of the same base goes first: it has waited longer, or the hub merged the base into it and"
+        " its light checks have to pass again. This one follows by itself; each such place is held for 30 minutes at"
+        " most."
     ),
     "base_session": (
         "This pull request is behind its base; the hub merges the base into it once the session or the conflict order"

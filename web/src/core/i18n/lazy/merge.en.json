@@ -524,7 +524,7 @@
   "reason.cancelled": "The merge was stopped.",
   "reason.superseded": "This merge only waited; the merge a person asked for took its place.",
   "reason.base_taking": "This pull request is behind its base; the hub merges the base into it, and its light checks run again before the merge.",
-  "reason.base_place": "Another pull request of the same base goes first: the hub ordered the merge of the base into it, and its light checks have to pass again. This one follows by itself; each such place is held for 30 minutes at most.",
+  "reason.base_place": "Another pull request of the same base goes first: it has waited longer, or the hub merged the base into it and its light checks have to pass again. This one follows by itself; each such place is held for 30 minutes at most.",
   "reason.base_session": "This pull request is behind its base; the hub merges the base into it once the session or the conflict order that works on its branch is done.",
   "reason.base_unread": "The hub could not read whether this pull request is behind its base; it reads again every minute.",
   "reason.base_unconfirmed": "The hub ordered the merge of the base into this pull request, but no new commit came within 10 minutes. It orders nothing more until the pull request or its base moves; 30 minutes after the order the merge request ends, and the base has to be merged into the pull request.",
