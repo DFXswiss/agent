@@ -329,9 +329,8 @@ Five more only add reasons to fail or to be not measured:
     Where it stands later than that, but at most 70 seconds after the pass line, and no line `did not stop in time` does, the 120 seconds end at `Finished server process`.
     The next pass begins 60 seconds after the last one at the earliest and a stop waits 10 seconds for it, so one left behind shows a later `Finished server process`; then the next start line counts.
   - A line `job coordinator.sweep failed` names no duration, so the whole time since the line before it counts as its longest possible one: at most 60 seconds since a start line or since the first task got the mode, whichever was later, at most 120 since a pass line or another `failed` line, 60 of them the pause.
-    Within these limits it counts as a line of a pass; beyond them the log is not complete, with one exception:
-    The first pass can begin up to 60 seconds after the first task got the mode, so a first `failed` line 60 to 120 seconds after that, in a process that started earlier, can be a short pass or a long one.
-    It does not stop the stage, but it is a finding: until something other than this line proves that the pass took at most 60 seconds, the criterion of section 6.3 is not met.
+    Within these limits it counts as a line of a pass; beyond them the log is not complete.
+    An accepted limit: the first pass can begin up to 60 seconds after the first task got the mode, so a healthy stage whose first pass fails can stop here; it never passes wrongly and is started again (section 10).
   - Every recorded start, as below, has a line `Started server process` of its own, before it and after the recorded start before it.
 - A log that is incomplete or that nobody can read fails this section, and it stops a running stage (section 9.1).
 - A line `hub.timing failed` fails this section as well.
@@ -584,10 +583,12 @@ max(agent_hub_textfile_timestamp_seconds)
   The durations divided by the number are its mean; for all requests together the routes are added up first.
 - A read whose third value is the same as in the one before adds nothing, because no file was written between them.
 - The earlier period and the weeks of precondition 8 are read in the same way, each at its own beginning, starts and end.
-- A mean above 1.10 times the older one fails here too, for all requests together and for each route compared above; only a route has the excuse above, with its values formed in this way, and neither of the two ways clears the other.
+- A mean above 1.10 times the older one fails here too, for all requests together and for each route compared; only a route has the excuse above, with its values formed in this way, and neither of the two ways clears the other.
+  In both ways the larger of the two counts of a route in a period, the one by `increase` or the one formed here, decides whether it has the 100 requests, because `increase` can miss a start.
 - Apart from the gaps of section 6.1 these values hold exactly the requests from the third value at `<start>` to the one of the last read.
   Where the time by which that is longer than `<range>` is above 1 per cent of the seconds in `<range>`, the edges could hide a slowdown, and the period is not measured.
 - A period is not measured either when the hub started between `<end>` and the last read, or when one of these reads gives no answer.
+  The same holds when the third value at the beginning of a period is older than the last line `Started server process` before it: the values read there still belong to the process before.
 
 One check beside these values compares the number of these requests in the metrics and in the log, for the period of the stage and for the earlier one:
 
