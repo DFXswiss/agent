@@ -25,11 +25,13 @@ from agent_hub.db.statements import keep_statements
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
 LOG = logging.getLogger("agent_hub.db")
-SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'; SET jit = off"
+SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
 them. The pool resets a connection after its borrower (`reset`) only when a statement may have changed the session:
 beside every request of the hub they took more of the process, one at a time, than the routes of a page (rule
-E-87: the pages load within their maximum).
+E-87: the pages load within their maximum)."""
+OPTIONS = "-c jit=off"
+"""The settings a connection starts with. Every return to the default (`RESET ALL`, `SET ... TO DEFAULT`) leads to them.
 
 Without JIT compilation: PostgreSQL compiles a statement again at every execution once its estimate passes
 `jit_above_cost`, and the estimates of the hub's short reads pass it with the size of the tables. The compilation then
@@ -483,7 +485,7 @@ def _open(
     pool = HubPool(
         "",
         connection_class=TimedConnection if lane is None else ServedConnection,
-        kwargs=dsn.connect_kwargs() if lane is None else {**dsn.connect_kwargs(), "lane": lane},
+        kwargs={**dsn.connect_kwargs(), "options": OPTIONS, **({} if lane is None else {"lane": lane})},
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,

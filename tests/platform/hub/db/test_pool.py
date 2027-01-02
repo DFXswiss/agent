@@ -88,7 +88,9 @@ def test_a_returned_connection_is_reset(migrated_db: HubDatabase) -> None:
             row = connection.execute(
                 "SELECT current_setting('search_path'), current_setting('TimeZone'), current_setting('jit')"
             ).fetchone()
+            default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'").fetchone()
         assert row == ("pg_catalog, hub, pg_temp", "UTC", "off")
+        assert default == ("off",)  # what `SET ... TO DEFAULT` leads to
     finally:
         pool.close()
 
