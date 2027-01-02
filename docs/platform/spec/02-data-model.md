@@ -3398,6 +3398,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The list of what the installations reach changes `archived` only with an answer GitHub was asked for at least 60 s after that time (`agent_hub.pulls.covered.repos.TOLD_SECONDS`).
     Since migration `20261231233000_covered_name_taken`: `name_taken_at` timestamptz NULL, when the hub learned that another repository has the name, by GitHub's ID; null for a name no other repository took.
     A registration, a link or a review record that names a pull request by this name counts for the row's pull requests only from that time on (`agent_hub.pulls.covered.store.SINCE`).
+    Since migration `20270102144453_covered_delivery_seq`: `delivery_seq` bigint NULL (CHECK above 0), the number (`hub.github_delivery.seq`) of the stored delivery the `github_id` of a repository no installation reaches was last read from; null for a row no delivery named with an ID.
+    A batch of deliveries reads the newest body of a name again unless the row holds exactly that number (`agent_hub.pulls.covered.repos.note`).
     None of the four tables references a table of the core repositories, and only a display reads them.
     Since migration `20261231064500_created_pulls` ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): `only_created` boolean, default false.
     It is true for a repository no owner webhook covers, of which the hub keeps only the pull requests the platform created; the job `pulls.covered_created` writes such a row.

@@ -18,7 +18,8 @@
     ["incomplete_since", "timestamp with time zone"],
     ["only_created", "boolean"],
     ["archive_told_at", "timestamp with time zone"],
-    ["name_taken_at", "timestamp with time zone"]
+    ["name_taken_at", "timestamp with time zone"],
+    ["delivery_seq", "bigint"]
   ],
   "unique": [
     "org_id, full_name"
@@ -44,7 +45,8 @@
       "migration 20261231064500_created_pulls: whether the hub keeps only the pull requests the platform created (ADR-4675)",
       "migration 20261231150000_created_pulls_follow_up: read_failure also takes not_configured (ADR-4675)",
       "migration 20261231160000_covered_told: when a repository delivery last said whether it is archived",
-      "migration 20261231233000_covered_name_taken: since when the name is that of the repository it names now"
+      "migration 20261231233000_covered_name_taken: since when the name is that of the repository it names now",
+      "migration 20270102144453_covered_delivery_seq: which stored delivery its ID was last read from"
     ],
     "plaintext_allowed": [
       "the name of the default branch, as hub.core_repo keeps it (ADR-4518, migration 20261230120622_covered_pulls)"

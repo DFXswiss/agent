@@ -31,6 +31,5 @@ def world(writer: psycopg.Connection[Any], pool: Any, monkeypatch: pytest.Monkey
     found = World(writer, pool)
     monkeypatch.setattr(github_access, "scope_of", lambda context: found.scope)
     monkeypatch.setattr(repos, "facts_of", lambda: found.facts)
-    monkeypatch.setattr(repos, "ADDED_AT", {})  # a hub process that added no row yet
     monkeypatch.setattr(outside, "kept", lambda: True)  # the hub keeps records outside the core repositories
     return found
