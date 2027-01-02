@@ -274,6 +274,21 @@ def test_a_head_of_result_rows_alone_starts_without_a_review_1(checkpoints: Chec
     assert stored == [(False,)]  # no start past the review rule: the rule asks for none
 
 
+def test_a_review_1_with_a_defect_refuses_the_start_of_result_rows_alone(checkpoints: Checkpoints) -> None:
+    """Such a head is owed no Review 1, but one given at exactly that head all the same that recorded a defect still
+    refuses a member's start, as for any head; a defect of another head refuses nothing.
+
+    Red on the old state: the fact alone let the start through past the recorded defect."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 73)
+    _kept(checkpoints, 73, '{"rows_only": true}')
+    set_pull(checkpoints, 73, review1_result="defects", review1_head_sha=HEAD, review1_count=1)
+    assert ask(checkpoints, writer, 73) == _refusal("review1_missing")
+    set_pull(checkpoints, 73, review1_head_sha="d" * 40)
+    status, body = ask(checkpoints, writer, 73)
+    assert status == 200, body
+
+
 def test_a_reader_a_session_and_an_unknown_pull_request_are_refused(checkpoints: Checkpoints) -> None:
     scene_ = checkpoints.scene
     reviewed(checkpoints, 43)

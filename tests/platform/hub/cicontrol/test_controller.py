@@ -1031,6 +1031,37 @@ def test_a_head_of_result_rows_alone_runs_its_light_checks_without_a_review_1(sc
     assert scene.carry() == ["checks", "format"]
 
 
+def test_a_review_1_with_a_defect_holds_the_light_checks_of_result_rows_alone(scene: Scene) -> None:
+    """Such a head is owed no review, but a Review 1 given at exactly that head all the same that recorded a defect
+    holds its light checks as for any head (`store.DEFECT`); a defect of another head holds nothing.
+
+    Red on the old state: the fact alone counted as reviewed, so the checks ran past the recorded defect."""
+    _kept(scene, '{"rows_only": true}')
+    scene.set(review1_result="defects", review1_head_sha=HEAD, review1_count=1)
+    scene.turn()
+    assert scene.orders() == []
+    scene.set(review1_head_sha="e" * 40)
+    scene.turn()
+    assert scene.carry() == ["checks", "format"]
+
+
+def test_facts_of_result_rows_built_against_another_base_hold_the_light_checks(scene: Scene) -> None:
+    """The same head against another base is another change, which may hold any file: the kept fact counts only for
+    the base it was built for (`result_rows.KEPT`).
+
+    Red on the old state: the head alone was asked, so a pull request moved to another base kept the exemption until
+    the next build."""
+    _kept(scene, '{"rows_only": true}')
+    moved = "UPDATE hub.core_pull_facts SET base_ref = %s WHERE repo_id = %s AND number = %s"
+    [(base,)] = scene.desk.rows("SELECT base_ref FROM hub.core_pull_facts WHERE number = %s", NUMBER)
+    scene.desk.execute(moved, "another-base", scene.repo, NUMBER)
+    scene.turn()
+    assert scene.orders() == []
+    scene.desk.execute(moved, base, scene.repo, NUMBER)
+    scene.turn()
+    assert scene.carry() == ["checks", "format"]
+
+
 def release_into_main(scene: Scene) -> None:
     """The pull request is the release `staging` -> `main`, ready for review."""
     scene.branch("main", "f" * 40)
