@@ -3409,6 +3409,8 @@ covers that.
   - Kind: threshold
   - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
+    No login container starts with less than 512 MiB free (`src/agent_runner/login/memory.py` `low`, `LAST_MIB`, a plain bound of the device's memory).
+    How many automatic logins run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
   - Package: WP-25
 - ID: CR-22
   - Risk: low
@@ -6048,6 +6050,8 @@ covers that.
   - Items: CR-22
 - Module: `src/agent_runner/login/mailcode.py`
   - Items: CR-24
+- Module: `src/agent_runner/login/memory.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/pages.py`
   - Items: CR-25
 - Module: `src/agent_runner/login/profile.py`
@@ -6066,6 +6070,8 @@ covers that.
   - Items: none - terminal emulation only
 - Module: `src/agent_runner/login/setup_token.py`
   - Items: none - screen parsing only
+- Module: `src/agent_runner/login/slots.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/unattended.py`
   - Items: CR-23, CR-60
 - Module: `src/agent_runner/logrepeat.py`

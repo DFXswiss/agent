@@ -1,14 +1,16 @@
 """U-HUB-opssources (probe, ADR-4755): which addresses the hub may read, that it follows no redirect, reads no private
-address, sends no secret and takes no long answer, shares no connection between two environments and waits for no name
-server past its time, and what each answer of an environment says."""
+address, sends no secret and takes no long or packed answer, shares no connection between two environments and waits for
+no name server past its time, and what each answer of an environment says: a foreign, an incomplete and a contradictory
+one is never good."""
 
 from __future__ import annotations
 
 import asyncio
 import gzip
+import json
 import socket
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,6 +25,8 @@ from tests.platform.hub.opssources.conftest import PUBLIC
 NOW = datetime(2026, 12, 31, 11, 0, tzinfo=UTC)
 ORIGIN = "https://hub-a.example"
 LAST = "2026-12-31T03:00:00.000Z"
+HEALTHY = {"ok": True, "version": "1.0.0", "commit": "a" * 40}
+"""The `200` body of `GET /v1/health` (`contracts/api/health.response.json`)."""
 Handler = Callable[[httpx.Request], httpx.Response]
 Network = Callable[[Handler], None]
 
@@ -34,6 +38,17 @@ def v4(*octets: int) -> str:
 
 PRIVATE = v4(10, 0, 0, 1)
 LINK_LOCAL = "fe" + "80::1"
+
+
+def backup(status: str = "ok", without: str | None = None, **over: Any) -> dict[str, Any]:
+    """What `GET /v1/health/backup` says (`contracts/api/health-backup.response.json`), less the field `without`."""
+    times = {"last_success_at": LAST, "last_dump_at": LAST}
+    body = {"status": status, "reasons": [], **times, "generations_fit": 3.5, **over}
+    return {key: value for key, value in body.items() if key != without}
+
+
+def unhealthy(status: str, **over: Any) -> dict[str, Any]:
+    return {"error": "backup_unhealthy", "detail": backup(status, **over)}
 
 
 def read(origin: str = ORIGIN) -> dict[str, tuple[str, str, dict[str, Any]]]:
@@ -115,9 +130,7 @@ def test_a_healthy_environment_is_read_at_the_resolved_address_without_a_secret(
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        if request.url.path == probe.HEALTH_PATH:
-            return httpx.Response(200, json={"ok": True})
-        return httpx.Response(200, json={"status": "ok", "last_success_at": LAST})
+        return httpx.Response(200, json=HEALTHY if request.url.path == probe.HEALTH_PATH else backup())
 
     network(answer)
     assert read("https://hub-a.example:8443") == {
@@ -155,10 +168,27 @@ def test_another_refusal_of_the_hub_says_nothing_of_the_database(network: Networ
         httpx.Response(502, text="<html>bad gateway</html>"),
         httpx.Response(530, json=["x"]),
         httpx.Response(503, json={"error": 1}),
-        httpx.Response(200, json={"ok": False}),
+        # the JSON of a gateway: any error text, a code of the hub with another status or beside other fields, and a
+        # refusal the hub never gives on this route
+        httpx.Response(502, json={"error": "bad gateway"}),
+        httpx.Response(502, json={"error": "unavailable"}),
+        httpx.Response(503, json={"error": "upstream down"}),
+        httpx.Response(503, json={"error": "unavailable", "message": "no upstream"}),
+        httpx.Response(401, json={"error": "unauthorized"}),
+        httpx.Response(404, json={"error": "not_found"}),
+        # a positive word without the rest of the contract
+        httpx.Response(200, json={"ok": True}),
+        httpx.Response(200, json={"ok": True, "version": "1.0.0"}),
+        httpx.Response(200, json={"ok": True, "commit": "unknown"}),
+        httpx.Response(200, json={**HEALTHY, "version": 1}),
+        httpx.Response(200, json={**HEALTHY, "version": "1.0.0\n"}),
+        httpx.Response(200, json={**HEALTHY, "commit": "main"}),
+        httpx.Response(200, json={**HEALTHY, "ok": "true"}),
+        httpx.Response(200, json={**HEALTHY, "ok": False}),
+        httpx.Response(201, json=HEALTHY),
         httpx.Response(200, json={"error": "unavailable"}),
         httpx.Response(200, text="[" * 10_000),
-        httpx.Response(200, content=b'{"ok": true, "x": "' + b"a" * probe.MAX_BODY + b'"}'),
+        httpx.Response(200, json={**HEALTHY, "x": "a" * probe.MAX_BODY}),
         httpx.Response(302, headers={"location": "https://hub-b.example/v1/health"}),
     ],
 )
@@ -174,10 +204,52 @@ def test_an_answer_that_is_not_the_hub_s_is_unreachable(network: Network, answer
     assert set(seen) == {"hub-a.example"}  # a redirect is not followed
 
 
-def test_a_packed_answer_is_none_and_is_not_unpacked(network: Network) -> None:
-    packed = gzip.compress(b'{"ok": true}')
-    network(lambda request: httpx.Response(200, headers={"content-encoding": "gzip"}, content=packed))
+def test_a_good_backup_behind_an_address_that_is_not_the_hub_s_counts_for_nothing(network: Network) -> None:
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"ok": True} if request.url.path == probe.HEALTH_PATH else backup())
+
+    network(answer)
     assert read() == UNREACHABLE
+    assert asked == [probe.HEALTH_PATH]
+
+
+class Body(httpx.AsyncByteStream):
+    """A body that keeps what was read of it."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content, self.read, self.closed = content, b"", False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        self.read += self.content
+        yield self.content
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "GZIP", "br", "identity, gzip"])
+def test_a_packed_answer_is_none_and_is_neither_read_nor_unpacked(network: Network, encoding: str) -> None:
+    """Its body is a good one, so an answer that was unpacked would be green."""
+    plain = json.dumps(HEALTHY).encode()
+    sent: list[Body] = []
+
+    def respond(content: bytes, **headers: str) -> Handler:
+        def answer(request: httpx.Request) -> httpx.Response:
+            sent.append(Body(content))
+            return httpx.Response(200, headers=headers, stream=sent[-1])
+
+        return answer
+
+    network(respond(gzip.compress(plain), **{"content-encoding": encoding}))
+    assert read() == UNREACHABLE
+    assert [(body.read, body.closed) for body in sent] == [(b"", True)]
+    sent.clear()
+    network(respond(plain))
+    assert read()["hub"][:2] == ("ok", "green")
+    assert [body.read for body in sent] == [plain] * 2
 
 
 @pytest.mark.parametrize("failure", [httpx.ConnectError("x"), httpx.ReadTimeout("x"), OSError("x")])
@@ -197,7 +269,7 @@ def test_a_name_with_a_private_address_or_none_is_never_asked(
 
     def answer(request: httpx.Request) -> httpx.Response:
         asked.append(request)
-        return httpx.Response(200, json={"ok": True})
+        return httpx.Response(200, json=HEALTHY)
 
     async def resolve(host: str, port: int) -> list[str]:
         return addresses
@@ -240,7 +312,7 @@ class Connection(httpcore.AsyncMockStream):
     """One connection to the shared address: the name its TLS check was for and the hosts it was asked for."""
 
     def __init__(self) -> None:
-        body = b'{"ok": true}'
+        body = json.dumps(HEALTHY).encode()
         head = f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
         super().__init__([head.encode() + body] * 4)
         self.name: str | None = None
@@ -290,7 +362,7 @@ def test_an_unexpected_error_of_one_read_leaves_the_others(network: Network, mon
             raise broken
         return [PUBLIC]
 
-    network(lambda request: httpx.Response(200, json={"ok": True}))
+    network(lambda request: httpx.Response(200, json=HEALTHY))
     monkeypatch.setattr(probe, "resolve", resolve)
     first, second = asyncio.run(probe.probe([ORIGIN, "https://hub-b.example"], lambda: NOW))
     assert first is broken
@@ -310,6 +382,10 @@ def test_the_addresses_of_a_name_come_ipv4_first(monkeypatch: pytest.MonkeyPatch
     assert asyncio.run(probe.resolve("hub-a.example", 443)) == [PUBLIC, "::1"]
 
 
+GOOD = ("ok", "green", {"last_success_at": LAST})
+EARLIEST, LATEST = "2026-12-30T08:00:00.000Z", "2026-12-31T12:00:00.000Z"
+
+
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
@@ -317,21 +393,40 @@ def test_the_addresses_of_a_name_come_ipv4_first(monkeypatch: pytest.MonkeyPatch
         (Answer(200, None), ("unknown", "grey", {})),
         (Answer(404, {"error": "not_found"}), ("not_measured", "grey", {})),
         (Answer(404, {}), ("unknown", "grey", {})),
-        (Answer(200, {"status": "ok", "last_success_at": LAST}), ("ok", "green", {"last_success_at": LAST})),
-        (Answer(200, {"status": "ok", "last_success_at": None}), ("unknown", "grey", {})),
-        (Answer(200, {"status": "ok", "last_success_at": "yesterday"}), ("unknown", "grey", {})),
-        (
-            Answer(200, {"status": "degraded", "last_success_at": LAST}),
-            ("degraded", "yellow", {"last_success_at": LAST}),
-        ),
-        (Answer(200, {"status": "unknown"}), ("unknown", "grey", {})),
-        (Answer(200, {"status": "new"}), ("unknown", "grey", {})),
-        (Answer(200, {"status": 1}), ("unknown", "grey", {})),
-        (
-            Answer(503, {"error": "backup_unhealthy", "detail": {"status": "stale", "last_success_at": LAST}}),
-            ("stale", "red", {"last_success_at": LAST}),
-        ),
+        (Answer(200, backup()), GOOD),
+        (Answer(200, backup(reasons=["space_unknown"], last_dump_at=None, generations_fit=None)), GOOD),
+        (Answer(200, backup("degraded", reasons=["space_low"])), ("degraded", "yellow", {"last_success_at": LAST})),
+        (Answer(200, backup("unknown")), ("unknown", "grey", {})),
+        (Answer(200, backup("new")), ("unknown", "grey", {})),
+        (Answer(200, {**backup(), "status": 1}), ("unknown", "grey", {})),
+        # a healthy word without one of the fields of its contract, or with one that is none
+        *((Answer(200, backup(without=field)), ("unknown", "grey", {})) for field in backup()),
+        (Answer(200, backup(reasons="none")), ("unknown", "grey", {})),
+        (Answer(200, backup(reasons=[1])), ("unknown", "grey", {})),
+        (Answer(200, backup(reasons=["new"])), ("unknown", "grey", {})),
+        (Answer(200, backup(last_success_at=None)), ("unknown", "grey", {})),
+        (Answer(200, backup(last_success_at="yesterday")), ("unknown", "grey", {})),
+        (Answer(200, backup(last_dump_at="yesterday")), ("unknown", "grey", {})),
+        (Answer(200, backup(generations_fit=-1)), ("unknown", "grey", {})),
+        (Answer(200, backup(generations_fit=True)), ("unknown", "grey", {})),
+        # an answer that contradicts itself: the word against the status of the answer, its reasons and its times
+        (Answer(503, unhealthy("ok")), ("unknown", "grey", {})),
+        (Answer(503, unhealthy("degraded")), ("unknown", "grey", {})),
+        (Answer(200, backup("failed")), ("unknown", "grey", {})),
+        (Answer(200, backup("stale")), ("unknown", "grey", {})),
+        (Answer(200, backup(reasons=["last_run_failed"])), ("unknown", "grey", {})),
+        (Answer(200, backup(reasons=["space_low"])), ("unknown", "grey", {})),
+        (Answer(200, backup("degraded", reasons=["last_success_too_old"])), ("unknown", "grey", {})),
+        # 26 hours and one hour of slack before `NOW`, and one hour after it
+        (Answer(200, backup(last_success_at=EARLIEST)), ("ok", "green", {"last_success_at": EARLIEST})),
+        (Answer(200, backup(last_success_at="2026-12-30T07:59:59.999Z")), ("unknown", "grey", {})),
+        (Answer(200, backup("degraded", last_success_at="2026-12-30T07:59:59.999Z")), ("unknown", "grey", {})),
+        (Answer(200, backup(last_success_at=LATEST)), ("ok", "green", {"last_success_at": LATEST})),
+        (Answer(200, backup(last_success_at="2026-12-31T12:00:00.001Z")), ("unknown", "grey", {})),
+        (Answer(503, unhealthy("stale")), ("stale", "red", {"last_success_at": LAST})),
+        (Answer(503, unhealthy("unknown")), ("unknown", "grey", {"last_success_at": LAST})),
         (Answer(503, {"error": "backup_unhealthy", "detail": {"status": "failed"}}), ("failed", "red", {})),
+        (Answer(502, unhealthy("failed")), ("unknown", "grey", {})),
         (Answer(503, {"error": "backup_unhealthy"}), ("unknown", "grey", {})),
         (Answer(503, {"error": "unavailable"}), ("unknown", "grey", {})),
     ],

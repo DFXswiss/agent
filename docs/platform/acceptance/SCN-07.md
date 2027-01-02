@@ -19,7 +19,7 @@ watched like every instance of the run), model double `state.ok`, runners alive,
 (`agent-hub audit verify`), VMs of the run deleted (the monitoring VM by the spec and, on failure, by the cleanup).
 
 - Spec: E2E-15
-  - Evidence: The admin writes an org whiteboard entry; one turn renames the task (`task.set_title`: `operation.accepted/executing/succeeded`), reads the org whiteboard (`read.session.get_whiteboard`), is denied a Read outside the workspace (`hook.denied`, tool and rule only, no path) and requests an unknown type (`operation.rejected`, `unknown_type`).
+  - Evidence: The admin writes an org whiteboard entry; one turn renames the task (`task.set_title`: `operation.succeeded`), reads the org whiteboard (`read.session.get_whiteboard`), is denied a Read outside the workspace (`hook.denied`, tool and rule only, no path) and requests an unknown type (`operation.rejected`, `unknown_type`).
     Each of these rows has org, workgroup, task, session, device, actor, time, target and result (API); on the audit screen (filter by task) each shows time `HH:MM:SS.mmm`, actor, result, workgroup, task link, device and target; the session filter shows exactly the API's rows for that session.
     Every change row of the org (`event.append`, `event_id` = target) references a stored encrypted event that the admin decrypts (org and workgroup scopes, terminal events included); the title event and the whiteboard entry hold their canaries; event links lead to the task or session page.
     Read log: `read.org.audit`, `read.task`, `read.scope.events` (placed in the org by the hub) and the session's `read.session.get_whiteboard` are rows of the org and on the screen.

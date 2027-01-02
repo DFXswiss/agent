@@ -102,15 +102,49 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **An agent with full access is never restricted compared with its person** ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)): an agent to which its person has given full access can do everything on the platform that the person can do.
+  The platform never refuses, limits, delays or silently ignores an action of that agent that the person may do.
+  There are no exceptions: a step that only the person can do is a defect and a merge blocker, and no text permits one, whatever it says.
+  That an agent asks is never by itself a reason for a refusal or for another result.
+  The same action has the same effect, follow-up effects included: an event, a record or a setting of the agent counts wherever the same one of the person counts.
+  Never send a person to the web page, to a click or to another manual step for something they asked their agent to do.
+  Never let a command report success when a part of its effect was refused; it names the part and the reason.
+  Where a step is a WebAuthn gesture, the hub and any device that verifies the approval have to accept the agent's own signature, made with its key under full access.
+  Today the hub takes that signature for no gesture (`EXCEPTIONS` and `ORCHESTRATOR_EXCEPTIONS` in `src/agent_hub/agents/scope.py`): each such step is not opened yet.
+  Never copy or export a person's passkey or hardware key, never imitate a gesture, and never record an agent's act as the person's own gesture.
+  The agent has exactly its person's rights, never more and never another person's: a right the person lacks, the agent lacks.
+  Full access have the locally connected agent and the hosted orchestrator of the same person; an ordinary task session or subagent keeps its limits, and a revoked or replaced agent has no access.
+  The audit names the agent and its person, and the person can revoke the agent at any time; informing the person never delays or blocks an act.
+  The person is told at once of every security-relevant act of their agent (ADR-4749 section 2); the notice is not built for every such act yet.
+  A revocation ends the agent's access at once, with its open streams and screens, and deletes its sealed identity.
+  It also ends the device requests the agent signed, its open challenges and the acts it proved that nobody acted on yet ([ADR-4880](docs/platform/adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 4).
+  Of ADR-4749 section 7, the end of what the agent left open in the steps of groups B and C (merge requests, workflow starts, merge orders, releases of rules pull requests, deploy signatures) is not built yet.
+  It is built with the pull requests that open those groups (ADR-4749 section 4), and no such step counts as fully opened to the agent before it.
+  A step that is still to be opened is opened to the agent only together with both: the notice, and a revocation that ends what the agent left open in that step (ADR-4749 sections 2 and 7).
+  The person has to be told at once when their agent sets or revokes a grant into a release base or changes the merge freeze; the notice for these acts is not built yet (ADR-4749 section 2).
+  A person and their agent are one approver, never two, wherever a second one is asked for.
+  Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
+  Where this file or [REVIEW.md](REVIEW.md) names only a person for a step, the platform still never refuses that step to their agent with full access; when the agent is to take it, the working rules say.
+  They leave the merge into `main` to a person ([docs/a38.md](docs/a38.md#ready-and-who-merges), ADR-4749 section 2).
+  Where either file says that the platform refuses an agent such a step, it means a session or a subagent without full access.
+  What a third party or hardware outside the platform demands is named with the closest possible way (ADR-4749 section 6).
+  The steps the code still keeps for the person, each gesture it does not yet take as the agent's own signature among them, are defects, listed with the group that opens each in ADR-4749 section 4; never add one.
+  Parity is measured by the effect and not by the existence of a command: a new writing route comes with its case in the guard that runs the action once as the person and once as their agent.
 - **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every action available on agent.dfx.swiss to a locally connected agent is equally available to the hosted platform orchestrator, and vice versa.
   With the same user rights, resource, state and inputs, both have the same effective capabilities, scope, approval requirements and results.
   Connection origin alone never grants or denies a platform action.
   This applies to all existing and future reads, writes, administrative actions and tools.
   A missing tool, an extra manual step or delegation required only on one side is a parity defect.
-  Required personal confirmations and hardware-backed proofs remain equally enforced for both.
+  What a step asks for is the same for both.
+  The signature of an agent with full access replaces the personal confirmation of its person, for both alike, and nothing else (the rule above).
+  No personal confirmation the platform asks for is kept from such an agent; where the code still asks the person, the step is not opened yet (ADR-4749 section 4).
+  Required hardware-backed proofs remain equally enforced for both.
   It covers platform actions only (Agent API routes, agent tool commands and platform operations), for every agent program, Codex included, and not the functions of the local computer (ADR-1750 section 2).
   Never add a platform action, tool or step to one side only; offer it to both in the same change, or name the gap the change leaves.
-  Never close a gap by weakening a control: a personal confirmation or a hardware-backed proof (for DFX the per-device age keys and the YubiKeys) is required of both sides alike.
+  Never close a gap by opening a step to anybody but the person's own agents with full access, and never for one side only; the hardware-backed proofs of the devices (for DFX the per-device age keys and the YubiKeys) stay.
+  Such a proof is required of both sides alike, and neither side gets a path without it that the other lacks (ADR-1750 section 3, [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
+  It is never copied, exported or imitated.
+  What hardware outside the platform demands is no difference the platform makes, and the platform names the closest way (ADR-4749 section 6).
   Older restrictions that treat the two sides differently, ADR-1528 and the merge rules included, are implementation gaps listed in ADR-1750 section 4 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permanent exceptions and never a permission to go around a refusal.
 - **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
@@ -181,6 +215,18 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
   Only the owner changes the rule.
+- **A runner device manages its Lima VMs and nothing inside them** ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device has one subject, the Lima VMs of that device.
+  It creates, starts, stops and deletes a VM on the hub's order, measures the device and each VM from outside, and reports.
+  What runs inside a VM - a session, an agent, a command, a test - is never its subject.
+  Never let code that runs on the operating system of a device choose the VM of a session, judge whether a VM has room for a session, or admit, refuse, defer, queue, move, pass over or repeat a session.
+  The hub names the VM in every order that starts or continues a session, and the software inside the VM starts, runs, ends and reports its sessions and speaks to the hub itself.
+  An order that names no VM is refused as incomplete, never completed by a choice of the device.
+  For want of room a device refuses only the order to create or start a VM for which memory or disk is short at that moment; it names the measured figures and the figure the VM needs, and nothing in it names, weighs or ranks a session.
+  The licence limit of two macOS VMs per Mac stays as a limit of the VM (ADR-819 section 8).
+  Beside it stay the refusal of an incomplete or malformed order and the refusal of an order that fails the checks which protect the device against a dishonest hub (ADR-820 sections 3 and 4); neither weighs anything.
+  The hub's own check before it orders a VM counts what the refusal for want of room counts, so that this refusal is reached only when the device changed after its last report.
+  What still chooses or judges on a device today is an open deviation listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen): fixes of it are allowed, extending it is not, and it is no permission for new code.
+  No part of this rule and no step towards it is built behind a feature switch.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a VM is always self-contained; it makes no difference whether two VMs run on the same device or on two separate devices, and no element makes such a difference.
   It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
   The hub places each VM on its own on the least loaded eligible device, and when that device cannot admit it, gives that VM alone to another eligible device, automatically; it never moves the session or task for it.
@@ -200,7 +246,10 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The merge executor sends only the approved merge command for the exact checked head and the one merge of the base into exactly that head that ADR-1660 section 4, "The base is taken in", describes; it confirms success only through independently synchronized database facts.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
-  The owner's one exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+  The owner's exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+  The owner's addition of 2027-01-02 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 12, [ADR-4717](docs/platform/adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)): it is no violation when the Git mirror in the local network fetches the Git objects and refs of the covered repositories from GitHub and requests the access token for that.
+  The mirror stores and answers no data about pull requests, reviews or checks, and reads nothing else from GitHub; the addition does not decide whether the mirror is switched on.
+  The refs of pull request heads it fetches are Git refs that name commits, not such data.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): the hub gives no orders to a device that does not run the expected minimum version locally.
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
   A change that gives the runner something new raises `RUNNER_VERSION` and records why, with the kind `vm` or `rule`: in a raise file of its own (below), or in `runner_version.RAISES` for the released raises 2 to 11 and the raises a freeze moved there.
@@ -245,7 +294,12 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The one place where file contents the session read or wrote remain is the conversation a checkpoint carries: a checkpoint holds only what the hub needs to continue a session - the transcript (with its tool results and tool inputs) and the session metadata, encrypted -, never the workspace or a repository.
   By the owner's decision of 2026-12-26 the hub also keeps the read values of exactly two lists per core repository, its test runs and its response times, never the file itself and no other file ([ADR-2784](docs/platform/adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)).
   There is no other exception; only the owner changes the rule.
-  Work that git does not hold yet is pushed by the session (`github.commit`, `github.push`), not saved by the hub.
+  Changed by [E-112](docs/platform/KONZEPT.md#e-112) ([ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+  What git holds is kept there as a reference (repository, commit, path) and never as a second copy, and git data lies in the Git mirror.
+  The hub database still holds no copy of code: everything above holds unchanged for a checkpoint, an event, a journal record, a log, a result and every other object the hub stores.
+  Never build a second place that takes file contents of a session: the central store of ADR-5898 is the only one, and it stores nothing twice.
+  The central store is step 4 of ADR-5898 and the synchronization its step 8.
+  Until each of them is merged, work that git does not hold yet is pushed by the session (`github.commit`, `github.push`) and is not saved by the platform.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): every page of the web client, when it is opened, shows only data that is easy to understand, clearly arranged and professionally presented.
   Everything that does not meet this principle, such as a long list that needs scrolling, is a bug.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
@@ -385,7 +439,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Only a Review 1 of the current head without a defect lets its light checks start, and only when every one of them is green may a heavy run start.
   The light checks of a pull request that gets no review start without one (the exceptions of the CI start rule below, a pull request of result rows alone among them).
   Nobody goes around it by a start by hand; [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule, with the heads that keep Review 1.
-  Only a person's own start or re-run on the platform passes it over (**A person's own act** below).
+  Only a start or re-run on the platform by a person, or by their agent with full access on that person's word, passes it over (**A person's own act** below).
   The rows of the heavy runs follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there, also while nobody has judged them yet.
   It shows a commit status only once every due run has its row, so a missing status is never green ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   The commit that enters the rows changes only CSV files, which are no change: its head keeps its reviews and needs only the light checks again.
@@ -425,6 +479,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
   The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
+  In these lines on the label, an agent means a session, a subagent or a bot; the step left to a person is open to their agent with full access on that person's word as well.
+  The hub still refuses the operation whoever asks, because `refusal` of `src/agent_hub/operations/labels.py` takes no actor: a defect and no permission.
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
@@ -521,8 +577,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](docs/platform/adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)):
-  what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
-  This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths, agents and sessions, and a person as far as they do not pass it over here.
+  what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, and their agent with full access on that person's word, also past the platform's own conditions.
+  This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths and sessions, and a person and their agent with full access as far as they do not pass it over here.
+  It says what they are able to do; who merges into `main` stays as the working rule says (**Release flow** above).
   - The acts are to merge, mark ready, approve, close and reopen a pull request, to re-run a run and to start a workflow.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
@@ -533,8 +590,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
   - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
     GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
-  - Only the person gives such an act: in the browser, or by confirming with the passkey exactly the request their own local agent or hosted orchestrator asks for, which their browser then signs.
-    No session, no subagent and no automatic path gives one.
+  - The person gives such an act in the browser, and their agent with full access gives it on that person's word with its own signature, recorded as the agent's act.
+    The code still takes it from the person alone, who confirms with the passkey exactly the request their local agent or hosted orchestrator asks for and whose browser then signs: a defect to be opened (ADR-4749 section 4, group C), and no permission.
+    No session without full access, no subagent and no automatic path gives one.
   - It works for every repository the organization's GitHub connection reaches.
     In one the hub does not keep, no condition of the platform but the freeze exists, GitHub alone says who passes its rules, and nothing is written on a pull request into `main`, `master` or `staging`.
     The hub reads and shows nothing of such a repository before GitHub itself named the person's account for their token.
@@ -542,7 +600,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and the reviews of [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need).
   That section alone says which reviews these are and what decides it; no other text repeats either.
   A rules pull request also needs an admin's release of exactly its head, and a pull request that mixes rules documents with files that are no rules documents is not merged ([Rules documents](#rules-documents)).
-  Only **A person's own act** above passes over what this rule and the rules below ask for.
+  Only **A person's own act** above, given by the person or by their agent with full access, passes over what this rule and the rules below ask for.
   A heavy suite that did not run is no missing check: none runs in the CI.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (never in the CI)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
@@ -628,7 +686,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **The hub merges every finished pull request of an admin by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplements of 2026-12-24 and 2026-12-26; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)).
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
-  Every other pull request waits `not_admin`: a person merges it, an admin's merge order covers it, or an admin of the repository released it as a rules pull request ([Rules documents](#rules-documents)).
+  Every other pull request waits `not_admin`: a person merges it, or their agent with full access on that person's order, an admin's merge order covers it, or an admin of the repository released it as a rules pull request ([Rules documents](#rules-documents)).
   A pull request of a merge owner of the organization (a task they started created it, or, with no task, their own confirmed GitHub account opened it) the hub merges at once without the holds `not_admin`, `not_eligible` and `protected_path`.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
@@ -679,7 +737,11 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
     Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
-  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above.
+  - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with the opt-out, grants into a release base (`staging`, `main`) and the freeze; the hub refuses none of these to them (ADR-4749 section 4, B7).
+    The person has to be told at once of such a grant and of a change of the freeze by their agent; the notice for these acts is not built yet (ADR-4749 section 2).
+    An agent with full access takes the steps to production as its person does: approving a release, registering and removing an approval key, registering a deploy target, signing a deploy and creating the canary of a release.
+    It takes each with its own signature, the audit names the agent and its person, and the person is told at once.
+    This is not fully built yet and is built with group B (ADR-4749 section 4, B1 to B5); what is missing is a defect and no permission, and for **A person's own act** the mark stands there.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
@@ -700,9 +762,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   That person merges them on the pull request's page of the platform or on GitHub (**A person's own act** above).
   The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
-  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
+  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent that acts as a session never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
-  The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
+  A locally connected agent and the hosted orchestrator are no such session: each switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.
@@ -1026,7 +1088,7 @@ It is posted only once every one of these runs has its row: while a run is still
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
-Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
+Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, in a run of at most 3 minutes ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md)); everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in a part of `platform-pr-check` whose token only reads: a platform test in `platform consistency tests 1 of 2`, `2 of 2` or `platform tests`, a web test in `web checks and release build`.
 The job `check` runs no test itself; it is red unless every part is green, and every merge the platform makes into develop requires it, so the platform does not merge a pull request that breaks one.
@@ -1083,7 +1145,7 @@ The heavy runs happen outside the CI, in test VMs:
 `tests/platform/test_ci_start_rule.py` and `tests/platform/test_workflow_run_catalog.py` fail when a workflow or the hub's list starts a heavy suite again.
 
 On a pull request a heavy run starts only when Review 1 of its current head has no defect and every light check of that head is green ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
-A person's order to start one means that place in the order, not an earlier one; only the person's own start on the platform may come earlier (**A person's own act** above).
+A person's order to start one means that place in the order, not an earlier one; only a start on the platform by the person, or by their agent with full access on that person's word, may come earlier (**A person's own act** above).
 
 Before a heavy run is started, the newest result of the same run without the change is checked.
 If it is red, the run starts only when the fixes for its failures are in the exact commit to be tested: a fix merged into `develop` that the branch does not contain is no fix, and neither is an open draft.
@@ -1093,7 +1155,7 @@ A run whose red result is known in advance proves nothing and holds a test VM th
 The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
 The file names only `static`, which is light and starts by itself.
 No heavy check runs in the platform's CI, in no repository and on no order ([ADR-4552](docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs.
-`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for it.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) names it in the line of those that start nothing by themselves.
 A person with write access starts a light check again with a comment on the pull request:
 
 ```text
@@ -1169,8 +1231,10 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
-What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
-A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+How long a run of each workflow takes from its start to its end, on a pull request and on each long-lived branch, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone, with the total of each column.
+No run takes longer than 3 minutes and no total is more than 10 minutes; only the time of a deployment stands in round brackets and counts in neither.
+`scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json` and renews its times from recorded runs; nobody writes them by hand.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py`, that record and the table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
 `tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
@@ -1203,7 +1267,7 @@ The gate matches the repository, workflow, branch, requested commit in the run t
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 From the merge of #4983 on, one bounded re-run on `develop`, `staging` and `main` themselves is left to no person: when a light check there failed by the infrastructure, without a result of its own, the hub runs its failed jobs again, once per commit and workflow.
 Every other retry stays as this section says, and no retry starts a heavy check in the CI.
-A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
+A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform or has their agent with full access do so (**A person's own act** above).
 For such a failure it looks first whether the pull request's text names the same cause already.
 When it does not, the session writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
 The first line of the message of that commit is exactly this sentence, with the failed SHA: `New head for the failed checks of <SHA>.`
@@ -1362,7 +1426,7 @@ Ready for review requires all of:
    The platform never takes that step without the reviews Ready needs ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless these reviews of exactly the current head exist without an open merge blocker.
    A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head, or that the hub carried over to it, count as such (ADR-1525 and ADR-2930, point 2).
    For Ready through the platform `one_review_authors` waives no Review 2.
-   Only a person marks a draft ready past these reviews, on the pull request's page (**A person's own act** above).
+   Only a person, or their agent with full access on that person's word, marks a draft ready past these reviews (**A person's own act** above).
    Who marks ready is no condition ([ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): the authoring task's session takes the finished draft out of draft itself, also where the trusted .github/pr-guard.json sets `lifecycle.auto_ready` (as here); no person's click is needed.
    The pull requests of a task are always opened as drafts (`new_pull_not_draft`); only the release pull requests of the CI controller (ADR-1298 decision 6) and `staging` -> `main` of the release automation are not.
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.

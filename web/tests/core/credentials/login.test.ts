@@ -152,6 +152,15 @@ describe('loginProgress', () => {
     });
   });
 
+  it('shows the place of a login that waits for its device until the first step or the end', () => {
+    const waits = { since: 5, place: 2 };
+    expect(loginProgress({ ...view('pending', []), waits }, null)).toEqual({ step: 'queued', since: 5, place: 2 });
+    expect(loginProgress({ ...view('pending', []), waits: null }, null)).toEqual({ step: 'waiting' });
+    const progress = ok(1, { step: 'progress', stage: 'browser_started' });
+    expect(loginProgress({ ...view('delivered', [progress]), waits }, null)).toMatchObject({ step: 'progress' });
+    expect(loginProgress({ ...view('expired', []), waits }, null)).toEqual({ step: 'failed', code: 'timeout' });
+  });
+
   it('shows the automation progress and its fallback to the relay', () => {
     const progress = ok(1, { step: 'progress', stage: 'magic_link_received' });
     expect(loginProgress(view('delivered', [progress]), null)).toEqual({
