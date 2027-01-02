@@ -1,10 +1,11 @@
 """Sandbox self-test (docs/platform/spec/05-runner.md section 4.5, ADR-008); runs as root inside the guest.
 
 Runs when a golden image is built (VM-01), so also for every new guest version; a VM cloned from it on demand does
-not run it again - never on the hot path. It creates a throw-away session (user in 20000-29999, directories, harness file) next to a second
-"other" session, starts ``probe.py`` in a unit with exactly the properties of a session (``unit.systemd_run``)
-under the session's Landlock rules, compares every observation with ``probe.EXPECTED`` and removes both sessions
-again. A failed self-test ends the build (``golden_smoke_failed``), so no VM is ever cloned from that image.
+not run it again - never on the hot path. It creates a throw-away session (user in 20000-29999, directories,
+harness file) next to a second "other" session, starts ``probe.py`` in a unit with exactly the properties of a
+session (``unit.systemd_run``) under the session's Landlock rules, compares every observation with
+``probe.EXPECTED`` and removes both sessions again. A failed self-test ends the build (``golden_smoke_failed``),
+so no VM is ever cloned from that image.
 
 Command line (prints the result JSON, exit 0 when it passed, 1 otherwise)::
 
