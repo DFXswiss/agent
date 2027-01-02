@@ -153,7 +153,7 @@ def _figures(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPat
 
 
 def _counts(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
-    monkeypatch.setattr(counts, "store", lambda connection, org, now, records: 3)
+    monkeypatch.setattr(counts, "store", lambda connection, org, now, records: [None])
     return counts._count(_context(pool, clock), FIGURES_ORG, records=False)
 
 
@@ -163,7 +163,7 @@ PLACES: dict[str, tuple[Place, str, tuple[Any, ...], str, Any]] = {
     # name: the place, the statement another session takes the lock with, its parameters, the owner, the result
     "fleet_answer": (_fleet, ONE_KEY, (fleet_store.LOCK_KEY,), "platform.fleet_answer", ("failed", 1.0)),
     "glance.stages": (_glance, ONE_KEY, (check.LOCK_KEY,), "glance.stages", []),
-    "pulls.counts": (_counts, counts.LOCK, (FIGURES_ORG,), "pulls.counts", 3),
+    "pulls.counts": (_counts, counts.LOCK, (FIGURES_ORG,), "pulls.counts", [None]),
     "pulls.shown": (_figures, shown.LOCK, (FIGURES_ORG,), "pulls.shown", "written"),
     "release.overview": (_overview, ONE_KEY, (overview.LOCK_KEY,), "release.overview", 0),
     "pr_outcomes_compare": (_outcomes, ONE_KEY, (hub_outcomes.LOCK_KEY,), hub_outcomes.JOB, WALKED),

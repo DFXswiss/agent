@@ -29,7 +29,7 @@ def new_id(at: datetime) -> str:
 def count(connection: Any, now: datetime, *, records: bool = False) -> int:
     """What the job `pulls.counts` stores of every organization; how many rows changed."""
     orgs = connection.execute(counts.ORGS).fetchall()
-    return sum(counts.store(connection, org, now, records=records) for (org,) in orgs)
+    return sum(len(counts.store(connection, org, now, records=records)) for (org,) in orgs)
 
 
 class Seed:

@@ -7,7 +7,8 @@ Red on the old state: neither the job nor the table existed; every request count
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -20,6 +21,7 @@ from agent_hub.evaluation import decide
 from agent_hub.features import RECORDS_DECIDE, Switches
 from agent_hub.http import timing
 from agent_hub.pulls import counts, frames, read, told
+from agent_hub.stream.publish import Audience
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
@@ -152,7 +154,7 @@ def test_an_older_snapshot_never_replaces_the_count_of_another_hub(
     framed.clear()
     store = counts.store
 
-    def overtaken(connection: Connection, *args: Any, **kwargs: Any) -> int:
+    def overtaken(connection: Connection, *args: Any, **kwargs: Any) -> list[UUID | None]:
         connection.execute("SELECT 1 FROM hub.core_pull LIMIT 1").fetchone()  # this hub's snapshot is taken
         seed.run("UPDATE hub.core_pull SET state = 'open', closed_at = NULL", {})
         with monkeypatch.context() as patch:
@@ -234,6 +236,152 @@ def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
         counts.run_job(hub)
         counts.run_job(hub)
         assert lost() == []  # an event began it
+
+
+def _tell_all(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
+    """Every frame `pulls` of the job: to what kind of receiver, to which one and the organization it names."""
+    told_to: list[tuple[str, str, str]] = []
+
+    def publish(audience: Audience, frame: str, data: Any) -> None:
+        assert frame == frames.FRAME
+        told_to.append((audience.kind, str(audience.id), data["org_id"]))
+
+    monkeypatch.setattr(frames, "publish", publish)
+    return told_to
+
+
+@pytest.mark.usefixtures("woken")
+def test_what_one_person_ignores_makes_no_page_of_another_one_read_again(
+    seed: Quiet, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: a change of one person's own counts went to the whole organization, so one who ignored pull requests
+    all the time had the pages of everybody else read again and again."""
+    told_to = _tell_all(monkeypatch)
+    repo = seed.repo("invented/one")
+    pulls = [seed.pull(repo, number) for number in (1, 2)]
+    hub = context(seed.pool, clock)
+    counts.run_job(hub)
+    assert told_to == [("org", ORG, ORG)]
+    told_to.clear()
+    seed.ignore(pulls[0])
+    assert counts.run_job(hub) == 2  # the person's row of the repository and the one of all of them
+    assert opened(seed.pool, PERSON) == (1, 1, 1)
+    assert told_to == [("user", str(PERSON), ORG)]
+    told_to.clear()
+    seed.ignore(pulls[1], user_id=NOBODY)
+    seed.pull(repo, 3)  # a count of everybody changed as well: one frame for all of them
+    counts.run_job(hub)
+    assert told_to == [("org", ORG, ORG)]
+
+
+@pytest.mark.usefixtures("framed")
+def test_an_organization_a_timed_pass_could_not_count_is_logged_by_the_pass_that_counts_it(
+    seed: Quiet,
+    clock: FixedClock,
+    *,
+    writer: Connection,
+    woken: list[tuple[str, float]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An event of another organization wakes the job before the other hub gives the first one back. Red before: that
+    pass is no timed one, so what it made up for showed nowhere."""
+    repo = seed.repo("invented/one")
+    other = Quiet(seed.pool, OTHER, seed.now)
+    far = other.repo("invented/two")
+    hub = context(seed.pool, clock)
+    counts.run_job(hub)
+    seed.pull(repo, 1)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        with counts.held(writer, UUID(ORG)):
+            counts.run_job(hub)  # the timer alone began it
+            other.pull(far, 1)
+            woken.append((counts.JOB.name, 0.0))
+            counts.run_job(hub)
+        assert opened(seed.pool, org=OTHER) == (1, 1, 0)
+        assert [one for one in caplog.records if "defect of the event path" in one.getMessage()] == []
+        woken.append((counts.JOB.name, 0.0))
+        counts.run_job(hub)
+        assert opened(seed.pool) == (1, 1, 0)
+        [line] = [one.getMessage() for one in caplog.records if "defect of the event path" in one.getMessage()]
+    assert f"org={ORG} " in line
+    assert counts.WATCH.timed == set()
+
+
+@pytest.mark.usefixtures("framed", "woken")
+def test_the_pass_for_an_organization_left_to_another_hub_counts_that_one_alone(
+    seed: Quiet,
+    clock: FixedClock,
+    *,
+    writer: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Red before: every organization was counted again each 0.1 s while another hub held one. The safety net of the
+    others stays: after the interval the pass counts each of them, and says what it made up for."""
+    seed.repo("invented/one")
+    other = Quiet(seed.pool, OTHER, seed.now)
+    far = other.repo("invented/two")
+    hub = context(seed.pool, clock)
+    counted: list[str] = []
+    store = counts.store
+
+    def noted(connection: Connection, org: Any, *args: Any, **kwargs: Any) -> Any:
+        counted.append(str(org))
+        return store(connection, org, *args, **kwargs)
+
+    monkeypatch.setattr(counts, "store", noted)
+    with counts.held(writer, UUID(ORG)):
+        counts.run_job(hub)
+        assert counted == [OTHER]
+        other.pull(far, 1)
+        counts.run_job(hub)
+        assert counted == [OTHER]
+        clock.advance(counts.INTERVAL_SECONDS)
+        with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+            counts.run_job(hub)
+        assert counted == [OTHER, OTHER]
+        assert [f"org={OTHER} " in one.getMessage() for one in caplog.records] == [True]
+    counted.clear()
+    counts.run_job(hub)
+    assert counted == [ORG]
+    counts.run_job(hub)
+    assert counted == [ORG, ORG, OTHER]
+
+
+class ExitFails:
+    """A connection whose first transaction fails on its exit, after its statements were carried out."""
+
+    def __init__(self, real: Connection) -> None:
+        self.real, self.failed = real, False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real, name)
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        with self.real.transaction():
+            yield
+        if not self.failed:
+            self.failed = True
+            raise psycopg.OperationalError("invented")
+
+
+def test_a_lock_whose_own_transaction_fails_is_given_back(
+    seed: Quiet, clock: FixedClock, *, writer: Connection, hub_pool: ConnectionPool[Connection]
+) -> None:
+    """Red before: the connection went back to the pool with the lock of its session, and no other hub counted the
+    organization until that connection ended."""
+
+    class Lending:
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            with hub_pool.connection() as real:
+                yield ExitFails(real)
+
+    with pytest.raises(psycopg.OperationalError, match="invented"):
+        counts._count(context(Lending(), clock), UUID(ORG), records=False)
+    with counts.held(writer, UUID(ORG)):  # another session gets it at once
+        pass
 
 
 def test_what_an_event_announced_or_outdated_begins_the_next_pass(monkeypatch: pytest.MonkeyPatch) -> None:

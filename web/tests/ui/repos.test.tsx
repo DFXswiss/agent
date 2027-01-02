@@ -755,7 +755,7 @@ describe('a repository', () => {
     expect(screen.getByTestId('repos.repo.facts')).toHaveTextContent('Open');
   });
 
-  it('drops the failure of a first page a newer read replaced', async () => {
+  it('reads the list once more after a first page that failed while a live frame came', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: { fail?: () => void } = {};
@@ -771,13 +771,12 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await waitFor(() => expect(held.fail).toBeDefined());
     act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(reads).toBe(1); // the one that runs comes to its end first
+    act(() => held.fail!());
     await screen.findAllByTestId('repos.pull');
-    await act(async () => {
-      held.fail!();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
     expect(screen.queryByTestId('repos.failed')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
+    expect(reads).toBe(2);
   });
 
   it('says that the open issues of a repository were never read', async () => {
@@ -924,7 +923,7 @@ describe('a repository', () => {
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['7']);
   });
 
-  it('keeps the rows while a live frame reads them again, and reads no further page after their old end', async () => {
+  it('keeps the rows while a live frame reads them again, and reads a page asked for then after their new end', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const cursor = (n: number) => `0190f000-0000-7000-8000-0000000b000${n}`;
@@ -962,10 +961,8 @@ describe('a repository', () => {
       held.frame!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(numbers()).toEqual(['1', '3']);
-    await more();
+    await waitFor(() => expect(numbers()).toEqual(['1', '3', '4']));
     expect(further).toEqual([cursor(3)]);
-    expect(numbers()).toEqual(['1', '3', '4']);
   });
 
   it('reads further pages again once the first page of a live frame arrived', async () => {

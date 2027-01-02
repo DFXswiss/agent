@@ -36,15 +36,16 @@ It begins at once after the events that change its answer (`wake`): a changed de
 or a review record announced or outdated (`agent_hub.pulls.told`). Two things have no event of their own, so the pass
 orders the one that follows: the age of the facts, for the moment the next ones end, at once where that moment passed
 while it read them (`_order`), and a row it skipped, `RETRY_SECONDS` later. The interval is only the safety net: what a
-pass finds that the timer alone began is logged as a defect of the event path right after its commit (`LOST`, KONZEPT
-E-105), whatever wakes the job afterwards.
+pass finds that the timer alone began is logged as a defect of the event path right after the commit that repairs it
+(`LOST`, KONZEPT E-105), whatever wakes the job in between: a row such a pass found and could not store is remembered
+by its pull request until the pass that stores it (`_Watch.found`).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
@@ -269,6 +270,9 @@ class _Watch:
     """The end of some facts a pass is ordered for."""
     owed: bool = False
     """The pass that comes next has the cause of an event already: the one before skipped a row, or it failed."""
+    found: set[tuple[UUID, int]] = field(default_factory=set)
+    """The pull requests whose changed hold a timed pass found and no pass has stored yet: the pass that stores one
+    logs it, also when an event of something else began that pass."""
 
 
 WATCH = _Watch()
@@ -334,27 +338,33 @@ def run_job(context: Any) -> int:
     hub = of_hub(context)
     after = decide.FIRST
     stored = 0
-    skipped = False
+    left: set[tuple[UUID, int]] = set()
     while True:
         now = context.clock()
         with transaction(context.pool) as connection:
             connection.execute(overview.NO_JIT)
             changed, last, times = page(connection, asked(hub, now), after)
         _order(times, now, context.clock())
+        if timed:
+            WATCH.found.update(item.key for item in changed)
         for start in range(0, len(changed), WRITE_ROWS):
             items = changed[start : start + WRITE_ROWS]
             with transaction(context.pool) as connection:
                 written = write(connection, items)
+            keys = {item.key for item in written}
+            lost = [key for key in sorted(keys) if key in WATCH.found]
+            if lost:
+                LOG.warning(LOST, *lost[0], len(lost) - 1)
+            WATCH.found -= keys
+            left.update(item.key for item in items if item.key not in keys)
             if written:
                 _tell(written)
                 stored += len(written)
-                if timed:
-                    LOG.warning(LOST, *written[0].key, len(written) - 1)
-            skipped = skipped or len(written) < len(items)
         if last is None:
             break
         after = (last[2], last[3])
-    WATCH.owed = skipped and not timed
-    if skipped:
+    WATCH.found &= left  # the others were stored, or their hold is the stored one again: nothing is left to repair
+    WATCH.owed = bool(left) and not timed
+    if left:
         _wake(RETRY_SECONDS)  # what the writer that held the row changed, or what it kept from being stored
     return stored

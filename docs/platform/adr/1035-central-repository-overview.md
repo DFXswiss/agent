@@ -283,6 +283,7 @@ The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of
 - They are audited as `pull_ignore.add` and `pull_ignore.remove`; the list is the read `read.org.pull_ignores`.
 - The reads of ADR-1137 section 7 are the caller's: `GET /v1/orgs/{org}/pulls/summary` leaves the caller's ignored open pull requests out of the counts and totals and names per repository and in total how many it left out (`ignored`); the counts are thereby per person, and the hub still counts them (rule [E-58](../KONZEPT.md#e-58)).
   Since 2027-01-01 it counts them before the request ([E-101](../KONZEPT.md#e-101)): a person who ignores a pull request has stored counts of their own (`hub.core_pull_count`), and a change of the ignore list is counted at once.
+  Such a change sends the frame `pulls` to that person alone, since nobody else reads those counts: what one person ignores makes no page of another one read again.
 - `GET /v1/orgs/{org}/pulls` and `GET /v1/orgs/{org}/pulls/changes` leave them out with `ignored=0`, the default, and list only them with `ignored=1` (the list: release or not, unless `release` or `class` says otherwise), in the statement itself, so a page, `more` and `next` count only what the caller gets.
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers an ignored pull request as well; every pull request says whether the caller ignores it (`ignored`).
 - `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` names a pull request by its repository and number.

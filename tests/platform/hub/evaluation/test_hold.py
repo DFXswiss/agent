@@ -27,7 +27,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, review_source, told
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.decisions import EARLIER, JUDGE, NO_EXECUTOR, UNJUDGED, UNREAD, judge
-from tests.platform.hub.pulls.routes.support import SHA_B, Seed
+from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.quiet import quiet
 
 Connection = psycopg.Connection[Any]
@@ -339,6 +339,57 @@ def test_a_row_another_writer_holds_is_stored_right_after_it(
         assert hold.run_job(hub) == 0
     assert hold.run_job(hub) == 1
     assert "defect of the event path" in caplog.text
+
+
+@pytest.mark.usefixtures("executor", "framed")
+def test_a_row_a_timed_pass_found_and_skipped_is_logged_by_the_pass_that_stores_it(
+    seed: Seed,
+    clock: FixedClock,
+    *,
+    writer: Connection,
+    woken: list[tuple[str, float]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Events of other organizations wake the job before the row is free, twice here. Red before: each of their passes
+    is no timed one, so the one that stored the row logged nothing."""
+    first = judged(seed, 1)
+    judged(seed, 2)
+    hub = context(seed.pool, clock)
+    hold.run_job(hub)
+
+    def lost() -> list[str]:
+        found = [record.getMessage() for record in caplog.records]
+        return [line for line in found if "defect of the event path" in line]
+
+    seed.run("UPDATE hub.core_pull_decision SET rule_version = 'mp-before' WHERE number = 1", {})
+    with caplog.at_level(logging.WARNING, logger="agent_hub.evaluation"):
+        with writer.transaction():
+            writer.execute("UPDATE hub.core_pull SET labels = ARRAY['held'] WHERE number = 1")
+            assert hold.run_job(hub) == 0  # the timer alone began it: it finds the row and skips it
+            woken.append((hold.JOB, 0.0))
+            assert hold.run_job(hub) == 0
+            assert lost() == []  # nothing is repaired yet
+        # an event changes the other one meanwhile: that one is no lost event
+        seed.run("UPDATE hub.core_pull_decision SET rule_version = 'mp-before' WHERE number = 2", {})
+        woken.append((hold.JOB, 0.0))
+        assert hold.run_job(hub) == 2
+        [line] = lost()
+        assert f"repo={first} number=1 and 0 more" in line
+        assert hold.WATCH.found == set()
+        # a row whose hold is the stored one again is forgotten: what an event changes later is no lost event
+        caplog.clear()
+        judge_head = "UPDATE hub.core_pull_decision SET head_sha = %(sha)s, assessed_sha = %(sha)s WHERE number = 1"
+        seed.run(judge_head, {"sha": SHA_B})
+        with writer.transaction():
+            writer.execute("UPDATE hub.core_pull SET labels = ARRAY['held again'] WHERE number = 1")
+            assert hold.run_job(hub) == 0
+        assert len(hold.WATCH.found) == 1
+        seed.run(judge_head, {"sha": SHA_A})
+        assert hold.run_job(hub) == 0
+        seed.run(judge_head, {"sha": SHA_B})
+        woken.append((hold.JOB, 0.0))
+        assert hold.run_job(hub) == 1
+        assert lost() == []
 
 
 @pytest.mark.usefixtures("executor", "framed")

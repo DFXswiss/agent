@@ -113,7 +113,7 @@ def test_the_counts_filled_in_are_the_ones_the_job_counts(hub_db: HubDatabase, t
         assert filled[2][1] == 26
         with writer.transaction():
             writer.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            assert counts.store(writer, org, FIXED_NOW, records=True) == 0
+            assert counts.store(writer, org, FIXED_NOW, records=True) == []
         assert writer.execute(FIGURES).fetchall() == filled
 
 

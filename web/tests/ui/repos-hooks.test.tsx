@@ -1,6 +1,7 @@
-// U-WEB-ui-repos-hooks (ADR-1137 section 7): the reads of the repository overview drop the answer of a read that a
-// newer one replaced - a success as well as a failure - and the pull requests page on with `next` and starts over on a
-// frame `pulls`: the reads are controlled promises here, and each is settled explicitly before the state is looked at.
+// U-WEB-ui-repos-hooks (ADR-1137 section 7, KONZEPT E-105): one read of a filter runs at a time, to its end, and
+// its answer is shown; the frames `pulls` that come meanwhile are one more read after it, so frames faster than the hub's
+// answers keep nothing from the page. The answer for another filter than the one shown is dropped, and the pull requests
+// page on with `next`. The reads are controlled promises here, and each is settled explicitly.
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -58,21 +59,59 @@ async function settle(work: () => void) {
   });
 }
 
+/** More frames than the answers below: each comes while a read runs. */
+const FRAMES = [1, 2, 3];
+
 describe('the read of the summary', () => {
-  it.each([
-    ['a success', (read: Read<RepoSummary>) => read.resolve(OLDER)],
-    ['a failure', (read: Read<RepoSummary>) => read.reject(new Error('unavailable'))],
-  ])('drops %s of a read that a newer one replaced', async (_name, finish) => {
+  it('shows every answer while frames come faster than the hub answers, and reads once more after the last', async () => {
     summaries.length = 0;
     const t = await taskWorld();
     const { result } = renderHook(() => useSummary(t.org), { wrapper: wrapper(t) });
-    expect(summaries).toHaveLength(1);
+    for (const turn of FRAMES) {
+      for (let frame = 0; frame < 3; frame += 1) act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(summaries).toHaveLength(turn); // the one that runs: no second one beside it
+      const summary = { ...EMPTY, blocked: turn };
+      await settle(() => summaries[turn - 1]!.resolve(summary));
+      expect(result.current.status).toMatchObject({ kind: 'ready', summary });
+    }
+    expect(summaries).toHaveLength(FRAMES.length + 1);
+    await settle(() => summaries[FRAMES.length]!.resolve(EMPTY));
+    expect(result.current.status).toMatchObject({ kind: 'ready', summary: EMPTY });
+    expect(summaries).toHaveLength(FRAMES.length + 1); // no frame since: nothing more to read
+  });
+
+  it('reads once more after a read that failed while a frame came', async () => {
+    summaries.length = 0;
+    const t = await taskWorld();
+    const { result } = renderHook(() => useSummary(t.org), { wrapper: wrapper(t) });
     act(() => frames.pulls(t.store, { org_id: t.org }));
+    await settle(() => summaries[0]!.reject(new Error('unavailable')));
+    expect(result.current.status).toMatchObject({ kind: 'error' });
+    await settle(() => summaries[1]!.resolve(EMPTY));
+    expect(result.current.status).toMatchObject({ kind: 'ready', summary: EMPTY });
+  });
+
+  it.each([
+    ['a success', (read: Read<RepoSummary>) => read.resolve(OLDER)],
+    ['a failure', (read: Read<RepoSummary>) => read.reject(new Error('unavailable'))],
+  ])('reads another filter at once and drops %s of the one before', async (_name, finish) => {
+    summaries.length = 0;
+    const t = await taskWorld();
+    const { result, rerender, unmount } = renderHook(({ repo }) => useSummary(t.org, { repo }), {
+      wrapper: wrapper(t),
+      initialProps: { repo: 'a/b' },
+    });
+    rerender({ repo: 'a/c' });
     expect(summaries).toHaveLength(2);
     await settle(() => summaries[1]!.resolve(EMPTY));
-    expect(result.current.status).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+    expect(result.current.status).toMatchObject({ kind: 'ready', summary: EMPTY });
     await settle(() => finish(summaries[0]!));
-    expect(result.current.status).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+    expect(result.current.status).toMatchObject({ kind: 'ready', summary: EMPTY });
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    unmount();
+    await settle(() => summaries[2]!.resolve(OLDER));
+    expect(summaries).toHaveLength(3); // the page is left: what was still to read is not
   });
 });
 
@@ -179,24 +218,103 @@ describe('the read of the pull requests', () => {
     expect(result.current.status).toMatchObject({ pulls: [pull(1), pull(2)], failed: false });
   });
 
-  it('drops the next page when a frame replaced the read', async () => {
+  it('shows every answer while frames come faster than the hub answers, and reads once more after the last', async () => {
+    pages.length = 0;
+    const t = await taskWorld();
+    const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+    for (const turn of FRAMES) {
+      for (let frame = 0; frame < 3; frame += 1) act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(pages).toHaveLength(turn);
+      await settle(() => pages[turn - 1]!.resolve({ pulls: [pull(turn)], next: null, total: null }));
+      expect(result.current.status).toMatchObject({ kind: 'ready', pulls: [pull(turn)] });
+    }
+    await settle(() => pages[FRAMES.length]!.resolve({ pulls: [pull(9)], next: null, total: null }));
+    expect(result.current.status).toMatchObject({ kind: 'ready', pulls: [pull(9)] });
+    expect(pages).toHaveLength(FRAMES.length + 1);
+  });
+
+  it('shows the next page although a frame came while it was read, and then reads the list again', async () => {
+    pages.length = 0;
+    const t = await taskWorld();
+    const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b', limit: 2 }), { wrapper: wrapper(t) });
+    await settle(() => pages[0]!.resolve({ pulls: [pull(4), pull(3)], next: 'p3', total: null }));
+    act(() => result.current.loadMore());
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(pages).toHaveLength(2);
+    // the third moved down meanwhile: it is on both pages and stands in the list once
+    await settle(() => pages[1]!.resolve({ pulls: [pull(3), pull(2)], next: 'p2', total: null }));
+    expect(result.current.status).toMatchObject({ pulls: [pull(4), pull(3), pull(2)], next: 'p2', more: false });
+    expect(pages[2]!.query).not.toHaveProperty('after');
+    await settle(() => pages[2]!.resolve({ pulls: [pull(5), pull(4)], next: 'p4', total: null }));
+    await settle(() => pages[3]!.resolve({ pulls: [pull(3), pull(2)], next: null, total: null }));
+    expect(result.current.status).toMatchObject({ pulls: [pull(5), pull(4), pull(3), pull(2)], next: null });
+  });
+
+  it('reads the next page asked for while the list is read right after it, before the frames that came', async () => {
     pages.length = 0;
     const t = await taskWorld();
     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
     await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
     act(() => result.current.loadMore());
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await settle(() => pages[2]!.resolve({ pulls: [pull(9)], next: null, total: null }));
-    await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null, total: null }));
-    expect(result.current.status).toEqual({
-      kind: 'ready',
-      pulls: [pull(9)],
-      next: null,
-      total: null,
-      more: false,
-      failed: false,
+    expect(pages).toHaveLength(2);
+    expect(result.current.status).toMatchObject({ pulls: [pull(1)], more: true });
+    await settle(() => pages[1]!.resolve({ pulls: [pull(8)], next: 'p8', total: null }));
+    expect(result.current.status).toMatchObject({ pulls: [pull(8)], more: true });
+    expect(pages[2]!.query).toMatchObject({ after: 'p8' });
+    await settle(() => pages[2]!.resolve({ pulls: [pull(7)], next: null, total: null }));
+    expect(result.current.status).toMatchObject({ pulls: [pull(8), pull(7)], next: null, more: false });
+    expect(pages[3]!.query).not.toHaveProperty('after');
+  });
+
+  it('asks for no further page where the list read meanwhile has none, or its read failed', async () => {
+    for (const answer of ['the end', 'a failure']) {
+      pages.length = 0;
+      const t = await taskWorld();
+      const { result, unmount } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+      await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      act(() => result.current.loadMore());
+      await settle(() =>
+        answer === 'the end'
+          ? pages[1]!.resolve({ pulls: [pull(1)], next: null, total: null })
+          : pages[1]!.reject(new Error('unavailable')),
+      );
+      expect(result.current.status).toMatchObject(answer === 'the end' ? { more: false } : { kind: 'error' });
+      expect(pages).toHaveLength(2);
+      if (answer === 'a failure') {
+        act(() => result.current.reload());
+        expect(result.current.status).toEqual({ kind: 'loading' });
+        await settle(() => pages[2]!.resolve({ pulls: [pull(2)], next: null, total: null }));
+        expect(result.current.status).toMatchObject({ kind: 'ready', pulls: [pull(2)] });
+      }
+      unmount();
+    }
+  });
+
+  it.each([
+    ['a success', (read: Read<PullPage>) => read.resolve({ pulls: [pull(2)], next: null, total: null })],
+    ['a failure', (read: Read<PullPage>) => read.reject(new Error('late'))],
+  ])('reads another filter at once and drops %s of the next page and of the list before', async (_name, finish) => {
+    pages.length = 0;
+    const t = await taskWorld();
+    const { result, rerender } = renderHook(({ cls }) => usePulls(t.org, { repo: 'a/b', cls }), {
+      wrapper: wrapper(t),
+      initialProps: { cls: 'draft' },
     });
-    await settle(() => pages[1]!.reject(new Error('late')));
-    expect(result.current.status).toMatchObject({ kind: 'ready' });
+    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1', total: null }));
+    const before = result.current.loadMore;
+    act(() => before());
+    rerender({ cls: 'red' });
+    expect(result.current.status).toEqual({ kind: 'loading' });
+    act(() => before()); // of the list that is gone
+    expect(pages).toHaveLength(3);
+    rerender({ cls: 'waiting' });
+    expect(pages).toHaveLength(4);
+    await settle(() => pages[3]!.resolve({ pulls: [pull(9)], next: null, total: null }));
+    await settle(() => finish(pages[1]!));
+    await settle(() => finish(pages[2]!));
+    expect(result.current.status).toMatchObject({ kind: 'ready', pulls: [pull(9)], more: false, failed: false });
   });
 });
