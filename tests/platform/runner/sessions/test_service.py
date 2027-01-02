@@ -602,6 +602,61 @@ def test_children_left_running_in_a_stopped_vm_fail_once(rig: Rig, monkeypatch: 
     run(rig, body)
 
 
+def test_a_child_of_a_stopped_vm_stays_only_while_its_parent_can_read_an_answer(rig: Rig) -> None:
+    """A `working` child whose newest instruction ended ran a turn typed into its pane: it stays, so its parent still
+    reads that answer. It fails with an open instruction, with one that waits for the end of its turn (its operation
+    executes) and, on a guest older than ADR-088, always; an `idle` one fails only with an open instruction."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        # the child's state, its instructions in their order, its state afterwards
+        cases: dict[int, tuple[str, list[str], str]] = {
+            1: ("working", ["open"], "failed"),
+            2: ("working", ["ended"], "working"),
+            3: ("working", ["ended", "open"], "failed"),
+            4: ("working", ["ended", "waiting"], "failed"),
+            5: ("working", ["ended", "given up"], "working"),  # never handed over, its operation failed
+            6: ("working", [], "failed"),
+            7: ("idle", ["open"], "failed"),
+            8: ("idle", ["ended"], "idle"),
+        }
+        ids = {n: await start_one(found, svc, n) for n in cases}
+        async with env.pool.connection() as conn:
+            for n, (state, given, _outcome) in cases.items():
+                await conn.execute("UPDATE runner.session SET state = %s, depth = 1 WHERE id = %s", (state, ids[n]))
+                for at, kind in enumerate(given):
+                    op_id = f"0193000e-0000-7000-8000-{n:010d}{at:02d}"
+                    handed = kind in ("open", "ended")
+                    await conn.execute(
+                        "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id,"
+                        " created_at, delivered_at, accepted_at, ended_at) VALUES (%s, %s, %s,"
+                        " now() + %s * interval '1 second', CASE WHEN %s THEN now() END, CASE WHEN %s THEN now() END,"
+                        " CASE WHEN %s THEN now() END)",
+                        (op_id, ids[n], session_id(99), at, handed, handed, kind == "ended"),
+                    )
+                    if not handed:
+                        await conn.execute(
+                            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state,"
+                            " params) VALUES (%s, %s, %s, %s, %s, 'subagent.instruct', %s, '{}')",
+                            (op_id, session_id(99), TASK, WG, ORG, "executing" if kind == "waiting" else "failed"),
+                        )
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        assert await svc.vms_stopped() == 5
+        assert {n: (await found.stored(ids[n])).state for n in cases} == {n: case[2] for n, case in cases.items()}
+        for n, (_state, _given, outcome) in cases.items():
+            if outcome == "failed":
+                assert (await found.transitions(ids[n]))[-1] == ("failed", "guest_unreachable")
+        assert await svc.vms_stopped() == 0
+        # a guest older than ADR-088 answers about a child only at its end
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_version = '0.2.0'")
+        assert await svc.vms_stopped() == 2
+        assert [(await found.stored(ids[n])).state for n in (2, 5, 8)] == ["failed", "failed", "idle"]
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("change", ["state = 'suspended'", "state = 'resuming'", "vm_id = 'vm-0000beef'"])
 def test_a_child_that_changed_while_its_stopped_vm_is_looked_at_is_judged_anew(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, change: str

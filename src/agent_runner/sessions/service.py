@@ -49,10 +49,14 @@ of `sessions.extensions`.
   A start cut off after `agent_starting` (the hub does not lead a start state back) fails
   `device_shutdown` like an earlier interrupted start, so the next follow-up starts a new main session.
   A child (depth > 0) is never suspended here: nothing continues its cut-off turn, and its parent would wait for it
-  for ever. A `working` one, and an `idle` one whose handed-over instruction has not ended (not accepted yet, or a
-  refused turn that waits for its next try), fails `guest_unreachable`; one in a start state after `agent_starting`
-  fails `device_shutdown`; the subagent controller then tells the parent. An `idle` child without an open instruction
-  rests like a `suspended` one and is left alone, so its parent still reads its last answer. Sessions with
+  for ever. One in a start state after `agent_starting` fails `device_shutdown`; a `working` or `idle` one whose
+  handed-over instruction has not ended (cut off, not accepted yet, or a refused turn that waits for its next try)
+  fails `guest_unreachable`; the subagent controller then tells the parent. Without such an instruction an `idle`
+  child rests like a `suspended` one, and a `working` one ran a turn a person typed into its pane after its newest
+  instruction had ended (KONZEPT E-56): both are left alone, so the parent still reads the answer of that instruction.
+  A `working` child without an answer its parent could read fails `guest_unreachable` as well: a later instruction
+  waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088, whose children
+  answer only with their end. Sessions with
   a start or stop task are left to it, and those of an unhealthy VM being handled to `vm_unreachable`. That handling
   is known in memory only: after a restart of the daemon in the middle of it, its sessions are ended here.
 - `run_journals(stopping)` (task `guestlink`): one journal loop (`consume.VmJournal`) per running VM, started when a
@@ -85,6 +89,7 @@ from agent_runner.sessions.start import Starter, StartReport
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import Lent
 from agent_runner.subagents import instructions
+from agent_runner.subagents.guest_features import current_guest
 from agent_runner.sync.outbox import order_lock
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
@@ -100,8 +105,8 @@ INTERRUPTED = frozenset({"requested", "vm_assigning", "vm_ready", "sandbox_ready
 RESTING = frozenset({"idle", "suspended"})
 """Session states that run nothing in their VM (`vms_lost` leaves them alone)."""
 STRANDED = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
-"""States of a session that need its agent process: in a `stopped` VM they end (`vms_stopped`), except an `idle` child
-without an open instruction, which rests."""
+"""States of a session that need its agent process: in a `stopped` VM they end (`vms_stopped`), except a child whose
+parent still reads the answer of its ended instruction."""
 STRANDED_START = frozenset({"agent_starting", "prompt_delivering"})
 """Of those, the start states: the hub's state machine leads them only forward (`agent_hub.sessions.derive.step`)."""
 DEVICE_RESTART = "device_restart"
@@ -359,7 +364,7 @@ class SessionService:
 
     async def vms_stopped(self) -> int:
         """Suspend (or, in a start state, fail) the main sessions left running in a stopped VM and fail the children
-        whose work ended with it (module docstring); their number."""
+        whose parent would wait for an answer for ever (module docstring); their number."""
         env = self.env
         ended: list[tuple[str, str]] = []
         async for conn, session in self._each():
@@ -400,9 +405,15 @@ class SessionService:
             return None
         if child.state in STRANDED_START:
             return "device_shutdown"
-        if child.state == "idle" and not await instructions.open_delivered(conn, [child.id]):
+        if await instructions.open_delivered(conn, [child.id]):
+            return "guest_unreachable"
+        if child.state == "idle":
             return None  # it rests: the answer of its last turn stays readable for its parent
-        return "guest_unreachable"
+        # a typed turn was cut off: the parent reads the answer of the newest instruction only when that one ended,
+        # and only on a guest that knows instructions (`turns.Turns.view`)
+        newest = (await instructions.newest(conn, [child.id])).get(child.id)
+        answered = newest is not None and newest.ended_at is not None and await current_guest(conn, child.vm_id)
+        return None if answered else "guest_unreachable"
 
     # -- journal loops -------------------------------------------------------------------------------------------
 

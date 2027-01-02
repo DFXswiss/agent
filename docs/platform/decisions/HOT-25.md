@@ -204,7 +204,7 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    with a running start or stop task and sessions in a deleted VM
    (`vms_lost`, ADR-087 section 3.7) are left alone.
    A child session is not suspended: nothing continues its cut-off turn, so `vms_stopped` fails it `guest_unreachable` (`device_shutdown` in a start state) and its parent is told.
-   An `idle` child without an open instruction rests and is left alone (RUN-04 item 24).
+   A child whose newest instruction has ended is left alone, also while a turn typed into its pane was running, so its parent still reads that answer (RUN-04 item 24 names the exact rule).
    A session without a Claude session ID yet is treated the same way.
 
 6. **Tests.**

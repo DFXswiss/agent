@@ -138,8 +138,11 @@ a start transition waits at most for the current page's commit.
     The pauses (idle, credit, model) need no such check: each suspends a session only after its guest carried out the pause.
     The mark is held in memory: after a restart of the daemon in the middle of the handling, `vms_stopped` suspends the main sessions of the stopped VM with `device_restart`, as after every restart of the device.
     A child of a `stopped` VM outside that handling is never suspended by `vms_stopped`, because nothing continues its cut-off turn and its parent would wait for it for ever.
-    A `working` child there, and an `idle` one whose handed-over instruction has not ended, fails `guest_unreachable`; one in `agent_starting` or `prompt_delivering` fails `device_shutdown`.
-    An `idle` child without an open instruction rests and stays, so its parent still reads its last answer; a `suspended` or `resuming` one stays too.
+    A `working` or `idle` child there whose handed-over instruction has not ended fails `guest_unreachable`; one in `agent_starting` or `prompt_delivering` fails `device_shutdown`.
+    Without an open instruction an `idle` child rests and stays, and so does a `working` one whose newest instruction has ended: it ran a turn a person typed into its pane (KONZEPT E-56).
+    The parent of both still reads the answer of the ended instruction; of a failed child it would read only the failure.
+    A `working` child whose parent could read no answer fails `guest_unreachable` too: a later instruction waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088, whose children answer only with their end.
+    A `suspended` or `resuming` child stays.
     Each child is decided on the state read under its row lock, and one with a running start or stop task is left to that task.
     One still `suspended` or `resuming` stays; a resume that does not get through is tried again at most ten times and then fails, and the hub's watchdog ends a `resuming` session, also a child's, after 20 minutes.
     A VM that stays `stopped` (a second failure, no room for the restart) is started again by the next prompt or instruction of a suspended session of it.
