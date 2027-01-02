@@ -319,7 +319,7 @@ _PULLS = (
     " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped'),"
     # whose writer re-runs a red head (`_hub_reruns`)
     " p.org_id,"
-    # until when the facts prove what GitHub did not show (`_before_loss`)
+    # until when the facts prove what GitHub did not show (`machine.Facts.proven_at`)
     " f.proven_at"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -373,7 +373,7 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
 
 
 _ROWS_NOW = (
-    "SELECT j.task, r.full_name, p.number, p.head_sha, coalesce(f.checks_read, false), f.head_sha, "
+    "SELECT j.task, r.full_name, p.number, p.head_sha, f.proven_at, coalesce(f.checks_read, false), f.head_sha, "
     + mergerules.with_notice("f.facts", "f.repo_id")
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure"
     " FROM unnest(%s::uuid[], %s::text[], %s::int[]) AS j(task, repo, number)"
@@ -390,24 +390,26 @@ def rows_waited(
 ) -> set[UUID]:
     """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
     for these rows alone by the facts the hub keeps at `now` (`checks_of`), and of those jobs `rerun` of which a run is
-    still red at the attempt the job names by these facts. The others of both are not listed. The next pass of
-    the coordinator withdraws one whose head waits for anything else by fresh facts (`machine._rows_over`): a light
-    check runs again or went red since, the verdict did not read, or the head moved; and it ends one `rerun` whose
-    retry has shown (`machine._rerun_over`). While the facts do not say it,
-    the job stays as it is and is listed again once they do (`machine.hidden`). One statement, and none without such
-    a job; `triage` is the switch `coordinator_check_triage`."""
+    still red at the attempt the job names by these facts (`machine.proves`). The others of both are not listed. The
+    next pass of the coordinator withdraws one whose head waits for anything else by fresh facts
+    (`machine._rows_over`): a light check runs again or went red since, the verdict did not read, or the head moved;
+    and it ends one `rerun` whose retry has shown (`machine._rerun_over`). While the facts do not say it, the job stays
+    as it is and is listed again once they do (`machine.hidden`). One statement, and none without such a job; `triage`
+    is the switch `coordinator_check_triage`."""
     asked = [(task, state, order) for task, state in jobs if (order := state.order) is not None and proved(order)]
     if not asked:
         return set()
     params = ([one[0] for one in asked], [one[1].repo for one in asked], [one[1].number for one in asked])
-    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs]] = {}
-    for task, repo, number, head, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
+    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs, datetime | None]] = {}
+    for task, repo, number, head, proven, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
         kept = built[1] if read and hubfacts.fresh((head, *built), now, repo=str(repo)) else None
-        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), triage_of(kept, triage)[0])
+        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), triage_of(kept, triage)[0], proven)
     waits: set[UUID] = set()
     for task, state, order in asked:
-        ci, red = found.get((task, str(state.repo), cast(int, state.number), order.head), ("pending", ()))
-        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (ci == "failure" and set(order.runs) & set(red)):
+        key = (task, str(state.repo), cast(int, state.number), order.head)
+        ci, red, proven = found.get(key, ("pending", (), None))
+        named = ci == "failure" and bool(set(order.runs) & set(red))
+        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (named and machine.proves(order, proven)):
             waits.add(order.id)
     return waits
 
@@ -1861,12 +1863,7 @@ def _facts_of(
         # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,
-        before_loss=kept is not None and _before_loss(pull[32], newest if ended else None, work),
-        gone_at=(
-            _first_end(connection, task_id, key_of(repo, number), once)
-            if ended or (work is not None and (work.lost or work.starting))
-            else None
-        ),
+        proven_at=None if kept is None else pull[32],
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
@@ -1936,48 +1933,6 @@ def _facts_of(
     ):
         found = _unstarted(connection, found, repo_id)
     return _held(connection, task_id, found, pull, kept), device
-
-
-_FIRST_END = (
-    "SELECT min(t.at) FROM hub.session_transition t WHERE t.session_id = %s AND t.state = ANY(%s) AND t.at >= %s"
-)
-"""When a session first ended since a time (`_first_end`), by the primary key of its transitions."""
-
-
-def _driver_state(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
-    """The kept state of the task's mode, None without one."""
-    row = connection.execute(
-        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
-    ).fetchone()
-    return None if row is None else cast(dict[str, Any] | None, row[0])
-
-
-def _first_end(connection: Connection, task_id: UUID, pull: str, once: Once) -> datetime | None:
-    """`machine.Facts.gone_at`: when the session that got the delivered job `rerun` of `pull` (`key_of`) first ended
-    since the delivery. Its transitions are append-only, so no later session and no later end moves it. None for every
-    other job, and for a session without a known end."""
-    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
-
-    stored = once(_driver_state, connection, task_id) or {}
-    got: tuple[UUID, datetime] | None = None
-    for state in (stored, *(stored.get(OTHERS) or {}).values()):
-        with suppress(*_UNREADABLE):
-            order = state["order"]
-            if order["kind"] == machine.RERUN and key_of(str(state["repo"]), int(state["number"])) == pull:
-                got = UUID(order["session_id"]), parse_time(order["delivered_at"])
-    if got is None:
-        return None
-    row = connection.execute(_FIRST_END, (got[0], list(openpulls.ENDED), got[1])).fetchone()
-    return None if row is None else cast(datetime | None, row[0])
-
-
-def _before_loss(proven_at: datetime | None, ended: Any, work: Work | None) -> bool:
-    """`machine.Facts.before_loss` of usable facts proven until `proven_at` (`hub.core_pull_facts`; None: facts of a
-    hub that kept no such time, which prove nothing): `ended` the task's newest main session once it is gone, `work`
-    the task's work on the pull request while the hub leads."""
-    times = [None if ended is None else ended[3], work.lost_at if work is not None and work.lost else None]
-    losses = [at for at in times if at is not None]
-    return bool(losses) and (proven_at is None or proven_at < max(losses))
 
 
 def _unstarted(connection: Connection, found: machine.Facts, repo_id: Any) -> machine.Facts:

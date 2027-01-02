@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial
 from itertools import count as numbered
 from types import SimpleNamespace
@@ -1200,11 +1200,6 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
         " FROM generate_series(1, 200) n",
         (pull_id, org, task, "b" * 40),
     )
-    owner.execute(  # the changes of the session that got a lost job (`store._FIRST_END`)
-        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
-        " SELECT %s, 1000 + n, 'idle', now(), now() FROM generate_series(1, %s) n",
-        (session_id, OPERATIONS),
-    )
     for whose, count in (("gen_random_uuid()", RED), ("s.task_id", OPERATIONS)):
         owner.execute(
             "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -1218,7 +1213,7 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(own), task)
     lead(ops.desk)
     tables = ("core_pull_task", "core_repo", "core_pull", "task_mode", "core_check", "pr_fix", "operation", "task")
-    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "wg_hub_leads", "session_transition")))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "wg_hub_leads")))
     pool, task_id, repo_id = ops.hub.pool, UUID(task), UUID(repo)
     built = {"check_details": {"time_limit": list(range(1, RED_OF_HEAD + 1)), "helpers": []}}
 
@@ -1245,20 +1240,12 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
         with transaction(pool) as connection:
             assert connection.execute(statement, (task_id,)).fetchall()
 
-    def first_end() -> None:
-        """The first end of a session that only changed its state since."""
-        since = datetime.now(UTC) - timedelta(days=1)
-        with transaction(pool) as connection:
-            found = connection.execute(store._FIRST_END, (session_id, ["stopped", "failed"], since)).fetchone()
-        assert found == (None,)
-
     def unchanged() -> None:
         return None
 
     _timed(
         (
             ("checking", checking, unchanged),
-            ("the first end of the session with a lost job (_FIRST_END)", first_end, unchanged),
             *_writes(pool, handoff.Repo(repo_id, UUID(str(org)), None, frozenset())),
             ("leading", partial(_leading, pool, pull_id, True), unchanged),
             ("time_limited", limited, unchanged),
