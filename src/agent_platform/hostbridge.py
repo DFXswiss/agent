@@ -1118,7 +1118,7 @@ def gate_orders(account: Account, found: Mapping[str, Any]) -> frozenset[str] | 
     try:
         return hostorder.receive(account, found, _now())
     except Exception:
-        return frozenset()
+        return frozenset({account.agent_id})  # the entries this computer's own agent set here stay
 
 
 def register(tree: Tree) -> None:
