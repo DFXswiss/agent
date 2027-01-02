@@ -62,6 +62,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.store.pool import Lent
 from agent_runner.vm import diskfit, records
 from agent_runner.vm.capacity import (
     NO_USAGE,
@@ -88,12 +89,18 @@ OPERATOR_ROOT_PARAM = "AGENT_GUEST_OPERATOR_ROOT"
 _OPERATOR_ROOT_DECLARED_RE = re.compile(r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":", re.MULTILINE)
 CONFIG_MISSING = "vm_config_missing"
 """`operator_root_params` of a directory without `lima.yaml` (`VmEnv.guest_params`)."""
-Sink = Callable[[dict[str, Any]], Awaitable[None]]
+Sink = Callable[..., Awaitable[None]]
+"""`sink(body)` writes one `vm_state` item in a transaction of its own, `sink(body, conn)` in the caller's open one
+(`VmEnv.claim_reserve`), which calls `VmEnv.reported` after its commit."""
 Log = Callable[[str, dict[str, str | int]], None]
 ClientFactory = Callable[[str, str], GuestClient]
 
 
-async def _no_sink(_body: dict[str, Any]) -> None:
+async def _no_sink(_body: dict[str, Any], _conn: Any = None) -> None:
+    return None
+
+
+def _not_reported() -> None:
     return None
 
 
@@ -253,6 +260,8 @@ class VmEnv:
     tokens: TokenStore
     physical_mib: Callable[[], int]
     sink: Sink = _no_sink
+    reported: Callable[[], None] = _not_reported
+    """Wakes the pusher and the heartbeat after the commit of a transaction the sink wrote into."""
     log: Log = _no_log
     client_factory: ClientFactory = GuestClient
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
@@ -322,24 +331,27 @@ class VmEnv:
 
     # -- helpers of the lifecycle ------------------------------------------------------------------
 
-    async def emit(self, row: VmRow, **extra: Any) -> None:
+    async def emit(self, row: VmRow, *, conn: Any = None, **extra: Any) -> None:
         """Report the row's state to the `vm_state` sink (outbox item, 03-api.md section 6.1); `extra` adds the
         optional `upgrade` or `replaced_by` (ADR-093 section 3). `disk_gib` is the row's own disk (`records.disk_of`:
         the disk of its cores, or of a larger golden its clone got), never a default size's: the hub reserves a new
-        session VM's disk by it until the device measured it (`agent_hub.scheduler.diskroom`, review 1 of #1855)."""
-        await self.sink(
-            {
-                "vm_id": row.id,
-                "wg_id": row.wg_id,
-                "state": row.state,
-                "golden_version": row.golden_version,
-                "cpus": row.cpus,
-                "memory_mib": row.memory_mib,
-                "disk_gib": await records.disk_of(self.db, row.id),
-                "at": format_time(self.now()),
-                **extra,
-            }
-        )
+        session VM's disk by it until the device measured it (`agent_hub.scheduler.diskroom`, review 1 of #1855).
+        With `conn` the item joins the caller's open transaction on that connection (`claim_reserve`)."""
+        body = {
+            "vm_id": row.id,
+            "wg_id": row.wg_id,
+            "state": row.state,
+            "golden_version": row.golden_version,
+            "cpus": row.cpus,
+            "memory_mib": row.memory_mib,
+            "disk_gib": await records.disk_of(self.db if conn is None else Lent(conn), row.id),
+            "at": format_time(self.now()),
+            **extra,
+        }
+        if conn is None:
+            await self.sink(body)
+        else:
+            await self.sink(body, conn)
 
     async def set_state(
         self,
@@ -441,10 +453,22 @@ class VmEnv:
         report = None if replaced_by is None else {"replaced_by": replaced_by}
         return await self._forget(row, await self.set_state(row, "deleted", report=report))
 
+    async def claim_reserve(self, vm_id: str) -> VmRow | None:
+        """Claim a reserve VM (`VmManager.reserve_pass`): its row goes from `pool` to `deleted` and its `vm_state` item
+        into the outbox in one transaction, on one connection. So a daemon that ends at any point leaves either the row
+        in `pool`, which the next start claims again, or the item, which the next start sends. None when the row is no
+        longer in `pool`: a VM a workgroup was given is neither claimed nor reported."""
+        async with self.db.connection() as conn, conn.transaction():
+            claimed = await records.transition(Lent(conn), vm_id, ("pool",), state="deleted")
+            if claimed is not None:
+                await self.emit(claimed, conn=conn)
+        if claimed is not None:
+            self.reported()
+        return claimed
+
     async def finish_delete(self, claimed: VmRow) -> VmRow:
-        """The rest of a deletion whose row was claimed `deleted` already (`VmManager.reserve_pass`): report the state,
-        destroy the instance, remove its token file and journal cursor."""
-        await self.emit(claimed)
+        """The rest of a deletion whose row was claimed and reported `deleted` already (`claim_reserve`): destroy the
+        instance, remove its token file and journal cursor."""
         await self.destroy(claimed.lima_name)
         return await self._forget(claimed, claimed)
 

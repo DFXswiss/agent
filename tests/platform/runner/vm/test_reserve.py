@@ -129,6 +129,41 @@ def test_a_deletion_interrupted_by_a_restart_is_finished_by_the_reconciliation(h
     assert name not in harness.fake.instances
 
 
+@pytest.mark.parametrize("instance", ["there", "gone"])
+def test_a_daemon_that_ends_between_the_claim_and_the_report_reports_at_the_next_start(
+    harness: Harness, instance: str
+) -> None:
+    """The claim and its report are one transaction: a daemon that ends after the claim and before the report leaves the
+    row in `pool`, and the next start reports `deleted` and deletes the instance, also when that is gone already.
+    Without that the hub would list the VM as running for good."""
+    harness.add_golden()
+    name = harness.reserve(FIRST)
+    if instance == "gone":
+        harness.fake.instances.pop(name)
+    claimed: list[str] = []
+
+    async def ending(manager: VmManager) -> None:
+        async def ends(body: dict[str, Any], conn: Any) -> None:
+            cursor = await conn.execute("SELECT state FROM runner.vm WHERE id = %s", (body["vm_id"],))
+            claimed.extend(row[0] for row in await cursor.fetchall())
+            raise SystemExit("the daemon ends here")
+
+        manager.env.sink = ends
+        with pytest.raises(SystemExit):
+            await manager.reserve_pass()
+
+    harness.run(ending)
+    assert claimed == ["deleted"]  # it ended after the claim
+    assert (harness.events, states(harness)) == ([], {FIRST: "pool"})
+    assert (name in harness.fake.instances) == (instance == "there")
+
+    text = harness.run(upkeep(1), reconcile=False)
+    assert "pass=reserve_pass" not in text
+    assert [(event["vm_id"], event["state"], event["wg_id"]) for event in harness.events] == [(FIRST, "deleted", None)]
+    assert states(harness) == {FIRST: "deleted"}
+    assert name not in harness.fake.instances
+
+
 def test_a_vm_a_workgroup_was_given_meanwhile_is_left_to_it(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each row is claimed from the state `pool` alone: one that left it between the listing and the claim stays."""
     harness.add_golden()
@@ -147,6 +182,7 @@ def test_a_vm_a_workgroup_was_given_meanwhile_is_left_to_it(harness: Harness, mo
 
     assert harness.run(body) == []
     assert states(harness) == {FIRST: "assigning"}
+    assert harness.events == []  # nor is it reported
     assert name in harness.fake.instances
 
 

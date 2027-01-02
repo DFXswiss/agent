@@ -247,7 +247,7 @@ class Harness:
         self.tokens_dir.parent.mkdir(parents=True, exist_ok=True)
 
     def env(self, db: Any) -> VmEnv:
-        async def sink(body: dict[str, Any]) -> None:
+        async def sink(body: dict[str, Any], _conn: Any = None) -> None:
             self.events.append(body)
 
         def log(name: str, fields: dict[str, str | int]) -> None:

@@ -178,8 +178,8 @@ Further rules:
   reconciliation); token files without a live row are removed.
 - `reserve_pass()` (task `vm-upkeep`, the first step of every round, so right after the reconciliation): the runner
   holds no VM ready for a later session, and the ones a runner of an earlier version left (rows in state `pool`, held
-  by no workgroup and no session) are deleted, whatever the hub's device state says. The runner never creates a row in
-  that state.
+  by no workgroup and no session) are deleted, whatever the hub's device state says; the reconciliation leaves them to
+  it, also when their instance is gone. The runner never creates a row in that state.
 - `golden_switch.run_pass()` (task `vm-upkeep`) moves outdated workgroup
   VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
   uses `restart_for_switch`, `stop_for_switch`, `replacement` and `retire_for_switch`, which never stop another
@@ -2220,12 +2220,13 @@ class VmManager:
         """Delete the reserve VMs a runner of an earlier version left (rows in state `pool`: running, held by no
         workgroup and no session); returns their IDs. This runner makes none, so after the first round that reached
         Lima there is nothing left to do. Each row is claimed `deleted` from the state `pool` alone, so a VM a
-        workgroup was given (`assigning`, `running`) is never touched, and its room counts as free at once. An instance
-        Lima cannot delete now is logged and tried again in every later round (`_reserve`); after a restart of the
-        daemon the reconciliation deletes it as an instance without a live row."""
+        workgroup was given (`assigning`, `running`) is never touched, and its room counts as free at once. The report
+        to the hub is written in the claim's own transaction (`VmEnv.claim_reserve`), so no end of the daemon loses it.
+        An instance Lima cannot delete now is logged and tried again in every later round (`_reserve`); after a restart
+        of the daemon the reconciliation deletes it as an instance without a live row."""
         env = self.env
         for row in await records.live(env.db, "pool"):
-            claimed = await records.transition(env.db, row.id, ("pool",), state="deleted")
+            claimed = await env.claim_reserve(row.id)
             if claimed is not None:
                 self._reserve[row.id] = claimed
         gone = []
@@ -2434,10 +2435,12 @@ class VmManager:
         rows = await records.live(env.db)
         for row in rows:
             instance = instances.get(row.lima_name)
+            if row.state == "pool":
+                continue  # `reserve_pass`, right after this, deletes and reports it, also when its instance is gone
             if instance is None:
                 await env.mark_missing(row)  # as every deletion: token file, cursor and its guest links end
                 counts["missing"] += 1
-            elif row.state == "assigning":  # a row in state `pool` goes with `reserve_pass`, right after this
+            elif row.state == "assigning":
                 await env.delete(row)
                 counts["deleted"] += 1
             elif row.state in ("running", "stopping") and not instance.running:

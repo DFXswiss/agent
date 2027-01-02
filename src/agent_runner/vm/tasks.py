@@ -121,16 +121,24 @@ def build_manager(context: Any) -> VmManager:
     log = functools.partial(_line, context)
     home = lima_home(context.host.env)
 
-    async def sink(body: dict[str, Any]) -> None:
+    def reported() -> None:
+        sync = runtime(context)
+        if sync is not None:
+            sync.pusher.notify()
+            sync.ws.beat_soon()
+
+    async def sink(body: dict[str, Any], held: Any = None) -> None:
         sync = runtime(context)
         if sync is None:
             # Not enrolled: there is no outbox to write to.
             _line(context, "vm.state", {"body": json.dumps(body, sort_keys=True, separators=(",", ":"))})
             return
+        if held is not None:  # the caller's transaction (`VmEnv.claim_reserve`): it calls `reported` after its commit
+            await sync.enqueue(held, "vm_state", body)
+            return
         async with context.pool.connection() as conn, conn.transaction():
             await sync.enqueue(conn, "vm_state", body)
-        sync.pusher.notify()
-        sync.ws.beat_soon()
+        reported()
 
     # the central executor's Linux host runs no VM at all (`Config.container_host`): its Lima answers every call as
     # missing (ADR-538 sections 1 and 2)
@@ -143,6 +151,7 @@ def build_manager(context: Any) -> VmManager:
         tokens=TokenStore(config.home / "vm"),
         physical_mib=physical_memory_mib,
         sink=sink,
+        reported=reported,
         log=log,
         sleep=context.host.sleep,
         clock=context.host.clock,

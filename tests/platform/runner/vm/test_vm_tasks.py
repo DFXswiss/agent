@@ -451,6 +451,53 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert (sections["capacity"].timed, sections["vms"].timed) == (True, False)
 
 
+def test_a_claimed_reserve_vm_has_its_report_in_the_outbox(harness: Harness, fake_clock: Any, tmp_path: Path) -> None:
+    """The daemon's own sink writes the `deleted` item in the claim's transaction: it is there although the instance is
+    not deleted yet, once whatever the number of rounds, and without it the row is not claimed."""
+    harness.add_golden()
+    name = harness.reserve("vm-0000aaaa")
+    key = bytes(range(32))
+
+    async def body() -> Any:
+        db = await open_pool(harness.dsn)
+        try:
+            ctx = context(fake_clock)
+            pusher, ws = FakePusher(), FakeWs()
+            ctx.pool = db
+            ctx.config = SimpleNamespace(
+                vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, vm_class="M6",
+                memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
+                vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False, vm_disk_free_min_mib=4096,
+            )  # fmt: skip
+            ctx.identity = None
+            manager = tasks.manager_for(ctx)
+            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
+            # an outbox that cannot take the item: a key of a wrong length
+            vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=b"", wall=lambda: 0.0)  # type: ignore[arg-type]
+            with pytest.raises(Exception):  # noqa: B017, PT011 - whatever the outbox raises
+                await manager.reserve_pass()
+            refused = (harness.vms()[0]["state"], pusher.notified, ws.beats)
+            vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=key, wall=lambda: 0.0)  # type: ignore[arg-type]
+            gone = []
+            for _ in range(2):
+                harness.fake.fail["delete"] = (1, "", "delete failed\n")
+                gone += await manager.reserve_pass()
+            async with db.connection() as conn:
+                cursor = await conn.execute("SELECT origin_seq, item_kind, body_ct FROM runner.outbox")
+                items = [outbox.open_item(key, seq, kind, bytes(blob)) for seq, kind, blob in await cursor.fetchall()]
+            return refused, gone, items, (pusher.notified, ws.beats)
+        finally:
+            await db.close()
+
+    refused, gone, items, notified = asyncio.run(body())
+    assert refused == ("pool", 0, 0)
+    assert gone == []
+    assert name in harness.fake.instances
+    assert harness.vms()[0]["state"] == "deleted"
+    assert [(item["vm_id"], item["state"], item["wg_id"]) for item in items] == [("vm-0000aaaa", "deleted", None)]
+    assert notified == (1, 1)
+
+
 def test_the_usage_of_other_areas_is_summed_and_checked() -> None:
     async def work(context: Any) -> Usage:
         return Usage(vms=1, memory_mib=context)
