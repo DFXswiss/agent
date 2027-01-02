@@ -6,8 +6,9 @@ made here:
 * op ``hook.pre_tool_use {session_id, tool_name, tool_input} -> {decision, rule, reason?}`` - evaluates
   ``policy.Policy`` for the session's workspace and harness file as root (the session directories are 0700, the API
   process could not see a symlink there) and journals ``session.hook {event: "PreToolUse", tool, decision, rule,
-  reason?, path?}``. ``tool_input`` carries only the keys the policy reads (``file_path``, ``path``, ``pattern``,
-  ``glob``). The runner turns a deny into the audit item ``hook.denied {tool, rule}`` (never the path).
+  reason?, path?}``, the path as the session's program names it (``shown.seen_path``). ``tool_input`` carries only
+  the keys the policy reads (``file_path``, ``path``, ``pattern``, ``glob``).
+  The runner turns a deny into the audit item ``hook.denied {tool, rule}`` (never the path).
   With ``answer_by`` (HOT-51 stage 2, ``control_routes/prompts.answer_by``) a decision taken after that time is the
   closed deny the API process already gave Claude Code (rule 4, ``input_invalid``): journaled as such.
   ``AskUserQuestion`` of a main session (depth 0 by the session's stored identity, ``session_depth``) is denied by rule
@@ -42,9 +43,10 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
-from agent_guest import profiles, sessions
+from agent_guest import profiles, sessions, shown
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.prompts import answer_by
 from agent_guest.journal import JournalError
@@ -176,9 +178,13 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
         main = tool_name == ASK_TOOL and session_depth(context, session.id) == 0
         web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
         writes = tool_name not in WRITE_TOOLS or profiles.writes_files(profile)
-        decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
+        seen = shown.work(session.workspace)  # the text a restored session's program names its workspace by
+        decision = Policy(session.workspace, harness_path(session.id), writes=writes, shown=seen).evaluate(
             tool_name, tool_input, main=main, web_search=web_search
         )
+        if decision.path is not None:
+            # judged on disk, journaled as the program names it: the same text as in the records of its tools
+            decision = replace(decision, path=shown.seen_path(session.workspace, decision.path))
     try:
         with context.journal.transaction() as db:
             if _late(deadline):
@@ -216,6 +222,8 @@ def file_changed(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     ):
         raise StateError("request_invalid")
     session = _session(context, args["session_id"])
+    # as the control process finds it: the program of a restored session names its workspace by another text
+    path = shown.disk_path(session.workspace, path)
     if not lexical(path).startswith(session.workspace.rstrip("/") + "/"):
         raise StateError("request_invalid")
     FILE_HINTS.add(session.id, path)

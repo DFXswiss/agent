@@ -5,7 +5,11 @@
 * user ``unit.user_name(id)`` (``s-`` and 30 hex digits of the ID) with the lowest free UID of 20000-29999 (neither a
   user nor a group ID), its own group with the same ID, shell ``/usr/sbin/nologin``, no home created by ``useradd``
 * ``/srv/sessions/<id>/{work,home,home/.claude}`` owned by the session user, 0700, and a pre-seeded
-  ``home/.claude/.claude.json`` (onboarding done, ``work`` trusted); ``/srv/sessions/<id>`` itself stays root's
+  ``home/.claude/.claude.json`` (onboarding done, ``work`` trusted); ``/srv/sessions/<id>`` itself stays root's.
+  A session created from a context archive is shown to its program under the session directory its conversation was
+  written with (``agent_guest.shown``, ``conversation-root`` in the session directory): the directory on disk and
+  ``Session.workspace`` stay the session's own, the unit binds it under both names (``_spec``), and ``work`` is
+  trusted under the shown one
   (0711), so the session cannot swap ``work``/``home`` for links that root code (transcript, scanner) would follow
 * the session token: 32 random bytes b64u; only its SHA-256 goes into the journal database and the session cache
   (``State.save_session``); the token itself stays in memory until the unit gets it as environment (through the
@@ -91,14 +95,17 @@ control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03
 A request with ``restore {claude_session_id, object_id}`` (ADR-072 section 7) creates the sandbox from the context
 staged before with ``POST /v1/contexts/{id}/stage`` (``contexts.py``): without a staging of this session ID whose
 ``context.json`` names the same Claude session the request is ``state_conflict`` and nothing is created. The stage
-already rewrote the transcript for this session's directory and wrote the record keys of the restored transcript;
-the create only moves the staged transcript, workspace and ``transcript-baseline.json`` into the new directories and
+already prepared the transcript (left as it is where the new sandbox can be shown under the directory the conversation
+names, rewritten for the directory its program will name otherwise) and wrote the record keys of the restored
+transcript; the create only moves the staged transcript, workspace, ``transcript-baseline.json`` and the record of the
+shown directory into the new directories and
 hands them to the session user (``contexts.restore``, KOR-33 review no. 9: no heavy work under the manager's lock or
 inside the runner's create timeout) - before ``sandbox_ready``, so the workspace scanner takes the restored files as
 its baseline and the transcript follower does not journal the earlier turns again -, removes the staging and starts
 the agent with ``--resume <claude_session_id>``. A ``suspended`` session of this ID (it ran here before, moved to
 another VM and comes back, review no. 14) is resumed the same way: its conversation files and workspace are replaced
-by the staged ones first. ``restore`` and ``resume_claude_session_id`` together are ``request_invalid``.
+by the staged ones first; a staging that names another directory than that sandbox is shown under is
+``state_conflict`` (``_same_path``). ``restore`` and ``resume_claude_session_id`` together are ``request_invalid``.
 
 A ``suspended`` session is started again by a new ``POST /v1/sessions`` with the same ID (resume, normally with
 ``resume_claude_session_id``): same user and directories, a new token and harness file. It continues the conversation
@@ -187,6 +194,7 @@ from agent_guest import (
     relay,
     rules_notice,
     screenshots,
+    shown,
     skills,
     terminal_pane,
     tmux,
@@ -812,6 +820,14 @@ class SessionManager:
             raise SessionError("state_conflict")
         return found
 
+    def _same_path(self, session_id: str, staged: contexts.Staged | None) -> None:
+        """``state_conflict`` for a staged context whose conversation names another session directory than the
+        existing sandbox of ``session_id`` is shown under (``contexts.keeps_path``): a sandbox keeps the text its
+        program was started with, and ``contexts.stage`` writes a staging for it while the sandbox exists - only a
+        staging from before the sandbox can differ. Nothing is moved then."""
+        if staged is not None and not contexts.keeps_path(staged, self.paths.session_dir(session_id)):
+            raise SessionError("state_conflict")
+
     def _further_check(self, data: Mapping[str, Any], agent: AgentRuntime) -> None:
         """The checks of a start of a further program (ADR-1027): what it does not run yet (``further_limit``,
         section 13: the hub refuses it before, by the detail of its order - a start that comes all the same is the
@@ -1026,7 +1042,9 @@ class SessionManager:
         for sub in ("work", "home", *runtime):
             os.mkdir(f"{base}/{sub}", 0o700)
         owned = [f"{base}/work", f"{base}/home"]
-        self._seed_runtime(base, start.agent, owned, start.model_id, start.profile)
+        # a restored conversation names the session directory as its archive did (`agent_guest.shown`)
+        seen = base if staged is None else contexts.staged_base(staged, base)
+        self._seed_runtime(base, start.agent, owned, start.model_id, start.profile, work=f"{seen}/work")
         for path in owned:
             self.system.chown(path, uid)
         if staged is not None:
@@ -1042,10 +1060,14 @@ class SessionManager:
         owned: list[str],
         model_id: str | None = None,
         profile: Mapping[str, Any] | None = None,
+        *,
+        work: str | None = None,
     ) -> None:
+        """The runtime's own files of a new session. ``work``: the work directory as the program will name it (None:
+        ``<base>/work``), the one Claude Code is told to trust."""
         if agent == "claude":
             seeded = f"{base}/home/.claude/.claude.json"
-            Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
+            Path(seeded).write_text(claude_json(work or f"{base}/work"), encoding="utf-8")
             os.chmod(seeded, 0o600)
             owned.extend((f"{base}/home/.claude", seeded))
             return
@@ -1122,6 +1144,7 @@ class SessionManager:
         staged: contexts.Staged | None,
     ) -> None:
         folder_key = self._unlock(data) or self._meta(existing.id).get("folder_key")
+        self._same_path(existing.id, staged)
         if data.get("fs_key") is not None:
             try:
                 # the journal key again (its file opens again with the folder key; a lost one is written anew)
@@ -1254,6 +1277,8 @@ class SessionManager:
             agy=self.paths.agy,
             launcher=self.paths.launcher,
             compact_tokens=start.compact_tokens,
+            # the name a restored conversation's paths carry (`agent_guest.shown`); None: the session's own
+            shown_as=shown.read_root(self.paths.session_dir(session_id)),
         )
 
     def _command(self, session_id: str, start: _Start) -> tuple[list[str], dict[str, str]]:
@@ -1530,12 +1555,14 @@ class SessionManager:
         tap: Tap | None = None
         # the rights profile's write right decides the file changes of both further programs
         writes = profiles.writes_files(self.profile(session_id))
+        # the work directory as the program names it, which for a restored session is not the text on disk
+        seen = shown.work(session.workspace)
+        rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes, shown=seen)
         if running.start.agent == "agy":
-            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             tools = running.start.tools or {}
             protocol = antigravity_runtime.session(
                 process.transport,
-                session.workspace,
+                seen,
                 running.env["PLATFORM_SESSION_TOKEN"],
                 model_id=model_id,
                 access=running.start.access,
@@ -1550,12 +1577,11 @@ class SessionManager:
             # every session of the second program: the hub's model (none only from a hub without the family's named
             # default: then the program's own), and every file change decided by the session's policy, as the third
             # program's permission requests (ADR-1027 amendment of 2026-12-13)
-            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             tap = Tap(process.transport)
             protocol = CodexStdioSession(
                 tap,
                 # a resume names its thread only: the program finds the rollout in its state directory
-                ThreadConfig(model_id, session.workspace, instructions, resume_thread_id=running.start.resume),
+                ThreadConfig(model_id, seen, instructions, resume_thread_id=running.start.resume),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
                 paths=antigravity_runtime.path_check(rules),
             )
