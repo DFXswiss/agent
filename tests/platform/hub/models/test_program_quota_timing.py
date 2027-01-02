@@ -281,9 +281,10 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
 ) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
     single request at the volume of `_estate`: the reading of a user's own login and - since #1979 - of an
-    organization that holds the family's subscription record, each with windows and with `unavailable`, and a reading
-    that names the end of the login. Run on the base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures
-    before and after (`BEFORE`; the base has no record of an organization of the family, so its forms run only after).
+    organization that holds the family's subscription record, each with windows and with `unavailable`, a reading
+    that names the end of the login and the need that says it is near (`_warned`). Run on the base branch with
+    `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no record of an
+    organization of the family, so its forms run only after).
     Both polling devices are central executors that take the measurement (`as_central`), each push announced again
     outside the measure. After each series the stored reading is the one its pushes reported (`_kept`): a report the
     hub ignores is less work than one it keeps."""
@@ -364,4 +365,35 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         ending(same)
         figures[f"{name}the one kept already)"] = _slowest_prepared(org_device, lambda: ending(same))
         assert kept() == written + 1
+        for case, seconds, cause in (("left out", 1, "renewal_failed"), ("taken", 600, "login_ending")):
+            warned = _warned(keys, org_device, copy, seconds, cause)
+            figures[f"POST /v1/device/outbox (need login_ending, {case})"] = warned
     _report(figures)
+
+
+def _warned(
+    keys: Keys, prepare: Callable[[], None], copy: dict[str, Any], seconds: float, expected: str
+) -> list[float]:
+    """The pushes of the need of a login that ends soon, each over the refusal another device reported `seconds` ago
+    (`agent_hub.subscriptions.need._WORKS`): left out while no reading worked after it, and taken once one did. The
+    cause the hub keeps after them is the `expected` one."""
+    record = copy["id"]
+
+    def refused() -> None:
+        prepare()
+        at = _now(keys) - timedelta(seconds=seconds)
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'renewal_failed', 'manual', %s, %s, %s) ON CONFLICT (credential_id)"
+            " DO UPDATE SET cause = EXCLUDED.cause, since = EXCLUDED.since, fetched_at = EXCLUDED.fetched_at",
+            record, keys.org, at, at, keys.device.id,
+        )  # fmt: skip
+
+    def push() -> None:
+        body = {"owner_id": keys.org, "subscription_id": record, "unavailable": True, "read_copy": copy}
+        body |= {"fetched_at": format_time(_now(keys)), "need": {"cause": "login_ending", "blocker": "manual"}}
+        assert keys.bill.meter.status("quota", body, keys.device) == ("ok", None)
+
+    found = _slowest_prepared(refused, push)
+    assert keys.rows("SELECT cause FROM hub.subscription_need WHERE credential_id = %s", record) == [(expected,)]
+    return found

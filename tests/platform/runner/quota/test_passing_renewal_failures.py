@@ -477,6 +477,55 @@ def test_the_end_of_a_login_is_told_after_the_reading_that_worked(store_dsn: str
 
 
 @EVERY_LOGIN
+def test_a_renewal_that_fails_after_a_403_tells_no_end_before_a_reading_worked(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """A `403`, then a `401` whose renewal fails for a passing reason: no reading worked yet, so the end of the login is
+    told only after the one that does."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW)
+        provider.refused, provider.forbidden = {"access-0"}, set()
+        provider.broken = httpx.Response(503)
+        for after in (0, 1, 2):
+            await scene.tick(NOW + POLL_S + after)
+        assert provider.asked == 1
+        assert await scene.causes() == []
+        [(record, since, _wanted)] = need.unmeasurable(scene.env.context)
+        assert (record, since) == (scene.id, NOW)
+        before = len(await quota_items(scene.env))
+        provider.refused, provider.broken = set(), None
+        await scene.tick(NOW + 3 * POLL_S)
+        sent = (await quota_items(scene.env))[before:]
+        [worked] = [place for place, item in enumerate(sent) if "windows" in item]
+        [told] = [place for place, item in enumerate(sent) if item.get("need", {}).get("cause") == "login_ending"]
+        assert worked <= told
+        assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
+def test_the_end_of_a_login_is_told_again_while_it_lasts(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub accepts the item and still leaves the need out while it keeps the refusal another device reported, and
+    the device never learns of it: told once, the warning would stay away after the recovery."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused = set()
+        await scene.tick(NOW)
+        assert await scene.causes() == ["login_ending"]
+        await scene.tick(NOW + need.REPEAT_S - 1)
+        assert await scene.causes() == ["login_ending"]
+        await scene.tick(NOW + need.REPEAT_S)
+        assert await scene.causes() == 2 * ["login_ending"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
 def test_the_end_a_renewal_tells_counts_from_its_own_request(store_dsn: str, kind: str, owner: str) -> None:
     """What comes before the request in its round - here a slow reading - is no part of the lifetime."""
 

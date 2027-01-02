@@ -4737,6 +4737,8 @@ from the usage endpoint's answer (`quota/need.py`):
 
   `login_ending` (ADR-092 §2, blocker `manual`, after every other cause): the record names the end of its login (`login_ends_at`), and that is at most `subscriptions.login_ends_lead_s` of the device state away (`need.with_end`, for both programs).
   It is reported only after the usage endpoint took the token of that version, so neither a `403` nor a restart before the first reading puts it in the place of another cause; a device that renews a record whose quota another one reads needs no reading of its own.
+  After a `403` a `401` whose renewal fails for a passing reason gives it no more than the `403` did: only the next reading that works does.
+  It is reported again every 900 s while it lasts (`need.REPEATED`): the hub accepts the item and leaves the need out while it keeps another cause without a later reading that worked.
   The login still works: the record is measured and stays in service, the platform starts no login of its own for it, and the metric below does not count it.
   Towards a hub that names no `login_ends_lead_s` it is never reported.
   Towards one that does, every reading and every refusal of either program names `login_ends_at`, `null` for a record without an end (`need.told_end`): the hub cannot open the record, and its lists show the time.
@@ -4748,7 +4750,7 @@ from the usage endpoint's answer (`quota/need.py`):
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes
-(`login_incomplete` also every 900 s while it lasts), and a record whose own login just ended is measured again at once.
+(`login_incomplete` and `login_ending` also every 900 s while they last), and a record whose own login just ended is measured again at once.
 Every reading the usage endpoint refuses with `401` carries the need, judged from the very body whose token was sent, so the need and its `since` last from the first refusal until a reading ends them.
 A further subscription whose record version changed (a
 login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading

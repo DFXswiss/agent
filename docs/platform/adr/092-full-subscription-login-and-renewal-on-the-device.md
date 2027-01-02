@@ -129,6 +129,9 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
 - **An end that is near is told before it comes** (added by #5754): the measuring device reports the need `login_ending` with the blocker `manual` once the end is as near as the hub says (`subscriptions.login_ends_lead_s` of the device state, 5 days).
   The lead is the hub's, as every limit that decides something ([ADR-820](820-a-device-decides-nothing.md)); a hub that names none hears nothing.
   The need stands behind every other one: the device reports it only after the usage endpoint took the token of that very version, and at the hub a refused reading and a block by the provider go before it.
+  The hub decides that, not the device: a device that was away may go by a reading from before the refusal another one reported.
+  So the need follows any other cause only when the hub holds a reading that worked after it, or a newer version of the record which the device read.
+  The device never learns that the hub left the need out, so it repeats it every 900 s while it lasts.
   The login still works: the subscription stays in service, the monitoring does not count it and the platform starts no login of its own for it, because a wrong time would log the record in again and again.
 - **Hub:** `PUT /v1/device/subscriptions/{id}` without `request_id` is also allowed when the record is a non-primary
   subscription of the owner and the device is the one that polls the owner now (`polls_for`, the rule of the

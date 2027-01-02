@@ -8334,7 +8334,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
     or, with `subscriptions.outcomes`, `{owner_id,failure,fetched_at}` with the optional `subscription_id` and `family` (ADR-1892 §6d): the measurement gave no reading, `failure` one of `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened`, `no_login`; kept in `subscription_failure` until the next reading, and nothing else changes
   - The cause `login_ending` (ADR-092 §2) comes only while the hub's device state names `subscriptions.login_ends_lead_s`, always with the blocker `manual`: the login still works, and the record stays in service.
-    A refused reading replaces it, and the cause that follows it has its own `since` and its own notification; a report without a reading that worked never puts it in the place of `unreadable`.
+    A refused reading replaces it, and the cause that follows it has its own `since` and its own notification.
+    It takes the place of another cause, whichever it is, only when the report is a reading that worked, the hub holds one from after that cause, or the cause is from before the stored version and `read_copy` is that version; with the `read_copy` of another version it changes nothing.
+    Such an item is accepted all the same, and the device repeats the need every 900 s.
   - A reading or a refusal of either program may carry `login_ends_at` (only to a hub that names `subscriptions.login_ends_lead_s`): when the login the device read ends, `null` when the record names no end.
     It is kept in `credential.login_ends_at` while `read_copy` is the stored version.
   - The causes `address_unknown` and `login_incomplete` come only while the hub's device state says `subscriptions.addresses: true` (ADR-1892 §6e).

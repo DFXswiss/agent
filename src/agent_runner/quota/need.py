@@ -33,9 +33,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `login_ending` (ADR-092 section 2, `with_end`; `manual`): the record keeps when its login itself ends
     (`login_ends_at`), and that is near. It counts only while the record needs nothing else and the usage endpoint
     took the token of this version, so it stands behind every other cause, and goes only to a hub
-    that says how long before the end it wants to hear of it (`lead`). The login still works, so the record stays in
-    service, the monitoring does not count it, and no login of the platform starts for it: the time is the word of a
-    provider that was never verified against a live answer, and a wrong one would log the record in again and again.
+    that says how long before the end it wants to hear of it (`lead`). The hub keeps another cause until it knows that
+    the login worked since, so this need is repeated every `REPEAT_S` (`told`). The login still works, so the record
+    stays in service, the monitoring does not count it, and no login of the platform starts for it: the time is the word
+    of a provider that was never verified against a live answer, and a wrong one would log the record in again and
+    again.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -105,7 +107,11 @@ LEFT = frozenset(
 """The body fields only a completed login writes; a logout leaves some of them or says why there is none (`relogin`)."""
 FULL_LOGIN = "oauth_login"
 REPEAT_S = 900.0
-"""How often `login_incomplete` is reported again while it lasts (`told`), as often as a record is read."""
+"""How often a need of `REPEATED` is reported again while it lasts (`told`), as often as a record is read."""
+REPEATED = (LOGIN_INCOMPLETE, LOGIN_ENDING)
+"""The needs the hub may leave out although it accepted the item, which tells this device nothing: `login_incomplete`
+too soon after the last write of the record, `login_ending` while it keeps another cause and knows of no reading that
+worked since."""
 BLOCKERS = ("mailbox_missing", "human_check", "login_failed", "manual")
 
 
@@ -199,13 +205,13 @@ Told = tuple[int, Need | None, float]
 
 
 def told(before: Told | None, version: int, wanted: Need | None, now: float) -> bool:
-    """`wanted` of this version was reported already (`before`): a need once per version, none once, and
-    `login_incomplete` again after `REPEAT_S`."""
+    """`wanted` of this version was reported already (`before`): a need once per version, none once, and one of
+    `REPEATED` again after `REPEAT_S`."""
     if before is None or before[1] != wanted:
         return False
     if wanted is None:
         return True
-    return before[0] == version and (wanted.cause != LOGIN_INCOMPLETE or now - before[2] < REPEAT_S)
+    return before[0] == version and (wanted.cause not in REPEATED or now - before[2] < REPEAT_S)
 
 
 REREADS = "subscription_rereads"

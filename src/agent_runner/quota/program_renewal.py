@@ -106,7 +106,8 @@ each record cannot be measured, for the monitoring.
 A record whose token needs nothing and whose address nobody names is reported the same way with `address_unknown`
 (`need.with_address`, ADR-1892 section 6e), and one whose login never completed with `login_incomplete` instead of any
 other cause. A version the address round has not judged yet is reported after the next one (`need.waits`).
-One that needs nothing at all but ends soon is reported with `login_ending` (`need.with_end`).
+One that needs nothing at all but ends soon is reported with `login_ending` (`need.with_end`), again every
+`need.REPEAT_S`: the hub leaves it out while it keeps another cause without a later reading that worked.
 
 **Central measurement** (`central.renewals`, ADR-538 step P2). As the first program's: once the hub says the measurement
 runs centrally, a runner device hands every pending row of a further record to the central executors on every tick and
@@ -710,7 +711,7 @@ class ProgramRenewer(OwnLogins):
             _line(self.context, f"program_answer_dropped id={item.id} status={refusal}")
             return renewal.Outcome.REPLACED
         if renews and self._postponed(item, now):
-            self.unread[item.id] = need.WAITING
+            self.unread.setdefault(item.id, need.WAITING)  # a `403` before stays until a reading settles otherwise
             watch.waits(item.id, now)
             return renewal.Outcome.WAITS
         refused = refusal == 401 or (refusal == 403 and known.refused == item.version)

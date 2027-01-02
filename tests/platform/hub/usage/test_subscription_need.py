@@ -5,6 +5,8 @@ reading without one clears it (no job of the hub removes it)."""
 
 from __future__ import annotations
 
+import re
+import secrets
 from typing import Any
 from uuid import UUID
 
@@ -148,12 +150,23 @@ ENDING = {"cause": "login_ending", "blocker": "manual"}
 
 
 def _report(
-    meter: Meter, kind: str, record: str, at: str, *, worked: bool, wanted: dict[str, Any] | None = None, **extra: Any
+    meter: Meter,
+    kind: str,
+    record: str,
+    at: str,
+    *,
+    worked: bool,
+    wanted: dict[str, Any] | None = None,
+    device: Actor | None = None,
+    copy: dict[str, Any] | None = None,
+    **extra: Any,
 ) -> None:
     """A reading of the writer's further `record`, `worked` or refused, with what the login needs: in the reading itself
-    for the first program, in an item beside it for the second one."""
+    for the first program, in an item beside it for the second one. `device`: the low one without it; `copy`: the
+    version it read, the stored one without it."""
     family = dict(PROGRAMS)[kind]
-    base = {"owner_id": meter.scene.writer.id, "subscription_id": record, "fetched_at": at, **copy_of(meter, record)}
+    read = copy_of(meter, record) if copy is None else copy
+    base = {"owner_id": meter.scene.writer.id, "subscription_id": record, "fetched_at": at, **read}
     body = {**base, **({"windows": [window("seven_day", 3)]} if worked else {"unavailable": True}), **extra}
     items = [body] if family is None else [{**body, "family": family}]
     if wanted is not None and family is None:
@@ -161,7 +174,121 @@ def _report(
     elif wanted is not None:
         items.append({**base, "unavailable": True, "need": wanted})
     for item in items:
-        assert meter.status("quota", item, meter.low) == ("ok", None)
+        assert meter.status("quota", item, device or meter.low) == ("ok", None)
+
+
+def _word(meter: Meter, record: str, at: str, copy: dict[str, Any]) -> None:
+    """The low device says that the login ends soon, without a reading that shows that it works now."""
+    body = {"owner_id": meter.scene.writer.id, "subscription_id": record, "unavailable": True, "fetched_at": at}
+    assert meter.status("quota", {**body, "need": ENDING, **copy}, meter.low) == ("ok", None)
+
+
+def _stored(meter: Meter, record: str) -> tuple[str, bool]:
+    """The cause the hub keeps of the record, and whether that takes the record out of service."""
+    [(cause,)] = meter.rows("SELECT cause FROM hub.subscription_need WHERE credential_id = %s", record)
+    with meter.hub.pool.connection() as connection:
+        return cause, access.needing_login(connection, [UUID(record)]) == {record}
+
+
+def _written(meter: Meter, record: str) -> None:
+    """A new version of the record is stored one second later."""
+    meter.hub.clock.advance(1)
+    meter.execute(
+        "UPDATE hub.credential SET version = version + 1, sig = %s, updated_at = %s WHERE id = %s",
+        secrets.token_bytes(64),
+        meter.hub.clock(),
+        record,
+    )
+    meter.hub.clock.advance(1)
+
+
+OUT_OF_SERVICE = {
+    "token_expiring": False,
+    "token_expired": True,
+    "token_refused": True,
+    "renewal_failed": True,
+    "address_unknown": False,
+    "login_incomplete": True,
+    "unreadable": False,
+}
+"""Every cause the hub keeps beside `login_ending`, and whether it takes the record out of service. `login_ending`
+follows none of them on the word of a device, and each of them once the login is known to have worked since."""
+
+
+def test_every_cause_the_hub_keeps_is_judged_beside_the_end_of_a_login(meter: Meter) -> None:
+    [(check,)] = meter.rows(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'subscription_need_cause_check'"
+    )
+    assert set(re.findall(r"'(\w+)'", check)) == {*OUT_OF_SERVICE, "login_ending"}
+
+
+@each_kind()
+@pytest.mark.parametrize("cause", OUT_OF_SERVICE)
+def test_the_end_of_a_login_follows_another_cause_only_after_a_reading_that_worked_since(
+    meter: Meter, subscription_kind: str, cause: str
+) -> None:
+    writer, kind = meter.scene.writer, subscription_kind
+    record = _record(meter, writer, kind, further=True)
+    meter.hub.clock.advance(20)
+    at = [meter.time(-10 + 2 * step) for step in range(5)]
+    _report(meter, kind, record, at[0], worked=True)  # from before the cause: it proves nothing
+    meter.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
+        " record_version) VALUES (%s, %s, %s, 'manual', %s, %s, %s, 1)",
+        record, writer.id, cause, at[1], at[1], meter.low.id,
+    )  # fmt: skip
+    kept = (cause, OUT_OF_SERVICE[cause])
+    assert _stored(meter, record) == kept
+    for place, copy in ((2, copy_of(meter, record)), (3, {})):  # a runner from before names no copy
+        _word(meter, record, at[place], copy)
+        assert _stored(meter, record) == kept
+    _report(meter, kind, record, at[4], worked=True, wanted=ENDING)
+    assert _stored(meter, record) == ("login_ending", False)
+
+
+@each_kind()
+def test_a_device_that_comes_back_never_ends_the_refusal_another_one_reported(
+    meter: Meter, subscription_kind: str
+) -> None:
+    """The low device read the login, went offline, and the other one reported that its renewal was refused. Back again
+    the low one still goes by its own reading, also after a restart and without naming the version it read: the record
+    stays out of service until a reading works."""
+    kind = subscription_kind
+    record = _record(meter, meter.scene.writer, kind, further=True)
+    meter.hub.clock.advance(20)
+    at = [meter.time(-12 + 2 * step) for step in range(6)]
+    _report(meter, kind, record, at[0], worked=True)
+    meter.desk.offline(meter.low)
+    refused = {"cause": "renewal_failed", "blocker": "manual"}
+    _report(meter, kind, record, at[1], worked=False, wanted=refused, device=meter.high)
+    assert _stored(meter, record) == ("renewal_failed", True)
+    meter.desk.offline(meter.high)
+    meter.desk.online(meter.low, seen=meter.hub.clock())
+    copy = copy_of(meter, record)
+    for place, named in ((2, copy), (3, copy), (4, {})):  # back again, restarted, and as an older runner
+        _word(meter, record, at[place], named)
+        assert _stored(meter, record) == ("renewal_failed", True)
+    _report(meter, kind, record, at[5], worked=True, wanted=ENDING)
+    assert _stored(meter, record) == ("login_ending", False)
+
+
+@each_kind()
+def test_the_end_of_a_login_counts_for_the_version_the_device_read_alone(meter: Meter, subscription_kind: str) -> None:
+    """The mark of a refused renewal is a new version of the record. The access token of the version before may still
+    work, and a reading with it is no word about the marked one. A login stored after the refusal ends it."""
+    kind = subscription_kind
+    record = _record(meter, meter.scene.writer, kind, further=True)
+    former = copy_of(meter, record)
+    _written(meter, record)
+    refused = {"cause": "renewal_failed", "blocker": "manual"}
+    _report(meter, kind, record, meter.time(), worked=False, wanted=refused)
+    assert _stored(meter, record) == ("renewal_failed", True)
+    meter.hub.clock.advance(1)
+    _report(meter, kind, record, meter.time(), worked=True, wanted=ENDING, copy=former)
+    assert _stored(meter, record) == ("renewal_failed", True)
+    _written(meter, record)
+    _word(meter, record, meter.time(), copy_of(meter, record))
+    assert _stored(meter, record) == ("login_ending", False)
 
 
 @each_kind()

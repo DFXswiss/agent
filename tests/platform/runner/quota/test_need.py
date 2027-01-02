@@ -1028,9 +1028,11 @@ def test_only_a_login_that_never_completed_is_incomplete() -> None:
             assert wanted(None, found) == unknown
 
 
-def test_a_need_is_told_once_per_version_and_an_unfinished_login_again() -> None:
-    """The hub needs a report clearly later than the last write of the record (ADR-1892 section 6e)."""
+def test_a_need_is_told_once_per_version_and_one_the_hub_may_leave_out_again() -> None:
+    """The hub needs a report clearly later than the last write of the record (ADR-1892 section 6e), and a reading that
+    worked after the cause it keeps (ADR-092 section 2)."""
     incomplete, expired = Need("login_incomplete", "manual", 1), Need("token_expired", "manual")
+    ending = Need("login_ending", "manual")
     late = NOW + 100 * need.REPEAT_S
     assert not need.told(None, 1, None, NOW)
     for wanted in (None, expired):
@@ -1038,8 +1040,9 @@ def test_a_need_is_told_once_per_version_and_an_unfinished_login_again() -> None
     assert need.told((1, None, NOW), 2, None, NOW)
     assert not need.told((1, expired, NOW), 2, expired, NOW)
     assert not need.told((1, expired, NOW), 1, None, NOW)
-    assert need.told((1, incomplete, NOW), 1, incomplete, NOW + need.REPEAT_S - 1)
-    assert not need.told((1, incomplete, NOW), 1, incomplete, NOW + need.REPEAT_S)
+    for repeated in (incomplete, ending):
+        assert need.told((1, repeated, NOW), 1, repeated, NOW + need.REPEAT_S - 1)
+        assert not need.told((1, repeated, NOW), 1, repeated, NOW + need.REPEAT_S)
 
 
 def test_a_record_without_a_login_is_reported_in_its_first_round(store_dsn: str) -> None:
