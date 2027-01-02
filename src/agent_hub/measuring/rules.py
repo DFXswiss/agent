@@ -116,9 +116,15 @@ def has_left(row: Row | None) -> bool:
     return outgrown(row.duration, limit(row))
 
 
-def ignored(row: Row) -> bool:
-    """Whether the ignore of a row reaches beyond its run. One that had come before the run began holds nothing."""
-    return row.ignored_until is not None and (row.at is None or row.ignored_until > row.at)
+def at_most(at: datetime, ended: datetime) -> datetime:
+    """The time `at` a VM named for its run, never later than `ended`, the end of the run by the hub's own clock: that
+    of a VM may be ahead."""
+    return min(at, ended)
+
+
+def ignored(row: Row, ended: datetime) -> bool:
+    """Whether the ignore of a row reaches beyond its run (`at_most`). One that had come before then holds nothing."""
+    return row.ignored_until is not None and (row.at is None or row.ignored_until > at_most(row.at, ended))
 
 
 def replaces(was: str, becomes: str) -> bool:

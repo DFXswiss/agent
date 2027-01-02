@@ -3,12 +3,14 @@ stand-in for GitHub (`support.GitHub`), with a real PostgreSQL."""
 
 from __future__ import annotations
 
+import importlib
 import math
 import time
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -22,12 +24,13 @@ from agent_hub.dfx_app.results import BRANCH
 from agent_hub.http import maximum
 from agent_hub.measuring import publish, rules, store, text, writer
 from agent_hub.measuring.rows import carry
-from agent_hub.pulls import lists
+from agent_hub.pulls import lists, owner
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub, heard
 from tests.platform.hub.quiet import quiet
 
+SCRIPTS = Path(__file__).resolve().parents[4] / "scripts"
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 ORG, PERSON, DEVICE, SESSION = (UUID(uuid7()) for _ in range(4))
 TEST, TIME = "test-results", "response-times"
@@ -740,7 +743,7 @@ def test_a_sound_line_enters_while_its_row_says_the_same_below_the_maximum_of_de
     ends = AT if was[0] == OLD and float(becomes[1]) > 500 else ""
     before = end.join([MAXIMA, took("x", *was) + held, ""])
     after = end.join([MAXIMA, took("x", *becomes) + ends + held, ""])
-    carried = carry(before, [line], entries=True)
+    carried = carry(before, [line], entries=True, ended=NOW + timedelta(hours=1))
     assert (carried.text, carried.refused) == ((after, ()) if enters else (before, (line,)))
 
 
@@ -757,7 +760,7 @@ def test_a_value_of_production_the_vm_measured_as_well_enters_only_over_the_maxi
     found, _earlier, _known = publish.changes(scene.connection, run, None)
     [change] = found[TIMES]
     assert change.judged == math.inf
-    carried = carry(f"{MAXIMA}\n{was},{now}\n", [change], entries=True)
+    carried = carry(f"{MAXIMA}\n{was},{now}\n", [change], entries=True, ended=scene.now)
     assert (carried.refused, [one.becomes for one in carried.entered]) == (
         ((), [f"{back},{now}"]) if kept else ((change,), [])
     )
@@ -1793,7 +1796,7 @@ def test_a_good_night_ends_an_ignore_for_the_next_failures_as_well(scene: Scene,
         develop = scene.github.branch().files
         scene.github.pulls[-1]["state"] = "closed"
         row = readers(TESTS, develop)
-        assert (row.at, row.result, rules.ignored(row)) == (datetime.fromisoformat(at), verdict, False)
+        assert (row.at, row.result, rules.ignored(row, scene.now)) == (datetime.fromisoformat(at), verdict, False)
         scene.connection.execute(
             "UPDATE hub.core_list_row SET at = %s, result = %s, ignored_until = %s WHERE entry = 'red'",
             (row.at, row.result, row.ignored_until),
@@ -1813,7 +1816,7 @@ def test_a_measured_failure_keeps_the_ignore_of_a_task_and_none_of_an_overrun(sc
     scene.run((store.Report(TEST, "red", "a line", "fail"), was, failed))
     assert scene.publish() == 1
     row = readers(TESTS, scene.github.branch().files)
-    assert (row.at, rules.ignored(row)) == (NOW, why == TASK)
+    assert (row.at, rules.ignored(row, scene.now)) == (NOW, why == TASK)
 
 
 @pytest.mark.parametrize("beside", [True, False], ids=["entries", "the file alone"])
@@ -1833,7 +1836,7 @@ def test_a_new_overrun_takes_no_ignore_of_one_it_left(scene: Scene, before: str,
     assert scene.publish() == 1
     row = lists.row_of(TIME, scene.github.branch().files[TIMES].split("\n")[1])
     assert row is not None
-    assert (row.duration, rules.ignored(row)) == (630.0, holds)
+    assert (row.duration, rules.ignored(row, scene.now)) == (630.0, holds)
     assert "- Not finished: 0" in scene.body()
 
 
@@ -1873,11 +1876,58 @@ def test_an_overrun_enters_once_its_row_has_left_the_one_before(scene: Scene) ->
         scene.github.pulls[-1]["state"] = "closed"
         assert develop[TIMES].split("\n")[1] == took("GET /a", at, milliseconds) + writes + own
         [row] = lists.parse(TIME, develop[TIMES])
-        assert (row.duration, rules.good(row), rules.ignored(row)) == (float(milliseconds), False, False)
+        assert (row.duration, rules.good(row), rules.ignored(row, scene.now)) == (float(milliseconds), False, False)
         scene.connection.execute(
             "UPDATE hub.core_list_row SET at = %s, duration = %s, ignored_until = %s WHERE entry = 'GET /a'",
             (row.at, row.duration, row.ignored_until),
         )
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["entries", "the file alone"])
+@pytest.mark.parametrize("name", [TEST, TIME])
+def test_a_bad_run_counts_for_every_reader_whatever_time_it_names(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str, beside: bool
+) -> None:
+    """The clock of the VM is a day ahead of the hub's, and the run takes the place of a good one that ended what an
+    entry still says. The readers are the page of the owner and the checks of the lists (`scripts/`)."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    checks = importlib.import_module("heavy_results_check")
+    path, head = (TESTS, RUNS) if name == TEST else (TIMES, ENDPOINTS)
+    at = "2026-12-28T01:00:00Z"
+    if name == TEST:
+        was, becomes = ran("x", OLD, "pass"), ran("x", at, "fail")
+        report, said = store.Report(TEST, "x", "a line", "fail"), "2026-12-19T01:00:00Z,1.5,2,fail"
+    else:
+        was, becomes = took("x", OLD, "20.0"), took("x", at, "630.0")
+        report, said = store.Report(TIME, "x", "a line", "fail", 630.0), "2026-12-19T01:00:00Z,630.0"
+    entry = {f"{path.removesuffix('.csv')}/20261219T020000Z-e6d06af0.csv": f"e6d06af0,{said},{LATER},x\n"}
+    scene.github.develop({**files(), path: f"{head}{was}\n", **(entry if beside else {})})
+    scene.run((report, was, becomes))
+    assert scene.publish() == 1
+    found = scene.github.branch().files
+    assert found[path] == f"{head}{becomes}{f'{scene.now:%Y-%m-%dT%H:%M:%SZ}' if beside else ''}\n"
+    row = readers(path, found)
+    assert (row.at, rules.good(row)) == (datetime.fromisoformat(at), False)
+    # the checks read the time as it is written, from the moment of the commit on
+    until = "" if row.ignored_until is None else f"{row.ignored_until:%Y-%m-%dT%H:%M:%SZ}"
+    assert checks.results.times.ignored(until, scene.now) == (None, "")
+    scene.connection.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", (scene.repo,))
+    scene.connection.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at) VALUES (%s, %s, %s, 'develop', %s)",
+        (UUID(uuid7()), ORG, scene.repo, NOW),
+    )
+    scene.develop("any", "pass", "")  # the list of the test runs is there
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, result,"
+        " ignored_until) VALUES (%s, %s, 'develop', %s, 'x', 'run', %s, %s, %s, %s)",
+        (ORG, scene.repo, name, row.at, row.duration, row.result, row.ignored_until),
+    )
+    judged = scene.connection.execute(
+        "WITH " + owner.LISTED + ", " + owner.JUDGED.replace("{where}", "AND e.entry = 'x'") + " SELECT verdict, slow"
+        " FROM judged",
+        owner._params(ORG, CORE.partition("/")[0], scene.now),
+    ).fetchall()
+    assert judged == [("red", False) if name == TEST else ("due", True)]
 
 
 @pytest.mark.parametrize(

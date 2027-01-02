@@ -114,7 +114,8 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): th
    Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out, and its row is named as not finished with this reason.
    An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before, and takes a line whose script left it out already.
    A good run that only the file holds has ended the ignore an older entry still says, and it stays ended.
-   When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it is newer than what the entry says.
+   When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it stands for a newer run than the entry.
+   The time of the run comes from the clock of the test VM, so the hub writes the end of the measuring run by its own clock instead when that is earlier: a row never counts as ignored because of the time its own run names.
    It writes none while the row has an ignore in force on develop, and the next good run empties the column.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).

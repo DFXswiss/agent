@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import partial
 from math import inf
 
 import pytest
 
-from agent_hub.measuring import rules
-from agent_hub.measuring.rows import carry
+from agent_hub.measuring import rows, rules
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
 
@@ -19,6 +19,9 @@ LIST = HEAD + "a,fail\nb,pass\nc,pass\n"
 OLD, AT = "2026-12-20T01:00:00Z", "2026-12-27T01:00:00Z"
 SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
 FULL = TIME_HEAD.strip() + ",max_ms,max_reason"
+ENDED = datetime(2026, 12, 27, 5, tzinfo=UTC)
+"""The end of the measuring run by the hub's clock, after its runs (`AT`)."""
+carry = partial(rows.carry, ended=ENDED)
 
 
 def change(entry: str, was: str, becomes: str) -> Change:
@@ -427,7 +430,7 @@ def test_a_failure_in_place_of_a_good_run_brings_no_ended_ignore_back(
         assert carried.text == end.join([HEAD.strip(), f"{name},{AT},1.7,4,fail,{writes}", ""])
         row = lists.row_of("test-results", carried.entered[0].becomes)
         assert row is not None
-        assert rules.ignored(row) == (writes == SOON)
+        assert rules.ignored(row, ENDED) == (writes == SOON)
     # without entries nothing could bring it back, and a good run needs no such time
     if brings == "":
         carried = carry(text, [renewed], entries=False)
@@ -435,6 +438,45 @@ def test_a_failure_in_place_of_a_good_run_brings_no_ended_ignore_back(
         assert carried.entered[0].becomes == (renewed.becomes if name == "a" else f"{name},{AT},1.7,4,fail,{kept}")
     passed = change("a", renewed.was, f"a,{AT},1.7,4,pass,")
     assert carry(text, [passed], entries=True, ignored=ignored).entered[0].becomes == f"{name},{AT},1.7,4,pass,"
+
+
+AHEAD = "2026-12-29T01:00:00Z"
+"""The time of a run from a clock two days ahead of the hub's."""
+END = f"{ENDED:%Y-%m-%dT%H:%M:%SZ}"
+
+
+@pytest.mark.parametrize(
+    ("held", "has", "brings", "writes"),
+    [
+        ("pass,", "", "", END),
+        ("pass,", None, "", END),
+        (f"fail,{OLD}", OLD, OLD, END),
+        ("pass,", "2026-12-28T00:00:00Z", "", ""),  # an ignore in force, although it ends before the time of the run
+        ("pass,", "2026-12-28T00:00:00Z", "2026-12-28T00:00:00Z", "2026-12-28T00:00:00Z"),
+        ("pass,", "", "2026-12-28T00:00:00Z", None),  # one the row does not have
+        ("fail,", "", "", ""),
+    ],
+)
+def test_a_run_after_the_end_by_the_hubs_clock_says_that_end(
+    held: str, has: str | None, brings: str, writes: str | None
+) -> None:
+    renewed = change("a", f"a,{OLD},1.5,2,{held}", f"a,{AHEAD},1.7,4,fail,{brings}")
+    text = f"{HEAD}{renewed.was}\n"
+    known = None if has is None else ends(has)
+    for _ in range(2):  # a later pass writes the same
+        carried = carry(text, [renewed], entries=True, ignored=known)
+        assert carried.text == (text if writes is None else f"{HEAD}a,{AHEAD},1.7,4,fail,{writes}\n")
+        assert len(carried.refused) == (writes is None)
+    if not brings:
+        alone = carry(text, [renewed], entries=False)
+        assert alone.text == f"{HEAD}{renewed.becomes}\n"
+
+
+def test_the_end_is_written_in_whole_seconds_and_in_utc() -> None:
+    renewed = change("a", f"a,{OLD},1.5,2,pass,", f"a,{AHEAD},1.7,4,fail,")
+    for ended in ("2026-12-27T05:00:00.987654+00:00", "2026-12-27T06:00:00.5+01:00"):
+        carried = rows.carry(f"{HEAD}{renewed.was}\n", [renewed], entries=True, ended=datetime.fromisoformat(ended))
+        assert carried.entered[0].becomes == renewed.becomes + END
 
 
 @pytest.mark.parametrize(

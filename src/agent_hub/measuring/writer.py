@@ -21,6 +21,7 @@ import base64
 import binascii
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from agent_hub.coordinator.writes import Coordination
@@ -103,12 +104,14 @@ class Proposal:
     request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
     there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
     says by the name of a list what its rows are ignored until on develop, and which rows left it, as the hub read it
-    last."""
+    last. `ended` is the end of the run by the hub's own clock, the same in every pass, so a repeated one writes the
+    same files."""
 
     message: str
     text: Text
     commit: str | None
     keep: Callable[[str, str], None]
+    ended: datetime
     refreshes: int | None = None
     ignored: Mapping[str, Ignored] = field(default_factory=dict)
 
@@ -171,7 +174,7 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, outcome = self._carried(standing.base, changes, proposal.ignored)
+        texts, outcome = self._carried(standing.base, changes, proposal)
         if not outcome.entered:
             raise NotWritten(NOTHING_CHANGED)
         files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
@@ -198,20 +201,20 @@ class Repository:
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
     def _carried(
-        self, base: str, changes: Mapping[str, Sequence[Change]], ignored: Mapping[str, Ignored]
+        self, base: str, changes: Mapping[str, Sequence[Change]], proposal: Proposal
     ) -> tuple[dict[str, str], Outcome]:
         """The text of each file with its changed lines on this head of develop, and what became of every change. What
-        the hub knows of the ignores and of the rows that left a list (`ignored`) counts only while it is of exactly
-        these files: an entry may have taken one back since."""
-        found = {}
+        the hub knows of the ignores and of the rows that left a list (`Proposal.ignored`) counts only while it is of
+        exactly these files: an entry may have taken one back since."""
+        found, ended = {}, proposal.ended
         for path, lines in changes.items():
             name = lines[0].list
             held, entries, mark = self._list(name, path, base)
-            known = ignored.get(name)
+            known = proposal.ignored.get(name)
             if known is not None and known.mark == mark:
-                found[path] = carry(held, lines, entries=entries, ignored=known.until, left=known.left)
+                found[path] = carry(held, lines, entries=entries, ended=ended, ignored=known.until, left=known.left)
             else:
-                found[path] = carry(held, lines, entries=entries)
+                found[path] = carry(held, lines, entries=entries, ended=ended)
         every = found.values()
         outcome = Outcome(
             newer={path: one.newer for path, one in found.items()},

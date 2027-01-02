@@ -22,7 +22,8 @@ named with that reason (`Carried.moved`).
 An ignore ends with the failure it was given for. One of a response time that is within its maximum by now goes to no
 later overrun (`rules.has_left`). And a good run the file alone holds has ended what an older entry still says, and it
 stays ended: a bad run that takes the place of its line says the time of its own run in the column of the ignore
-(`_ending`), a time that has come, which holds nothing and is newer than what the entry says.
+(`_ending`), or the end of the measuring run by the hub's own clock when that is earlier (`rules.at_most`): so always a
+time that has come, whatever clock the VM had. It holds nothing and stands for the newer run.
 A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
@@ -34,7 +35,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from agent_hub.measuring.rules import DEFAULT_MAXIMUM, good, has_left, limit
+from agent_hub.measuring.rules import DEFAULT_MAXIMUM, at_most, good, has_left, limit
 from agent_hub.measuring.rules import ignored as holds
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
@@ -79,12 +80,14 @@ def carry(
     changes: Iterable[Change],
     *,
     entries: bool,
+    ended: datetime,
     ignored: Mapping[str, datetime] | None = None,
     left: Collection[str] = (),
 ) -> Carried:
-    """The list with the changes; `entries`: whether it has entries beside it (module docstring), and `ignored` the ends
-    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them. `left` are the rows
-    an entry took out of the list (`Ignored.left`)."""
+    """The list with the changes; `entries`: whether it has entries beside it (module docstring), `ended` the end of the
+    measuring run by the hub's own clock, and `ignored` the ends of the ignores its rows have with the entries
+    (`Ignored.until`), None where the hub does not know them. `left` are the rows an entry took out of the list
+    (`Ignored.left`)."""
     lines = text.split("\n")
     plain = _plain(lines)
     places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
@@ -108,8 +111,9 @@ def carry(
             gone.append(change)
         elif held is not None and held != change.was and not _formed(change.list, held, len(header)):
             unreadable.append(change)
-        elif (line := _line(held, change, len(header), entries=entries, until=until)) is None:
-            unknown = entries and ignored is None and _line(held, change, len(header), entries=True, until=EVER)
+        elif (line := _line(held, change, len(header), entries=entries, until=until, ended=ended)) is None:
+            unknown = entries and ignored is None
+            unknown = unknown and _line(held, change, len(header), entries=True, until=EVER, ended=ended) is not None
             (moved if unknown else refused).append(change)
         else:
             entered.append((at, replace(change, becomes=line)))
@@ -166,11 +170,14 @@ def _formed(name: str, line: str, columns: int) -> bool:
     return found is not None and len(found) in known and len(found) <= max(columns, width)
 
 
-def _line(held: str | None, change: Change, columns: int, *, entries: bool, until: datetime | None) -> str | None:
+def _line(
+    held: str | None, change: Change, columns: int, *, entries: bool, until: datetime | None, ended: datetime
+) -> str | None:
     """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
     line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
     without one or where the hub does not know it: the line as it is written never has a later one. One that has come
-    before the run is none. By its maximum the line as it is written is good or not, as the change says (`_agrees`)."""
+    before the run is none, and the run was not after `ended` (`rules.ignored`). By its maximum the line as it is
+    written is good or not, as the change says (`_agrees`)."""
     if held is None or held == change.was:
         line = change.becomes if _fits(change, columns, new=held is None) else None
     elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
@@ -180,21 +187,27 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     row = None if line is None else lists.row_of(change.list, line)
     if line is None or row is None or row.ignored_unreadable or not _agrees(row, change):
         return None
-    if holds(row):
+    if holds(row, ended):
         return line if row.ignored_until is not None and until is not None and row.ignored_until <= until else None
-    return _ending(line, row, held, change.list, until) if entries else line
+    return _ending(line, row, held, change.list, until, ended=ended) if entries else line
 
 
-def _ending(line: str, row: lists.Row, held: str | None, name: str, until: datetime | None) -> str | None:
-    """The `line` without an ignore beside entries (module docstring): with the time of its own run in that column when
-    it is bad and takes the place of a good run, or of a line that says such a time itself. Not while the row has an
-    ignore on develop (`until`), which somebody set after that good run: an entry says it and goes on to."""
+def _ending(
+    line: str, row: lists.Row, held: str | None, name: str, until: datetime | None, *, ended: datetime
+) -> str | None:
+    """The `line` without an ignore beside entries (module docstring): with the time of its own run in that column, and
+    never one after `ended`, when it is bad and takes the place of a good run, or of a line that says such a time
+    itself. Not while the row has an ignore on develop (`until`), which somebody set after that good run: an entry says
+    it and goes on to."""
     before = None if held is None else lists.row_of(name, held)
-    if before is None or row.at is None or good(row) or (until is not None and until > row.at):
+    if before is None or row.at is None or good(row):
         return line
-    if not good(before) and (before.ignored_until is None or holds(before)):
+    at = at_most(row.at, ended)
+    if until is not None and until > at:
         return line
-    return with_ignore(name, line, f"{row.at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}")
+    if not good(before) and (before.ignored_until is None or holds(before, ended)):
+        return line
+    return with_ignore(name, line, f"{at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}")
 
 
 def with_ignore(name: str, line: str, until: str) -> str | None:

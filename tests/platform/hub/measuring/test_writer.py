@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from agent_hub.dfx_app.provider import DfxAppError
@@ -16,6 +18,7 @@ RUNS = HEAD + "a,fail\nb,pass\n"
 FILES = {TESTS: RUNS, TIMES: TIME_HEAD + "x\n", "README.md": "of develop"}
 A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
+ENDED = datetime(2026, 12, 27, 5, tzinfo=UTC)
 
 
 def text(outcome: writer.Outcome) -> tuple[str, str]:
@@ -29,7 +32,7 @@ def text(outcome: writer.Outcome) -> tuple[str, str]:
 def write(github: GitHub, *changes: Change) -> writer.Written:
     """One pass of a run; the stand-in keeps the commit of the last pass, as the hub does with the run."""
     repository = github.repository("org", CORE)
-    proposal = writer.Proposal("Enter the results.", text, github.own, github.keep)
+    proposal = writer.Proposal("Enter the results.", text, github.own, github.keep, ENDED)
     return repository.write(repository.standing(), {TESTS: changes}, proposal)
 
 
@@ -84,7 +87,7 @@ def test_a_run_of_both_lists_sends_at_most_the_requests_of_the_inventory() -> No
     for tests in ([A], [A, B]):
         github.asked.clear()
         repository = github.repository("org", CORE)
-        proposal = writer.Proposal("Enter the results.", text, github.own, github.keep)
+        proposal = writer.Proposal("Enter the results.", text, github.own, github.keep, ENDED)
         repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, proposal)
     assert github.branch().files[TIMES] == TIME_HEAD + "x,120\n"
     assert len(github.asked) == 12, github.asked

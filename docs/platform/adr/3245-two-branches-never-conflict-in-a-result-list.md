@@ -47,10 +47,11 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): an
      Where the line of the later overrun itself repeats that time, a reader takes it as set for this run and the row is ignored: a response time names no reason, so the line of a person who ignores the new overrun until the same time looks the same.
      So whoever enters a run leaves the time out: `scripts/response_times.py` does, and the hub takes it off the line of a repository whose script carried it.
 
-   In the CSV file `ignored_until` may hold the time of the row's own run (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
+   In the CSV file `ignored_until` may hold a time that is not after the row's own run (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
    It is no ignore: the nightly measuring run writes it with a bad run in the place of a good one, to end a time an older entry still says ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8).
+   It is the time of the run, or the end of the measuring run by the hub's own clock when that is earlier, so it has always come when it is written, whatever clock the test VM had.
    It stays a time and is no word of its own, because every reader and every older release of the hub reads a time there, and would call a word unreadable and count the row as broken.
-   A person tells the two apart by the row itself: an ignore ends after the run, and this time is equal to the one in the column of the run.
+   A person tells the two apart by the row itself: an ignore ends after the run, and this time is equal to the one in the column of the run or before it.
    `new` in that column gives a row that never ran, `gone` takes a row away.
    The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
    Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.

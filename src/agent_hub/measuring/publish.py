@@ -557,7 +557,7 @@ def _write(
     def kept(commit: str, said: str) -> None:
         keep(commit, said, left)  # the writer asked for the text before (`writer.Text`)
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, kept, refreshes, ignored)
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, kept, run.ended_at, refreshes, ignored)
     return repository.write(standing, changed, proposal), left
 
 

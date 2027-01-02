@@ -11,8 +11,9 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
 - **`ignored_until`** is what the newest run that decides it says: a good run takes it back, a line with a time sets
   it, one with `TAKEN_BACK` takes it back by hand, and a bad run without one says nothing. A bad run repeats the time
   its row has, so an older good run of another branch does not take it back. Of one run the later entry decides.
-  In the CSV file a bad run may have its own time there, the one of its column for the run: the nightly measuring run
-  writes it in place of a good run, and it ignores nothing. It ends what an older entry still says (ADR-3245 point 3).
+  In the CSV file a bad run may have a time there that is not after the run itself: the nightly measuring run writes it
+  in place of a good run. It is that of the run, or the end of the measuring run by the hub's clock when that is
+  earlier, so it has come and ignores nothing. It ends what an older entry still says (ADR-3245 point 3).
   When `write` removed a good run because a newer bad one replaced it, a time another branch set before that good run
   holds the bad one if it is merged only then (ADR-3245 point 5).
 - **`NEW`** gives a row that never ran, **`GONE`** takes a row away for good: also a later run of a branch that still
