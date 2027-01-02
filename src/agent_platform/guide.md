@@ -1462,7 +1462,8 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --since <tim
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
 It is a setting of each workgroup, off by default (owner order of 2026-12-28).
 On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
-Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
+Off: the hub switches no working mode on by itself, and it switches every `coordinator` it switched on itself off again; the sessions of those tasks are told that they lead their pull requests themselves, but for a pull request the hub still leads for another task in the mode.
+A task then has `coordinator` only where a person chose it; `task mode off --task <task_id> --mode coordinator` ends it for one task, and the hub never switches it on there again.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 `wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
@@ -1961,8 +1962,9 @@ EOF
 The names are those of the commands; all steps are checked first, and the first that fails ends the run with `step` and `steps`.
 A step names a file by its plain name: `--file` says which files it may read and `--output` the directory it writes to.
 
-A password never passes through you: `vault add --kind login --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
+A password never passes through you: `vault add --kind login --name <name> --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
 `--field username` types another field of the item.
+A field that takes fewer characters than the value has is left empty and the step fails: make the item with a shorter `--length`.
 A browser takes either `evaluate` or vault items, whichever comes first; for the other one run `browser close` and `browser open`.
 
 When the page shows a check for humans, the answer has `human_check` and `human_note`.

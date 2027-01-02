@@ -130,7 +130,8 @@ class Word:
 
 @dataclass(frozen=True)
 class Count:
-    """What every daemon counted, held and held longest per lane in the minute that starts at `at`."""
+    """What every daemon counted, held and held longest per lane in the minute that starts at `at`, or in several
+    minutes from `at` on that `merge` treats alike (`agent_hub.github_budgets.store.VIEW_COUNTS`)."""
 
     at: float
     counted: Mapping[str, int] = field(default_factory=dict)
@@ -276,6 +277,12 @@ def window_for(words: Sequence[Word], now: float, own: Word | None = None) -> fl
     return own.reset if goes_by_own(own, limit, remaining, now) else newest
 
 
+def spent_after(reset: float) -> float:
+    """The time after which a minute counts in the window that ends at `reset`. Every minute that overlaps the window
+    counts in full: a window turns at any second, the minute it turns in too."""
+    return reset - HOUR_S - BUCKET_S
+
+
 def merge(
     identity: str,
     resource: str,
@@ -299,9 +306,7 @@ def merge(
         window.append(own)  # always counted in its window: the device's row may hold its other reporter's later word
     limit, remaining = limit_and_remaining(window)
     measured = rates(counts, now)
-    start = reset - HOUR_S
-    # every minute that overlaps the window counts in full: a window turns at any second, the minute it turns in too
-    spent = sum(item.counted.get("background", 0) for item in counts if start - BUCKET_S < item.at <= now)
+    spent = sum(item.counted.get("background", 0) for item in counts if spent_after(reset) < item.at <= now)
     shown = [item for item in counts if 0 <= now - item.at < HELD_S]
     held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}
     longest = {lane: max((float(item.longest.get(lane, 0.0)) for item in shown), default=0.0) for lane in LANES}

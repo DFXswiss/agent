@@ -319,8 +319,9 @@ WAIT_LOCK: LiteralString = (
 _BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 WAIT_MS = 400
 """The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
-holds it (at 45,000 open pull requests 41 ms in the median and at most 185 to 262 ms in three measuring runs, the row
-`WORK coordinator.next_steps_page` of the response times, Review 1 of #5163), and below the maximum of a statement
+holds it (at 45,000 open pull requests at most 50 ms, the row `WORK coordinator.next_steps_page` of the response times,
+which measures the pages of the pass alone since Review 2 of #5163; the 185 to 262 ms of #5163 counted settlements after
+saves as pages too), and below the maximum of a statement
 (`agent_hub.http.maximum`, 500 ms, ADR-1191), which the waiting statement keeps."""
 
 
@@ -704,29 +705,34 @@ WORKED: LiteralString = (
     " SELECT r.id, r.org_id, %(now)s FROM hub.core_repo r WHERE r.id = ANY(%(repos)s::uuid[]) ORDER BY r.id"
     " ON CONFLICT (repo_id) DO UPDATE SET worked_at = EXCLUDED.worked_at WHERE w.worked_at < EXCLUDED.worked_at"
 )
-"""Note that a pass worked out every open pull request it listed of these core repositories at `now`; a time only
-moves forward, so two hubs' passes never take one back."""
+"""Note that a pass worked out every open pull request it listed of these core repositories, with the time of its
+listing (`now`); a time only moves forward, so two hubs' passes never take one back."""
 PROVEN: LiteralString = (
     "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w WHERE w.repo_id = ANY(%(repos)s::uuid[])"
     " AND w.worked_at >= %(since)s AND NOT EXISTS (SELECT 1 FROM hub.core_pull p"
     " LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = w.repo_id AND p.state = 'open'"
-    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)))"
+    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)"
+    " OR (s.stored_at > w.worked_at AND coalesce(p.changed_at, p.read_at) > w.worked_at)))"
 )
 """The core repositories among `repos` a pass of any hub worked out completely since `since` (`WORKED`), of which every
-open pull request has a row of its present facts still: none opened, reopened or changed since that pass. Each with the
-time of that pass."""
+open pull request has a row of its present facts, and none the pass did not list has a row stored since its listing
+(Review 2 of #5163). `worked_at` is the time of the listing, so a pull request the pass did not list - one opened or
+reopened since, whose facts the readers wrote later (`hub.core_pull.changed_at`) - has facts newer than it; a row the
+next pass or `nextstore.store_now` stored again of unchanged facts, such as a new age or next step, keeps its
+repository proven (Review 1 of #5337). Each with the time of that pass's listing."""
 
 
 def worked_out(
-    connection: Connection, listed: Mapping[UUID, Collection[UUID]], done: Collection[UUID], now: datetime
+    connection: Connection, listed: Mapping[UUID, Collection[UUID]], done: Collection[UUID], listed_at: datetime
 ) -> int:
     """Note the core repositories of which a pass worked out every open pull request it listed (`listed`: those pull
-    requests per repository; `done`: the ones it worked out and stored) at `now` (`WORKED`); how many. The settlement
-    after a save reads it (`settle`)."""
+    requests per repository, read at `listed_at`; `done`: the ones it worked out and stored), with `listed_at` as their
+    time (`WORKED`); how many. One statement of at most one row per repository, outside the lock of the organizations:
+    what was stored after the listing the settlement judges itself (`PROVEN`)."""
     worked = frozenset(done)
     repos = sorted(repo for repo, pulls in listed.items() if worked.issuperset(pulls))
     if repos:
-        connection.execute(WORKED, {"repos": repos, "now": now})
+        connection.execute(WORKED, {"repos": repos, "now": listed_at})
     return len(repos)
 
 
@@ -964,9 +970,11 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     delivery (`settle_between`) -: then a core repository with an open pull request keeps what the stored row of the
     organization says of it, its count by the same rule as below and its `worked_at`, and `counted_at` stays, so the
     settlement reads only what the passes of any hub stored and counts nothing at the event (KONZEPT E-101). Such a
-    repository also has a current count where a pass of any hub worked out all of it within `STALE_SECONDS` and none of
-    its open pull requests changed since (`PROVEN`, `worked_out`), with that pass's time as `worked_at`: so the first
-    save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163).
+    repository without a kept count in the row (`_kept`) also gets a current count where a pass of any hub worked out
+    all of it within `STALE_SECONDS` and none of its open pull requests changed since, or was stored since without that
+    pass having listed it (`PROVEN`, `worked_out`), with the time of that pass's listing as `worked_at`: so the first
+    save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163). Only those ask
+    `PROVEN`: a save that keeps every count, such as a new order, reads and flips nothing more (Review 1 of #5337).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -994,8 +1002,11 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     }
     since = now - timedelta(seconds=STALE_SECONDS)
     proven: dict[UUID, datetime] = {}
-    if not done and behind:  # between two passes: what the passes of any hub worked out (`PROVEN`)
-        proven = dict(connection.execute(PROVEN, {"repos": sorted(behind), "since": since}).fetchall())
+    # between two passes: what the passes of any hub worked out (`PROVEN`), only for the repositories without a current
+    # count in the stored row - at the first save or a repository added - since every other keeps its own (below)
+    wanting = sorted(repo for repo in behind if not _kept(kept.get(_text(repo), {}), since))
+    if not done and wanting:
+        proven = dict(connection.execute(PROVEN, {"repos": wanting, "since": since}).fetchall())
     behind |= {row[0] for row in connection.execute(BEHIND, asked).fetchall()}
     repos: list[dict[str, Any]] = []
     whole: list[UUID] = []
@@ -1011,7 +1022,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
             times = [proven[repo], *([datetime.fromisoformat(last)] if last else [])]
             current, last = True, max(times).isoformat()
         else:
-            current = fresh and entry.get("current") is True and datetime.fromisoformat(entry["worked_at"]) >= since
+            current = fresh and _kept(entry, since)
         one = {"name": name, "id": _text(repo), "current": current, "worked_at": last}
         more = {"covered": True, **({"only_created": True} if only else {})} if source is COVERED else {}
         # one of the setting without a current count: exactly the entries `uncounted` below counts (`UNCOUNTED`)
@@ -1035,6 +1046,12 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     }
     connection.execute(COUNTED, values)
     return before is None or _said(before[0]) != _said(repos) or any(moved) or changed > 0
+
+
+def _kept(entry: Mapping[str, Any], since: datetime) -> bool:
+    """Whether the stored entry of a repository holds a current count that is still kept: counted whole at `since` or
+    later (`STALE_SECONDS`)."""
+    return entry.get("current") is True and datetime.fromisoformat(entry["worked_at"]) >= since
 
 
 def _said(repos: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:

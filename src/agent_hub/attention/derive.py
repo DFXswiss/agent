@@ -116,7 +116,9 @@ record of rule 2b (ADR-4759):
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
-   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
+   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
+   main session holds a prompt no turn took yet (`Inputs.prompt_waits`, ADR-4783) → `pending/device` (`PROMPT_WAITS`):
+   the next turn is on its way, so what the last one left is neither a result nor an unproven end; a task that rested
    15 minutes and whose end the hub cannot prove (`UNPROVEN`, ref: the main session): nobody checked the end of its
    turn (`Inputs.end_unchecked`) → `blocked/end_unchecked`; one with an early stop nothing settled since
    (`Inputs.ended_early`, ADR-4681 section 7) → `blocked/ended_early` (ref: the main session); its last turn left an
@@ -175,6 +177,7 @@ from agent_hub.sessions.work import (
     CAUSES,
     CONFIRMATION,
     CONTINUED_STOPS,
+    DEVICE,
     DEVICE_SILENT,
     QUEUED,
     STARTING,
@@ -187,9 +190,10 @@ NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working",
 PENDING, UNKNOWN = "pending", "unknown"
 """The task waits for something other than a person, and the hub cannot know what it does (ADR-4759)."""
 GOES_ON = tuple(cause for cause in CAUSES if cause not in (CONFIRMATION, RETRY))
-"""The causes of a wait that is no person's: the reasons of `pending`. The one for a person's confirmation is a reason
-of `needs_decision` (rule 2b), and the one for the next try after a refusal of the model provider makes no task
-`pending`: its record is `blocked/model_retry` (rule 3d, ADR-4686)."""
+"""The reasons of a record of the category `pending`: the causes of a wait that is no person's, without two. The one
+for a person's confirmation is a reason of `needs_decision` (rule 2b). The one for the next try after a refusal of the
+model provider makes its task `pending` like every other wait (ADR-4759 section 5), but the record of that task is
+`blocked/model_retry` (rule 3d, ADR-4686)."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",
@@ -441,6 +445,10 @@ WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
 """The wait for the wake of an agent, which begins with the end of the step the agent is woken for
 (`Inputs.wake_since`)."""
+PROMPT_WAITS: Outcome = (PENDING, DEVICE)
+"""Rule 6 (ADR-4783, KONZEPT E-106): the task rests and its main session holds a prompt that its computer has not handed
+to the agent yet. The task goes on by itself with it, so it is no result, and no step of it ended, so it is no
+`WAKE_PENDING`. It is the cause `device` of ADR-4759, the wait for a computer to take the work."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -892,7 +900,8 @@ class Inputs:
     """Since when a device is offline or retired on which the task's turn, start, operation, test, wake or own wait
     depends: nobody knows whether it goes on (ADR-4783). None while none is."""
     prompt_waits: bool = False
-    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on."""
+    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on (rule 6,
+    `PROMPT_WAITS`)."""
     closes: bool = False
     """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
     (`agent_hub.tasks.completion.closes_sql`)."""
@@ -1038,6 +1047,14 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
     if inputs.main_id is None:
         return Attention(DONE, UNSTARTED)
+    return _after_turn(inputs)
+
+
+def _after_turn(inputs: Inputs) -> Attention:
+    """Rule 6: the last turn ended and nothing else holds the task - the next one is on its way (`PROMPT_WAITS`), which
+    may still finish what this one left open, or its end is judged."""
+    if inputs.prompt_waits:
+        return Attention(*PROMPT_WAITS)
     open_end = _open_end(inputs)
     return Attention(DONE, IDLE) if open_end is None else _session(open_end, inputs.main_id)
 

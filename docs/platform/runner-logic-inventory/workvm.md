@@ -10,6 +10,7 @@
 - `src/agent_runner/workvm/browser_helper.py` | RV-12
 - `src/agent_runner/workvm/browser_live.py` | RV-12, WV-32, WV-35
 - `src/agent_runner/workvm/browser_records.py` | none - store rows only
+- `src/agent_runner/workvm/browser_rules.py` | none - formal argument rules of the browser tools
 - `src/agent_runner/workvm/capacity.py` | RV-02, WV-13, WV-14
 - `src/agent_runner/workvm/cli.py` | WV-28, WV-29
 - `src/agent_runner/workvm/executors.py` | none - forwards registered operations
@@ -701,7 +702,7 @@
   It is local state: a restart forgets the join target, and the key includes the device-chosen default timeout (WV-27).
 - **Transport mechanics without an item:** in `manager.py` the guest budget constants `GUEST_MARGIN`, `GUEST_MAX`, `ANSWER_RESERVE`, `BROWSE_RESERVE`, `CALL_MARGIN`, the poll `QUEUE_POLL` and the fallbacks for older guests in `_export` (`OLD_GUEST_REFUSALS`) and `_for_guest`; in `journal.py` `ANSWER_ATTEMPTS` and `PENDING_MEMORY`; in `shell.py` the `limactl` transport and output bounds;
   in `browser_helper.py` the caps `ANSWER_LIMIT`, `FRAME_LIMIT` and `SNAPSHOT_LIMIT`, which only bound memory.
-- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
+- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` and `browser_rules.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
   a zero-trust check of guest input that ADR-538 P7 moves into the guest), `summarize` and `_final` in `testrun.py`, `hints.watch`, `reconcile.closed_tasks` with the `close_task` calls of `reconcile.step` (they carry out the hub's desired state), `executors.py`, `records.pool_assign` (the oldest entry among identical ones), and `firewall.install_plan` / `apply` / `verify`,
   `accounts.py` and `cli.py` (operator commands run as root on the device's own hardware, for which no hub order exists).
 
