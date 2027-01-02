@@ -56,7 +56,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     now, root = context.clock(), context.config.platform_root_key
 
     def attempt() -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
             return register(
                 connection,
                 device,

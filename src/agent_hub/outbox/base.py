@@ -366,6 +366,9 @@ class ItemContext:
     owes: tuple[UUID, str, UUID | None] | None = None
     """The task the item's session transition left to be derived, with the reported state and the session when its turn
     ended with it (`PushContext.owed`); a refused item's is dropped with it."""
+    ended: tuple[str, UUID, UUID, UUID] | None = None
+    """The type, the session, the task and the organization of the operation a reported step ended with this item
+    (`agent_hub.outbox.handlers_operation`), for the handlers after it; None when it ended none."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""

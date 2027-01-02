@@ -41,6 +41,9 @@ from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import OperationTransitionBody, RuntimeBody
 
 
+MAC_REQUEST = "mac.request"
+
+
 def charge_minimum(
     item: ItemContext,
     booking: store.Booking,
@@ -82,8 +85,8 @@ def charge_minimum(
 
 def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
     """Start or void the booking of the ended `mac.request` (module docstring)."""
-    if body.state not in FINISHED_STATES:
-        return
+    if body.state not in FINISHED_STATES or (item.ended is not None and item.ended[0] != MAC_REQUEST):
+        return  # the operation of a booking is a `mac.request`: the step of another one asks for none
     booking = store.by_operation(item.connection, UUID(body.operation_id))
     if booking is None or booking.state != "pending":
         if body.state != "succeeded":

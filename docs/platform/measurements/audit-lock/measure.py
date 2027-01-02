@@ -97,7 +97,7 @@ class Figures:
             statement(name, shape, seconds, *limit)
             now, text, ms = time.perf_counter(), shape.text, seconds * 1000
             if getattr(self.took, "asked", False) and getattr(self.took, "since", None) is None:
-                self.took.since, self.took.line, self.took.modules = now, [], len(sys.modules)
+                self.took.since, self.took.line, self.took.modules = now, [], set(sys.modules)
             elif getattr(self.took, "since", None) is not None:
                 self.took.line.append(((now - self.took.since) * 1000, ms, text[:70]))
             ended = text.startswith(("COMMIT", "ROLLBACK")) and "TO SAVEPOINT" not in text
@@ -115,7 +115,7 @@ class Figures:
                 if ended and since is not None:
                     held = (now - since) * 1000
                     if held > max(self.holds[name], default=0.0):
-                        self.longest[name] = [held, len(sys.modules) - self.took.modules, self.took.line]
+                        self.longest[name] = [held, sorted(set(sys.modules) - self.took.modules), self.took.line]
                     self.holds[name].append(held)
                     self.took.since = None
 
@@ -403,14 +403,16 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
     for name, values in sorted(found["holds"].items(), key=lambda one: -sum(one[1]))[:20]:
         figures = f"{percentile(values, 0.5):.0f} | {percentile(values, 0.99):.0f} | {max(values):.0f}"
         print(f"| `{name}` | {len(values)} | {figures} | {sum(values) / 1000:.1f} |")
-    for name in (f"POST {OUTBOX}", f"POST {OPERATIONS}"):
+    for name in (f"POST {OUTBOX}", f"POST {OPERATIONS}", f"POST {OPERATIONS} (late)"):
+        if name not in found["holds"]:
+            continue
         times = max(1, len(found["holds"].get(name, [])))
         print(f"\n| Under the lock of `{name}` | A hold | ms a hold |\n|---|---|---|")
         for shape, (number, ms) in sorted(found["under"].get(name, {}).items(), key=lambda one: -one[1][1])[:30]:
             print(f"| `{shape}` | {number / times:.1f} | {ms / times:.1f} |")
         if name in found["longest"]:
             held, modules, line = found["longest"][name]
-            print(f"\nLongest hold of `{name}`: {held:.0f} ms, {modules} modules loaded meanwhile; what took most of it:\n")
+            print(f"\nLongest hold of `{name}`: {held:.0f} ms, modules loaded meanwhile: {modules}; what took most of it:\n")
             ends = [0.0, *(end for end, _ms, _text in line)]
             waits = [(end - before, ms, text) for before, (end, ms, text) in zip(ends, line, strict=False)]
             for gap, ms, text in sorted(waits, key=lambda one: -one[0])[:6]:

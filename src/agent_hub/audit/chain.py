@@ -36,7 +36,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from psycopg.pq import TransactionStatus
+from psycopg.pq import PipelineStatus, TransactionStatus
 from psycopg.types.json import Jsonb
 
 from agent_core.signing import sha256_hex
@@ -484,10 +484,22 @@ def need_audit_lock(connection: psycopg.Connection[Any]) -> None:
         raise AuditNeeded
 
 
+BEFORE_LOCK: ContextVar[Callable[[bool], None] | None] = ContextVar("audit_before_lock", default=None)
+"""What a writer does right before it waits for the lock (`agent_hub.audit.turns.next_writer`), called with False when
+it got the lock with a try."""
+
+
+def _before_lock(*, waits: bool) -> None:
+    before = BEFORE_LOCK.get()
+    if before is not None:
+        before(waits)
+
+
 def wait_audit_lock(connection: psycopg.Connection[Any]) -> None:
     """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting for it; nothing inside
     `without_audit_lock`. A transaction that holds it already gets it again at once."""
     if not is_without_audit_lock(connection):
+        _before_lock(waits=True)
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
 
 
@@ -521,6 +533,7 @@ def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
     taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
     if not cast(tuple[bool], taken)[0]:
         raise AuditHeld
+    _before_lock(waits=False)
 
 
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
@@ -539,21 +552,27 @@ def _append(
         if wait:
             raise AuditNeeded
         return None
+    if wait:
+        _before_lock(waits=True)
     found: list[StoredAudit] = []
     # psycopg's own test whether `transaction()` would open a savepoint rather than a transaction
     inside = connection.info.transaction_status != TransactionStatus.IDLE
     with nullcontext() if inside else connection.transaction():
         # both statements go out before either answer is read: the server runs them in order, so the head is read
-        # after the lock is held, and in a pipeline (`agent_hub.tasks.completion.report`) that is one wait, not two;
+        # after the lock is held, and in a pipeline that is one wait, not two;
         # without `wait` a head read while another transaction holds the lock is read and dropped
-        locking = connection.execute(_LOCK_WAITING if wait else _LOCK_TRYING, (AUDIT_LOCK,))
-        reading = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
+        piped = connection.info.pipeline_status != PipelineStatus.OFF
+        with nullcontext() if piped else connection.pipeline():
+            locking = connection.execute(_LOCK_WAITING if wait else _LOCK_TRYING, (AUDIT_LOCK,))
+            reading = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
         locked = cast(tuple[Any, ...], locking.fetchone())
         if locked[0] != "read committed":
             raise AuditIsolationError("append_audit needs READ COMMITTED")
         head = reading.fetchone()
-        if not wait and locked[1] is not True:
-            return None
+        if not wait:
+            if locked[1] is not True:
+                return None
+            _before_lock(waits=False)
         writes = any(row.result != REFUSED for row in stored_rows)
         check = _RECHECK.get() if wait and writes else None
         if check is not None:

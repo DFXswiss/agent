@@ -164,6 +164,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Callable, Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -175,17 +176,24 @@ import psycopg
 import pydantic
 
 from agent_hub.audit.chain import (
-    AUDIT_LOCK,
-    WAIT_AUDIT_LOCK,
     AuditRow,
     AuditRowInvalid,
     append_audits,
     append_held,
     held,
+    wait_audit_lock,
 )
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
-from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
+from agent_hub.events.store import (
+    Ready,
+    StoredEvent,
+    append_events,
+    check_alone,
+    check_events,
+    first_events,
+    send_events,
+)
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import base, handlers_audit, handlers_event, handlers_operation, handlers_session, runtime
@@ -834,7 +842,7 @@ def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) ->
     stored event on, so the audit lock is taken before it: one of the events will be refused, with an audit row. The
     organizations' rows are held since `_accepted`."""
     push.before_refusal()
-    push.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    wait_audit_lock(push.connection)
     for seq, event in candidates:
         try:
             with push.connection.transaction():
@@ -1138,6 +1146,8 @@ class Handled:
     kept: list[tuple[Planned, ItemContext]] = field(default_factory=list)
     rejected: list[tuple[Planned, str]] = field(default_factory=list)
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
+    cut: int | None = None
+    """Where among the part's items it ended because its time was up (`_time_is_up`); None when it ran them all."""
 
 
 MEASURED = frozenset({"job_memory", "usage"})
@@ -1172,6 +1182,32 @@ def _measure_first(
     return found
 
 
+def _time_is_up(push: PushContext, handled: Handled, measured: Collection[int], item: RawItem) -> bool:
+    """The part has held the audit lock for `PACE.items_seconds` with at least one item to store, so it ends before
+    `item`, a step: what is behind it comes with the next part, in which the other writers of the hub had their turn.
+    Never before an item `_measure_first` ran ahead: what that one wrote is stored with this part."""
+    return (
+        push.locked_at is not None
+        and item.item_kind in REPORTS
+        and bool(handled.receipts)
+        and time.perf_counter() - push.locked_at >= PACE.items_seconds
+        and all(seq < item.origin_seq for seq in measured)
+    )
+
+
+def _stored_events(
+    checked: tuple[list[int], Ready] | None, handled: Handled, planned: Sequence[Planned]
+) -> tuple[list[int], Ready | None]:
+    """The checked events of the part that it stores, their `origin_seq`s first: those before the item it ended at."""
+    if checked is None:
+        return [], None
+    seqs, ready = checked
+    if handled.cut is None:
+        return seqs, ready
+    kept = [seq for seq in seqs if seq < planned[handled.cut].origin_seq]
+    return kept, first_events(ready, len(kept))
+
+
 def _run_items(
     push: PushContext,
     planned: Sequence[Planned],
@@ -1188,11 +1224,14 @@ def _run_items(
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
     measured = _measure_first(push, planned, parsed, phase)
-    for entry in planned:
+    for at, entry in enumerate(planned):
         seq = entry.origin_seq
         if entry.resend:
             outcome.results.append(Result(seq, "replayed"))
             continue
+        if _time_is_up(push, handled, measured, entry.item):
+            handled.cut = at
+            break
         if seq == phase.reseal:
             outcome.results.append(Result(seq, "reseal"))
             break
@@ -1341,14 +1380,14 @@ def _reached(items: Sequence[RawItem]) -> int:
     return max(item.origin_seq for item in items)
 
 
-def _told(push: PushContext, handled: Handled, settled: Effects, new: Sequence[Planned], *, quiet: bool) -> None:
+def _told(push: PushContext, handled: Handled, settled: Effects, *, quiet: bool) -> None:
     """What the outcome of the part says beside its items: the frames of the tasks it settled, what it read, whether it
     was quiet, and with how many reports it holds the audit lock since when (`PACE`)."""
     outcome = handled.outcome
     outcome.effects.extend(settled)
     outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
     if push.locked_at is not None:
-        outcome.held = (sum(entry.item.item_kind in REPORTS for entry in new), push.locked_at)
+        outcome.held = (sum(receipt[2] in REPORTS for receipt in handled.receipts), push.locked_at)
 
 
 def process(
@@ -1448,12 +1487,12 @@ def process(
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
     # measurements ahead of that item (rule 2a, `PushContext.before_report`): the whole hub waits for it
-    push.audited, push.reports = first, checked is not None and not kinds.isdisjoint(REPORTS)
-    if push.audited:
+    push.reports = checked is not None and not kinds.isdisjoint(REPORTS)
+    if first:
         # before the first item: whatever the items lock is behind the audit lock, the scope heads last. A part run
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may
         # have taken their heads already (rule 2b), behind the audit lock where they need it
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        push.before_step()
     handled = _with_rows(
         push,
         lambda: _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged),
@@ -1465,8 +1504,8 @@ def process(
         push.behind_shared_row()
     settled = _settle(push, handled.kept)
     if handled.receipts:
-        columns = [list(column) for column in zip(*handled.receipts, strict=True)]
-        seqs, ready = ([], None) if checked is None else checked
+        seqs, ready = _stored_events(checked, handled, planned)
+        columns = (list(column) for column in zip(*handled.receipts, strict=True))
         stored = _book(push, (*columns, outcome.acked_through, device), handled.rejected, ready)
         phase.stored.update(zip(seqs, stored, strict=True))
     for entry, item in handled.kept:
@@ -1474,8 +1513,9 @@ def process(
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         keep(outcome, item)
-    _told(push, handled, settled, new, quiet=quiet)
-    if phase.reseal is None and len(planned) == size < len(rest):
+    _told(push, handled, settled, quiet=quiet)
+    size = size if handled.cut is None else handled.cut
+    if handled.cut is not None or (phase.reseal is None and len(planned) == size < len(rest)):
         outcome.following = begun + size
     if before is not None or outcome.following is not None:
         # another push of the device may have moved the position past this part: what lies behind it is not compared yet

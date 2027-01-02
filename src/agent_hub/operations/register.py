@@ -273,7 +273,7 @@ from pydantic import Field, StringConstraints
 from agent_hub import compat
 from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
@@ -2583,12 +2583,12 @@ def _store_params(
             connection, events, str(device), now=now, root_key=root_key, created_tasks=created, audits=True
         )[0]
         # held already when an event was stored now; a repetition stores none and holds no scope head either
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(connection)
         _check_header(request, stored.event["header"])
         return stored.id, lambda: None
     # the organization's row, no scope head
     ready = check_events(connection, events, str(device), now=now, root_key=root_key, origin_seqs=None)
-    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     ready = recheck_events(connection, ready)  # a repetition that waited for the first registration finds its event
     _check_header(request, header)
 

@@ -214,7 +214,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         refused: tuple[int, ...],
         spent: bool,
     ) -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
             outcome = process(
                 connection,
                 device,
@@ -249,7 +249,7 @@ def _ahead(context: Context, device: UUID, items: Sequence[RawItem], now: dateti
     deadlock's victim, as a part of a push is."""
 
     def attempt() -> Outcome:
-        with context.pool.connection() as connection, connection.transaction():
+        with context.pool.connection() as connection, turns.next_writer(), connection.transaction():
             return ahead.process(
                 connection, device, items, now=now, root_key=context.config.platform_root_key, clock=context.clock
             )

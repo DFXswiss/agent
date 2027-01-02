@@ -31,21 +31,17 @@ SUBAGENT_FINISHED_SIGNAL = "subagent.finished"
 
 def operation_finished(item: ItemContext, body: OperationTransitionBody) -> None:
     """Signal an operation that this item ended (module docstring)."""
-    if body.state not in FINISHED_STATES:
+    if body.state not in FINISHED_STATES or item.ended is None:
         return
-    row = item.connection.execute(
-        "SELECT session_id, task_id, org_id FROM hub.operation WHERE id = %s AND state = %s AND finished_at = %s",
-        (body.operation_id, body.state, item.now),
-    ).fetchone()
-    if row is not None:
-        item.effects.signal(
-            FINISHED_SIGNAL,
-            operation_id=UUID(body.operation_id),
-            session_id=row[0],
-            task_id=row[1],
-            org_id=row[2],
-            state=body.state,
-        )
+    _type, session, task, org = item.ended
+    item.effects.signal(
+        FINISHED_SIGNAL,
+        operation_id=UUID(body.operation_id),
+        session_id=session,
+        task_id=task,
+        org_id=org,
+        state=body.state,
+    )
 
 
 def subagent_finished(item: ItemContext, body: SessionTransitionBody) -> None:

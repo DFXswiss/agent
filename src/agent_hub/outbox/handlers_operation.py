@@ -298,6 +298,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         if repo is not None:  # after the commit: a pull request that waited for the proof of its head
             item.after.append(partial(heads.decide_again, repo))
     if final:
+        item.ended = (kind, session, task, org)
         # the durable wake of the task that waits for it (ADR-4685), before its record is refreshed with its state
         steps.operation_ended(
             connection, operation, item.now, item.effects, told=not late, at=at, late=late, asking=asking

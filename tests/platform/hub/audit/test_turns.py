@@ -17,7 +17,7 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.audit import turns
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, BEFORE_LOCK
 from agent_hub.db.pool import DEVICE_POOL_MAX, open_pool
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
@@ -41,6 +41,59 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[Any]:
         yield pool
     finally:
         pool.close()
+
+
+def before_lock(waits: bool) -> None:
+    told = BEFORE_LOCK.get()
+    assert told is not None
+    told(waits)
+
+
+def test_the_next_writer_waits_in_the_process_until_the_one_ahead_has_ended() -> None:
+    """It waits before it asks the database, once for its transaction, and not at all outside the block."""
+    order: list[str] = []
+    waiting = threading.Event()
+
+    def second() -> None:
+        with turns.next_writer():
+            waiting.set()
+            before_lock(True)
+            order.append("second")
+            before_lock(True)
+
+    thread = threading.Thread(target=second)
+    with turns.next_writer():
+        before_lock(True)
+        thread.start()
+        assert waiting.wait(LIMIT)
+        time.sleep(0.05)
+        order.append("first")
+    thread.join(LIMIT)
+    assert order == ["first", "second"]
+    assert BEFORE_LOCK.get() is None
+
+
+def test_the_next_writer_asks_the_database_after_its_time_and_does_not_wait_after_a_try(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the database finds two transactions that wait for each other; one that has the lock waits for nobody."""
+    monkeypatch.setattr(turns, "NEXT_SECONDS", 0.02)
+    asked: list[bool] = []
+
+    def other(waits: bool) -> None:
+        with turns.next_writer():
+            before_lock(waits)
+            asked.append(waits)
+
+    with turns.next_writer():
+        before_lock(True)
+        for waits in (True, False):
+            monkeypatch.setattr(turns, "NEXT_SECONDS", 0.02 if waits else 10 * LIMIT)
+            thread = threading.Thread(target=other, args=(waits,))
+            thread.start()
+            thread.join(LIMIT)
+            assert not thread.is_alive()
+    assert asked == [True, False]
 
 
 def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:

@@ -245,6 +245,7 @@ def parts_as_large_as_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
     so no test sees what the pushes of another one took. Its own tests set the real bound
     (`tests/platform/hub/outbox/test_part_holds.py`)."""
     monkeypatch.setattr(outbox_process.PACE, "seconds", float("inf"))
+    monkeypatch.setattr(outbox_process.PACE, "items_seconds", float("inf"))
     monkeypatch.setattr(outbox_process.PACE, "_now", outbox_process.REPORTS_MOST)
 
 

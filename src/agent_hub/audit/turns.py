@@ -27,7 +27,8 @@ in its turn (`agent_hub.outbox.copies`). So no push waits for the lock without a
 **The line** (ADR-5802). The turns bound how many connections wait, not how long: with all of them taken ten writers
 stood in the database for the one lock, and the statement of the last waited for the nine transactions ahead of it. So every
 work of the three kinds also takes a place in `LINE` before it has a thread and a connection, of which there are
-`IN_LINE` in the whole process: the statement for the lock waits for the one writer ahead of it. The jobs that wait
+`IN_LINE` in the whole process. The second of them does what comes before the lock and then waits in the process until
+the first has committed (`next_writer`), so the statement for the lock waits for no other writer of the line. The jobs that wait
 for the lock in short rounds take their last rounds in the same line (`agent_hub.jobs.turns.in_line`), so they come to
 their turn without a long wait in the database. A writer outside the line - a browser's request, the other container of
 a hub that is being replaced - still stands in the database's own queue.
@@ -45,6 +46,7 @@ from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager, suppress
 from typing import Any, TypeVar
 
+from agent_hub.audit.chain import BEFORE_LOCK
 from agent_hub.http import timing
 
 T = TypeVar("T")
@@ -212,6 +214,38 @@ class Turns:
                 self._loops.pop(closed, None)
             found = self._loops.setdefault(loop, asyncio.Semaphore(self.most))
         return found
+
+
+NEXT = Line(1)
+"""The writer of the process that holds the lock, or waits for it in the database (`next_writer`)."""
+NEXT_SECONDS = 1.0
+"""How long a transaction waits for its predecessor in the process. Both hold rows: should the one ahead wait for a row
+of this one, only the database finds that circle, so after this time the transaction asks there."""
+
+
+@contextmanager
+def next_writer() -> Iterator[None]:
+    """A block of one transaction, entered before it begins, in the thread that runs it: right before it waits for the
+    audit lock the first time (`agent_hub.audit.chain.BEFORE_LOCK`) it waits for the writer ahead of it in this process
+    to end its own. So of the works in the line at most one stands in the database's queue, and a writer from outside
+    the line waits there for one hold and not for two. One that got the lock with a try has nobody to wait for."""
+    place: Place | None = None
+
+    def before_lock(waits: bool) -> None:
+        nonlocal place
+        if place is None:
+            ready = threading.Event()
+            place = NEXT.ask(ready.set)
+            if waits:
+                ready.wait(NEXT_SECONDS)
+
+    token = BEFORE_LOCK.set(before_lock)
+    try:
+        yield
+    finally:
+        BEFORE_LOCK.reset(token)
+        if place is not None:
+            NEXT.leave(place)
 
 
 PUSHES = Turns(2, line=LINE)
