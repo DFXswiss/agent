@@ -399,8 +399,16 @@ UNREAD = "checks_unread"
 """The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
 workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
 task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
-it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
-reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it."""
+it once every list is judged, a gate rule or an ignored row that did not read sets it where nothing else makes `checks`
+`failure` (`add_unread`), and each failure found later takes it away (`add_failure`). A verdict of the gate and
+migrations that did not read have facts of their own (`GUARD_UNREAD`, `hubfacts.MIGRATIONS_UNREAD`)."""
+GUARD_UNREAD = "guard_unread"
+"""The kept fact, only ever `True`, of a build that could not read the gate's verdict (`rules.policy.guard_of`): `guard`
+is `failure` all the same, which holds the merge, and the task is told `UNREAD` in its place. Also the word of it in
+`proven`."""
+GATE_UNREAD, LIGHT_UNREAD = "gate_unread", "light_rule_unread"
+"""What `rules.gate.gate_passes` and `light_passes` add to `proven` where GitHub did not answer: they hold the head, but
+not for anything they found."""
 
 
 def add_failure(facts: dict[str, Any]) -> None:
@@ -408,11 +416,25 @@ def add_failure(facts: dict[str, Any]) -> None:
     `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
     facts["checks"], facts["red_checks"] = "failure", True
     facts.pop(UNREAD, None)
+    facts.pop(REFUSED, None)
 
 
 REFUSED = "guard_refused"
-"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason of its own
-(`rules.policy.refuses_itself`), which what did not read cannot change: the task is told `guard`, not `UNREAD`."""
+"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason what did not
+read cannot change: one of its own (`rules.policy.refuses_itself`), or any one where every list of checks read
+(`add_unread`). The task is told `guard`, not `UNREAD`."""
+
+
+def add_unread(facts: dict[str, Any]) -> None:
+    """Write that a gate rule or an ignored row did not read into `facts` (the hub's own, no copy), before the caller
+    makes `checks` `failure` for it. `UNREAD` only where nothing else does: not beside another failure, and not while a
+    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. A red
+    verdict of the gate that did read stays what the task is told (`REFUSED`)."""
+    if facts["checks"] == "failure" or facts.get(RUNNING) is True:
+        return
+    facts[UNREAD] = True
+    if facts.get("guard") == "failure" and facts.get(GUARD_UNREAD) is not True:
+        facts[REFUSED] = True
 
 
 def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:

@@ -348,12 +348,19 @@ class Facts:
     check `red_checks` counts: asked only by whether the task is told of a reason (`store._told`), by no condition; None
     in the facts of a build that does not name it, which counts as red there."""
     checks_unread: bool = False
-    """Checks or workflow runs did not read, and nothing that did is a failure (`rules.checks.UNREAD`): asked only by
-    what the task is told (`store._told`, `store._blind`), by no condition; false in the facts of a build that does not
-    name it."""
+    """Checks or workflow runs, a gate rule or an ignored row did not read, and nothing that did is a failure
+    (`rules.checks.UNREAD`): asked only by what the task is told (`store._told`, `store._blind`), by no condition; false
+    in the facts of a build that does not name it."""
     guard_refused: bool = False
-    """Beside `checks_unread`, the gate's verdict is red for a reason of its own (`rules.checks.REFUSED`): asked only by
-    what the task is told (`store._blind`), by no condition; false where nobody knows why the verdict is red."""
+    """Beside `checks_unread`, the gate's verdict is red for a reason that what did not read cannot change
+    (`rules.checks.REFUSED`): asked only by what the task is told (`store._blind`), by no condition; false where nobody
+    knows why the verdict is red."""
+    guard_unread: bool = False
+    """`guard` is `failure` because the verdict did not read (`rules.checks.GUARD_UNREAD`): asked only by what the task
+    is told (`store._blind`), by no condition."""
+    migrations_unread: bool = False
+    """`migrations` is `failure` because they did not read (`hubfacts.MIGRATIONS_UNREAD`): asked only by what the task is
+    told (`store._blind`), by no condition."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""

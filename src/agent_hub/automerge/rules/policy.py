@@ -42,7 +42,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from agent_hub.automerge.rules.checks import github_id
+from agent_hub.automerge.rules.checks import GUARD_UNREAD, github_id
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -499,7 +499,8 @@ async def approval_state(
 ) -> str:
     """The gate's verdict on the head (`automerge.approval_state`): the newest check run `check_name` that the App
     `check_app_id` created; a run of that name from any other App counts for nothing. `proven` gets `REFUSED` for a
-    verdict that is red for a reason of its own (`refuses_itself`)."""
+    verdict that is red for a reason of its own (`refuses_itself`), and `GUARD_UNREAD` for a run of it without an ID in
+    form, which leaves open which one is the newest."""
     runs = await read.items(
         f"/repos/{repo}/commits/{head}/check-runs",
         key="check_runs",
@@ -515,6 +516,8 @@ async def approval_state(
         if run.get("name") != policy.check_name or type(app_id) is not int or app_id != policy.check_app_id:
             continue
         if github_id(ident) is None:  # the hub's one rule for an ID: one too large would stand as the newest
+            if proven is not None:
+                proven.add(GUARD_UNREAD)
             return "failure"
         if newest is None or ident > newest["id"]:
             newest = run
@@ -549,8 +552,8 @@ async def guard_of(
 ) -> tuple[str, str]:
     """`(guard, guard_source)` (`automerge.guard_of`): the gate's verdict (`approval`) where the policy removed the
     repository's guard, else the guard's commit status (`status`, also when the policy does not load); a failed read
-    is `failure`, except a `read.HOLDING` code, which is re-raised. `proven`: see `approval_state`, for the notice to
-    the task alone."""
+    is `failure`, except a `read.HOLDING` code, which is re-raised. `proven`: see `approval_state`; it gets
+    `GUARD_UNREAD` for a failed read too. It is for the notice to the task alone."""
     name = GUARD_CHECK.replace(BASE_TOKEN, base_ref)
     try:
         policy = load()
@@ -563,6 +566,8 @@ async def guard_of(
     except GitHubAppError as error:
         if is_holding(error):
             raise
+        if proven is not None:
+            proven.add(GUARD_UNREAD)
         return "failure", "approval" if policy.guard_removed(repo) else "status"
     state = found.get(name)
     if state is None:

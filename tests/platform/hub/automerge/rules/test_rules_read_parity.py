@@ -425,9 +425,13 @@ def test_the_gate_agrees(raw: bytes | None) -> None:
 def test_the_gate_of_another_head_and_a_held_read() -> None:
     client: Any = gate_cases.scenario(random.Random(1), gate_cases.DEFINITIONS[7])
     read = Read(client)
-    assert run(gate.gate_passes(read, "o/r", 7, "b" * 40, gated=True, login=gate_cases.LOGIN)) is False
+    proven: set[str] = set()
+    named: dict[str, Any] = {"gated": True, "login": gate_cases.LOGIN, "proven": proven}
+    assert run(gate.gate_passes(read, "o/r", 7, "b" * 40, **named)) is False
+    assert proven == set()  # another head is a refusal
     client.answers[f"/repos/{gate_cases.REPO}/commits/{gate_cases.HEAD}/status"] = GitHubError("unreachable")
-    assert run(gate.gate_passes(read, "o/r", 7, gate_cases.HEAD, gated=True, login=gate_cases.LOGIN)) is False
+    assert run(gate.gate_passes(read, "o/r", 7, gate_cases.HEAD, **named)) is False
+    assert proven == {gate.GATE_UNREAD}
     client.answers[f"/repos/{gate_cases.REPO}/commits/{gate_cases.HEAD}/status"] = GitHubError("rate_limited")
     with pytest.raises(GitHubAppError):
         run(gate.gate_passes(read, "o/r", 7, gate_cases.HEAD, gated=True, login=gate_cases.LOGIN))
@@ -550,6 +554,11 @@ def test_a_repository_that_must_require_a_light_check_is_held_without_one(config
 
 def test_a_held_light_read_is_raised() -> None:
     client: Any = light_world(random.Random(2), GUARD_CONFIG)
+    proven: set[str] = set()
+    client.answers[f"/repos/{gate_cases.REPO}/pulls/{gate_cases.NUMBER}"] = GitHubError("unreachable")
+    args = (gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD)
+    assert run(gate.light_passes(Read(client), *args, proven=proven)) is False
+    assert proven == {gate.LIGHT_UNREAD}
     client.answers[f"/repos/{gate_cases.REPO}/pulls/{gate_cases.NUMBER}"] = GitHubError("rate_limited")
     with pytest.raises(GitHubAppError):
         run(gate.light_passes(Read(client), gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD))

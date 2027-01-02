@@ -143,6 +143,8 @@ class Rules:
     config: Any = field(default_factory=lambda: dict(CONFIG))
     policy_loads: bool = True
     gate: bool = True
+    unread: set[str] = field(default_factory=set)
+    """Which of the gate, the light-check rule and the gate's verdict did not read, by their words in `proven`."""
     gate_lets: bool = False
     gated: list[dict[str, Any]] = field(default_factory=list)
     """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
@@ -164,6 +166,11 @@ class Rules:
     def modules(self) -> dict[str, Any]:
         rules = self
 
+        def lost(word: str, proven: set[str]) -> bool:
+            """Whether this rule did not read, which it then says as the real one does."""
+            proven |= rules.unread & {word}
+            return word in rules.unread
+
         async def trusted(read: Any, repo: str, default_branch: str) -> Any:
             if isinstance(rules.config, Exception):
                 raise rules.config
@@ -175,7 +182,7 @@ class Rules:
             return SimpleNamespace(release_rule_bases=lambda: frozenset({"staging"}))
 
         async def guard_of(read: Any, repo: str, head: str, base_ref: str, *, proven: set[str]) -> tuple[str, str]:
-            return "success", "approval"
+            return "failure" if lost(checks.GUARD_UNREAD, proven) else "success", "approval"
 
         async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any, *, proven: Any) -> str:
             rules.judged = files
@@ -186,8 +193,10 @@ class Rules:
         async def files(read: Any, repo: str, base_ref: str, paths: Any) -> bool:
             return paths is None
 
-        async def gate_passes(*_: Any, **named: Any) -> bool:
+        async def gate_passes(*_: Any, proven: set[str], **named: Any) -> bool:
             rules.gated.append(named)
+            if lost(checks.GATE_UNREAD, proven):
+                return False
             if named:
                 # a gated repository: the gate holds the head unless the stand-in lets it merge (`gate_lets`)
                 return rules.gate_lets
@@ -195,7 +204,7 @@ class Rules:
 
         async def light_passes(*_: Any, named: bool, proven: set[str]) -> bool:
             rules.named.append(named)
-            return rules.light
+            return rules.light and not lost(checks.LIGHT_UNREAD, proven)
 
         async def guarded(*_: Any, **named: Any) -> Any:
             rules.guard_named.append(named)

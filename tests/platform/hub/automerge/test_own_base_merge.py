@@ -265,7 +265,15 @@ REQUIRED_ONLY = {
     "required_checks": {".github/workflows/check.yml": ["check"]},
 }
 MERGED = f"/repos/{REPO}/commits/{MERGE}/check-runs"
-TOLD_BY = ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED, checks.UNREAD, checks.REFUSED)
+TOLD_BY = (
+    "red_checks",
+    "light_missing",
+    checks.RUNNING,
+    checks.WORKFLOW_RED,
+    checks.UNREAD,
+    checks.REFUSED,
+    checks.GUARD_UNREAD,
+)
 """The facts of the checks the tell asks besides `checks`."""
 
 
@@ -368,6 +376,9 @@ def test_a_failure_that_may_be_one_of_an_ignored_workflow_is_told_as_unread(
     rules.config = {**CONFIG, "lifecycle": IGNORED_ONLY}
     moved(checkpoints, handed(checkpoints))
     read, at = passed(), LIGHT if lost == RUNS else MERGED
+    [passing] = read.answers[RUNS]["workflow_runs"]
+    ignored = {"id": 9, "path": IGNORED_ONLY["ignored_workflows"][0], "check_suite_id": 9, "conclusion": conclusion}
+    read.answers[RUNS]["workflow_runs"].append({**passing, **ignored})
     read.answers[at] = {"check_runs": [run_("check"), run_("cancel", conclusion, suite=9, ident=13)]}
     whole, read.answers[lost] = read.answers[lost], GitHubAppError("unavailable", 502)
     seen, tells = shows(checkpoints, read, running=False)
@@ -453,6 +464,94 @@ def test_an_invalid_ignore_is_told_beside_unread_runs(checkpoints: Checkpoints, 
     assert (refused["checks"], refused["red_checks"], checks.UNREAD in refused) == ("failure", True, False)
     assert tells_held(checkpoints, refused, running=running) == [told("checks"), None]
     assert tells_held(checkpoints, refused, running=running) == [None, None]
+
+
+def ended() -> Any:
+    """GitHub's answers for a head whose checks all passed."""
+    read = passed()
+    read.answers[LIGHT]["check_runs"].pop()
+    return read
+
+
+@pytest.mark.parametrize(("word", "rule"), [(checks.GATE_UNREAD, "gate"), (checks.LIGHT_UNREAD, "light")])
+def test_a_gate_rule_that_did_not_read_is_told_as_unread(
+    checkpoints: Checkpoints, rules: Rules, word: str, rule: str
+) -> None:
+    """Every check passed, and the rule that holds the head got no answer. Red on the old state (#5589): it was told as
+    a red check, so a later refusal of the same rule was told no more. While a check still runs nothing is told."""
+    moved(checkpoints, handed(checkpoints))
+    rules.unread = {word}
+    seen, tells = shows(checkpoints, passed(), running=True)
+    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [None, None])
+    seen, tells = shows(checkpoints, ended(), running=False)
+    assert (seen["checks"], seen["red_checks"], seen[checks.UNREAD]) == ("failure", False, True)
+    assert tells == [told(checks.UNREAD), None]
+    other = {"gate": "light", "light": "gate"}[rule]
+    setattr(rules, other, False)  # the other rule did read and refuses the head
+    assert checks.UNREAD not in built(ended(), asked=False)
+    setattr(rules, other, True)
+    rules.unread = set()
+    setattr(rules, rule, False)
+    seen, tells = shows(checkpoints, ended(), running=False)
+    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [told("checks"), None])
+
+
+@pytest.mark.parametrize("source", ["approval", "status"])
+def test_a_verdict_that_did_not_read_is_told_as_unread_unless_a_check_is_red(
+    checkpoints: Checkpoints, rules: Rules, source: str
+) -> None:
+    """Red on the old state (#5589): it was told as a red verdict. It hides neither a check that is red, nor the verdict
+    once that reads and is red."""
+    moved(checkpoints, handed(checkpoints))
+    guard = {"guard": "failure", "guard_source": source}
+    rules.unread = {checks.GUARD_UNREAD}
+    seen = built(ended(), asked=False)
+    assert (seen["guard"], seen["checks"], seen[checks.GUARD_UNREAD]) == ("failure", "success", True)
+    assert tells_held(checkpoints, seen, running=False, **guard) == [told(checks.UNREAD), None]
+    red = ended()
+    red.answers[LIGHT]["check_runs"].append(run_("lint", "failure", ident=13))
+    assert shows(checkpoints, red, running=False, **guard)[1] == [told("checks"), None]
+    rules.unread = set()
+    seen = built(ended(), asked=False)
+    assert checks.GUARD_UNREAD not in seen
+    assert tells_held(checkpoints, seen, running=False, **guard) == [{**told("guard"), "guard_source": source}, None]
+
+
+def test_an_ignored_row_that_did_not_read_is_told_as_unread(checkpoints: Checkpoints, rules: Rules) -> None:
+    """Beside checks that all passed. Red on the old state (#5589): it was told as a red check."""
+    moved(checkpoints, handed(checkpoints))
+
+    def with_row(read: Any, reason: str) -> dict[str, Any]:
+        found = hubfacts.Built(BUILT, "develop", built(read, asked=False), hubfacts.Checked(True, None))
+        return ignores.with_reasons(found, [["web", reason]]).facts
+
+    waits = with_row(passed(), ignores.UNREAD)
+    assert tells_held(checkpoints, waits, running=True) == [None, None]
+    unread = with_row(ended(), ignores.UNREAD)
+    assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
+    assert tells_held(checkpoints, unread, running=False) == [told(checks.UNREAD), None]
+    assert tells_held(checkpoints, with_row(ended(), ignores.OWN), running=False) == [told("checks"), None]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ({"checks": "success"}, {checks.UNREAD: True}),
+        ({"checks": "success", "guard": "failure"}, {checks.UNREAD: True, checks.REFUSED: True}),
+        ({"checks": "success", "guard": "failure", checks.GUARD_UNREAD: True}, {checks.UNREAD: True}),
+        ({"checks": "failure"}, {}),
+        ({"checks": "pending", checks.RUNNING: True}, {}),
+    ],
+    ids=["green", "a red verdict that read", "an unread verdict", "red", "running"],
+)
+def test_a_rule_that_did_not_read_says_so_only_where_it_alone_holds_the_head(
+    before: dict[str, Any], after: dict[str, Any]
+) -> None:
+    facts = dict(before)
+    checks.add_unread(facts)
+    assert facts == {**before, **after}
+    checks.add_failure(facts)
+    assert not {checks.UNREAD, checks.REFUSED} & facts.keys()
 
 
 def half_read(lost: str, *found: dict[str, Any]) -> Any:
@@ -671,6 +770,9 @@ TURNS: dict[str, dict[str, Any]] = {
     "red guard": {"guard": "failure", "guard_source": "approval"},
     "refused guard": {**HELD["guard"], **BLIND, checks.REFUSED: True},
     "migrations": {"migrations": "failure"},
+    "unread migrations": {"migrations": "failure", hubfacts.MIGRATIONS_UNREAD: True},
+    "unread verdict of the guard": {"guard": "failure", "guard_source": "approval", checks.GUARD_UNREAD: True},
+    "red behind the unread guard": {**HELD["guard"], "red_checks": True, checks.GUARD_UNREAD: True},
 }
 """What a build finds of one head, by a name."""
 
@@ -692,6 +794,12 @@ TURNS: dict[str, dict[str, Any]] = {
         (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations_checks_unread"),
         (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations_checks_unread"),
         (["unread", "migrations", "red"], ["checks_unread", "migrations", "checks"], "checks"),
+        # red before (#5589): migrations and a verdict that did not read were told as red and used up that notice
+        (["unread migrations"] * 2 + ["migrations"], ["checks_unread", None, "migrations"], "migrations_checks_unread"),
+        (["migrations", "unread migrations", "migrations"], ["migrations", None, None], "migrations"),
+        (["unread migrations", "red"], ["checks_unread", "checks"], "checks"),
+        (["unread verdict of the guard", "red guard"], ["checks_unread", "guard"], "guard"),
+        (["unread verdict of the guard", "red behind the unread guard"], ["checks_unread", "checks"], "checks"),
     ],
 )
 def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
@@ -705,7 +813,7 @@ def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
     for turn, reason in zip(turns, tells, strict=True):
         finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **TURNS[turn]))
         answers = [reported(checkpoints) for _ in range(2)]
-        shown = "migrations" if turn == "migrations" else "guard" if turn.endswith("guard") else "checks"
+        shown = "migrations" if turn.endswith("migrations") else "guard" if turn.endswith("guard") else "checks"
         assert {(answer["state"], answer["reason"]) for answer in answers} == {("waiting", shown)}
         named = shown if older and reason == checks.UNREAD else reason
         assert [answer["tell"] for answer in answers] == [None if named is None else told(named), None], turn

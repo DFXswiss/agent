@@ -289,6 +289,8 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
         )
     if found:
         red = any(reason != UNREAD for _name, reason in found)
+        if not red:  # nobody knows whether the row holds, so the task is told that and not of a red check
+            checks.add_unread(facts)
         facts["checks"], facts["red_checks"] = "failure", facts.get("red_checks") is True
         if red:
             checks.add_failure(facts)

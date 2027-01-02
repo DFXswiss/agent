@@ -31,7 +31,8 @@ its base branch:
   `Policy.check_app_id: int`, `Policy.guard_removed(repo: str) -> bool`, `Policy.release_rule_bases() -> frozenset[str]`
   and `Policy.review2_model(repo: str, base_ref: str) -> str | None`; `GUARD_CHECK` (`"A38 / report ({base})"`);
   `async def guard_of(read, repo: str, head: str, base_ref: str, *, proven: set[str] | None = None) -> tuple[str, str]`
-  - `(guard, guard_source)` as `automerge.guard_of`, and in `proven` a refusal of the gate's own;
+  - `(guard, guard_source)` as `automerge.guard_of`, and in `proven` a refusal of the gate's own or that the verdict
+  did not read;
   `def own_verdicts(base_ref: str) -> frozenset[str]` as `automerge.own_verdicts`.
 - `guard` (piece 3, `agent_cli.a38_guard`, `agent_cli.a38_review`, `agent_cli.readme_only`, `automerge.guard_sync`):
   `async def guarded(read, repo: str, number: int, pull: Mapping[str, Any], head: str) -> Guarded` with
@@ -42,13 +43,14 @@ its base branch:
   and `summary_both` (every required summary block is there; Ready alone asks it).
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str, *, named: bool = False, judged: str | None = None,
-  proven: set[str] | None = None) -> bool` (`proven` gets a light check of the head that failed;
+  proven: set[str] | None = None) -> bool` (`proven` gets a light check of the head that failed, or that the rule did
+  not read;
   `named` only for a repository of `hubfacts.NAMED_LIGHT`, which must require a light workflow, ADR-2869;
   `judged` only where the organization's merge rule selects the control check of that workflow path for the
   repository, which the hub judges itself, ADR-3826) and
-  `async def gate_passes(read, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None)
-  -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`) - each false folds `checks` to
-  `failure`.
+  `async def gate_passes(read, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None,
+  proven: set[str] | None = None) -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`;
+  `proven` gets that the gate did not read) - each false folds `checks` to `failure`.
 - `migrations` (piece 6, `agent_runner.github.migration_numbers`, `automerge.migrations_state`, `migration_files`):
   `async def state(read, repo: str, base_ref: str, statuses: list[dict[str, Any]], files) -> str`, which judges the
   migrations among the changed `files` itself (the rules of `migration_numbers.assess`), and

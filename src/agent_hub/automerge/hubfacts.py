@@ -3103,19 +3103,24 @@ async def _gate_holds(
     rule gets the workflow of the control check the hub judges (`database_notice.CHECK`) only where the merge rule
     selects it for the repository (`judged`, `mergerules.noticing`), so a rule of another form (a test's) is asked as
     before. `proven` holds what the guard's reading proved (`rules.policy.guard_of`) and gets what the light-check rule
-    does; where checks did not read, both decide what the task is told (`checks.add_proven`) and nothing else."""
+    does; where checks did not read, both decide what the task is told (`checks.add_proven`) and nothing else. It also
+    says which of the two rules did not read: where only such a one holds the head, the task is told as of checks that
+    did not read (`checks.add_unread`)."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
-        passes = await rules["gate"].gate_passes(read, repo, number, head)
+        passes = await rules["gate"].gate_passes(read, repo, number, head, proven=proven)
     else:
         # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
-        passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
+        passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login, proven=proven)
     # the light-check rule holds the merge as `github.merge` would
     path: dict[str, str] = {"judged": database_notice.CHECK.path} if judged else {}
     light = await rules["gate"].light_passes(
         read, repo, number, head, named=repo.lower() in NAMED_LIGHT, proven=proven, **path
     )
+    refused = not passes and checks.GATE_UNREAD not in proven, not light and checks.LIGHT_UNREAD not in proven
+    if not (passes and light) and not any(refused):
+        checks.add_unread(facts)
     checks.add_proven(facts, proven)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
@@ -3607,6 +3612,8 @@ async def build(
     # `proven`: what the rules of the gate prove beside lists that did not read, for the notice alone (`_gate_holds`)
     verdicts, proven = rules["policy"].own_verdicts(base_ref), set[str]()
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref, proven=proven)
+    if checks.GUARD_UNREAD in proven:
+        facts[checks.GUARD_UNREAD] = True
     # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
     # which does not follow the branch, and never by the base's name (ADR-3826)
     tip, definition = await _at_tip(read, repo, base_ref)
@@ -5821,6 +5828,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.WORKFLOW_RED,
         checks.UNREAD,
         checks.REFUSED,
+        checks.GUARD_UNREAD,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5877,6 +5885,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
             "checks_unread": found.facts.get(checks.UNREAD) is True,  # the tell's alone, so no part of the key
             "guard_refused": found.facts.get(checks.REFUSED) is True,  # the tell's alone, so no part of the key
+            "guard_unread": found.facts.get(checks.GUARD_UNREAD) is True,  # the tell's alone, so no part of the key
+            "migrations_unread": found.facts.get(MIGRATIONS_UNREAD) is True,  # the tell's alone, so no part of the key
         }
     )
     # a head of result rows alone is owed no review (`result_rows`); the key above keeps what was read
