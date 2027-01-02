@@ -1492,7 +1492,12 @@ def test_the_note_of_a_pass_raises_a_lost_connection_and_logs_any_other_failure(
     assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]  # settled
 
 
-ADVISORY = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+ADVISORY = (
+    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+)
+"""The advisory locks of the hub's own database. `pg_locks` shows those of every database of the server, and a test
+that runs beside this one, in a database of its own, may hold one at that moment."""
 SHORT_WAIT_MS = 50
 """The settlement's wait in the lock's queue in the test below, where another writer holds the lock throughout: the
 wait ends refused however long it is, so the test judges the recovery and no time (ADR-3753)."""
