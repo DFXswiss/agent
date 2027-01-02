@@ -205,6 +205,19 @@ def test_a_captured_task_works_within_the_profile_of_its_session(red: Red) -> No
     assert found == BUILTIN["development"]
 
 
+def test_a_captured_task_orders_the_reviews_of_its_pull_request(red: Red) -> None:
+    """Red before: the task a `development` subagent captured was started to open a pull request and then refused every
+    reviewer (`rights_denied`), so its pull request was never finished."""
+    task = _capture(red, profile="development")
+    assert _run(red) == {"started": 1}
+    ops, main = red.ops, red.main(task)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, main)
+    red.move(main, "working")
+    ops.scene.sessions[main] = (task, ops.desk.wg)
+    answer = ops.register(ops.request(main, "subagent.request") | {"child_profile": "review"}).json()
+    assert (answer["state"], answer["child_profile"]) == ("accepted", BUILTIN["review"].as_json())
+
+
 @pytest.mark.parametrize("profile", ["read_only", "development"])
 def test_a_named_task_with_more_rights_than_the_session_that_named_it_is_not_started(red: Red, profile: str) -> None:
     """Red before: a limited session could have the hub start a task without limits."""
