@@ -509,6 +509,14 @@ What existed before this decision:
   The older base merge goes first, so two never wait for each other, and each of several pull requests with one common file reaches its merge after one base merge.
   The place is held for 30 minutes at most, and it is free at once when the checks of the new head fail, the pull request closes or becomes a draft, or its request ends here.
   It is free too as soon as the facts of a head pushed since say that it is not the base merge: one with two parents, the ordered head and a commit of the base.
+  The bound of the place is that of one holder: several holders one after the other, or one pull request that takes the base in again, each hold it anew.
+- **Line**: a waiting request has a place in line and a bound of its own, both set when it first waits for a place and never again (`place_since`, `place_until`, 30 minutes later).
+  A request waits behind the first one ahead in line that changes one of its files, also while nobody holds the place, so a later request never overtakes an earlier one that only waits for its facts.
+  The one ahead counts while it waits with `base_place`, `base_unread` or `facts_pending` at the open head it asks for; it holds nobody while it waits for somebody else's work, and a pull request that holds the place itself waits for nobody in line.
+  Once its own 30 minutes are over, whoever holds the place then, the request takes its turn beside the holder: it merges, or the hub takes the base into it.
+  Both may then bring each other one more base merge, which the bound of three in a row limits.
+  A freeze or a missing writer claims no request, so the turn of one whose time passed meanwhile comes with the first pass afterwards.
+  The list of the merge requests names the pull request ahead, since when it is, since when this one waits and when its turn comes at the latest (`waits_behind`, [MERGE-REQUEST-PLACE.md](../../../contracts/changes/MERGE-REQUEST-PLACE.md)).
 - **Never beside other work**: not while a push or a rebase stands for a task that works on the pull request, nor while an order to fix its conflict stands ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   A task that only read the pull request or commented on it does not count.
   The parameters of an operation are sealed for the hub, so it cannot tell a push of such a task to another repository; the bound below limits that wait.
@@ -539,7 +547,7 @@ What existed before this decision:
   | Reason | The request | What the hub does |
   | --- | --- | --- |
   | `base_taking` | waits | the base merge is ordered; the new head ends the request `stale_head` |
-  | `base_place` | waits | an older base merge of a pull request with a common file holds the place |
+  | `base_place` | waits | an older base merge of a pull request with a common file holds the place, or a request with one is ahead in line; 30 minutes at most, then it takes its turn |
   | `base_session` | waits | a session or a conflict order works on the head; due again as soon as that work ended |
   | `base_unread` | waits | what the base changed did not read; it is read again |
   | `base_unconfirmed` | waits | no new head after 10 minutes; nothing is sent until the head or the base moves, for 30 minutes at most |

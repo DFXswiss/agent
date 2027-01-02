@@ -22,6 +22,7 @@ import pytest
 from agent_hub.automerge import basestate, store
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.coordinator import noted
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, basewait, executor, policy, requests, signals
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
@@ -35,6 +36,7 @@ from tests.platform.hub.merging.support import (
     merged_in_facts,
     pull,
     repo_id,
+    requests_path,
     set_pull,
 )
 from tests.platform.hub.merging.test_executor import row_of, running, state
@@ -391,6 +393,173 @@ def test_a_pull_request_without_a_kept_list_shares_with_every_other(world_: Worl
     assert _ended(world_, second) == ("queued", basetake.PLACE)
     world_.finish()
     assert [call[0] for call in world_.calls] == [1]
+
+
+def _three(world: World) -> tuple[str, str]:
+    """The pull request 1 holds the place of `a.py`, 2 and 3 wait behind it, 2 first in line: the requests of 2 and 3."""
+    for number in (1, 2, 3):
+        world.open(number, "a.py")
+    world.push("a.py")
+    _first, second, third = (world.request(number) for number in (1, 2, 3))
+    for _ in range(4):
+        world.step()
+    assert [call[0] for call in world.calls] == [1]
+    assert _ended(world, second) == _ended(world, third) == ("queued", basetake.PLACE)
+    return second, third
+
+
+def _close(world: World, number: int) -> None:
+    world.pulls[number].open = False
+    set_pull(world.checkpoints, number, state="closed")
+
+
+def _line(world: World, ident: str) -> tuple[Any, ...]:
+    """Since when and until when at most the request stands in line, and the row it waits for."""
+    [row] = world.desk.rows("SELECT place_since, place_until, waits_for FROM hub.merge_request WHERE id = %s", ident)
+    return tuple(row)
+
+
+def _take(world: World, number: int) -> tuple[Any, ...]:
+    [row] = world.desk.rows("SELECT id, taken_at FROM hub.base_take WHERE number = %s", number)
+    return tuple(row)
+
+
+def _listed(world: World, ident: str) -> dict[str, Any]:
+    """The request as the list of its workgroup answers it."""
+    answer = world.checkpoints.scene.reader.browser.get(requests_path(world.checkpoints))
+    assert answer.status_code == 200, answer.text
+    [found] = [each for each in answer.json()["requests"] if each["id"] == ident]
+    return dict(found)
+
+
+def _second_holder(world: World) -> tuple[str, tuple[Any, ...]]:
+    """Two holders in a row: 1 is closed after half the time, 2 takes the place, 3 waits on; 3 and its place in line."""
+    _second, third = _three(world)
+    before = _line(world, third)
+    _close(world, 1)
+    world.step(basetake.HELD_SECONDS / 2)
+    world.step()
+    assert [call[0] for call in world.calls] == [1, 2]
+    assert _ended(world, third) == ("queued", basetake.PLACE)
+    return third, before
+
+
+def test_two_holders_in_a_row_starve_nobody(world_: World) -> None:
+    """A waiting request takes its turn when its own time is over, while the second one still holds the place."""
+    third, (since, until, _waits_for) = _second_holder(world_)
+    assert until - since == timedelta(seconds=basetake.HELD_SECONDS)
+    assert _line(world_, third) == (since, until, _take(world_, 2)[0])  # another holder, the same place and bound
+    world_.step((until - world_.hub.clock()).total_seconds() - 1)
+    assert _ended(world_, third) == ("queued", basetake.PLACE)
+    assert [call[0] for call in world_.calls] == [1, 2]
+    world_.step(1)
+    assert _ended(world_, third) == ("queued", basetake.TAKING)
+    assert [call[0] for call in world_.calls] == [1, 2, 3]
+    assert world_.leads(2)  # 2 holds its place all the same
+    world_.finish()
+    assert len(world_.writer.calls) == 2
+
+
+def test_every_waiting_one_takes_its_turn_after_the_bound(world_: World) -> None:
+    _three(world_)
+    world_.step(basetake.HELD_SECONDS)
+    world_.step()
+    assert [call[0] for call in world_.calls] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("held", ["frozen", "no writer"])
+def test_a_turn_that_came_while_nothing_may_merge_follows_at_once_afterwards(world_: World, held: str) -> None:
+    third, _place = _second_holder(world_)
+    _hold(world_, held)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, third) == ("queued", basetake.PLACE)
+    _freeze(world_, frozen=False)
+    world_.writer.on = True
+    world_.step()
+    assert [call[0] for call in world_.calls] == [1, 2, 3]
+
+
+def test_a_request_that_waited_before_the_line_gets_its_place_and_bound(world_: World) -> None:
+    """A row an older hub put back names neither: the next pass judges it once more and it waits no longer than others."""
+    _second, third = _three(world_)
+    world_.desk.execute("UPDATE hub.merge_request SET place_since = NULL, place_until = NULL WHERE id = %s", third)
+    assert "waits_behind" not in _listed(world_, third)
+    world_.step()
+    since, until, waits_for = _line(world_, third)
+    assert (since, waits_for) == (world_.hub.clock(), _take(world_, 1)[0])
+    assert until - since == timedelta(seconds=basetake.HELD_SECONDS)
+    kept = row_of(world_.checkpoints, third)
+    world_.step()
+    assert row_of(world_.checkpoints, third) == kept
+
+
+def _first_waits_for_its_facts(world: World, *, readable: bool = True) -> str:
+    """Nobody holds the place, and the request of 2, the first in line, only waits for the state of its base."""
+    world.open(1, "a.py")
+    world.open(2, "a.py")
+    world.push("a.py")
+    world.request(1)
+    second = world.request(2)
+    for _ in range(3):
+        world.step()
+    assert _ended(world, second) == ("queued", basetake.PLACE)
+    _close(world, 1)
+    if readable:
+        world.push("a.py")
+    else:
+        world.pulls[2].readable = False
+        world.build(2)
+    return second
+
+
+def _newcomer(world: World, *files: str, **values: Any) -> str:
+    """A request of the pull request 3 whose head contains the newest base, judged beside the one that waits."""
+    world.open(3, *files, **values)
+    third = world.request(3)
+    world.hub.clock.advance(1)
+    world.build(3)
+    world.step(build=False)
+    return third
+
+
+@pytest.mark.parametrize("many", [False, True], ids=["a common file", "no kept list"])
+def test_a_later_request_never_overtakes_the_first_in_line(world_: World, *, many: bool) -> None:
+    second = _first_waits_for_its_facts(world_)
+    third = _newcomer(world_, "b.py" if many else "a.py", many=many)
+    assert _ended(world_, second) == ("queued", policy.FACTS_PENDING)
+    assert _ended(world_, third) == ("queued", basetake.PLACE)
+    assert str(_line(world_, third)[2]) == second
+    ahead = _listed(world_, third)["waits_behind"]
+    assert (ahead["number"], ahead["since"]) == (2, format_time(_line(world_, second)[0]))
+    kept = row_of(world_.checkpoints, third)
+    world_.step(build=False)
+    assert row_of(world_.checkpoints, third) == kept  # waiting in line costs no claim
+    world_.finish()
+    assert [call[1] for call in world_.writer.calls] == [world_.pulls[2].head, world_.pulls[3].head]
+
+
+@pytest.mark.parametrize("why", ["another file", "its state does not read"])
+def test_the_first_in_line_holds_only_who_shares_a_known_file(world_: World, why: str) -> None:
+    other = why == "another file"
+    second = _first_waits_for_its_facts(world_, readable=other)
+    third = _newcomer(world_, "b.py" if other else "a.py")
+    assert _ended(world_, second) == ("queued", policy.FACTS_PENDING if other else basetake.UNREAD)
+    assert _ended(world_, third) == ("merged", None)
+
+
+def test_the_list_names_who_goes_first_and_when_the_turn_comes(world_: World) -> None:
+    second, _third = _three(world_)
+    since, until, _waits_for = _line(world_, second)
+    assert _listed(world_, second)["waits_behind"] == {
+        "number": 1,
+        "since": format_time(_take(world_, 1)[1]),
+        "waits_since": format_time(since),
+        "turn_by": format_time(until),
+    }
+    _close(world_, 1)
+    world_.step()
+    assert _ended(world_, second) == ("queued", basetake.TAKING)
+    assert "waits_behind" not in _listed(world_, second)
 
 
 def _lost() -> None:

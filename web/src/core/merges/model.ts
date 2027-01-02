@@ -139,6 +139,22 @@ const orNull = <T>(value: unknown, check: (item: unknown) => item is T): boolean
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (list as readonly string[]).includes(value);
 
+/** What a request with the reason `base_place` waits for (contracts/changes/MERGE-REQUEST-PLACE.md): the pull request
+ *  that goes first and since when, since when this one waits and when its turn comes at the latest. */
+export interface WaitsBehind {
+  readonly number: number;
+  readonly since: string;
+  readonly waits_since: string;
+  readonly turn_by: string;
+}
+
+const isWaitsBehind = (value: unknown): value is WaitsBehind =>
+  isRecord(value) &&
+  isNumber(value.number) &&
+  isTime(value.since) &&
+  isTime(value.waits_since) &&
+  isTime(value.turn_by);
+
 /** A merge request (ADR-1660 section 2). */
 export interface MergeRequest {
   readonly id: string;
@@ -155,6 +171,8 @@ export interface MergeRequest {
   readonly created_at: string;
   readonly updated_at: string;
   readonly merge_sha: string | null;
+  /** Only while it waits behind another pull request. */
+  readonly waits_behind?: WaitsBehind;
 }
 
 export function isMergeRequest(value: unknown): value is MergeRequest {
@@ -175,6 +193,7 @@ export function isMergeRequest(value: unknown): value is MergeRequest {
     typeof (value.cancel_requested ?? false) === 'boolean' &&
     isTime(value.created_at) &&
     isTime(value.updated_at) &&
+    (value.waits_behind === undefined || isWaitsBehind(value.waits_behind)) &&
     orNull(value.merge_sha ?? null, isSha) &&
     // only a merged request names its merge commit
     ((value.merge_sha ?? null) === null || value.state === 'merged')

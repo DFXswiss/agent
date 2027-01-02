@@ -398,7 +398,9 @@ def test_the_history_follows_the_pages_of_the_audit_and_says_when_it_is_cut(
 def test_show_without_the_right_of_the_audit_keeps_the_request(
     tool: Tool, hub: HubFake, account: User, wg: str
 ) -> None:
-    mine = request()
+    # with the pull request it waits behind, as the hub names it
+    behind = {"number": 7, "since": TIME, "waits_since": TIME, "turn_by": TIME}
+    mine = request(reason="base_place", waits_behind=behind)
     serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [mine], "cut": False})
     serve_audit(hub, account, 403, {"error": "forbidden"})
     found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
@@ -493,6 +495,7 @@ def test_malformed_answers_are_refused(tool: Tool, hub: HubFake, account: User, 
         request(reason="Free Text"),
         request(head_sha="a" * 39),
         request(cancel_requested="no"),
+        request(reason="base_place", waits_behind={"number": 7}),  # without its times
         "x",
     ):
         serve(hub, "GET", base, 200, {"requests": [bad], "cut": False})

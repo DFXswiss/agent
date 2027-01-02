@@ -97,6 +97,8 @@ no task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-2
 workgroup, which stands for the link (`OWNER_PULL`); a head is asked again only after a refusal whose reason passes, at
 most three times (`agent_hub.automerge.unlinked.head_asked`, `merge_request_owner_head`)."""
 AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE, OWNER})
+PLACE = "base_place"
+"""The reason a request waits with behind another pull request that changes one of its files (`basetake.PLACE`)."""
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -173,9 +175,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
-        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
-        " minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub merges the base into it, and its"
+        " light checks have to pass again. This one keeps its place in line and waits 30 minutes at most, then it takes"
+        " its turn in any case."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -451,6 +453,38 @@ def only_pull(repo: str, number: int) -> tuple[str, dict[str, Any]]:
     return _ONLY_PULL, {"repo": repo.lower(), "number": number}
 
 
+_BEHIND = (
+    "SELECT q.id, COALESCE(t.number, a.number), COALESCE(t.taken_at, a.place_since), q.place_since, q.place_until"
+    " FROM hub.merge_request q LEFT JOIN hub.base_take t ON t.id = q.waits_for"
+    " LEFT JOIN hub.merge_request a ON a.id = q.waits_for AND a.place_since IS NOT NULL"
+    " WHERE q.id = ANY(%s) AND q.place_since IS NOT NULL AND q.place_until IS NOT NULL"
+    " AND (t.id IS NOT NULL OR a.id IS NOT NULL)"
+)
+"""What the requests of a list that wait with `PLACE` wait for (`waits_for`): the pull request that holds the place, or
+the one ahead in line, and since when; then since when and until when the request itself waits. Primary keys alone."""
+
+
+def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """The answer form of the requests of a list; one that waits behind another pull request names it (`waits_behind`,
+    ADR-1660 section 4, "Place"): its number and stored times alone, also where a task of another workgroup brings it.
+    Without such a request no statement is asked."""
+    waiting = [row[0] for row in rows if row[14] == "queued" and row[15] == PLACE]
+    behind = {each[0]: each[1:] for each in connection.execute(_BEHIND, (waiting,)).fetchall()} if waiting else {}
+    shown = []
+    for row in rows:
+        answer = view(row)
+        if row[0] in behind:
+            number, since, waits_since, turn_by = behind[row[0]]
+            answer["waits_behind"] = {
+                "number": number,
+                "since": format_time(since),
+                "waits_since": format_time(waits_since),
+                "turn_by": format_time(turn_by),
+            }
+        shown.append(answer)
+    return shown
+
+
 def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest `LIVE_SHOWN` live requests and the newest
     `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out. With `page` one page of the
@@ -458,12 +492,12 @@ def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Aske
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     if page is not None:
         found, extra = pages.read(connection, ONE_PULL if page.only else KIND, wg, page)
-        return {"requests": [view(row) for row in found], **extra}
+        return {"requests": _views(connection, found), **extra}
     rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
     live = [row for row in rows if row[14] in ("queued", "running")]
     ended = [row for row in rows if row[14] not in ("queued", "running")]
     dropped = {id(found[-1]) for found, shown in ((live, LIVE_SHOWN), (ended, ENDED_SHOWN)) if len(found) > shown}
-    return {"requests": [view(row) for row in rows if id(row) not in dropped], "cut": bool(dropped)}
+    return {"requests": _views(connection, [row for row in rows if id(row) not in dropped]), "cut": bool(dropped)}
 
 
 def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) -> bool:
@@ -621,7 +655,7 @@ _STOPPED_END = (
 """End the live request of a pull request that a cancel stopped while it waits for the hub's facts
 (`_STOPPED_WAITING`): the unique key `merge_request_live`, at most one row. A running one (the executor settles it
 right now) and every other live request stay."""
-BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"})
+BASE_WAITS = frozenset({"base_taking", PLACE, "base_session", "base_unread", "base_unconfirmed"})
 """The reasons a request of the hub waits with before its merge write because of its base (`merging.basetake`)."""
 BASE_ENDS = frozenset(
     {

@@ -13007,6 +13007,32 @@
               "type": "null"
             }
           ]
+        },
+        "waits_behind": {
+          "description": "contracts/changes/MERGE-REQUEST-PLACE.md: optional, only in the list of the merge requests and only while a queued request waits with the reason base_place (a hub before it sends none): number is the pull request of the same repository and base that changes one of its files and goes first, since when it does; waits_since is when this request first waited so and turn_by when its turn comes at the latest",
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "waits_since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "turn_by": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "number",
+            "since",
+            "waits_since",
+            "turn_by"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

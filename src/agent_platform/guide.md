@@ -1601,7 +1601,7 @@ agent-platform workflow-run show <request_id>                               # st
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
 agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full head sha; --release for staging or main; --key <key> repeats a request
 agent-platform merge list --wg <wg_id>                              # the live requests and the newest ended ones
-agent-platform merge show <request_id> --wg <wg_id> --follow        # state, reason, decision history (from the audit); --follow until it ended, --timeout S
+agent-platform merge show <request_id> --wg <wg_id> --follow        # state, reason, who goes first (waits_behind), decision history (from the audit); --follow until it ended, --timeout S
 agent-platform merge cancel <request_id> --wg <wg_id>               # the requester or an admin; a running one stops before its write
 agent-platform merge grants --wg <wg_id>                            # who may ask merges of which repository into which base
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
@@ -1778,6 +1778,7 @@ Nor one that mixes rules documents with other files, or changes them without the
 `heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` or `ready_unread`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
 also says what comes next and who does it, or who can merge it when only a person can (`not_admin`, `protected_path`,
 `release_base` ...).
+For a link that is `merging`, `pr show` also carries the hub's waiting merge request (`merge_request`: `reason`, `waits_behind`), and the line names its reason and the pull request it waits behind, since when, and when its turn comes at the latest.
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.

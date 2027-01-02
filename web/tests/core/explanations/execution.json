@@ -408,6 +408,7 @@
     "merge.reason.writer_unavailable": "error",
     "merge.reason.workflows_permission_missing": "error",
     "merge.request.read_failed": "error",
+    "merge.request.waits_behind": "state",
     "merge.state.cancel_requested_unconfirmed": "state",
     "merge.target.failed": "error",
     "merge.target.loading": "state",
