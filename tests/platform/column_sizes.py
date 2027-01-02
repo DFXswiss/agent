@@ -12,9 +12,12 @@ column has a bound:
   per event, request or run, removed by a named rule) and `record` (one row per event, request or run, never removed).
   A table with a fixed number of rows says so with `rows` (`[number, reason]`).
 
-`verdict` is the derivation. A column nobody examined yet stands under `unsized` and is judged as a small value until
-it is examined: endless in a `record` table, bounded in every other. The test fixes the number of such columns; which
-columns they are it does not fix, so a new one exchanged for an examined one is for the review (ADR-5855 section 7).
+`verdict` is the derivation. A column nobody examined yet stands under `unsized` and is judged as a value of one byte
+until it is examined: endless in a `record` table without a fixed number of rows, bounded in a table of another kind
+or of a growth nobody verified, and with a fixed number of rows bounded while that number is at most
+`FIXED_TOTAL_BYTES`. The test fixes the number of such columns; which columns they are it does not fix, so a new one
+exchanged for an examined one is for the review (ADR-5855 section 7). A table whose
+columns all have a fixed width is not judged, also one of kind `record`.
 A column whose total has no bound needs its place on the list of deviations
 (`tests/platform/column_deviations.json`): by its own name when a value is content (`columns`), by its table's name
 when only the rows never go (`tables`). An entry that matches nothing any more fails as well.

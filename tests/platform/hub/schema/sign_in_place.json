@@ -8,6 +8,9 @@
     ["place", "integer"],
     ["seen_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 7, "check: one of 2 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "unlogged": true,
   "notes": {

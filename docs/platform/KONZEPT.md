@@ -5132,7 +5132,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - Whether the payload of a transactional queue may stay in its row while it waits.
   - Whether metric series go to the store or to the metrics system.
   - The thresholds of the guard, which are a proposal: 8192 bytes per value, 1 MiB for a table with a fixed number of rows.
-- **Bezug:** Carries the bounded storage of the hub further: a bound per table is no longer enough, and a record kept by decision is history that belongs in the store.
+- **Bezug:** Carries the bounded storage of the hub further: a bound per table is no longer enough, and whether a record kept by decision moves to the store needs the decision of each move.
   Keeps [E-66](#e-66): the software still deletes nothing the hub received; where the received data lies changes, and that change needs its own decision.
   Keeps [E-67](#e-67): the store holds what the database held and no copy of code.
   Keeps [E-87](#e-87) unchanged and gives it the same rank as the bound.
@@ -5140,6 +5140,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-5855](adr/5855-no-large-data-in-a-database.md) (pull request #5855) brings the rule texts, the measured state, the order of the moves and a static guard; it moves no data.
   The guard makes every column that can hold large data declare its largest value or stand among those not examined yet, whose number it fixes.
   It fails for a declared total that has no bound and is not on the list of deviations.
+  It does not judge a table whose columns all have a fixed width, also where its rows never go.
   That a new column is not put among those not examined in exchange for an examined one is for the review.
   Pull request #5846 puts the first content outside, the bytes of new context objects; the existing ones leave by their retention or a later move that is not yet ordered.
   What the built state still holds is in [Offene Abweichungen](#d-offen).
@@ -5704,10 +5705,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `row_history.old_values` has one row per deleted or overwritten row, is never removed and holds 4.2 GB.
     `access_decision.candidates` (0.8 GB) and `job_memory.samples` (0.5 GB) have one row per decision and per job run and are never removed.
     `attachment_chunk.ct` has one row per piece as long as the attachment exists and holds 95 MB.
-    History and series in tables whose rows never go: `audit` (one row per audited act; 44.3 GB, 32.9 GB of it indexes), the archives `<table>_removed`, the transitions and the metric samples and rollups (8 GB).
+    History and series in tables whose rows never go: `audit` (one row per audited act; 44.3 GB, 32.9 GB of it indexes), the archives `<table>_removed`, the transitions, and the series (metric samples, rollups and hourly counts; together 8.0 GB).
     Smaller content, replaced or per request: the sealed parts of monitor runs and checks, the envelopes of device requests and responses, the sealed answers of host requests, the pictures of `browser_live` and `request_picture`, and the prepared answers of `fleet_answer`.
     In the runner store: the bodies of `outbox` and `outbox_held`, the local copies of sealed events, the parameters, results and answers of `operation`, the file lists of `git_tree`, `orchestrator_state.ct` and `central_kept_copy`; in the guest journal: `journal.body`.
-    The complete list is `tests/platform/column_deviations.json`: 45 columns and 160 tables of the hub and 21 columns of the runner store; 446 columns of the hub and 194 of the runner store are not examined yet, and the growth of the runner's tables is not verified.
+    What the guard finds is listed in `tests/platform/column_deviations.json`: 45 columns and 160 tables of the hub and 21 columns of the runner store.
+    Not listed are 22 more tables of the hub whose rows never go and whose columns all have a fixed width; they fall under the rule, and the guard does not judge them.
+    446 columns of the hub and 194 of the runner store are not examined yet, and the growth of the runner's tables is not verified.
     Nothing measures the bytes of a column, and the guest journal, the record store and the local store of the agent tool have no guard.
   - Schließt: #5846 for new context objects only; not yet ordered for the existing ones and every other column and table, in the order of [ADR-5855](adr/5855-no-large-data-in-a-database.md) section 11; the cases of its section 8 and the rules of its section 9 need the owner's decision first; the measurement per column and the alert at the bound are pull requests of their own (section 10)
 - Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally

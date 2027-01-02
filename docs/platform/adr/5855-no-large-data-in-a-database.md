@@ -4,7 +4,7 @@ Status: Accepted (2027-01-02), on the owner's decisions of that day (rule [E-111
 This record states the rule, its measure and its two conditions, lists what breaks it today with measured sizes, and brings a static guard; it moves no data and changes no schema.
 The thresholds of section 2 are a proposal that the guard applies until the owner sets others.
 Every move is a later pull request, and section 9 names the existing rules that must be decided or amended before some of them.
-It amends [ADR-111](111-bounded-hub-storage.md) (section 4, its bounds per table) and points [ADR-072](072-session-context-resume.md) (section 5) to pull request #5846.
+It amends [ADR-111](111-bounded-hub-storage.md) (section 4, its bounds per table, in the part section 9 names) and points [ADR-072](072-session-context-resume.md) (section 5) to pull request #5846.
 
 - [KONZEPT](../KONZEPT.md): [E-111](../KONZEPT.md#e-111), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105)
 - Deviates from DESIGN.md: no
@@ -67,7 +67,8 @@ The derivation, with the proposed thresholds:
 | at most 8192 bytes | `latest`, `entity`, `retention` | bounded |
 | at most 8192 bytes | `record` | endless: small values, but the rows never go |
 
-A column nobody examined yet (`unsized`, section 7) is judged as a small value until it is examined: endless in a `record` table, bounded in every other.
+A column nobody examined yet (`unsized`, section 7) is judged as a value of one byte until it is examined: endless in a `record` table without a fixed number of rows, bounded in a table of another kind or of a growth nobody verified.
+In a table with a fixed number of rows, of whatever kind, it is bounded while that number is at most 1,048,576 (one byte times the rows is then at most 1 MiB).
 That verdict is an assumption and no finding, so a column that holds content can still pass as bounded there.
 
 Why 8192 bytes.
@@ -98,12 +99,11 @@ The per-value threshold is one input of the derivation and not the measure.
   A value that a statement filters, joins or sorts by stays a column, within the thresholds.
   A body that is stored whole only so that a later statement can read three fields of it does not: the fields become columns and the body goes to the store.
   `github_delivery_raw.body` is the case today.
-- **Transactional queues.**
-  A row that must be written in the same transaction as the state it belongs to, and that leaves as soon as it is delivered, may hold its payload while it waits.
-  Its total is bounded by the retention of the queue, and that retention is declared.
-  Whether `runner.outbox` and the guest journal meet this is open (section 8).
 - **Small signed structures.**
   Log entries, certificates and wrapped keys are state, each within the per-value threshold.
+
+Not decided here are transactional queues: a row that is written in the same transaction as the state it belongs to, carries its payload, and leaves once it is delivered.
+Whether such a payload may stay in its row while it waits is open for `runner.outbox` and the guest `journal` (section 8), and this section permits nothing for them.
 
 ### 5. The store
 
@@ -242,22 +242,23 @@ Findings this record names and does not decide.
   The test fixes the number of such columns and of runner tables without a verified growth, so neither number can rise without a change of the test itself.
   Which columns and tables they are it does not fix.
 - **The deviations.**
-  `tests/platform/column_deviations.json` lists every column whose verdict is content, with what makes it grow and what closes it, and every table whose verdict is endless.
+  `tests/platform/column_deviations.json` lists every column whose verdict is content, with what makes it grow and what closes it, and every table that has a column whose verdict is endless.
   A column or table that needs an entry and has none fails, and so does an entry that matches nothing any more.
   Whether a new entry has the decision it needs is for the review.
 
-The numbers with commit `cdeffb57` of `develop` taken in.
+The numbers with the hub's migrations up to `20270102113500_audit_wait_sign_in_places` taken in.
 
 | | Hub | Runner store |
 | --- | --- | --- |
-| Tables | 555 and 8 derived archives | 119 |
-| Columns that can hold large data | 1,609 | 350 |
-| Largest value enforced by a CHECK | 1,140 | 137 |
+| Tables | 556 and 8 derived archives | 119 |
+| Columns that can hold large data | 1,610 | 350 |
+| Largest value enforced by a CHECK | 1,141 | 137 |
 | Largest value enforced by the writing code | 0 | 0 |
 | No bound on a value | 23 | 19 |
 | Not examined (`unsized`) | 446 | 194 |
 | Column deviations (content) | 45 | 21 |
-| Table deviations (rows never go) | 160 | not judged |
+| Table deviations (rows never go, with a column that can hold large data) | 160 | not judged |
+| Tables of kind `record` with fixed-width columns only, not judged and not listed | 22 | not known |
 | Tables without a verified growth | 0 | 119 |
 
 How a bound was derived.
@@ -269,7 +270,8 @@ How a pull request that adds a column passes.
 
 - It adds the column to the table's file, as before, and one entry under `sizes` of the same file.
 - A value of at most 8192 bytes in a table of kind `latest`, `entity` or `retention` passes with that entry alone.
-- A larger value, a value without a bound, or a new table of kind `record` fails with a message that names the file and what to do: store the content as an object, give the table a retention, or bring the owner's decision and the entry on the list of deviations.
+- A new table of kind `record` whose columns all have a fixed width passes without an entry, because the guard does not judge it.
+- A larger value, a value without a bound, or a new table of kind `record` with a column that can hold large data fails with a message that names the file and what to do: store the content as an object, give the table a retention, or bring the owner's decision and the entry on the list of deviations.
 - A pull request opened before this record meets the guard when it takes `develop` in: it adds the `sizes` entry for its new column that can hold large data, and a new runner table gets its file.
   Every new column of the runner store, also one of a fixed width, needs its line in `tests/platform/runner/schema/<table>.json`, because that file lists every column with its type.
   Two pull requests that add columns to different tables change different files and do not conflict.
@@ -283,8 +285,15 @@ What the guard does not see.
 
 - It fixes the number of the columns under `unsized` and not their names.
   A new column put there in exchange for an examined one leaves the number as it was, and the same holds for a runner table without `growth`; the review checks that.
+- Each fixed number is a single number for all tables (`UNSIZED` and `GROWTH_UNVERIFIED` in `tests/platform/test_column_sizes.py`).
+  Two pull requests that each lower the same number to the same value merge without a conflict and leave it too high; the test then fails on `develop` with a message that names the number to set.
+- A table of kind `record` whose columns all have a fixed width is not judged and not listed, although it falls under the rule: small values whose rows never go.
+  The hub has 22 such tables, for example `subscription_usage` and `usage_daily`; the other 152 tables of kind `record` and the 8 archives are the 160 listed ones.
+- It takes the kind of a table as `agent_hub.storage.bounds.BOUNDS` names it.
+  `context_chunk_removed` has the kind `record` there and is therefore listed among the tables whose rows never go, although the job `storage.context_archive` removes its chunks after 72 hours.
 - It trusts the reason of a `code:` bound; the review checks the place it names.
-  That a `check:` reason names a column with a CHECK is compared with the migrated schema in `tests/platform/hub/test_schema.py`, what the CHECK says is for the review.
+- That a `check:` reason names a column with a CHECK is compared with the migrated schema for the hub only, in `tests/platform/hub/test_schema.py`; what the CHECK says is for the review.
+  The 137 `check:` reasons of the runner store are not compared with its constraints: `tests/platform/runner/test_store.py` compares the columns and their types.
 - It measures nothing; a declared bound that production exceeds shows only in the measurement of section 10.
 - The growth of the runner's tables is not verified, so no runner table has the verdict endless yet.
 - The guest journal, the record store, the legacy hub's database and the local store of the agent tool have no guard yet; `journal.body` of the guest is a deviation by content.
@@ -305,7 +314,7 @@ Each is listed as a deviation until it is decided; none is decided here.
   Both hold the newest picture of something live and replace it with the next; they are a transport and no storage.
   Whether a transport may pass through a table at all is open.
 - **`row_history.old_values`.**
-  It exists because the software deletes nothing the hub received ([E-66](../KONZEPT.md#e-66)); section 9 says what a move requires.
+  It exists because the software deletes nothing the hub received ([E-66](../KONZEPT.md#e-66)); section 9 names what a decision on its move has to settle.
 - **`audit.detail`.**
   It is part of the hash chain of the audit.
 - **`runner.outbox` and the guest `journal`.**
@@ -315,21 +324,25 @@ Each is listed as a deviation until it is decided; none is decided here.
 
 ### 9. Existing rules this touches
 
-This record decides none of them; each needs the owner's decision or an amendment before the move that depends on it.
+This record amends one of them now, the bounds per table of ADR-111, and only in the part named there.
+It decides nothing else here: what it leaves open needs the owner's decision or an amendment before the move that depends on it, and the points below name what such a decision has to settle.
 
 - **The software deletes nothing the hub received ([E-66](../KONZEPT.md#e-66)).**
-  The rule is then met by the store and not by table rows.
-  That requires: the row is removed from the table only after the store confirmed the object with its hash; the store is append-only for the software as the keep tables are; the backup covers it; and the five reads the hub makes of kept rows (`agent_hub.storage.history`) keep an indexed path.
+  Open is whether the rule can be met by the store instead of by table rows.
+  A decision has to settle when a row may leave its table (for example only after the store confirmed the object with its hash) and whether the store is append-only for the software as the keep tables are.
+  It also has to settle how the backup covers the store, and how the five reads the hub makes of kept rows (`agent_hub.storage.history`) keep an indexed path.
 - **The append-only audit chain and its verification.**
   Each audit row carries the hash of the one before it, and the anchor and the verification read the chain.
-  A move must keep the chain verifiable from the store, and must say what the database keeps: the head, the anchors and the counts.
+  A decision has to settle how the chain stays verifiable once rows lie in the store, and what the database keeps of it, for example the head, the anchors and the counts.
 - **Reads of history through the Agent API.**
   Every endpoint that pages through events, audit rows or deliveries keeps its maximum, by the principles of section 3.
 - **The bounds per table of ADR-111.**
-  The kind `record` meant a table that is kept by decision.
-  Under this rule a `record` is history that belongs in the store, and a new one needs a decision.
+  The kind `record` means a table that is kept by decision.
+  Amended now: every column that can hold large data declares its largest value, and a table of kind `record` with such a column is listed as a deviation.
+  Left open: whether a record kept by decision moves to the store; that needs the decision of each move, and until then the table keeps its kind and its rows.
 - **The backup.**
-  The backup exports the database; once history lies in the store, the backup and the restore cover both, and the restore test proves them together.
+  The backup exports the database.
+  A decision has to settle how the backup, the restore and the restore test cover the database and the store together once history lies in the store.
 - **The hub stores no copies of code ([E-67](../KONZEPT.md#e-67)).**
   It is unchanged: the store holds what the database held, nothing new.
 
@@ -363,7 +376,8 @@ Pull requests that already bound or shrink such data stay valid and are not repl
 ## Amendments to earlier records
 
 - [ADR-111](111-bounded-hub-storage.md) section 4: a bound per table is no longer enough.
-  Every column that can hold large data declares its largest value, and a table of kind `record` is a deviation of this rule.
+  Every column that can hold large data declares its largest value, and a table of kind `record` with such a column is listed as a deviation of this rule.
+  Whether a record kept by decision moves to the store is left to the decision of each move (section 9).
 - [ADR-072](072-session-context-resume.md) section 5: where the bytes of a new context object lie is decided by pull request #5846; the existing pieces stay in their rows until their retention or a later move.
 - [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md): unchanged; its stored answers are the undecided case `fleet_answer` of section 8.
 
