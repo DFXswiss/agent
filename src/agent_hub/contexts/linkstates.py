@@ -136,7 +136,11 @@ with it, the walk of the next one works out.
 request, so every link of it shows the setting (`automerge.store.PULL_OFF`), also one of another group or workgroup and
 one that has ended. A request stores the links whose own setting it wrote and asks the pass it wakes for the others:
 that pass finds them by their ties, names and watch rows (`_PEERS`), in every workgroup, works them out like the asked
-ones and tells the readers of each workgroup.
+ones and tells the readers of each workgroup. The same change of what an `off` holds comes without a setting: a link
+gets a name or a tie, is marked same, merges or opens again (`HOLDING`), is named as another pull request or removed
+(`LEFT_PULLS`, the pull requests it was). The pass looks at the links that go on by itself, so only the ended ones of
+such a pull request need to be found. An `off` whose watch row alone names another pull request now is worked out for
+the new one at once, for the ended links of the old one with the walk.
 
 **What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
 rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one with a decision
@@ -839,21 +843,34 @@ repository the reader does not keep now says nothing (`Fact.held`), nor does an 
 the one the state was read from (`_NAMED_AS_READ`) or of one the reader holds current, whose own row decides, and a
 closed link beside one that goes on stays closed and is worked out with that one in every pass, so none of them takes a
 place of the `most`."""
-_PEERS = (
-    # `own`: the given links with every link marked same as one of them
-    "WITH own AS MATERIALIZED (SELECT DISTINCT m.wg_id, m.epoch, m.tag, m.task_id"
-    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
-    f" JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
-    " CROSS JOIN LATERAL (SELECT m.wg_id, m.epoch, m.tag, m.task_id FROM hub.pr_link m"
-    " WHERE " + same.members("m", "s") + " OFFSET 0) m),"
-    # `pulls`: every pull request one of them is tied to or named as
-    " pulls AS MATERIALIZED (SELECT r.org_id, r.full_name AS repo, x.number FROM own g CROSS JOIN LATERAL ("
-    + merge_requests.TIE
-    + ") x(repo_id, number) JOIN hub.core_repo r ON r.id = x.repo_id"
-    " UNION SELECT n.org_id, n.repo, n.number FROM own g JOIN hub.pr_link_pull n"
-    " ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag),"
+
+
+def _pulls_of(only: str = "") -> str:
+    """The start of a statement: `own`, the given links with every link marked same as one of them (`only`: a condition
+    on a given link `s`), and `pulls`, every pull request one of them is tied to or named as."""
+    return (
+        "WITH own AS MATERIALIZED (SELECT DISTINCT m.wg_id, m.epoch, m.tag, m.task_id"
+        " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
+        f" JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
+        " CROSS JOIN LATERAL (SELECT m.wg_id, m.epoch, m.tag, m.task_id FROM hub.pr_link m"
+        " WHERE " + same.members("m", "s") + f" OFFSET 0) m{only}),"
+        " pulls AS MATERIALIZED (SELECT r.org_id, r.full_name AS repo, x.number FROM own g CROSS JOIN LATERAL ("
+        + merge_requests.TIE
+        + ") x(repo_id, number) JOIN hub.core_repo r ON r.id = x.repo_id"
+        " UNION SELECT n.org_id, n.repo, n.number FROM own g JOIN hub.pr_link_pull n"
+        " ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag)"
+    )
+
+
+_GROUP_OFF = (
+    " WHERE EXISTS (SELECT 1 FROM hub.pr_link f JOIN hub.pr_link_auto_merge a"
+    " ON a.wg_id = f.wg_id AND a.epoch = f.epoch AND a.tag = f.tag AND a.setting = 'off'"
+    " WHERE " + same.members("f", "s") + ")"
+)
+"""The given link `s` or one marked same with it is set `off`, by lookups of keys."""
+_LINKS_OF = (
     # the same under every ID the organization listed the repository with
-    " core AS MATERIALIZED (SELECT r.id, p.number FROM pulls p JOIN hub.core_repo r"
+    ", core AS MATERIALIZED (SELECT r.id, p.number FROM pulls p JOIN hub.core_repo r"
     " ON r.org_id = p.org_id AND r.full_name = p.repo)"
     " SELECT n.wg_id, n.epoch, n.tag FROM pulls p JOIN hub.pr_link_pull n"
     " ON n.repo = p.repo AND n.number = p.number AND n.org_id = p.org_id"
@@ -865,11 +882,22 @@ _PEERS = (
     " WHERE EXISTS (SELECT 1 FROM hub.core_pull_task t WHERE t.repo_id = w.repo_id AND t.number = w.number"
     " AND t.task_id = l.task_id)"
 )
-"""Every link, of every workgroup, that may be the pull request of one of the given links: named as it, with an
+"""The end of a statement: every link, of every workgroup, that may be one of `pulls`: named as it, with an
 involvement row of it, or watched as it and of one of its tasks (found by the watch, one range of `pr_link_watch_pull`,
 not among the links of the task, which may be many) - how `automerge.store.PULL_OFF` finds the links an
 `off` holds. The links marked same as one of these come with it, as a pass works out whole pull requests. A link too
 many is only worked out once more, so where names and ties say different pull requests, each of them counts."""
+_PEERS = _pulls_of() + _LINKS_OF
+"""The links of the pull requests of the links whose setting changed (`SETTINGS`)."""
+_PEERS_OFF = _pulls_of(_GROUP_OFF) + _LINKS_OF
+"""`_PEERS` of those given links that are, or are marked same with, a link set `off` (`HOLDING`): the others change what
+no other link shows."""
+_LEFT_PEERS = (
+    "WITH pulls AS MATERIALIZED (SELECT DISTINCT p.org_id, p.repo, p.number"
+    " FROM unnest(%(orgs)s::uuid[], %(repos)s::text[], %(numbers)s::int[]) p(org_id, repo, number))" + _LINKS_OF
+)
+"""The links of pull requests themselves, which a link was before it got another name or was removed (`LEFT_PULLS`)."""
+_HELD_PULLS = _pulls_of(_GROUP_OFF) + " SELECT org_id, repo, number FROM pulls"
 _UNFILLED = (
     "SELECT l.wg_id, l.epoch, l.tag, s.person_id IS NULL FROM hub.pr_link l LEFT JOIN hub.pr_link_state s"
     " ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag WHERE %(after)s::uuid IS NULL"
@@ -1403,6 +1431,37 @@ SETTINGS = Asked()
 """The links whose auto-merge setting a request changed: the next pass also works out every other link of their pull
 requests, in every workgroup and ended ones too (`_PEERS`; module docstring, "What a setting changes beside its
 link")."""
+HOLDING = Asked()
+"""The links whose name, mark, tie or outcome changed, which begins or ends the hold of an `off` of theirs: the next
+pass works out the other links of their pull requests as it does for `SETTINGS`, where such a link or one marked same
+with it is set `off` (`_PEERS_OFF`)."""
+
+
+class Pulls:
+    """Pull requests `(organization, owner/name, number)` whose links the next pass of this process works out."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pulls: dict[tuple[UUID, str, int], None] = {}
+
+    def leave(self, pulls: Iterable[tuple[UUID, str, int]]) -> None:
+        with self._lock:
+            self._pulls.update(dict.fromkeys(pulls))
+
+    def take(self) -> list[tuple[UUID, str, int]]:
+        """The pull requests left since the last call, which are the caller's from now on."""
+        with self._lock:
+            found, self._pulls = self._pulls, {}
+        return list(found)
+
+    def waiting(self) -> bool:
+        with self._lock:
+            return bool(self._pulls)
+
+
+LEFT_PULLS = Pulls()
+"""The pull requests links were before a member named them as another one (`pulls.linked.named_by_member`) or removed
+them (`held_pulls`): nothing stored leads from the link to them any more, and an `off` of it holds them no longer."""
 MARKED = Asked()
 """The links whose row a request (`renew`), or a pass that failed before their frames, stored with `fork` first: the
 next pass sends their frames, as for those it stores itself (module docstring, "A pull request from a fork")."""
@@ -1558,6 +1617,14 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
     wake()
 
 
+def held_pulls(connection: Connection, wg: UUID, key: Key) -> list[tuple[UUID, str, int]]:
+    """Before a person's link is removed: the pull requests it or a link marked same with it may be while one of them
+    is set `off`, for `LEFT_PULLS` after the commit; nothing for a link without one."""
+    connection.execute(store.NO_JIT)
+    rows = connection.execute(_HELD_PULLS, _params(wg, [key]), prepare=False).fetchall()
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
 def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, online: int, setting: bool = False) -> None:
     """`renew` for the links `keys` a member's committed request changed (module docstring, "A change of a request"),
     and the pass for those beyond its share; nothing without a link. `setting`: their auto-merge setting changed, so
@@ -1576,7 +1643,9 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
     has another counted link now, and those reported as open again like a member's change (`renew`), so of more than one
     batch of them the pass it wakes stores the rest. An end stores the state and
     the figures alone, so that pass also works out every ended link `renew` did not: what its row shows, its task and
-    its totals. All workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
+    its totals. All workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass. An `off` of a
+    merged link holds nothing any more, one of a link open again does, so that pass also works out the other links of
+    its pull request (`HOLDING`)."""
 
     def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> Stored:
         """Store both kinds; the links worked out in full. A list changed in every case: each of these links has another
@@ -1596,6 +1665,7 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
     until = time.monotonic() + HOLD_WAIT_MS / 1000
     late = False
     for wg, links in reported.items():
+        HOLDING.leave(wg, links)
         left = round((until - time.monotonic()) * 1000)
         if left <= 0:  # and no wait of 0 ms, which PostgreSQL takes for one without an end
             LOG.info("%s stores what a report changed in workgroup %s: the report's time is over", JOB, wg)
@@ -1743,10 +1813,11 @@ class LinkStates:
         """The runs in a row another process kept the lock from, with work of this process waiting."""
 
     def _again(self) -> None:
-        """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
-        `MARKED`, `TELL`, `MOVED`, `UNNAMED`), and no event comes when the lock is free, so the next run comes
-        soon (`MISSED`). The other process may have read the links before that change."""
-        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
+        """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `HOLDING`,
+        `LEFT_PULLS`, `ASKED`, `MARKED`, `TELL`, `MOVED`, `UNNAMED`), and no event comes when the lock is free, so the
+        next run comes soon (`MISSED`). The other process may have read the links before that change."""
+        waits = (SETTINGS, HOLDING, LEFT_PULLS, ASKED, MARKED, TELL)
+        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in waits):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
@@ -1838,22 +1909,36 @@ class LinkStates:
         return back
 
     def _peers(self, connection: Connection) -> dict[UUID, list[Key]]:
-        """Every link of the pull requests of the links whose setting changed (`SETTINGS`), by workgroup; those of a
-        statement that fails are left to the next pass."""
+        """Every link of the pull requests of the links whose setting changed (`SETTINGS`), of those whose change may
+        begin or end the hold of an `off` (`HOLDING`) and of the pull requests links are no more (`LEFT_PULLS`), by
+        workgroup; what a statement that fails was asked for is left to the next pass."""
         found: dict[UUID, dict[Key, None]] = {}
-        for wg, keys in SETTINGS.take().items():
-            for start in range(0, len(keys), BATCH):
-                some = keys[start : start + BATCH]
-                try:
-                    with connection.transaction():
-                        connection.execute(store.NO_JIT)
-                        rows = connection.execute(_PEERS, _params(wg, some), prepare=False).fetchall()
-                except psycopg.Error:
-                    LOG.exception("%s looks for the links a setting of workgroup %s holds: failed", JOB, wg)
-                    SETTINGS.leave(wg, some)
-                    continue
-                for each, links in _by_workgroup(rows).items():
-                    found.setdefault(each, {}).update(dict.fromkeys(links))
+
+        def look(statement: str, params: Mapping[str, Any], what: str) -> bool:
+            try:
+                with connection.transaction():
+                    connection.execute(store.NO_JIT)
+                    rows = connection.execute(statement, params, prepare=False).fetchall()
+            except psycopg.Error:
+                LOG.exception("%s looks for the links %s: failed", JOB, what)
+                return False
+            for each, links in _by_workgroup(rows).items():
+                found.setdefault(each, {}).update(dict.fromkeys(links))
+            return True
+
+        for asked, statement in ((SETTINGS, _PEERS), (HOLDING, _PEERS_OFF)):
+            for wg, keys in asked.take().items():
+                for start in range(0, len(keys), BATCH):
+                    some = keys[start : start + BATCH]
+                    if not look(statement, _params(wg, some), f"a setting of workgroup {wg} holds"):
+                        asked.leave(wg, some)
+        pulls = LEFT_PULLS.take()
+        for start in range(0, len(pulls), BATCH):
+            left = pulls[start : start + BATCH]
+            orgs, repos, numbers = (list(column) for column in zip(*left, strict=True))
+            params = {"orgs": orgs, "repos": repos, "numbers": numbers}
+            if not look(_LEFT_PEERS, params, f"of {len(left)} pull requests a link was"):
+                LEFT_PULLS.leave(left)
         return {wg: list(links) for wg, links in found.items()}
 
     def _frames(self, context: Any, links: Mapping[UUID, Sequence[Key]], now: datetime, *, fork: bool = False) -> None:

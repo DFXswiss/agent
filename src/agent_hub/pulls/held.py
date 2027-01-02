@@ -64,10 +64,10 @@ TIED_APART: LiteralString = "(SELECT count(DISTINCT (tr.org_id, tr.full_name, x.
 TIED_PULL: LiteralString = (
     "(SELECT min(tr.org_id::text)::uuid, min(tr.full_name), min(x.number)"
     + _TIES
-    + " HAVING count(DISTINCT (tr.org_id, tr.full_name, x.number)) = 1 AND bool_and(tr.unlisted_at IS NOT NULL))"
+    + " HAVING count(DISTINCT (tr.org_id, tr.full_name, x.number)) = 1)"
 )
-"""The one pull request `(org_id, repo, number)` every tie of a link of the group says, in a repository the organization
-took off its list; no row where none is tied, where they differ, or while the repository is listed."""
+"""The one pull request `(org_id, repo, number)` every tie of a link of the group says, whether or not the organization
+still lists its repository; no row where none is tied or where they differ."""
 TIED_LINKS: LiteralString = (
     "(SELECT g.* FROM hub.core_repo kr CROSS JOIN LATERAL (SELECT ki.wg_id, ki.epoch, ki.tag FROM hub.core_pull_task kt"
     " JOIN hub.pr_involvement ki ON ki.id = kt.id WHERE kt.repo_id = kr.id AND kt.number = {pull}.number"

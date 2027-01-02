@@ -783,8 +783,9 @@ def test_a_run_without_the_lock_asks_soon_for_the_pass_of_a_change_that_names_no
     """The process that holds the lock knows nothing of the change."""
     asked: list[str] = []
     monkeypatch.setattr(linkstates, "next_pass", lambda name, _seconds: asked.append(name))
-    for other in ("ASKED", "SETTINGS", "MARKED"):
+    for other in ("ASKED", "SETTINGS", "HOLDING", "MARKED"):
         monkeypatch.setattr(linkstates, other, linkstates.Asked())
+    monkeypatch.setattr(linkstates, "LEFT_PULLS", linkstates.Pulls())
     monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
     monkeypatch.setattr(linkstates, "MOVED", Event())
     job = linkstates.LinkStates()
