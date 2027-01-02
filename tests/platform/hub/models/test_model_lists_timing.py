@@ -44,6 +44,7 @@ hub), as `tests/platform/hub/operations/test_task_state_timing.py` seeds its row
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
@@ -263,6 +264,20 @@ def _plan(connection: psycopg.Connection[Any], query: str, values: Any) -> str:
     return "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN (ANALYZE) {query}", values).fetchall())
 
 
+def _generic_plan(connection: psycopg.Connection[Any], query: str) -> str:
+    """The plan of `query` for any values, as a prepared statement of a connection of the pool gets it: its named
+    values are numbered parameters there, and none of them is a constant of the plan (`EXPLAIN (GENERIC_PLAN)`)."""
+    names: list[str] = []
+
+    def numbered(match: re.Match[str]) -> str:
+        if match.group(1) not in names:
+            names.append(match.group(1))
+        return f"${names.index(match.group(1)) + 1}"
+
+    statement = re.sub(r"%\((\w+)\)s", numbered, query)
+    return "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN (GENERIC_PLAN) {statement}").fetchall())
+
+
 def _rows(connection: psycopg.Connection[Any], query: str, values: Any) -> list[tuple[Any, ...]]:
     return connection.execute(query, values).fetchall()
 
@@ -440,6 +455,12 @@ def _left_out(keys: Keys, database: HubDatabase, now: datetime) -> tuple[dict[st
         # no pair that is left out is due; the failed pairs beyond them and the rows that stand take their turns
         assert not {row[:2] for row in found} & set(pairs)
         assert {row[4] for row in found} >= {1, lists.STANDS}
+        # planned for any values, each statement looks a member up in the set of the pairs that are left out: a
+        # comparison with each of them in turn would stay below the maximum at this number of pairs and not above it
+        for query in (lists.DUE, lists.NAMED):
+            plan = _generic_plan(connection, query)
+            assert "hashed SubPlan" in plan, plan
+            assert "<> ALL" not in plan, plan
         try:
             for planned in ("", ", planned for any values"):
                 if planned:
