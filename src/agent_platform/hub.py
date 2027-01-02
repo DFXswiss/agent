@@ -29,6 +29,7 @@ paces its reads) runs within `Account.rate_refusals`, which turns `AgentClient.w
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -42,6 +43,9 @@ import httpx
 
 from agent_platform import refusals, relay
 from agent_platform.errors import PlatformError, unanswered
+from agent_runner.crypto import agent as agent_crypto
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.invite import InviteSecrets, sign_lookup
 from agent_runner.crypto.keys import Identity
@@ -57,6 +61,8 @@ commands, and a call still refused after them fails as before."""
 RATE_FALLBACK_S = 1.0
 """The wait after a `429 rate_limited` without a usable `Retry-After` (the refill of one request of the bucket)."""
 CONFIRMATIONS = "/v1/me/step-confirmations"
+STEP_ACT = "step_confirm"
+"""The act of the agent's own proof for a step (`agent_hub.stepconfirm.agent.ACT`)."""
 CONFIRM_POLL_S = 3.0
 """How often `AgentClient.call` looks whether the person decided a step confirmation it waits for."""
 CONFIRM_WAIT_MAX_S = 300.0
@@ -303,7 +309,8 @@ class AgentClient:
         person's decision (`GET /v1/me/step-confirmations` every `CONFIRM_POLL_S`, at most `CONFIRM_WAIT_MAX_S`) and
         then sends exactly the same body once more: the confirmation is bound to that body, so a command that draws a
         new key or code each run (`credentials rotate`) still completes. A decline or an expiry ends in the hub's
-        refusal of the repetition.
+        refusal of the repetition. For a step the hub lets an agent with full access prove itself (`agent_proof`,
+        ADR-5003 section 8) nobody is asked: the client signs the proof over exactly this request and sends it again.
 
         A write that fails goes into the ledger of the running command, so the command cannot answer success without
         accounting for it (`agent_platform.refusals`)."""
@@ -318,6 +325,9 @@ class AgentClient:
             ident = error.fields.get("confirmation_id")
             if error.fields.get("reason") != "confirmation_required" or not isinstance(ident, str):
                 raise
+            if error.detail.get("agent_proof") is True:
+                self._prove(ident, method, path, body)
+                return self._call_rate(method, path, body)
             print(
                 f"agent-platform: this is a step of the person: ask your user to confirm it in the web client "
                 f'(Settings, "Confirmations", with the passkey) before {error.fields.get("expires_at", "it expires")}; '
@@ -327,6 +337,32 @@ class AgentClient:
             if not self.wait_confirmation or not self._await_decision(ident):
                 raise
         return self._call_rate(method, path, body)
+
+    def _prove(self, ident: str, method: str, path: str, body: object | None) -> None:
+        """Confirm the agent's own request with its key. What is signed is computed here from the request itself, never
+        taken from the hub's answer, so the signature is worth nothing for any other request."""
+        _origin, agent_id, agent, _hub_key = self._made
+        asked = self._call_rate("POST", f"/v1/agent/step-confirmations/{ident}/proof", {})
+        content = {
+            "confirmation": ident,
+            "method": method,
+            "request_sha256": b64u_encode(hashlib.sha256(b"" if body is None else encode_body(body)).digest()),
+            "target": path,
+        }
+        try:
+            text = agent_crypto.act_text(
+                act=STEP_ACT,
+                agent_id=agent_id,
+                challenge=b64u_decode(asked.get("challenge"), agent_crypto.CHALLENGE_BYTES),
+                content=hashlib.sha256(canonical(content)).digest(),
+                expires=asked.get("expires"),
+                person=asked.get("person"),
+                target=ident,
+            )
+        except CryptoError:
+            raise PlatformError("hub_refused", reason="response_invalid") from None
+        proof = {"proof_id": asked.get("proof_id"), "signature": agent_crypto.sign_text(agent.sig, text)}
+        self._call_rate("POST", f"{CONFIRMATIONS}/{ident}/confirm", {"proof": proof})
 
     def _await_decision(self, ident: str) -> bool:
         """Whether the person decided the confirmation `ident` (it left the open list) within the wait."""
@@ -372,4 +408,6 @@ class AgentClient:
         except HubTransportError as error:
             if error.reason == "hub_unreachable":
                 raise no_answer(error.cause, error.sent) from None
-            raise PlatformError("hub_refused", reason=error.reason) from None
+            # the hub signs no answer for a key it does not know; what the answer says of it is named, never believed
+            claimed = {"claimed": error.claimed} if error.claimed == "key_unknown" else {}
+            raise PlatformError("hub_refused", reason=error.reason, **claimed) from None

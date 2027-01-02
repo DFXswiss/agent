@@ -214,6 +214,7 @@ Private keys are passed as raw bytes (`*_sk`), public keys as raw bytes
     `cert_replacing` the same certificate in the form of ADR-082 with `v` = 1, still verified) and the user's anchor `user_anchor` (`info` = `P‖"agent-user\0"‖canonical({agent, user})`, inner AES-GCM under the bundle key of `r` with AAD = `info`, `plaintext` = `canonical({cert, kem, sig})`, `sealed`);
     negative ops `verify_cert` (`signer`, `cert`, `agent_id`, `pub`, `user_id`, `gen`, optional `versions`, default both) and `open_user` (`agent_kem_sk`, `secret`, `agent_id`, `user_id`, `sealed`);
     `own_identity.cert_access` (ADR-4880): the certificate with `v` = 3, whose text also carries `access` (`full` or `session`), for both kinds; negative op `cert_access` (the fields of `verify_cert`; it answers the kind the signed bytes name);
+    `chain` (ADR-5003): certificates with `v` = 4 that an agent signed for the next one, with the chain to the user's signature; negative op `chained_access` (`user_sig_pub`, `cert`, `chain` and the fields of `verify_cert`; it answers the kind the signed bytes name);
     `act` (ADR-4880): the statement an agent signs for one act (`P‖"agent-act\0"‖canonical(...)`) with its signature; negative op `verify_act`, one negative per changed field; `act.in_org`: the target `<org>/<name>` of an act that belongs to an organization, negative op `act_target` (`org`, `name`).
 
 ## Log vectors (CRY-02)
@@ -247,6 +248,9 @@ Implementations: `agent_hub.log` (reference), `agent_runner.crypto` (copy, CRY-0
     `rejoining`: `logs.alongside_rejoining`, two agents added `alongside` come back `alongside` with their user and neither supersedes the other, with its `heads` and its empty `revoked_agents`).
     The negatives `alongside_*` include a `v: 2` certificate without `alongside`, an agent adding itself below a sibling, and an agent removed in one log adding itself in another below a sibling.
     `access_valid` (ADR-4880): `logs.access`, a log that names the kind of access of agents (the comments of `access_builder` give each `seq`), with its `heads` and `projections`; an agent whose kind is proven carries `access` in its projection, every other one carries none.
+    `chain_valid` (ADR-5003): `logs.chain`, a log with agents that agents confirmed (the comments of `chain_builder` give each `seq`), with its `heads` and `projections`; an agent another agent confirmed carries `via` in its projection, the agents of its chain.
+    `other`: `logs.chain_other`, a second org of the same user, with the `revoked_agents` before and after the first agent of the chain ended in the first one: everybody below it ends in both.
+    The negatives `chain_*` include a chain without its first agent, with other keys or another generation, over an agent that is not active, one of another user or one the user gave less than full access.
     The negatives `access_*` include an entry that states another kind than its certificate, a kind without a certificate that names it, and an `agent_access` that the agent itself, another agent of the same user or an admin wrote.
 - File: `platform-log.json`
   - Positive part: `logs.platform`: every platform entry type incl. a decertification; `valid.heads`, `valid.projections`, `valid.platform_access` (ADR-026).

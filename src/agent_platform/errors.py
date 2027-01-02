@@ -111,9 +111,9 @@ NEXT: dict[str, str] = {
         "client hands it over as soon as one is online. `failed` means the stored key does not open; tell your user."
     ),
     "not_own_account": (
-        "This account has a passkey: only its person approves a further orchestrator (with the passkey, "
-        "`agent-platform pair --remote` and the link and code given to the person). `recover` and `agents confirm` "
-        "work for an account of an agent alone."
+        "This account has a passkey: `recover` works for an account of an agent alone. A further agent of such an "
+        "account is connected with `agents confirm` by an agent of its own identity with full access, or by the "
+        "person (`agent-platform pair --remote` and the link and code given to the person)."
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
@@ -429,6 +429,24 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("state_damaged", "keychain_unreadable"): (
         "The agent's keys are in the login keychain, which this session cannot read (it is locked, for example over "
         "ssh): run `security unlock-keychain` in this session, then the command again."
+    ),
+    ("pairing_failed", "agent_outdated"): (
+        "The agent tool of the new agent is older and cannot read a confirmation by another agent, so nothing was "
+        "confirmed. Update it on its computer and start its `agent-platform pair --remote` again, or let the person "
+        "open the link."
+    ),
+    ("not_own_account", "access_unproven"): (
+        "This agent's certificate does not say that the person gave it full access: it was connected before "
+        "certificates named that, or it is the agent of a session. Nothing was confirmed. Start "
+        "`agent-platform pair --remote --replace --reason <text>` here once and let another agent of the account with "
+        "full access confirm it (`agent-platform agents confirm`), or the person where there is none; from then on "
+        "this agent connects further agents itself."
+    ),
+    ("not_own_account", "identity_not_held"): (
+        "This agent signs with a key of its own and does not hold the account's identity, so it cannot sign the kind "
+        "of access of another agent. Nothing was written. The agent that registered or recovered the account runs "
+        "`agent-platform agents access --id <agent_id>`; where no agent holds the identity, the statement is made in "
+        "the web client's list of connected agents."
     ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
@@ -750,8 +768,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "as the account that runs the command."
     ),
     ("invalid_argument", "recovery_code_unknown"): (
-        "The hub knows no account with this recovery code; check the code and the hub address (a code stops working "
-        "once a new one is made)."
+        "The hub knows no account with this recovery code; check the code and the hub address (an account's code "
+        "stops working once a new one is made, an agent's once that agent or its standby agent was disconnected)."
     ),
     ("invalid_argument", "already_released"): (
         "The workgroup is already released to DFX support with this access (`access`): see `wg support list`; "

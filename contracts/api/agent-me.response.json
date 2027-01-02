@@ -51,6 +51,10 @@
       "minimum": 1,
       "maximum": 2147483647,
       "description": "present exactly with migrate true: the generation the conversion's certificate names"
+    },
+    "chain": {
+      "$ref": "../common.json#/$defs/agent_chain",
+      "description": "present exactly when another agent of the user confirmed this one (ADR-5003): the chain that leads from its certificate to the user's signature"
     }
   },
   "required": [

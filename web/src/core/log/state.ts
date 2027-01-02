@@ -275,6 +275,9 @@ export interface Principal {
   /** Agents: the kind of access its user signed (ADR-4880): in the certificate the agent was added with, or in a later
    *  `agent_access`. null or absent: the log proves no kind (an agent added before ADR-4880); never read as `full`. */
   readonly access?: AgentAccess | null;
+  /** Agents: the agents between the user and this one, the one the user confirmed first and the one that confirmed this
+   *  agent last (ADR-5003); absent for an agent the user confirmed. Once one of them is revoked, so is this one. */
+  readonly via?: readonly string[];
   /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
    *  platform log gives the org no platform access (`PlatformState.excluded`). */
   readonly selfJoined?: boolean;
@@ -476,6 +479,12 @@ export class OrgState implements OrgStateFields {
       .filter((p): p is Principal => p?.parent === user);
   }
 
+  /** Every agent (active or not) that the agent `id` confirmed, itself or through others (`Principal.via`, ADR-5003). */
+  confirmedBy(id: string): Principal[] {
+    const user = this.principals.get(id)?.parent ?? null;
+    return user === null ? [] : this.agentsOf(user).filter((p) => p.via?.includes(id) === true);
+  }
+
   /** Active admin, or an active agent of one. */
   isAdmin(principal: string): boolean {
     return this.member(principal) !== null && this.member(this.acting(principal))?.role === ADMIN;
@@ -637,6 +646,7 @@ export class OrgState implements OrgStateFields {
               removed_by_owner: p.removedByOwner,
               ...(p.alongside ? { alongside: true } : {}),
               ...((p.access ?? null) === null ? {} : { access: p.access }),
+              ...(p.via === undefined ? {} : { via: p.via }),
             }),
         ...(this.orgAssignments.has(p.id) ? { org_assigned_seq: this.orgAssignments.get(p.id) } : {}),
       })),
@@ -748,11 +758,13 @@ export function entrySubject(body: Readonly<Record<string, unknown>>): string {
 /**
  * The principals that may lose access by an entry (ADR-082): its subject and the active agents (in `before`) of the
  * subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-432; an agent that
- * keeps its access adds nothing to R).
+ * keeps its access adds nothing to R), and the agents that the subject confirmed (ADR-5003).
  */
 export function losers(before: OrgState, body: Readonly<Record<string, unknown>>): Set<string> {
   const subject = entrySubject(body);
-  return new Set([subject, ...before.activeAgents(String(body.user ?? subject)).map((agent) => agent.id)]);
+  const confirmed = before.confirmedBy(subject).filter((agent) => agent.removedSeq === null);
+  const agents = before.activeAgents(String(body.user ?? subject));
+  return new Set([subject, ...[...confirmed, ...agents].map((agent) => agent.id)]);
 }
 
 /** The union of R over `losers`; a `support_revoke` adds its workgroup (ADR-096: the support persons are not in the

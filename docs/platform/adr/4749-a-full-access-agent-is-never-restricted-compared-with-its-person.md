@@ -114,56 +114,9 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group A: agents, sign-in and keys
 
-- **A1, confirming a further agent.**
-  Place: `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/scope.py:81`; the commands `pair`, `agents confirm` and `recover`.
-  Blocks: `POST /v1/me/agents` for every agent of an account with a passkey, also after the confirmation.
-  In the session of the hosted orchestrator the tool refuses `pair`, `register` and `recover` altogether (`src/agent_platform/relay.py:68` to `:70`).
-  Set by: [ADR-056](056-delegated-agent-access.md) section 4a, [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, [ADR-563](563-one-account-model.md) section 10.4.
-- **A2, revoking agents.**
-  Place: `agents/scope.py:82` and `:83`.
-  Blocks: `DELETE /v1/me/agents` and `DELETE /v1/me/agents/{agent_id}` until the confirmation.
-  Set by: [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3, ADR-1750 section 5.
-- **A3, making a session the main orchestrator, its handover, and the first start of the hosted orchestrator.**
-  Place: `agents/orchestrator.py:215` and `:503`, `agents/scope.py:111` and `:115`.
-  Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` for every agent, also after the confirmation.
-  Set by: ADR-082 sections 6.4 and 8, [ADR-320](320-hosted-orchestrator.md) section 2, [ADR-763](763-one-hosted-orchestrator-per-user.md).
-- **A4, adding a passkey.**
-  Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`; the command `passkey add` only opens the settings page.
-  Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent, and in the session of the hosted orchestrator the command as well (`src/agent_platform/relay.py:76`).
-  Set by: ADR-056 section 4, ADR-563 section 10.5.
-- **A5, removing a passkey.**
-  Place: `agents/scope.py:85`.
-  Blocks: `DELETE /v1/passkeys/{credential_id}` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A6, the recovery code and the recovery to a new agent.**
-  Place: `agents/scope.py:65`, `auth/recovery.py:229`; the command `recovery new` opens the settings page for an agent with an identity of its own.
-  Blocks: `POST /v1/me/recovery/begin` for every agent, and `POST /v1/recovery/finish` with an agent on an account with a passkey.
-  In the session of the hosted orchestrator the tool refuses `recovery new` altogether (`src/agent_platform/relay.py:77`).
-  Set by: ADR-056 section 4, ADR-1528 section 3, [ADR-071](071-agent-own-account.md) section 3.
-- **A7, key bundles and the rotation of the credential key.**
-  Place: `agents/scope.py:97` and `:99`.
-  Blocks: `PUT /v1/me/bundles/{slot}` and `POST /v1/me/credentials/rotate` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A8, appointing an admin through the hosted orchestrator.**
-  Place: `orgs/routes.py:504`, also called by `invites/routes.py:77`.
-  Blocks: an entry or an invitation that makes an admin, until the confirmation; a locally connected agent is not affected.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A9, confirming an organization.**
-  Place: `orgs/routes.py:518`; the command `org catch-up --trust`, which takes the exact name only the person confirms.
-  Blocks: a `trust` entry at `POST /v1/orgs/{org}/log` until the confirmation.
-  Set by: ADR-082 section 9.1 as far as it asks the person instead of their active agent, ADR-1528 section 3, ADR-1750 section 5.
-- **A10, the step confirmation itself.**
-  Place: `agents/scope.py:67`, `stepconfirm/gate.py:255`.
-  Blocks: `POST /v1/me/step-confirmations/{confirmation_id}/confirm` for every agent.
-  Set by: ADR-1750 section 5.
-- **A11, approving held messages, mails and sessions.**
-  Place: `agents/scope.py:101` and `:103`.
-  Blocks: `PUT /v1/vault/items/{id}/confirmations/{operation}` and `PUT /v1/vault/items/{id}/vm/sessions/{session}` until the confirmation.
-  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) decision 9, ADR-1528 section 3.
-- **A12, the settings of those approvals.**
-  Place: `agents/scope.py:105` to `:109`.
-  Blocks: `PUT /v1/vault/items/{id}/vm`, `PUT /v1/vault/items/{id}/send` and `PUT /v1/mailboxes/{id}/write` until the confirmation.
-  Set by: ADR-904 decisions 8 and 9, ADR-1528 section 3.
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the whole group, A1 to A12.
+Four of them have a form of their own for the agent (its section 8): a passkey (A4), a recovery code (A6), the key bundle of a passkey (A7) and the step confirmation (A10).
+The steps still behind the confirmation are named in the groups B and C.
 
 #### Group B: production
 

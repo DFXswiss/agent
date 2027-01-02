@@ -290,6 +290,10 @@ working):
 agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < recovery-code.txt   # or AGENT_PLATFORM_RECOVERY_CODE
 ```
 
+With the recovery code of a person's account (one with a passkey) the same command adds you as a further agent: nobody is
+disconnected, the passkeys stay, and the code stays valid (`recovery_code_kept`).
+The same holds for a code an agent made for itself with `recovery new`: this computer becomes the standby agent behind it.
+
 Add another agent to the account without your recovery code: the new agent runs `pair --hub … --remote` and gives you
 its `connect_link` and `code`; you confirm, and it finishes with the return code you give it
 (`pair --wait --return-code <code>`).
@@ -298,6 +302,13 @@ afterwards (`agent-platform agents revoke --id <your agent_id>`):
 
 ```sh
 agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX   # returns return_code for the new agent
+```
+
+Make a running main session on DFX hardware in your user's private organization one of their orchestrators, when they asked for it
+(ADR-5003; it confirms the session's agent with your key, so that agent ends when you are revoked):
+
+```sh
+agent-platform session orchestrator --session <session_id>
 ```
 
 Model access and GitHub without a person: `claude connect` takes the Claude Code login of this computer, `credentials
@@ -3018,7 +3029,8 @@ agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T
 agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
-agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
+agent-platform passkey add-own                                   # a passkey of your own: signs you in as the agent, ends with you
+agent-platform recovery new                                      # a new recovery code at once (printed once), without your user
 agent-platform release keys                                      # your approval keys (sign-in passkeys, dedicated keys): fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
@@ -3033,8 +3045,9 @@ agent-platform deploy pending [--wg=<wg>]                        # open producti
 agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform agents access --id <agent_id>                     # state another agent's full access (you hold the account's identity)
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
-agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
+agent-platform confirmations decline --id <confirmation_id>      # decline one; your user confirms them in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -3389,18 +3402,26 @@ or `failed` with its reason; any failure is the error `kas_incomplete` with the 
 A
 KAS account with two-factor sign-in is not supported: the provider refuses the login (`kas_refused` with its code).
 
-`recovery new` needs your user's own key: with your own key (`identity: "own"`) it opens the settings page in your
-user's browser instead (`opened`), as `passkey add` does; tell your user to choose "New recovery code" there.
-For the
-same reason `agents list` shows no names of agents then (`label: null`), and `passkey list` says `recovery_code: null`
+`recovery new` makes a recovery code at once, without your user and without a browser (`recovery_code`, printed once).
+With your own key the code opens a standby agent that you connect in the same step (`standby_agent_id`): `recover --hub` with the code makes a computer that agent, nobody is disconnected, and the code works until the standby agent is disconnected.
+It ends when you are disconnected, like every agent you connect.
+Your user's own code is a different one, which opens the account itself and stays valid: the command also orders a new one for them (`ordered`; `page` is where their web client makes it), and nothing waits for that.
+If you hold the account's identity (an account without a passkey), the new code replaces the account's own.
+
+`passkey add-own` registers a passkey that is yours, not your user's (ADR-5003 section 8).
+It signs you in as the agent you are in a browser you drive, opens no sealed content there, counts nowhere as your user's gesture, and ends when your user disconnects you or removes it (`passkey remove --id`).
+Its private key stays in the named `file` in the form of `WebAuthn.addCredential` of the Chrome DevTools protocol; never show or copy it.
+
+Some steps ask for a confirmation the hub lets you prove yourself: the tool then signs that one request with your own key and repeats it, and your user is told.
+For every other step it waits for your user's passkey.
+
+With your own key (`identity: "own"`) `agents list` shows no names of agents (`label: null`), and `passkey list` says `recovery_code: null`
 when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
-While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
-passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
-decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
+In a session, `agents revoke --all` and revoking yourself ask the hub first and write nothing before its answer; your user's other clients and the web then remove the revoked agents from the organizations (`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
+Only an agent your user gave full access may do that; an agent that acts as a session is refused.
 What an agent read
 before stays readable for it.
 
@@ -3555,18 +3576,12 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
-person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
-your user's own computer, and the hub decides them.
-Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
-user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
-section 3).
-While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
-passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
-Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
-code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
-revoking yourself are refused too while the switch `step_confirmation` does not decide them.
+Removing a passkey, revoking an agent, rotating the credential key, the approvals of held messages, mails and sessions with their settings, `org catch-up --trust`, making somebody an admin and making a session an orchestrator (`session orchestrator`) run here as on your user's own computer (ADR-5003).
+The hub takes them at once with your own key, never as a gesture of your user, records you and your user in the audit, and tells your user.
+Your user can revoke you at any time.
+Being able to take such a step is no order to take it: do it only when your user asked for it.
+A main orchestrator made from a session is refused these steps.
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): opening the page on which your user adds a passkey (`passkey add-own` adds your own), the laptop bridge and the commands that act on the computer the tool runs on.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
@@ -3644,8 +3659,8 @@ Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
 (`telegram connect`, `status`, `link`, `unlink`, `disconnect` below), as your user can in the web (settings,
 "Telegram").
-Linking needs a hosted orchestrator, whose session your user's browser approves with the passkey (the
-approval signs the handover with your user's identity key, which no agent holds, ADR-082 §6.4): without one,
+Linking needs a hosted orchestrator, whose session your user's browser or you with `session orchestrator` approve (the
+approval signs the handover, in the browser with your user's identity key, else with yours, ADR-5003): without one,
 `telegram link` answers `no_device` with the reason `no_orchestrator`.
 The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
@@ -3794,15 +3809,21 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do yet:** connect another agent to the account of a person.
-Today only your user's passkey approval does
-that (`pair` opens the page for them, `pair --remote` gives them the link).
-An account of your own (section 1a) has no
-passkey: there you confirm a further agent yourself (`agents confirm`).
-ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
+**Connect another agent for your user:** the new agent runs `pair --hub … --remote` and gives you its `connect_link` and `code`; you confirm with `agents confirm --link … --code …` and give it the return code.
+You sign for it with your own key, your user is told at once, and the new agent ends when you are disconnected.
+An agent connected before certificates named full access is refused (`access_unproven`): another agent with full access, or your user where there is none, connects it again once.
+
+**State the full access of another agent of the account:** `agents access --id <agent_id>` (repeat `--id` for several; each agent is named, never all at once).
+Only the agent that holds the account's identity runs it, which is the agent that registered or recovered an account without a passkey (ADR-5003 section 9); with a key of your own you get `not_own_account` (`identity_not_held`) and nothing is written.
+It writes `agent_access {access: full}` into every organization whose log names the agent without full access, signed by the identity, for a local agent with a key of its own and for the hosted orchestrator.
+The hub takes it only for an active agent of the same account and never for an agent made from a session of a task; it records the step as yours, and the account's notifications show it at once.
+The result names per agent where it was written (`stated`), where the log named full access already (`already`) and whether no log names the agent (`missing`, then the answer is `partly_refused`).
+The agent's certificate stays as it is: it connects further agents itself only after it was connected again once.
+
+**What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
-Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing
+Account-changing actions you take (adding or removing a passkey, ordering a recovery code, disconnecting an agent, changing
 roles, removing members) are shown to your user as notifications.
 Act only on your user's instructions.
 You act only

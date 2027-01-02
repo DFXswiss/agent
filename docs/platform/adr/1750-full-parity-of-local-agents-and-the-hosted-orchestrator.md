@@ -114,7 +114,8 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - An entry that makes an admin of an organization is decided by the content of its body as well (`orgs.routes.admin_gate`, ADR-1528 section 3): the hosted orchestrator takes it with the same confirmation.
   A local agent appends it without one, as before (since 2026-12-26; a difference between the two sides that this step keeps on purpose, the review's decision for the organization's KAS login, ADR-418).
 - An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
-- An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
+- An account without a passkey has nobody who could confirm, so the gate asks nothing there and admits both kinds of agent (ADR-5003).
+  Before ADR-5003 it refused the hosted orchestrator, which then existed only for an account with a passkey.
 - Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
 - The agent tool waits for the person's decision and repeats exactly the same request, so a command that draws a new key each run (`credentials rotate`) completes; `confirmations list` and `confirmations decline` read and decline for both sides.
 - The agent tool in a session no longer refuses `passkey remove`, `agents confirm`, `agents revoke`, `credentials rotate`, `vault confirm`, `vault decide`, `vault send`, `vault vm`, `mailbox write` and `org catch-up --trust`: their hub route decides.

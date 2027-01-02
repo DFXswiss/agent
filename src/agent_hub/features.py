@@ -251,8 +251,8 @@ while it keeps none; the hub's own conditions never stand for them. No route is 
 STEP_CONFIRMATION = "step_confirmation"
 """The person's single-use confirmation of a step of the person (ADR-1750 gap G1, `agent_hub.stepconfirm`): an active
 agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a route of
-`agents.scope.ORCHESTRATOR_EXCEPTIONS` (and the trust entry of `POST /v1/orgs/{org}/log`) only with a confirmation the
-person gave with a fresh passkey assertion for exactly that request; the three routes of `/v1/me/step-confirmations`
+`agents.scope.ORCHESTRATOR_EXCEPTIONS` only with a confirmation the person gave with a fresh passkey assertion for
+exactly that request (the steps of ADR-5003 need none); the three routes of `/v1/me/step-confirmations`
 serve the person and the agents. Off, none of the routes exists and the gate is as before: a local agent takes these
 steps with its signed request and an agent paired to a session is refused them; rows stored while it was on stay."""
 RUN_VM_LIFETIME = "run_vm_lifetime"

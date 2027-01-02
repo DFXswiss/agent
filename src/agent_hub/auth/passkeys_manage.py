@@ -15,7 +15,8 @@
   after the commit, as `POST /v1/session/end` does); the caller's last active passkey is refused
   (`403 last_passkey`), an unknown, foreign or removed passkey is `404 not_found`. The user's active passkeys are
   locked first, so two parallel removals can never remove the last one. Audit `auth.passkey_remove` (the passkey is
-  named in `target_id`, as HUB-03 does for `auth.passkey_add`).
+  named in `target_id`, as HUB-03 does for `auth.passkey_add`). The same route removes the credential of an agent
+  (`agent_hub.agents.passkeys`, ADR-5003) with its sessions; the rule of the last passkey is about the person's alone.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ import uuid
 from typing import Any, cast
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import passkeys as agent_passkeys
+from agent_hub.agents import steps
+from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import creation_options, credential_reference, insert_ceremony
@@ -31,7 +35,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
-from agent_hub.me import recovery_code
+from agent_hub.me import bundle_stage, recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.stream.publish import close_keys
@@ -98,10 +102,15 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
     now = context.clock()
     with transaction(context.pool) as connection:
         active = active_passkeys(connection, user_id, lock=True)
+        owner = None
         if credential_id not in active:
-            raise HubError("not_found")
-        if len(active) == 1:
+            owner = agent_passkeys.remove(connection, user_id, credential_id, now)
+            if owner is None:
+                raise HubError("not_found")
+        elif len(active) == 1:
             raise HubError("last_passkey")
+        # the person's agent with full access takes the step with its own proof (ADR-5003); `passkey_removed` tells
+        steps.taken(connection, principal, "passkey_remove", credential_reference(credential_id), now, told=True)
         connection.execute("UPDATE hub.passkey SET removed_at = %s WHERE credential_id = %s", (now, credential_id))
         notices = account_change(
             connection, user_id, "passkey_removed", now, target=credential_reference(credential_id)
@@ -110,6 +119,7 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
             "DELETE FROM hub.identity_bundle WHERE user_id = %s AND slot = %s",
             (user_id, "passkey:" + credential_text),
         )
+        bundle_stage.drop(connection, user_id, "passkey:" + credential_text, now)
         ended = connection.execute(
             "UPDATE hub.browser_session SET ended_at = %s WHERE credential_id = %s AND ended_at IS NULL"
             " RETURNING key_id",
@@ -125,9 +135,12 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
                 result="ok",
                 target_kind="passkey",
                 target_id=credential_reference(credential_id),
-                detail={"passkey_id": credential_reference(credential_id)},
+                detail={
+                    "passkey_id": credential_reference(credential_id),
+                    **({} if owner is None else {"purpose": agent_passkeys.PURPOSE}),
+                },
             ),
         )
     publish_rows(notices, context.pool)
-    close_keys(user_id, [str(row[0]) for row in ended])
+    close_keys(user_id, [str(row[0]) for row in ended] if owner is None else [key_id_of(owner)])
     return {}

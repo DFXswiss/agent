@@ -2889,7 +2889,8 @@
       "tests/platform/trial/test_trial.py"
     ],
     "src/agent_platform/alone.py": [
-      "tests/platform/tool/test_alone.py"
+      "tests/platform/tool/test_alone.py",
+      "tests/platform/tool/test_session_orchestrator.py"
     ],
     "src/agent_platform/automation.py": [
       "tests/platform/tool/test_automation.py"
@@ -2912,9 +2913,18 @@
       "tests/platform/tool/test_ci_start.py",
       "tests/platform/tool/test_pr_merge.py"
     ],
+    "src/agent_platform/refusals.py": [
+      "tests/platform/tool/test_standby.py"
+    ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",
       "tests/platform/hub/reports/test_tool_pages.py"
+    ],
+    "src/agent_platform/standby.py": [
+      "tests/platform/tool/test_standby.py"
+    ],
+    "src/agent_platform/stateaccess.py": [
+      "tests/platform/tool/test_stateaccess.py"
     ],
     "src/agent_platform/viewcheck.py": [
       "tests/platform/tool/test_viewcheck.py"
@@ -2922,7 +2932,8 @@
     "src/agent_platform/vmsize.py": [
       "tests/platform/tool/test_vmsize.py",
       "tests/platform/tool/test_alone.py",
-      "tests/platform/tool/test_testruns.py"
+      "tests/platform/tool/test_testruns.py",
+      "tests/platform/tool/test_session_orchestrator.py"
     ],
     "src/agent_platform/weblinks.py": [
       "tests/platform/tool/test_weblinks.py",

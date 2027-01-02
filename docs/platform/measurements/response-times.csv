@@ -481,6 +481,8 @@ POST /v1/agent/identity,3.7,2026-12-26T10:21:32.020Z,,500,
 
 GET /v1/agent/me,3.5,2026-12-26T10:58:26.361Z,,500,
 
+POST /v1/agent/step-confirmations/{confirmation_id}/proof,0,0,,500,
+
 GET /v1/community,3.4,2026-12-26T10:53:00.513Z,,500,
 
 POST /v1/community/epochs,4.2,2026-12-26T10:15:20.459Z,,500,

@@ -58,6 +58,9 @@ certificate `v: 3`, and the entry `agent_access`. The hub refuses a batch with o
 not announced it, and a batch that adds a device (other than by its own `accept`) to an org whose log holds one
 (`agent_hub.orgs.append`, `409 peer_outdated`); a client signs the older certificate as long as a device lacks it.
 
+`log.agent_chain` (ADR-5003): the runner verifies an agent another agent of the same user confirmed: `chain` beside
+`access` with its certificate `v: 4`. The hub refuses entries with one under the same two conditions.
+
 `platform.analysis` (KOR-53, ADR-097 section 2): the runner answers the read tools `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` from the device routes of the workgroup. The hub creates an analysis task
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
@@ -215,6 +218,9 @@ LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
 LOG_AGENT_ACCESS = "log.agent_access"
 """The runner verifies the kind of access of an agent (ADR-4880): `access` of the certificate `v: 3` and the entry
 `agent_access`."""
+LOG_AGENT_CHAIN = "log.agent_chain"
+"""The runner verifies an agent another agent of the same user confirmed (ADR-5003): `chain` beside the certificate
+`v: 4`."""
 LOG_CAPACITY = "log.capacity"
 """The runner verifies a `device_certify` with a capacity of three counters (contracts/changes/VM-SLOTS.md)."""
 LOG_TRUST = "log.trust"
@@ -633,7 +639,11 @@ Since `log.agent_access` (ADR-4880) every runner announces one more, so the larg
 hub of 80 keeps them all and has no room for another one, so the bound rises to 88
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
 token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
-executor."""
+executor.
+
+Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 81 tokens and
+88 leaves room for seven. The token sorts early and stays; a hub of 80 cuts `work.placed`, the last sorted token, only
+of a fully configured central executor, and one of 72 or less cuts one more token for it."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

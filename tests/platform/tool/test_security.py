@@ -3,13 +3,18 @@ against the hub double."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import stat
+import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
 
 from agent_platform import security
 from agent_platform.errors import PlatformError
@@ -87,6 +92,52 @@ def test_recovery_code(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("passkey", "list")[1]["reason"] == "response_invalid"
     hub.hooks[("GET", "/v1/me/bundles/recovery")] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("passkey", "list")[1]["hub_error"] == "unavailable"
+
+
+def test_an_agent_never_replaces_the_persons_own_code(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-5003 section 8: the slot of an account with a passkey is the person's; a new code for it is ordered, and no
+    browser is opened for it. The agent's own code is `test_standby.py`."""
+    refusal = {"error": "forbidden", "detail": {"reason": "human_only"}}
+    hub.hooks[("PUT", "/v1/me/bundles/recovery")] = lambda body, request: (403, refusal)
+    seen = len(tool.opened())
+    code, ordered = tool.run("recovery", "new")
+    page = f"{hub.origin}/settings#settings-passkeys"
+    assert (code, ordered["ordered"], ordered["created"], ordered["page"]) == (0, True, False, page)
+    assert "recovery_code" not in ordered
+    assert views(hub).ordered == 1
+    assert tool.opened()[seen:] == []
+
+
+def test_an_agent_adds_a_passkey_of_its_own(tool: Tool, hub: HubFake, account: User) -> None:
+    """The fake checks the registration as the hub does. The key stays in the state directory, readable by this account
+    alone, in the form a browser's virtual authenticator loads, and goes with the agent's other keys."""
+    code, made = tool.run("passkey", "add-own")
+    assert code == 0, made
+    path = Path(made["file"])
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert base64.b64decode(kept["credentialId"]) == b64u_decode(made["added"])
+    assert base64.b64decode(kept["userHandle"]) == uuid.UUID(account.id).bytes
+    private = serialization.load_der_private_key(base64.b64decode(kept["privateKey"]), None)
+    public = private.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    assert views(hub).own_passkeys == {made["added"]: public}
+    assert made["signs_in"] == "agent"
+    assert kept["privateKey"] not in json.dumps(made)
+    # a refused registration leaves no key behind
+    hub.hooks[("POST", "/v1/passkeys/register/finish")] = lambda body, request: (400, {"error": "credential_invalid"})
+    assert tool.run("passkey", "add-own")[1]["hub_error"] == "credential_invalid"
+    assert list(path.parent.glob("passkey-*.json")) == [path]
+    # an answer about another user or another site is no registration of this agent
+    for odd in ({"user_id": uuid7()}, {"options": {"rp": {"id": "other.test"}}}, {"options": None}):
+        base = {"ceremony_id": uuid7(), "user_id": account.id, "options": {"rp": {"id": "127.0.0.1"}, "challenge": "x"}}
+        answer: dict[str, Any] = {**base, **odd}
+        hub.hooks[("POST", "/v1/passkeys/register/begin")] = partial(lambda found, body, request: (200, found), answer)
+        assert tool.run("passkey", "add-own")[1]["reason"] == "response_invalid"
+    agent = tool.run("agents", "list")[1]["agents"][0]["agent_id"]
+    assert tool.run("agents", "revoke", "--id", agent)[0] == 0
+    assert not path.exists()
 
 
 def test_agents(tool: Tool, hub: HubFake, account: User) -> None:

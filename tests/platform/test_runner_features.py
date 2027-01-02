@@ -400,6 +400,22 @@ def test_the_contract_takes_every_difference_of_two_full_announcements() -> None
     assert max(len(item["extra"]) for item in found.values()) == most
 
 
+def test_the_hub_keeps_every_token_the_runner_can_announce() -> None:
+    """The hub cuts an announcement after `features.MAX_FEATURES` sorted tokens without a notice
+    (`features.parse_features`), and a cut token reads as a missing feature. So every token the announcing code of
+    `agent_runner.sync.ws` names, on every device or under a condition, counted from that code itself, stays below the
+    bound: the next feature token fails here instead of being cut. The count holds the tokens that stand for one
+    another as well (`login.cli_missing`, `host.central_executor`), so no announcement is larger than it."""
+    always, local = scan(ANNOUNCER.read_text(encoding="utf-8"), runner_names)
+    named = always | local
+    assert {*ws.FEATURES, *ws.CENTRAL_FEATURES, *ws.RELAY_FEATURES, *ws.RUNTIME_FEATURES.values()} <= named
+    assert len(named) < features.MAX_FEATURES, (
+        f"the runner can announce {len(named)} feature tokens and the hub keeps {features.MAX_FEATURES}: raise "
+        "MAX_FEATURES with its contracts (contracts/changes/AGENT-FEATURES-BOUND.md) before the hub cuts a token"
+    )
+    assert features.parse_features(",".join(sorted(named))) == tuple(sorted(named))
+
+
 def test_a_stale_entry_is_named() -> None:
     document = {"runner_device": {"token": {}, "gone": {}}, "central_executor": {"central.gone": ""}}
     assert differences({"token"}, document) == ([], ["central.gone", "gone"])

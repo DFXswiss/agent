@@ -69,7 +69,7 @@ def test_pair_remote_returns_link_and_code_at_once(tool: Tool, hub: HubFake) -> 
     origin, fragment = result["connect_link"].split("#")
     assert origin == f"{hub.origin}/connect"
     params = parse_qsl(fragment)
-    assert [key for key, _ in params] == ["p", "f", "m", "a", "h"]
+    assert [key for key, _ in params] == ["p", "f", "m", "a", "h", "v"]
     values = dict(params)
     assert values["m"] == "remote"
     assert values["h"] == "srv 1"
@@ -95,7 +95,7 @@ def test_pair_remote_returns_link_and_code_at_once(tool: Tool, hub: HubFake) -> 
 def test_pair_remote_adds_the_message_to_the_link(tool: Tool, hub: HubFake) -> None:
     result = start(tool, hub, "--message", "Ich bin's, <b>dein</b> Agent")
     params = parse_qsl(result["connect_link"].split("#")[1])
-    assert [key for key, _ in params] == ["p", "f", "m", "a", "h", "t"]
+    assert [key for key, _ in params] == ["p", "f", "m", "a", "h", "t", "v"]
     assert dict(params)["t"] == "Ich bin's, <b>dein</b> Agent"
 
 
@@ -517,7 +517,7 @@ def test_register_remote_returns_the_invitation_with_the_pairing(tool: Tool, hub
     first, rest = fragment.split("&", 1)
     assert first == code_text
     params = parse_qsl(rest)
-    assert [key for key, _ in params] == ["p", "f", "m", "a", "h", "u"]
+    assert [key for key, _ in params] == ["p", "f", "m", "a", "h", "v", "u"]
     assert dict(params)["m"] == "remote"
     assert unquote(dict(params)["u"]) == "Ada Lovelace"
     assert tool.opened() == []

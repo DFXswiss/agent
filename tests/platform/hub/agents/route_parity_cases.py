@@ -8,38 +8,63 @@ the hub still keeps for the person are in `route_parity_kept.py`.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
+from agent_core.signing import b64url_encode
+from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
+from tests.platform.hub.agents import own
+from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
-from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.support import (
+    Handover,
+    TestAgent,
+    certificate,
+    gesture_client,
+    handover,
+    new_agent,
+    stored_agent,
+)
 from tests.platform.hub.automation import support as automation
 from tests.platform.hub.automerge.support import identified
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
+from tests.platform.hub.credentials import test_rotate as rotate_suite
 from tests.platform.hub.directmessages.conftest import Scene as Messages
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
+from tests.platform.hub.mailboxes import test_writing as mailbox_suite
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
 from tests.platform.hub.merging.test_executor_workflows import kept
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
-from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
+from tests.platform.hub.orgs.appointing import Appointment
+from tests.platform.hub.orgs.support import SESSION_VM_CPUS, Actor, new_id
 from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
+from tests.platform.hub.stepconfirm.test_step_confirmation import (
+    Person,
+    approval_key_path,
+    required,
+    step_proof,
+    victim,
+)
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.subscriptions import test_org_rotation_parts as rotation_suite
 from tests.platform.hub.tasks.support import Desk as Tasks
+from tests.platform.hub.vault import test_telegram as telegram_suite
 from tests.platform.hub.vault import test_vault as vault_suite
 from tests.platform.hub.worklogs.support import logged
 
@@ -344,7 +369,8 @@ def organization_new(stage: Stage) -> None:
         for entry in stage.scene.draft.entries
         if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == actor.id
     ]
-    member = {"id": actor.id, "pub": joined["pub"], "gen": joined["gen"], "cert": joined["cert"], "alongside": True}
+    certified = {name: joined[name] for name in ("pub", "gen", "cert", "alongside", "access")}
+    member = {"id": actor.id, **certified}
     draft.add(
         "genesis",
         person,
@@ -534,3 +560,220 @@ def direct_messages(stage: Stage) -> None:
     assert messages.send(scene.reader, reply).status_code == 200
     until = reply["header"]["id"]
     actor.browser.put("/v1/direct-messages/read", json={"org": scene.org, "with": scene.reader.id, "until": until})
+
+
+# --- agents, sign-in and keys (ADR-5003) ------------------------------------------------------------------------------
+
+
+GENERATION = 2
+"""The generation of a further agent: the stage's agent has the first."""
+
+
+def confirmation(stage: Stage, agent: TestAgent, by: Actor, access: str = "full") -> Handover:
+    """The confirmation of a further agent of the person by `by`, the person or the person's agent with its own
+    certificate and chain (ADR-5003), for the kind of access the hub gives it: the agent enters the log of each
+    organization of the person, with its copies of the keys."""
+    person, recipient, acting = stage.person, own.agent_actor(stage.hub, agent), None
+    if by.kind == "agent":
+        [joined] = [
+            entry["body"]
+            for entry in stage.scene.draft.entries
+            if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == by.id
+        ]
+        link = {"cert": joined["cert"], "gen": joined["gen"], "id": by.id, "pub": by.pub}
+        acting = own.Confirming(by, [link])
+        cert = acting.certificate(agent, person.id, GENERATION, access)
+    else:
+        cert = certificate(agent, person.id, person.identity, GENERATION, access=access)
+    batches = [
+        own.add_batch(draft, person, agent, gen=GENERATION, cert=cert, access=access, by=acting)
+        for draft in (stage.scene.draft, stage.private)
+    ]
+    wraps = [stage.desk.wrap(by, person, 1, recipient)]
+    return handover(agent, person.id, person.identity, gen=GENERATION, cert=cert, batches=batches, cred_wraps=wraps)
+
+
+def everywhere(stage: Stage) -> None:
+    """The person's client adds the person's agent to the private organization as well, as it does by itself
+    (`web/src/core/jobs/agents.ts`): the scene's agent was confirmed before that organization existed."""
+    [joined] = [
+        {name: entry["body"][name] for name in ("subject", "user", "pub", "gen", "cert", "alongside", "access")}
+        for entry in stage.scene.draft.entries
+        if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == stage.agent.id
+    ]
+    draft = stage.private
+    draft.add("agent_add", stage.person, **joined)
+    wraps = [draft.wrap(stage.person, *slot, stage.agent) for slot in own.readable(draft)]
+    draft.append(stage.person, wraps)
+
+
+@case("writer", session_refused=True, apart=frozenset({"membership_entry"}))
+def agent_connect(stage: Stage) -> None:
+    """A further agent of the person. The entry of an agent that confirms it carries the chain to the person's
+    signature (`membership_entry`); everything else the hub keeps is the same."""
+    everywhere(stage)
+    agent = own.paired(stage.hub)
+    made = confirmation(stage, agent, stage.actor)
+    client = stage.client
+    if not stage.as_agent:
+        # the person's fresh sign-in for exactly this pairing; the agent signs with its own key
+        client = stage.also(gesture_client(stage.hub, UUID(stage.person.id), agent.agent_id))
+    client.post("/v1/me/agents", json=made.body)
+
+
+def made_orchestrator(stage: Stage, access: str = "session") -> tuple[orchestrator_suite.Scene, TestAgent, Any]:
+    """A session of the person's private organization made an orchestrator by the one who acts, up to the handover."""
+    everywhere(stage)
+    person, client = stage.person, stage.actor.browser
+    device = stage.world.device("platform")
+    task, session = orchestrator_suite.insert_session(stage.hub, stage.private, person, device)
+    scene = orchestrator_suite.Scene(stage.world, stage.desk.fleet, person, stage.private, device, task, session)
+    client.post(scene.path, json={})
+    agent = new_agent(stage.hub)
+    keys = scene.device_client().post(
+        "/v1/device/orchestrator-pairings", json=orchestrator_suite.registration(scene, agent)
+    )
+    assert keys.status_code == 200, keys.text
+    made = confirmation(stage, agent, stage.actor, access)
+    if not stage.as_agent:
+        client = stage.also(gesture_client(stage.hub, UUID(person.id), agent.agent_id))
+    client.post("/v1/me/agents", json=made.body)
+    return scene, agent, made
+
+
+@case("writer", session_refused=True, apart=frozenset({"membership_entry"}))
+def orchestrator_make(stage: Stage) -> None:
+    """A session made an orchestrator, and its handover, signed by the one who confirmed it. The entry carries the
+    chain of an agent's confirmation as in `agent_connect`."""
+    scene, agent, made = made_orchestrator(stage)
+    body = orchestrator_suite.handover_body(scene, agent, made.secret, signer=stage.actor.identity)
+    stage.actor.browser.post(f"/v1/agent-pairings/{agent.agent_id}/orchestrator-handover", json=body)
+
+
+@case("writer", session_refused=True)
+def agent_revoke(stage: Stage) -> None:
+    """One agent, then every agent of the person."""
+    client = stage.actor.browser
+    client.delete(victim(stage.hub, stage.person.id))
+    client.delete("/v1/me/agents")
+
+
+@case("writer", session_refused=True)
+def passkey_remove(stage: Stage) -> None:
+    key = Person(stage.hub, stage.person.id, stage.person.browser)
+    stage.actor.browser.delete(f"/v1/passkeys/{b64url_encode(key.credential_id)}")
+
+
+@case("writer", session_refused=True, apart=frozenset({"agent_passkey", "audit", "ceremony", "row_history"}))
+def passkey_add(stage: Stage) -> None:
+    """A passkey added. The person's gesture comes first and is audited; the agent's own signature is its request, and
+    the passkey becomes the agent's own (ADR-5003 section 8, `test_key_forms.py`)."""
+    client, key = stage.actor.browser, Person(stage.hub, stage.person.id, stage.person.browser)
+    asked = {"add": True} if stage.as_agent else {"add": True, "assertion": key.assertion()}
+    begun = client.post("/v1/passkeys/register/begin", json=asked).json()
+    made = key.authenticator.create(begun["options"])
+    client.post("/v1/passkeys/register/finish", json={"ceremony_id": begun["ceremony_id"], "credential": made})
+
+
+@case("writer", session_refused=True)
+def recovery_begin(stage: Stage) -> None:
+    """A new recovery code begun."""
+    stage.actor.browser.post("/v1/me/recovery/begin", json={})
+
+
+@case("writer", session_refused=True, apart=frozenset({"audit", "bundle_stage", "identity_bundle", "row_history"}))
+def bundle_replace(stage: Stage) -> None:
+    """The person's identity sealed for one of the person's passkeys: the person's client writes it, the agent's bundle
+    waits beside the stored one until that client proved it (ADR-5003 section 8, `test_key_forms.py`)."""
+    person = stage.person
+    slot = passkey_slot(Person(stage.hub, person.id, person.browser).credential_id)
+    sealed = seal_bundle(secrets.token_bytes(32), person.id, slot, person.identity)
+    stage.actor.browser.put(f"/v1/me/bundles/{slot}", json={"bundle_ct": sealed})
+
+
+@case("writer", session_refused=True, apart=frozenset({"ceremony", "row_history", "step_confirmation"}))
+def step_confirm(stage: Stage) -> None:
+    """A step the gate holds, confirmed and then taken: the person gives the passkey gesture for a request of the
+    agent, the agent the proof of its own key for its own request (ADR-5003 section 8, `test_agent_proof.py`)."""
+    asking = stage.agent.browser
+    key = Person(stage.hub, stage.person.id, stage.person.browser)
+    path = approval_key_path(stage.checkpoints, stage.person.id)
+    ident = required(asking.delete(path), proof=True)
+    gesture = {"assertion": key.assertion()}  # made on both sides and sent by the person alone: an agent has none
+    answer = {"proof": step_proof(asking, ident)} if stage.as_agent else gesture
+    stage.actor.browser.post(f"/v1/me/step-confirmations/{ident}/confirm", json=answer)
+    taken = asking.delete(path)
+    assert taken.status_code == 200, taken.text
+
+
+@case("writer", session_refused=True)
+def credentials_rotate(stage: Stage) -> None:
+    """The person's credential key replaced, with every record sealed again."""
+    suite, desk, actor, person = rotate_suite, stage.desk, stage.actor, stage.person
+    _writer, stored = suite._setup(desk)
+    records = [
+        desk.record(
+            person,
+            kind,
+            version=record["header"]["version"] + 1,
+            epoch=2,
+            author=actor,
+            record_id=record["header"]["id"],
+            key=desk.key_only(person, 2),
+        )
+        for kind, record in sorted(stored.items())
+    ]
+    readers = [person, stage.agent, stage.scene.device, stage.scene.other_device]
+    suite._rotate(actor, 2, [desk.wrap(actor, person, 2, reader) for reader in readers], records)
+
+
+@case("admin", session_refused=True)
+def admin_appoint(stage: Stage) -> None:
+    Appointment(stage.checkpoints, "role", by=stage.actor).send(stage.actor.browser)
+
+
+@case("admin", session_refused=True)
+def admin_invite(stage: Stage) -> None:
+    Appointment(stage.checkpoints, "invite", by=stage.actor).send(stage.actor.browser)
+
+
+@case("admin", session_refused=True)
+def organization_trust(stage: Stage) -> None:
+    """The person confirms the membership log of the organization."""
+    stage.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.trust')")
+    draft = stage.scene.draft
+    draft.add("trust", stage.actor, subject=stage.person.id)
+    draft.post(stage.actor)
+
+
+@case("writer", session_refused=True)
+def message_confirm(stage: Stage) -> None:
+    """A message a session of the person holds back until the person allows it."""
+    suite, desk = telegram_suite, stage.desk
+    scene = suite._scene(desk, stage.private)
+    assert suite._send(stage.person, scene.item, True).status_code == 200
+    operation = suite._operation(desk, scene.session)
+    held, _again = suite._held(suite._use(desk, scene.own.device, scene.item, scene.session, operation))
+    assert held is not None
+    suite._decide(stage.actor, scene.item, operation, True)
+
+
+@case("writer", session_refused=True)
+def session_confirm(stage: Stage) -> None:
+    """A session that wants to use an SSH key of the person."""
+    suite = vault_suite
+    scene = suite._ssh(stage.desk, stage.private)
+    released = suite._vm(stage.person, scene.key, scene.task, minutes=60, confirm=True)
+    assert released.status_code == 200, released.text
+    suite._confirm(stage.actor, scene.key, scene.session)
+
+
+@case("writer", session_refused=True)
+def confirmation_settings(stage: Stage) -> None:
+    """Whether the person is asked: per item in a work VM, per message and per mail."""
+    desk, private = stage.desk, stage.private
+    ssh, telegram = vault_suite._ssh(desk, private), telegram_suite._scene(desk, private)
+    mailbox = mailbox_suite._mailbox(stage.desk, stage.person, [stage.scene.wg])
+    vault_suite._vm(stage.actor, ssh.token, ssh.task, minutes=60)
+    telegram_suite._send(stage.actor, telegram.item, True)
+    mailbox_suite._write(stage.actor, mailbox)

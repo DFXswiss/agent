@@ -321,7 +321,7 @@
         },
         "step_confirmation": {
           "type": "boolean",
-          "description": "ADR-1750 gap G1: on, an active agent of an account with a passkey, a local agent and the hosted orchestrator alike, takes a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS and the trust entry of an organization) only with the person's single-use confirmation of exactly that request, given with a fresh passkey assertion, and the routes /v1/me/step-confirmations exist; off, those routes do not exist and the gate is as before; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1750 gap G1: on, an active agent of an account with a passkey, a local agent and the hosted orchestrator alike, takes a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS) only with the person's single-use confirmation of exactly that request, given with a fresh passkey assertion, and the routes /v1/me/step-confirmations exist; off, those routes do not exist and the gate is as before; absent from a hub older than the feature, which a client reads as off"
         },
         "run_vm_lifetime": {
           "type": "boolean",

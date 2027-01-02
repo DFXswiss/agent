@@ -398,7 +398,6 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["task", "prompt", "--task", "t", "--file", "/var/lib/agent-orch/state/keys"],
         # the steps that stay with the person (ADR-1528 section 3); the others of ADR-1750 gap G1 the hub decides
         # (`test_step_confirmation.py` of the tool)
-        ["recovery", "new"],
         ["passkey", "add"],
         ["vault", "telegram"],
         ["mailbox", "signin", "--id", "x"],

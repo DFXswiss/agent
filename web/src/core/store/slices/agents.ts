@@ -33,6 +33,8 @@ export interface AgentEntry {
   readonly gen: number | null;
   /** Why a revoked agent was revoked (`revoked`, `replaced`, `unclaimed`, `session_ended`), else null. */
   readonly revokedReason: string | null;
+  /** How many passkeys of its own the agent signs in with (ADR-5003; they end with it); 0 when the hub does not say. */
+  readonly passkeys: number;
   /** The platform session the agent runs in (the orchestrator on DFX hardware, ADR-082 section 6), else null. */
   readonly sessionId: string | null;
 }

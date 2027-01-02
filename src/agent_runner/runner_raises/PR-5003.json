@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner verifies the chain of an agent another agent of the same user confirmed; an older runner refuses a log that holds one."}

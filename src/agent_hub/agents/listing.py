@@ -57,4 +57,4 @@ def page_agents(
     listing = totals.Listing(table="hub.agent", columns=LISTED_COLUMNS, where=WHERE[state])
     page = totals.read(connection, listing, values, window, oldest=asked.sort == views.OLDEST, mark=asked.mark)
     held = connection.execute(HELD, values).fetchone()
-    return {"agents": listed(page.rows, now), **page.extra(), "live_held": held is not None}
+    return {"agents": listed(connection, page.rows, now), **page.extra(), "live_held": held is not None}

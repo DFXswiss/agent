@@ -2,7 +2,7 @@
 // real revocation. Ada pairs her agent with her passkey: the agent holds its own keys only and is her sub-principal
 // in her log (`agent_add` by Ada with her certificate). It writes like Ada - a workgroup, a task with a prompt, a
 // whiteboard entry - and Ada's web shows "Agent of Ada" as author of each. Attacks while it is active: the agent
-// cannot confirm a pairing (`POST /v1/me/agents` is `403 forbidden`) nor add an agent for a foreign key
+// cannot confirm a pairing the hub never issued (`404 pairing_unknown`) nor add an agent for a foreign key
 // (`agent_add` signed by the agent: `log_agent` at the hub and in the reader); a sub-principal without Ada's
 // certificate is refused by the hub's append (`log_agent`) and a reader refuses a log that contains one
 // (`log_agent`). The agent stores an API key of Ada's under the credential key it rotated; a copy of its state is kept,
@@ -24,7 +24,7 @@
 // unreadable for the session user; the hub row holds the public keys only) and the session claims. Run again with the
 // second MCP server, the session creates a task and invites a member through the orchestrator's tools - agent
 // requests audited for the agent, shown as "Agent of Ada" - and cannot ask to become the orchestrator itself or pair
-// (`forbidden`, `not_in_session`); a local agent cannot ask for it or confirm the session's open pairing either. A
+// (`forbidden`, `not_in_session`); a certificate of a foreign key does not confirm the session's pairing. A
 // local `pair` adds a further orchestrator next to the session's; a session made orchestrator is revoked
 // (`session_ended`) when its task is closed, and only it. Both tests run on T1.
 import { readFileSync } from 'node:fs';
@@ -252,7 +252,7 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   const oldItem = page.getByTestId('whiteboard.item').filter({ hasText: OLD_ENTRY });
   await expect(oldItem.getByTestId('whiteboard.item.author')).toHaveText(BY_AGENT, { timeout: 30_000 });
 
-  // 3. Attack: the agent pairs an agent. It cannot confirm a pairing ...
+  // 3. Attack: the agent pairs an agent. It cannot confirm a pairing the hub never issued ...
   const stranger = await Identity.generate();
   const strangerId = uuid7();
   const confirm = await agentToolRun(orchestrator, HOME, [
@@ -271,8 +271,8 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
     }),
   ]);
   expect(confirm.rc).toBe(1);
-  expect(confirm.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'forbidden', status: 403 });
-  // ... nor add an agent for a foreign key to the log: only Ada's identity signs certificates.
+  expect(confirm.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'pairing_unknown', status: 404 });
+  // ... nor add an agent for a foreign key to the log without the chain to Ada's identity.
   const before = await ada.user.log(org);
   const byAgent = await entryAfter(
     before,
@@ -633,23 +633,9 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
   const tool = Object.values(await vmFiles(orchestrator, [ORCH_TOOL, `${ORCH_TOOL}/bin/agent-platform`], session))[0]!;
   expect(tool[ORCH_TOOL]).toMatchObject({ owner: 'root:agent-orch', mode: '0o750' });
   expect(tool[`${ORCH_TOOL}/bin/agent-platform`]).not.toBeNull();
-  // Attack: an agent cannot ask for it (only the task owner's browser session can).
-  const asked = await agentToolRun(orchestrator, LOCAL_FIRST, [
-    'api',
-    'POST',
-    `/v1/sessions/${session}/orchestrator`,
-    '--body',
-    '{}',
-  ]);
-  expect(asked.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'forbidden', status: 403 });
-  expect(
-    await orchestrator.hubQuery<Json>(
-      `SELECT orchestrator_at IS NULL AS none FROM hub.session WHERE id = '${uuid(session)}'`,
-    ),
-  ).toEqual([{ none: true }]);
 
   // 2. The gesture. The page asks for keys, the runner draws them in the VM and registers them with the device's
-  // signature; while the pairing is open, her agent cannot confirm it - only her passkey can.
+  // signature; while the pairing is open, nobody confirms it with a certificate of a foreign key (ADR-5003).
   await visit(page, `/o/${org}/s/${session}`);
   await page.getByTestId('orchestrator.make').click({ timeout: 60_000 });
   await expect(page.getByTestId('orchestrator.confirm')).toBeEnabled({ timeout: 90_000 });
@@ -670,7 +656,12 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
       batches: [],
     }),
   ]);
-  expect(confirmed.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'forbidden', status: 403 });
+  expect(confirmed.result).toMatchObject({
+    ok: false,
+    error: 'hub_refused',
+    hub_error: 'agent_gen_mismatch',
+    status: 409,
+  });
   await page.getByTestId('orchestrator.close').click();
   const agent = await makeSessionOrchestrator(orchestrator, page, org, session);
   expect(agent).toBe(pending.id);

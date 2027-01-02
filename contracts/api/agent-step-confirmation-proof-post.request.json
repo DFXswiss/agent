@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/agent-step-confirmation-proof-post.request.json",
+  "title": "POST /v1/agent/step-confirmations/{confirmation_id}/proof request",
+  "description": "Body of POST /v1/agent/step-confirmations/{confirmation_id}/proof (ADR-5003): empty. The agent with full access asks for the challenge of its own proof for an open step confirmation of its own request; 404 not_found for any other confirmation, 409 conflict for a decided or expired one, 403 forbidden human_only for a step only the person confirms.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -15,7 +15,7 @@
   "orchestrator.title": "Make this session an orchestrator",
   "orchestrator.session": "Session",
   "orchestrator.device": "DFX hardware",
-  "orchestrator.access": "This session receives full access to your account and can do everything you can.",
+  "orchestrator.access": "This session can work across your whole account but keeps the limits of a session: it cannot change your sign-in, your agents or your approvals.",
   "orchestrator.main": "It becomes one of your orchestrators. Your other orchestrators stay connected.",
   "orchestrator.key": "Its key is made inside this session on DFX hardware and never leaves it. When the session ends, the access ends with it.",
   "orchestrator.preparing": "The session is preparing its key…",

@@ -9,7 +9,8 @@
     ["created_at", "timestamp with time zone"],
     ["expires_at", "timestamp with time zone"],
     ["used_at", "timestamp with time zone"],
-    ["pairing_id", "uuid"]
+    ["pairing_id", "uuid"],
+    ["agent_id", "uuid"]
   ],
   "closed": [
     ["kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"]]
@@ -17,7 +18,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "KOR-24, migration 0010"
+      "KOR-24, migration 0010; agent_id: ADR-5003, migration 20270101132200_agent_key_forms"
     ],
     "closed": [
       "migration 20261216011500_approval_passkey (ADR-849 section 5)"

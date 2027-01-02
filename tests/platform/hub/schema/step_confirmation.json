@@ -15,14 +15,17 @@
     ["proven_by", "text"],
     ["used_at", "timestamp with time zone"],
     ["act", "jsonb"],
-    ["envelope", "jsonb"]
+    ["envelope", "jsonb"],
+    ["proven_agent", "uuid"],
+    ["proof_id", "uuid"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)",
       "act and envelope: the act of the person on GitHub an agent asks for, and the request the person's browser sealed",
-      "for it (ADR-3819, migration 20261228191500_person_acts_any_repository)"
+      "for it (ADR-3819, migration 20261228191500_person_acts_any_repository)",
+      "proven_agent and proof_id: the agent's own proof in place of proven_by (ADR-5003, 20270101132200_agent_key_forms)"
     ],
     "writer": [
       "decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)"

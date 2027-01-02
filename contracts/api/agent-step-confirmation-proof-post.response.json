@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/agent-step-confirmation-proof-post.response.json",
+  "title": "POST /v1/agent/step-confirmations/{confirmation_id}/proof response",
+  "description": "The fields of the statement the agent signs with its own key (04-crypto.md section 4.19, ADR-4880), all read from the hub's rows, and the ID of the challenge. content is the SHA-256 of the canonical JSON {confirmation, method, request_sha256, target} of the confirmation.",
+  "type": "object",
+  "properties": {
+    "proof_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "act": {
+      "type": "string",
+      "const": "step_confirm"
+    },
+    "agent": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "challenge": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "content": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "expires": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "person": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "target": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "proof_id",
+    "act",
+    "agent",
+    "challenge",
+    "content",
+    "expires",
+    "person",
+    "target"
+  ],
+  "additionalProperties": false
+}
