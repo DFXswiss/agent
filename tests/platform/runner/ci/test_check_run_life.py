@@ -1572,7 +1572,8 @@ def test_a_commit_is_read_although_its_place_was_gone_before_the_first_poll(tmp_
     assert scene.unfinished() == []
     assert (set(scene.app.runs.standing), scene.app.runs.unread) == ({(REPO, SHA), (REPO, NEW)}, set())
     asked = len(scene.record.asked)
-    _tidied(scene)
+    scene.time += 10  # no answer is kept that long, so a question for either commit would show
+    asyncio.run(scene.app.tidy_runs(repository, {SHA, NEW}))
     assert len(scene.record.asked) == asked  # both are done
 
 
