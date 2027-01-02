@@ -5,7 +5,7 @@ contract names begin the pass of the job `contexts.link_states` at once, without
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -540,6 +540,64 @@ def test_a_pass_leaves_an_ended_link_out_until_its_obligation_has_a_new_step(
         )
     assert [passes() for _ in range(2)] == [[(1, TAG)], []]
     assert page(checkpoints, state="obligation")["items"] == []
+
+
+@pytest.fixture
+def owing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Callable[[float], list[Any]]]:
+    """A session whose ended link owes an obligation, and a job that worked it out: `looked(seconds)` runs it that much
+    later and gives the links it worked out."""
+    _task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    job, context, refresh = linkstates.LinkStates(), job_context(checkpoints), linkstates.refresh
+    now, keys = [context.clock()], []
+    context.clock = lambda: now[0]
+
+    def counted(connection: Any, wg: UUID, found: Any, *args: Any, **more: Any) -> Any:
+        keys.extend(found)
+        return refresh(connection, wg, found, *args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", counted)
+
+    def looked(seconds: float) -> list[Any]:
+        now[0] += timedelta(seconds=seconds)
+        keys.clear()
+        job(context)
+        return list(keys)
+
+    looked(0)
+    assert looked(0) == []
+    return session, looked
+
+
+@pytest.mark.parametrize("by", ["person", "device"])
+def test_a_task_that_takes_part_reaches_an_ended_link_with_an_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, owing: tuple[str, Callable[[float], list[Any]]], by: str
+) -> None:
+    """The task may be the watching one of the link from then on, so the pass the row begins works the link out."""
+    _session, looked = owing
+    other, main = checkpoints.outbox.session()
+    ops = Ops(checkpoints.outbox, fleet)
+    if by == "person":
+        assert involved.ask(ops, other)[0] == 201
+    else:
+        read = involved.done(ops, main, "github.get_pull_request")
+        linkstates.ASKED.take()
+        assert involved.involve(ops, main, read, "read") == (200, {"replayed": False})
+    assert looked(0) == [(1, TAG)]
+    assert looked(0) == []
+
+
+def test_a_change_nothing_names_reaches_an_ended_link_with_an_obligation_within_a_minute(
+    owing: tuple[str, Callable[[float], list[Any]]],
+) -> None:
+    """Whoever changes what such a link shows and names neither it nor its task: the pass that goes on with the walk
+    works out every link that owes an obligation."""
+    _session, looked = owing
+    assert looked(linkstates.WALK_SECONDS - 1) == []
+    assert (1, TAG) in looked(1)
+    assert looked(1) == []
 
 
 def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(

@@ -439,6 +439,19 @@ function maskSecrets(value, forms) {
   return result;
 }
 
+// whether `held` is the whole of `value` in another writing: every character of it is there as often as in `value`, in
+// any order and case; spaces and line breaks may be gone, as a field of one line, for an address or a number drops them
+function holdsAll(held, value) {
+  const characters = (string) => Array.from(string.normalize('NFKC').toUpperCase().replace(/\s+/g, ''));
+  const left = new Map();
+  for (const char of characters(held)) left.set(char, (left.get(char) || 0) + 1);
+  return characters(value).every((char) => {
+    const count = left.get(char) || 0;
+    left.set(char, count - 1);
+    return count > 0;
+  });
+}
+
 // runs inside the page: the characters of the field are drawn as dots
 function coverField(el) {
   el.style.setProperty('-webkit-text-security', 'disc', 'important');
@@ -689,7 +702,10 @@ class Browser {
       throw new Error(`The field belongs to ${origin || 'a page without an address'}, not to the vault item's ${secret.origin}.`);
     }
     const room = await field.evaluate((el) => (typeof el.maxLength === 'number' ? el.maxLength : -1));
-    if (room >= 0 && secret.value.length > room) throw new Error(SHORTER);
+    if (room >= 0 && secret.value.length > room) {
+      await field.fill('', { timeout: ACTION_MS }); // also what stood in it before
+      throw new Error(SHORTER);
+    }
     this.learn(secret.value);
     // covered before the value is in it, whatever type the page gives the field later
     this.fields.push({ field, frame });
@@ -713,18 +729,16 @@ class Browser {
       return; // the page moved on by itself
     }
     if (!held || held === value) return;
-    if (held.length >= 4) this.learn(held);
-    // a field of one line drops breaks, and one for an address the spaces around it: the value is whole without them
-    if (held === value.replace(/[\r\n]+/g, '') || held === value.trim()) return;
-    // fewer characters than the value has: a part of it, however the page writes it
-    if (held.length < 4 || held.length < value.length) {
-      await field.fill('', { timeout: ACTION_MS });
-      throw new Error(SHORTER);
-    }
+    const whole = held.length >= value.length || holdsAll(held, value);
+    if (whole || held.length >= 4) this.learn(held); // a shorter part would mask every text with these letters
+    if (whole) return;
+    await field.fill('', { timeout: ACTION_MS });
+    throw new Error(SHORTER);
   }
 
-  // a check in the page or in a frame it shows
+  // a check in the page or in a frame it shows; only the frames it shows count for the limit
   async humanCheck(page, ms) {
+    let seen = 0;
     const look = async (frame) => {
       try {
         // the widget of a provider is read from the page around it, which knows whether it was answered
@@ -734,13 +748,13 @@ class Browser {
           const box = (await element.isVisible()) ? await element.boundingBox() : null;
           if (!box || box.width < 16 || box.height < 16) return null;
         }
-        return await frame.evaluate(findHumanCheck);
+        seen += 1;
+        return seen > MAX_FRAMES + 1 ? null : await frame.evaluate(findHumanCheck);
       } catch (error) {
         return null;
       }
     };
-    const frames = page.frames().slice(0, MAX_FRAMES + 1);
-    const found = await Promise.all(frames.map((frame) => within(look(frame), ms).catch(() => null)));
+    const found = await Promise.all(page.frames().map((frame) => within(look(frame), ms).catch(() => null)));
     return found.find(Boolean) || null;
   }
 
@@ -1569,7 +1583,7 @@ async function main(argv) {
   process.exit(2);
 }
 
-module.exports = { maskSecrets, newKeyPair, openSecret, secretForms };
+module.exports = { holdsAll, maskSecrets, newKeyPair, openSecret, secretForms };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {

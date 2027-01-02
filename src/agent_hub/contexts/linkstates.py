@@ -68,7 +68,8 @@ class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is ope
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
 **A pass** works out, workgroup by workgroup, every link that has not ended, every ended one whose obligation opened,
-moved on or was met since this process worked it out (`_OWED`), every link stored as closed whose pull request the hub
+moved on or was met since this process worked it out (`_OWED`), once in `WALK_SECONDS` every one that owes an
+obligation, whoever changed what it shows, every link stored as closed whose pull request the hub
 holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
 left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
 most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which brings what an ended
@@ -1761,7 +1762,8 @@ class LinkStates:
         self._walked: datetime | None = None
         """When a pass last went on with the walk (`WALK_SECONDS`)."""
         self._owed: dict[UUID, dict[Key, str]] = {}
-        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out."""
+        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out; forgotten at each walk,
+        so a change that names no link shows after about `WALK_SECONDS`."""
         self._missed = 0
         """The runs in a row another process kept the lock from, with work of this process waiting."""
 
@@ -1791,7 +1793,10 @@ class LinkStates:
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
                 back = self._retake(connection)
-                walked = self._ended(connection, walk=self._walks(now))
+                walk = self._walks(now)
+                if walk:
+                    self._owed.clear()  # every link that owes an obligation, whatever changed it without naming it
+                walked = self._ended(connection, walk=walk)
                 connection.execute(_GONE)
                 connection.commit()
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
