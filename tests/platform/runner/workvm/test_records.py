@@ -283,7 +283,7 @@ def test_the_session_that_stays_is_locked_and_the_wait_for_one_holds_no_other(ds
     run(dsn, body)
 
 
-def test_the_newest_own_vm_that_was_used_says_whether_its_session_keeps_its_own_scope(dsn: str) -> None:
+def test_the_newest_own_vm_that_ran_says_whether_its_session_keeps_its_own_scope(dsn: str) -> None:
     """Not one that only failed to start, and none the session gave back or left for the task VM."""
     own = dataclasses.replace(ROW, scope="session", session_id=SESSION, last_used_at=START + timedelta(seconds=9))
 
@@ -299,16 +299,23 @@ def test_the_newest_own_vm_that_was_used_says_whether_its_session_keeps_its_own_
         assert await records.delete_reason(db, own.id) is None  # a live one is not changed
         await records.update(db, own.id, state="deleted", delete_reason="idle")
         assert await kept() is True
-        later = START + timedelta(minutes=1)
-        unused = dataclasses.replace(
-            own, id="wvm-0000000c", lima_name="c", state="deleted", created_at=later, last_used_at=later
-        )
-        await records.insert(db, unused)
-        await records.update(db, unused.id, delete_reason="released")
-        assert await kept() is True
+
+        async def unused(name: str, minutes: int, reason: str) -> None:
+            at = START + timedelta(minutes=minutes)
+            vm = dataclasses.replace(
+                own, id=f"wvm-0000000{name}", lima_name=name, state="deleted", created_at=at, last_used_at=at
+            )
+            await records.insert(db, vm)
+            await records.update(db, vm.id, delete_reason=reason)
+
         await records.leave_own_scope(db, SESSION)
         assert await records.delete_reason(db, own.id) == "released"
         assert await kept() is False
+        await unused("c", 1, "failed")
+        await unused("d", 2, "restart")
+        assert await kept() is False  # starts that never ran say nothing: the one before them was given back
+        await unused("e", 3, "idle")
+        assert await kept() is True  # of the warm pool, and never used
         assert await records.delete_reason(db, "wvm-0000000b") is None
 
     run(dsn, body)

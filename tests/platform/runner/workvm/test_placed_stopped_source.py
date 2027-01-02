@@ -846,8 +846,7 @@ def test_the_pass_leaves_a_stopped_vm_a_call_starts_again(world: World, by: str)
             with vms._resuming(ID):
                 assert not await placed._kept(vms, ID)
         else:
-            resuming = asyncio.get_running_loop().create_future()
-            vms.resumes.running[ID] = resuming
+            vms.resumes.running[ID] = cast(Any, asyncio.get_running_loop().create_future())
             assert not await placed._kept(vms, ID)
             del vms.resumes.running[ID]
         assert (rows(world), hub.cancelled) == ([KEPT], [])

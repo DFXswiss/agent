@@ -7679,7 +7679,8 @@ class WorkVms:
         if isinstance(found, dict):
             return await self._for_guest(session, found)
         self._no_work_on_drained(session, tool, found)  # also a larger start that was in flight before the cap
-        # counted before the state is read: an idle end either sees the call or the call sees that the VM ends (`delete`)
+        # counted before the state is read: an idle end either sees the call or the call sees that the VM ends
+        # (`_delete`, `_refusing`)
         with self._using(found.id):
             try:
                 vm = await self.ensure_running(found)

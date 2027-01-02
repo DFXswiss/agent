@@ -159,12 +159,13 @@ async def for_session(db: Any, *, task_id: str, session_id: str) -> WorkVm | Non
 
 async def keeps_own_scope(db: Any, session_id: str) -> bool:
     """Whether the session works in the scope of its own session VM although that VM may be gone: its newest own VM is
-    live, or it was used and ended by itself, not because the session gave it back (`released`, `leave_own_scope`). A
-    start that ended before its VM ran does not count."""
+    live, or it ended by itself, not because the session gave it back (`released`, `leave_own_scope`). A start that
+    failed or was cut off before its VM ran does not count; a VM of the warm pool nobody used yet does."""
     rows = await _rows(
         db,
         "SELECT state <> 'deleted' OR delete_reason IS DISTINCT FROM 'released' AS kept FROM runner.workvm"
-        " WHERE scope = 'session' AND session_id = %s AND (state <> 'deleted' OR last_used_at > created_at)"
+        " WHERE scope = 'session' AND session_id = %s"
+        " AND (state <> 'deleted' OR last_used_at > created_at OR delete_reason NOT IN ('failed', 'restart'))"
         " ORDER BY created_at DESC, id LIMIT 1",
         (session_id,),
     )

@@ -2350,7 +2350,7 @@ def test_a_use_that_begins_while_a_confirmed_end_is_written_is_refused(
 
 @pytest.mark.parametrize("cut", ["before the last look", "at the mark"])
 @pytest.mark.parametrize("how", ["store", "crash"])
-@pytest.mark.parametrize("by", ["retire", "release"])
+@pytest.mark.parametrize("by", ["retire", "resize"])
 def test_an_end_cut_off_before_it_was_confirmed_is_never_finished(
     world: World, monkeypatch: pytest.MonkeyPatch, by: str, how: str, cut: str
 ) -> None:
@@ -2373,11 +2373,12 @@ def test_an_end_cut_off_before_it_was_confirmed_is_never_finished(
             undo = before_the_last_look(vms, cut_off)
         else:
             undo = while_written(monkeypatch, cut_off)
+        if by == "retire":
+            end = vms.retire(vm, reason="session_paused", unless_busy=True)
+        else:
+            end = vms.delete(vm, reason="resized", unless_busy=True)
         with pytest.raises(error):
-            if by == "retire":
-                await vms.retire(vm, reason="session_paused", unless_busy=True)
-            else:
-                await vms.delete(vm, reason="resized", unless_busy=True)
+            await end
         undo()
         assert (reasons_of(world), vms.refusing) == ([("running", None)], set())
         if cut == "at the mark":
