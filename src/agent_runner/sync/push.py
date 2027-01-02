@@ -106,7 +106,8 @@ Answer handling:
   position reaches: the stop names them all (`conflict_range`), and the store keeps that position (`outbox.UNPROVEN`):
   the range is open. An item written from then on gets a number behind it. The items of the range go on
   alone: one that is `replayed` is done, whatever its age, and the log names it (`item_unproven`). One the hub proves
-  to be foreign moves behind the range (`item_moved`), and
+  to be foreign moves behind the range (`item_moved`), an event with the later events of its scope and the ends of
+  operations that name one of them (`others`), which the hub takes only after it, and
   every other keeps its number, also when the hub is restored to a position in the range: then the items go again from
   there. With no item left the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
   all of it. Nothing behind the range is sent before, so a hub that is not beyond it has no item under a second number,
@@ -961,8 +962,10 @@ class Pusher:
             await outbox.order_lock(conn)
             if hub_last > self._open:
                 await self._name(conn, pushed + 1, hub_last)
+            before = await outbox.aside(conn)
             try:
                 closed, found = await outbox.step_range(conn, self.storage_key, hub_last, foreign=foreign)
+                others = await outbox.aside(conn) - before - 1
             except CryptoError:
                 await conn.rollback()
                 corrupt = True
@@ -975,7 +978,7 @@ class Pusher:
         self._asked, self._narrowed, self._answers = None, None, []
         self.reseal.clear()  # a pending reseal may name an item that has another number now
         if foreign:
-            self.line(f"item_moved origin_seq={pushed + 1} to={found}")
+            self.line(f"item_moved origin_seq={pushed + 1} to={found}" + (f" others={others}" if others else ""))
             return
         self._hub_has = 0  # the hub was restored
         self.line(f"range_again from={hub_last + 1} filled={found}")

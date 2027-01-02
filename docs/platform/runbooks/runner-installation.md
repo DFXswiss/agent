@@ -399,8 +399,10 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     Items of the same conflict in front of it count as acknowledged already; a line `runner.sync item_unproven origin_seq=… item_kind=…` after the last `conflict_probe` names each one without a proof.
     Each one of the range whose receipt is gone counts as acknowledged at the stop, and the same line names it: compare the time spans of all of them with what the hub has, because the hub charges nothing of them any more.
     A second `conflict_range` before the stop means that the store lost commits after an earlier stop: compare every item of that line as well.
-    Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) between the first `conflict_range` and the stop as `unproven`, which is while the store has `outbox_unproven`: that release cannot push across the free numbers behind the range, and the outbox of the device stands still until the runner is updated again.
-    Items behind the range, and each one a line `runner.sync item_moved origin_seq=… to=…` names, are sent and charged as usual once the marker is cleared.
+    Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) between the first `conflict_range` and the stop as `unproven`, which is while the store has `outbox_unproven`.
+    That release gives a new item a number inside the range: when the hub deleted the receipt of that number, it answers `replayed`, and the item, also running time, stays uncharged without a line that names it.
+    It also cannot push across the free numbers behind the range: then the outbox of the device stands still until the runner is updated again.
+    Items behind the range, and each one a line `runner.sync item_moved origin_seq=… to=…` names (with `others=…` also that many items that have to come after it), are sent and charged as usual once the marker is cleared.
     A line `runner.sync range_again from=… filled=…` means that the hub was restored meanwhile: the items go again from that number, and numbers without an item carry an audit `outbox_items_lost`; a long range is filled in parts, each with its own line.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: the outbox of a device does not move (alert `agent-runner-outbox-backlog`), the log repeats `runner.sync runtime_asked …` or `position_late …`

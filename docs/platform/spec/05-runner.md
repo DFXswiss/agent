@@ -694,6 +694,8 @@ Steps (each idempotent):
   They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` counts them, so their order stays).
+  With an event move the later events of its scope in the range and the `operation_transition` items that name one of them as `result_event_id`, in their order (`item_moved … others=…`), as into a scope's queue: the hub takes the end of an operation only after its result event.
+  They carry no running time, and the hub knows one it has already again by its content.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
   The steps of a start that go ahead of the outbox after its `vm_ready` (ADR-048) are the exception: they carry no running time and keep their numbers.
   So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
@@ -705,7 +707,7 @@ Steps (each idempotent):
   | Of the range | yes or no | `replayed` | gone or not known | stored | acknowledged, named (`item_unproven`), no other number |
   | Of the range | yes or no | `replayed`, the hub's position is the item | there | stored | acknowledged |
   | Of the range | no, or lost by a restored hub | `ok` | there now | stored | charged under its number |
-  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | only this item moves behind the range |
+  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | only this item moves behind the range, an event with what has to come after it |
   | Of the range, an event that cannot be sealed | no | not asked | – | stored | waits in its scope's queue, no other number changes |
   | None left, the hub is at the stored position | – | – | – | stored | range closed: the stored position counts as pushed |
   | None left, the hub is before the stored position | – | – | – | stored | the numbers from there on are filled, as below |

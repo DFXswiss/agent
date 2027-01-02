@@ -75,6 +75,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Se
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -163,6 +164,18 @@ def _result_event_id(body: Mapping[str, Any]) -> str | None:
         return str(uuid.UUID(value)) if isinstance(value, str) else None
     except ValueError:
         return None
+
+
+def _goes_with(item_kind: str, body: Mapping[str, Any], scope: tuple[str, str], events: set[str]) -> str | None:
+    """The event an item goes with when the events of `scope` leave their place, None when it stays: each event of the
+    scope itself, which joins `events`, and the `operation_transition` items that name one of those as their result."""
+    if item_kind == EVENT:
+        if event_scope(body) != scope:
+            return None
+        events.add(str(body["header"]["id"]))
+        return str(body["header"]["id"])
+    result = _result_event_id(body) if item_kind == OPERATION_TRANSITION else None
+    return result if result in events else None
 
 
 def _json(body: Mapping[str, object]) -> bytes:
@@ -516,6 +529,11 @@ async def set_unproven(conn: AsyncConnection[Any], hub: int) -> None:
     await set_state(conn, UNPROVEN, str(hub))
 
 
+async def aside(conn: AsyncConnection[Any]) -> int:
+    """How many items were moved behind the open range so far (`ASIDE`)."""
+    return int(await get_state(conn, ASIDE) or 0)
+
+
 async def range_done(conn: AsyncConnection[Any], pushed: int) -> bool:
     """Whether a range is open and no item of it is left to push: then it is closed (`step_range`)."""
     hub = await unproven(conn)
@@ -546,7 +564,8 @@ async def step_range(
     - the hub is beyond the end of the range: nothing behind the range was sent yet, so the store lost what it knew
       later, also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another
       number. The range is closed.
-    - else with `foreign`: that item alone gets a number behind the range (`_set_aside`). The range stays open.
+    - else with `foreign`: that item gets a number behind the range, an event together with what has to come after it
+      (`_set_aside`). The range stays open.
     - the hub is before the end: it was restored. The items go again from there, each under its own number, and a number
       without an item gets one that says so, a bounded part of them at a time (`_refill`). The range stays open.
     - else: the end of the range counts as pushed, since the hub has others under the numbers without an item. The
@@ -570,25 +589,33 @@ async def step_range(
 
 async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> int:
     """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`: after the ones moved
-    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. Returns its number."""
+    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. What has to come after
+    an event goes with it, as into a scope's queue (`_goes_with`): the hub takes the end of an operation only after the
+    result event it names. None of that carries running time, and the hub knows each again by its content. Returns the
+    number of the first one."""
     first = (await pushed_origin_seq(conn) or 0) + 1
-    aside = int(await get_state(conn, ASIDE) or 0)
+    before = await aside(conn)
     cur = await conn.execute(
         "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq = %s OR origin_seq > %s"
-        " ORDER BY origin_seq",
-        (first, hub),
+        " OR (origin_seq > %s AND item_kind = ANY(%s)) ORDER BY origin_seq",
+        (first, hub, first, [EVENT, OPERATION_TRANSITION]),
     )
-    moving, *behind = await cur.fetchall()
-    assert int(moving[0]) == first
-    place = hub + 1 + min(aside, len(behind))  # fewer are left when a scope's queue took some (`hold`)
-    later = [(int(seq), int(seq) + 1, kind, blob) for seq, kind, blob in behind if int(seq) >= place]
-    for seq, new_seq, kind, blob in [*reversed(later), (first, place, moving[1], moving[2])]:
-        raw = _json(open_item(storage_key, seq, kind, bytes(blob)))
+    rows = [(int(seq), str(kind), bytes(blob)) for seq, kind, blob in await cur.fetchall()]
+    assert rows[0][0] == first
+    moving, behind = rows[:1], [row for row in rows if row[0] > hub]
+    if rows[0][1] == EVENT:
+        scope, events = event_scope(open_item(storage_key, *rows[0])), set[str]()
+        within = [row for row in rows if row[0] <= hub]
+        moving = [row for row in within if _goes_with(row[1], open_item(storage_key, *row), scope, events) is not None]
+    place = hub + 1 + min(before, len(behind))  # fewer are left when a scope's queue took some (`hold`)
+    later = [(row, row[0] + len(moving)) for row in behind if row[0] >= place]
+    for (seq, kind, blob), new_seq in [*reversed(later), *zip(moving, count(place), strict=False)]:
+        raw = _json(open_item(storage_key, seq, kind, blob))
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
-    await set_state(conn, ASIDE, str(aside + 1))
+    await set_state(conn, ASIDE, str(before + len(moving)))
     await set_state(conn, PUSHED, str(first))
     await settle(conn)
     await _renumbered(conn)
@@ -1207,12 +1234,8 @@ async def hold(
     moved: list[int] = []
     staying: list[tuple[int, str, bytes]] = []
     for (seq, kind, _blob, sealed, created_at), body in zip(rows, bodies, strict=True):
-        if kind == EVENT and event_scope(body) == scope:
-            event_id = str(body["header"]["id"])
-            events.add(event_id)
-        elif kind == OPERATION_TRANSITION and _result_event_id(body) in events:
-            event_id = str(_result_event_id(body))
-        else:
+        event_id = _goes_with(str(kind), body, scope, events)
+        if event_id is None:
             staying.append((int(seq), str(kind), _json(body)))
             continue
         first = seq == origin_seq

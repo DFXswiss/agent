@@ -27,9 +27,10 @@ from agent_runner.sync.push import PushOutcome, SyncFatal, awake_or_not
 
 from .conftest import Env, Harness, run, uuid
 from .test_outbox import recording
-from .test_push import METRICS, adopt
+from .test_push import METRICS, Scope, adopt
 from .test_push_conflict import power_cut, restart, state
 from .test_resync import combined_runtime
+from .test_scope_queue import operation_result
 
 LOST = "unsigned"
 """An answer that does not verify: the hub worked on the push, the runner learns nothing (`FakeHub.tamper`)."""
@@ -1423,6 +1424,57 @@ def test_a_single_tick_in_conflict_is_charged_once_when_the_hub_is_restored_befo
             assert env.log().count("runner.sync position_late origin_seq=3\n") == 1
             assert "item_moved" not in env.log()
             assert "conflict_recovered" not in env.log()
+
+    run(body)
+
+
+@pytest.mark.parametrize("hub", [3, 6], ids=["restored-to-the-event", "at-the-end"])
+def test_what_has_to_come_after_a_foreign_event_moves_with_it(harness: Harness, hub: int) -> None:
+    """The finding of Review 2 of #5531: only the result event moved behind the range, so the hub refused the end of the
+    operation, which names it, for good. Both move, and a later event of the scope, in their order; runtime stays."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, operation = Scope(), uuid()
+            await scope.install(env)
+            await adopt(env)
+            for _ in range(hub):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=2)
+            restart(env)
+            result = operation_result(scope, operation)
+            end = {
+                "operation_id": operation,
+                "state": "succeeded",
+                "result_event_id": result["header"]["id"],
+                "at": "2026-11-21T12:00:01.000Z",
+            }
+            sent = combined_runtime(session_id=uuid())
+            kinds = ("event", "runtime", "operation_transition", "event")
+            for kind, item in zip(kinds, (result, sent, end, scope.draft()), strict=True):
+                await env.enqueue(kind, item)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 6)
+            charged, seen = book(env), set[str]()
+
+            def refusing(item: dict[str, Any]) -> str | None:
+                if item["item_kind"] == "event":
+                    seen.add(item["body"]["event"]["header"]["id"])
+                named = item["body"].get("result_event_id")
+                return None if named is None or named in seen else "request_invalid"
+
+            env.hub.reject = refusing
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert "runner.sync item_moved origin_seq=3 to=7 others=2\n" in env.log()
+            later = await clear_and_drain(env)
+            moved = ["event", "operation_transition", "event"]
+            behind = ["runtime", "audit", "audit", *moved] if hub == 3 else [*moved, "runtime"]
+            stored = [item["item_kind"] for item in env.hub.items()]
+            assert stored == ["metrics"] * hub + behind + ["runtime"] * 2
+            assert env.sync.pusher.rejected == 0
+            assert charged() == sorted(expected(sent) + later)
 
     run(body)
 
