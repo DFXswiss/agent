@@ -101,15 +101,29 @@ AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {
     "orchestration.lead": frozenset({"holder", "holder_agent"}),
     "orchestration.watch": frozenset({"holder", "holder_agent"}),
     "pr.rules_release": frozenset({"session_id"}),
+    "credential.reveal": frozenset({"proof"}),
 }
-"""The same for the detail of single audit actions: the session of the orchestrator the act came through, and which of
-the person's orchestrators acted (`holder`, `agent_hub.orchestration.routes`; the person is none of them)."""
+"""The same for the detail of single audit actions: the session of the orchestrator the act came through, which of
+the person's orchestrators acted (`holder`, `agent_hub.orchestration.routes`; the person is none of them), and that an
+agent proved the act with its own key (`proof`, ADR-4880), so the row is never read as the person's own."""
+OWN_PROOF = "agent.proof"
+"""The audit rows of an agent's own proof (`agent_hub.agents.proof`): only an agent's act has them, like `TOLD`."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
-    {"agent", "audit_count", "audit_count_closed", "audit_prefix_count", "browser_session", "passkey", "request_nonce"}
+    {
+        "agent",
+        "agent_proof",
+        "audit_count",
+        "audit_count_closed",
+        "audit_prefix_count",
+        "browser_session",
+        "passkey",
+        "request_nonce",
+    }
 )
-"""Tables about the sign-in itself (when a key was used last, its nonces) and counts of audit rows by who acted."""
+"""Tables about the sign-in itself (when a key was used last, its nonces), the proofs of an agent's own key (ADR-4880:
+the agent's answer where the person's request or passkey is the proof) and counts of audit rows by who acted."""
 TOLD = "agent.account_change"
 """The notice that tells a person of a change their agent made (spec 11): only an agent's act has one."""
 
@@ -117,9 +131,9 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
 CLOCK = frozenset({"counted_at"})
 """Fields that hold a time of the database's clock as microseconds since 1970 (`agent_hub.push.store.counted`)."""
-CLOCK_FROM = 1_600_000_000_000_000
-"""The least number such a field is read as a time for (September 2020): a zero, or a time in seconds or milliseconds,
-stays visible."""
+CLOCK_FROM, CLOCK_TO = 1_600_000_000_000_000, 4_000_000_000_000_000
+"""The numbers such a field is read as a time for (September 2020 to October 2096): a zero, and a time in seconds,
+milliseconds or nanoseconds, stays visible. Its mark is not the one of a time written as text, so the two differ."""
 SEALED = re.compile(r"(\\x[0-9a-f]*|[A-Za-z0-9_+/=-]{22,})")
 WORDS = re.compile(r"[a-z_-]+")
 DRAWN = re.compile(
@@ -138,8 +152,8 @@ def plain(value: Any, names: Mapping[str, str]) -> Any:
         # the header of a device request names its signer as `user`
         signer = {"user"} if "enc_alg" in value else set()
         return {
-            text(key, names): "<time>"
-            if key in CLOCK and isinstance(item, int) and item >= CLOCK_FROM
+            text(key, names): "<microseconds>"
+            if key in CLOCK and isinstance(item, int) and CLOCK_FROM <= item < CLOCK_TO
             else plain(item, names)
             for key, item in sorted(value.items())
             if key not in ATTRIBUTION and key not in VOLATILE and key not in signer
@@ -235,6 +249,18 @@ class Recording(SignedClient):
         return response
 
 
+def _without_own_proofs(rows: list[Any]) -> list[Any]:
+    """The audit rows without those of an agent's own proof (`OWN_PROOF`), each row's place in the chain (`seq`)
+    counted without them: the rows of the act itself then stand where the person's stand."""
+    kept, place = [], 0
+    for (row,) in sorted(rows, key=lambda found: int(found[0]["seq"])):
+        if row.get("action") == OWN_PROOF:
+            continue
+        place += 1
+        kept.append(({**row, "seq": place},))
+    return kept
+
+
 @dataclass
 class Stage:
     """A running hub, its scene, the person and the one who acts (module docstring)."""
@@ -285,6 +311,8 @@ class Stage:
         about = str(row["table_name"]) if table_name == "row_history" else table_name
         if about in OWN_TABLES or (about == "notification" and row.get("kind") == TOLD):
             return None
+        if about == "audit" and row.get("action") == OWN_PROOF:
+            return None
         authors = AUTHOR_COLUMNS.get(about, frozenset())
         names = {**self.names, self.agent.id: "<person>"} if about in own else self.names
         kept = {key: value for key, value in row.items() if key not in authors}
@@ -307,6 +335,8 @@ class Stage:
                 if name in OWN_TABLES:
                     continue
                 rows = connection.execute(f'SELECT row_to_json(t) FROM hub."{name}" t').fetchall()
+                if name == "audit":
+                    rows = _without_own_proofs(rows)
                 kept = [shown for (row,) in rows if (shown := self._row(name, row, own)) is not None]
                 if kept:
                     found[str(name)] = sorted(kept)

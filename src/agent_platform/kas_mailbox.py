@@ -1,8 +1,11 @@
 """`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
-Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the
-provider.
+The person and the person's agent with its own identity run it alike (ADR-4749 D5): it replaces passwords at the
+provider with the login the caller reads from the hub, whose routes decide who reads it (`agent_hub.credentials.orgkas`:
+never the agent of an ordinary session), and every write it makes is audited with the agent and tells the person. In a
+session the option is refused (`agent_platform.relay`): the command calls the provider from the computer the tool runs
+on, and a session's guest reaches the hub alone.
 
 Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
@@ -105,7 +108,7 @@ from datetime import timedelta
 from typing import Any
 
 from agent_platform import mailboxes, orgkas, refusals, subaddresses, sublist, subscriptions
-from agent_platform.account import Account, user_identity_only
+from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
@@ -501,7 +504,6 @@ def _org(account: Account, args: Any) -> tuple[str | None, dict[str, Any] | None
 
 def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions mailbox --from-kas` (module docstring)."""
-    user_identity_only(account)
     if (args.id is None) == (not args.all_missing):
         raise PlatformError("invalid_argument", reason="kas_target")
     subscriptions._wait_option(args)

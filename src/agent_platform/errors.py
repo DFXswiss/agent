@@ -802,11 +802,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
         "up."
     ),
-    ("invalid_argument", "owner_only"): (
-        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
-        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
-        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
-        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
+    ("invalid_argument", "vault_personal_only"): (
+        "`vault show` gives out a value of an item of your own personal collection only, as the web view does; this "
+        "item belongs to a workgroup or an organization. Sessions use it through the platform tools once its policy "
+        "allows them (`agent-platform vault policy --id <item_id> ...`)."
+    ),
+    ("invalid_argument", "vault_field"): (
+        "The item has no field of this name; `known` lists the fields it has. Name one of them with `--field`."
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -885,9 +887,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
-        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
-        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "confirm it with a passkey. The hub gives the organization's KAS login, its password and the rotation of an "
+        "organization that holds it to an admin and to the admin's agent with full access (the agent the person "
+        "connected, or the person's hosted orchestrator), never to the agent of another session: there an admin reads "
+        "it in the web (`agent-platform credentials show-kas --org <org_id>` names the login). A value of the "
+        "personal vault (`agent-platform vault show`) is given out to the person and to the person's agent with full "
+        "access alone; a session uses an item through the platform tools without seeing it. The screen of a "
         "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
@@ -1823,8 +1828,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
     ),
     ("invalid_argument", "item_length"): (
-        "The browser types a value of 1 to 4096 characters, and this field of the vault item is empty or longer. "
-        "Nothing ran."
+        "This field of the vault item is empty or too long for the browser. It types at most 4096 characters, an emoji "
+        "and every other character beyond U+FFFF counting as two, and sealed together with the item's `url` they are "
+        "at most 24,576 bytes: a control character takes up to six, a line break, a quote or a backslash two. Nothing "
+        "ran."
     ),
     ("invalid_argument", "generate"): (
         "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "

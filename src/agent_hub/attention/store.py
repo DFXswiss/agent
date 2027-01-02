@@ -51,7 +51,7 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
    A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
    leaves such a quiet wait, or an unread result or a waiting prompt after it, for a rest, also one with an open pull
-   request, sends `attention.rested` (`RESTED`).
+   request, sends `attention.rested` (`RESTED`). A change of a category or a reason sends `attention.moved` (`MOVED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -159,6 +159,9 @@ RESTED = "attention.rested"
 """The signal (`task_id`) of an idle task whose wait ended without a turn: `task.idle` was held back while it waited
 (`derive.QUIET_WAITS`), its state does not change, and so no `task.state` says that it rests now
 (`agent_hub.notifications.rules.task_rule`)."""
+MOVED = "attention.moved"
+"""The signal, once per transaction and without identifiers, that a record came or has another category or reason: the
+numbers of the organizations are counted again (`agent_hub.attention.organizations`)."""
 _HELD_BACK = QUIET_WAITS | {RESULT_UNREAD, PROMPT_WAITS}
 """The records `RESTED` starts from: an unread result may follow the wait for its wake, and a prompt that came in the
 turn may still wait after either and go without a turn."""
@@ -1215,5 +1218,10 @@ def _refresh_all(
                 seq=stored.seq,
                 task_state=read.inputs.task_state,
             )
+    if any(
+        new or (stored.category, stored.reason) != (current.category, current.reason)
+        for current, stored, new, _read_of in changed.values()
+    ):
+        effects.signal(MOVED)
     events.record(connection, woken, now)
     return set(changed)

@@ -69,13 +69,6 @@ MEMBER_NAME = "member.name"
 KeyRing = dict[tuple[str, str, int], bytes]
 
 
-def user_identity_only(account: Account) -> None:
-    """A command that replaces or shows the provider's mail passwords runs only where the tool holds the user's own
-    identity: the agent of an account of an agent alone (`invalid_argument` `owner_only` for every other one)."""
-    if account.identity is None:
-        raise PlatformError("invalid_argument", reason="owner_only")
-
-
 def unverified(reason: str) -> PlatformError:
     """An answer of the hub that does not verify (`reason`: a crypto code or a fixed reason)."""
     return PlatformError("hub_refused", reason=reason)
@@ -421,6 +414,18 @@ class Account:
             yield
         finally:
             self.client.wait_rate = before
+
+    @contextlib.contextmanager
+    def until(self, in_time: Callable[[float], None]) -> Iterator[None]:
+        """Within: `in_time` is asked before every request of this account, also one deep in another module (a further
+        page of a log, the write at the end of a preparation), and raises when it would start too late; its argument is
+        the seconds waited before the request."""
+        before = self.client.before_request
+        self.client.before_request = in_time
+        try:
+            yield
+        finally:
+            self.client.before_request = before
 
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""

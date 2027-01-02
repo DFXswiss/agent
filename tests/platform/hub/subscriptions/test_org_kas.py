@@ -273,10 +273,11 @@ def test_a_reveal_is_audited_without_the_value_and_only_for_the_person(desk: Any
     assert detail == {"kind": KAS, "version": 1, "owner_kind": "org"}
     stale = _reveal(admin, studio, 2, record_id)
     assert (stale.status_code, stale.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
-    # an agent with its own identity is never shown a password, even of its own admin
+    # the request of an agent with its own identity alone records nothing: it is answered the statement its own key
+    # signs (ADR-4749 D5, `test_org_kas_full_access`)
     agent = admin_agent(desk).actor
-    refused = _reveal(agent, studio, 1, record_id)
-    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden", "detail": {"reason": "human_only"}})
+    asked = _reveal(agent, studio, 1, record_id)
+    assert (asked.status_code, set(asked.json())) == (200, {"proof"})
     assert len(studio.audit("credential.reveal")) == 1
 
 

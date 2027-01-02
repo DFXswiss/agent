@@ -52,6 +52,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.central.renewals import may_hand_over
 from agent_hub.credentials import claims, notices, orgkas, records
 from agent_hub.credentials.eligibility import eligible_device_ids, writes_for
@@ -887,18 +888,22 @@ all of them, not one statement per record (ADR-1191; M73 measures it with every 
 go in the binary form (`%b`): the text form writes every ciphertext out as hex digits, twice its size."""
 
 
-def _open_rotation(connection: Connection, *, org: UUID, user: UUID, epoch: int, session: bool) -> None:
+def _open_rotation(connection: Connection, *, org: UUID, user: UUID, epoch: int, caller: Principal | None) -> None:
     """The gate every step of a rotation passes: the organization's lock, an active admin of it (`404 not_found`), no
-    session while the organization holds its KAS login (`403 forbidden` `human_only`), and `epoch` the next one of the
-    organization's credential key (`409 version_conflict` with `expected`)."""
+    agent of an ordinary session while the organization holds its KAS login (`403 forbidden` `human_only`), and `epoch`
+    the next one of the organization's credential key (`409 version_conflict` with `expected`). The person's hosted
+    orchestrator rotates as its person does (ADR-4749 D6): while the login is stored it passes the one check of
+    ADR-4880 section 2 here, under the organization's lock (`orgkas.allow`)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     # the admin right again under the organization's lock, which a demotion in its log holds as well
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
-    # is refused whenever the login exists when its rotation is decided, after the 404 rule
-    if session and orgkas.held(connection, org):
-        raise HubError("forbidden", detail={"reason": "human_only"})
+    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): the agent
+    # of an ordinary session is refused whenever the login exists when its rotation is decided, after the 404 rule
+    if orgkas.held(connection, org):
+        if orgkas.limited(caller):
+            raise HubError("forbidden", detail={"reason": "human_only"})
+        orgkas.allow(connection, caller)
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
@@ -1016,19 +1021,20 @@ def rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
-    session: bool = False,
+    caller: Principal | None = None,
 ) -> records.Rotation:
     """A new epoch of the organization's credential key and every record of the organization sealed again under it, in
     one request (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and
     their agents), every record of the organization comes once with the next version, signed by the caller; anything
     missing, extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. An admin's
-    agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
-    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete.
+    agent of an ordinary session (`caller`, `orgkas.limited`) is `403 forbidden` `human_only` while the organization
+    holds its KAS login, which never reaches such a session (`agent_hub.credentials.orgkas`); a rotation without it
+    would be incomplete. The person's hosted orchestrator rotates as its person does (`_open_rotation`).
     Each signature is checked once, here; the later verdicts of the records find that check kept (`verdict.keep`). At
     most `MAX_ROTATED` records with `MAX_ROTATED_CHARS` of ciphertext: beyond either the request is `size_exceeded` with
     the reason `rotation_in_parts`, before any signature is checked, and the client uploads the records in parts
     (`put_rotation_records`, `finish_rotation`)."""
-    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    _open_rotation(connection, org=org, user=user, epoch=epoch, caller=caller)
     if len(record_list) > MAX_ROTATED or _ct_chars(record_list) > MAX_ROTATED_CHARS:
         raise HubError("size_exceeded", detail={"reason": "rotation_in_parts"})
     _check_wraps(connection, org, epoch, wraps, root_key)
@@ -1125,7 +1131,7 @@ def put_rotation_records(
     epoch: int,
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
-    session: bool = False,
+    caller: Principal | None = None,
 ) -> int:
     """Store one part of the records of the rotation `rotation`, sealed again under the next epoch, beside the records
     of the organization, which stay as they are until `finish_rotation` (ADR-1191: the signature checks of a full
@@ -1135,7 +1141,7 @@ def put_rotation_records(
     A person has one open upload per organization, the person's own agent included: a part of a new rotation removes the
     records of the former one. A part with which the upload would hold more than `MAX_UPLOAD_BYTES` is `size_exceeded`
     with the reason `rotation_too_large`, and nothing of it is stored. The number of records of the part."""
-    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    _open_rotation(connection, org=org, user=user, epoch=epoch, caller=caller)
     sealed = _verified(record_list, org=org, author=author, epoch=epoch)
     ids, versions, headers, cts, sigs = _columns(sealed)
     held = {
@@ -1181,7 +1187,7 @@ def finish_rotation(
     wraps: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
-    session: bool = False,
+    caller: Principal | None = None,
 ) -> tuple[records.Rotation, int]:
     """Switch the organization to the next epoch of its credential key with the records the caller uploaded for
     `rotation` (`put_rotation_records`), all in this one transaction: `rotate_org` with its records read from the
@@ -1190,7 +1196,7 @@ def finish_rotation(
     rotation, of another admin, signed by the person's other identity (the user or the user's agent), or removed since -
     is `409 version_conflict`, and nothing changes. The outcome and the number of records; the job
     `subscriptions.prune_rotations` removes the used upload."""
-    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    _open_rotation(connection, org=org, user=user, epoch=epoch, caller=caller)
     _check_wraps(connection, org, epoch, wraps, root_key)
     upload = (org, user, rotation, epoch, author.sig_public)
     given = {
