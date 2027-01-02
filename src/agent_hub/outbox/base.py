@@ -146,7 +146,8 @@ class PushContext:
     turned: frozenset[UUID] = frozenset()
     """The sessions the part's new `session_transition` items name: a turn of them may begin in the part."""
     reporters: dict[UUID, Reporter] | None = None
-    """The sessions of `audit_bodies`, read by the first of these items; None until then."""
+    """The sessions of `audit_bodies`, read by the first of these items behind the audit lock, which every change of a
+    membership and of a session's device holds; None until then."""
     open_reads: dict[tuple[UUID, str, str], list[tuple[Any, ...]]] | None = None
     """What the reads among `audit_bodies` prove as told (`agent_hub.notifications.steps.reads_open`), read by the first
     of them behind the audit lock, which every writer of a step's ping holds; None until then."""
