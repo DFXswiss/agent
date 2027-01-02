@@ -16,7 +16,9 @@
   `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
   `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one and is in
   an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs after the
-  batches are handed to the wrap check, so nothing is cached before the commit (E-19).
+  batches are handed to the wrap check, so nothing is cached before the commit (E-19). The caller holds the global audit
+  lock by then, so it has locked the organizations' rows before it (`orgs.logs.lock_orgs` in `store.confirm` and
+  `store.convert`); `append_batch` only takes them again.
 - `audience_of(connection, recipient)`: the live-channel audience of a wrap recipient (an agent receives on its
   user's channel).
 """
@@ -144,7 +146,7 @@ def apply_batches(
     appender = Appender(str(user), "user")
     public = {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
     results = []
-    for batch in sorted(batches, key=lambda item: item.org):  # org rows are locked in a fixed order
+    for batch in sorted(batches, key=lambda item: item.org):  # the order of `lock_orgs`
         result = append_batch(
             connection,
             org_id=batch.org,
