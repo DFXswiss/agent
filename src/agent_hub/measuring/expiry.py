@@ -23,17 +23,20 @@ old"): the job `measuring.renew` tells the admins of the organization once it ha
   old, the same episode goes on and none of them is told again; a row due after that moment is told when its own warning
   time begins, in a notice that counts only such rows. The rows of a notice follow from the lists, so an episode ends
   by itself and needs no column. Once a row is too old the branch is red, which `branch.red` tells.
-- **At once** (KONZEPT E-105): what begins with an event - a VM that ended or was lost, a run that ended, a list of
-  develop read or refused, a pull request of a run that moved, another lead time, a new admin, a preference switched on
-  while nobody was told - is told right after its commit, on the notification worker (`agent_hub.measuring.signals`).
+- **At once** (KONZEPT E-105): what begins with an event - a VM that ended, was lost or was refused, a run that
+  ended, a list of develop read or refused, a pull request of a run that moved, another lead time, a new admin, a
+  preference switched on while nobody was told - is told right after its commit, on the notification worker
+  (`agent_hub.measuring.signals`).
   Only what the time alone begins waits for the job. The job tells the two apart by judging what it knows now at the
   time of the last look (`_missed`): a warning that had begun by then is one an event brought. It leaves that one to the
   event path for `SETTLES`, then tells it and logs it as a defect of that path (`MISSED_METRIC`). A process that has not
   looked yet takes the time of the pass before, so it also logs what began while no hub ran.
 - **By one hub at a time**: each repository has a transaction of its own under the lock of its starts (`store.lock`),
   which writes the rows and sends the frames with its commit (`rules.tell_rows`). So no second hub and no restart tells
-  an episode twice. It waits for a lock for `HOLDING_MS` at most, so that it holds up no other notification, and comes
-  again behind the work that waits. An error holds up its own repository alone.
+  an episode twice. It waits for a lock for `HOLDING_MS` at most. The look after an event ends with the first one that
+  is held longer, so that it holds up no other notification however many are held, and comes again behind the work that
+  waits, with that repository last (`_BEHIND`). The job goes on to the others. An error holds up its own repository
+  alone.
 - Only the hub of `night.ENVIRONMENT` warns, as only it renews.
 """
 
@@ -89,6 +92,9 @@ _LOOKED: dict[UUID, datetime] = {}
 """When this process last looked at each repository, whatever it found."""
 _LEFT: dict[UUID, datetime] = {}
 """Since when the job leaves the warning of a repository to the event path."""
+_BEHIND: dict[UUID, None] = {}
+"""The repositories whose lock was held too long, the one refused last at the end: a look takes them after the others,
+so none that is held again and again keeps another one from its turn. It decides the order alone."""
 
 
 class Settling(Exception):
@@ -207,12 +213,13 @@ def _reasons(
 def _unignored(
     connection: store.Connection, read: Read, ending: dict[publish.Entry, tuple[datetime, bool]], now: datetime
 ) -> dict[publish.Entry, str | None]:
-    """The reason of each row that is red once its ignore ends (`renewal.unignored_rows`), none for one whose new
-    result was merged a moment ago. A run brings such a row no certain end, so none holds the warning back."""
+    """The reason of each row that is red once its ignore ends (`renewal.unignored_rows`), none for one whose new good
+    result was merged a moment ago: one that failed again keeps the ignore and its end. A run brings such a row no
+    certain end, so none holds the warning back."""
     if not ending:
         return {}
     since, merged = now - owner.MAX_AGE, now - renewal.TAKEN_OVER
-    held = publish.carried(connection, read.org_id, read.id, ending, since=since, merged=merged)
+    held = publish.carried(connection, read.org_id, read.id, ending, since=since, merged=merged, good=True)
     return {
         row: kinds.TO_MERGE if repaired or row in held else kinds.IGNORE_ENDS
         for row, (_ends, repaired) in ending.items()
@@ -298,16 +305,28 @@ def warn_waiting(context: Any, *, passing: bool = False) -> tuple[int, bool]:
     if context.config.features.environment != night.ENVIRONMENT:
         return 0, False
     now = context.clock()
-    with transaction(context.pool) as connection:
-        found = [Read(*row) for row in connection.execute(_READ).fetchall()]
+    try:
+        with transaction(context.pool) as connection:
+            bound(connection, HOLDING_MS)
+            found = [Read(*row) for row in connection.execute(_READ).fetchall()]
+    except REFUSED:
+        return 0, True
+    behind = {repo: place for place, repo in enumerate(list(_BEHIND))}
     count, left = 0, False
-    for read in found:
+    for read in sorted(found, key=lambda read: behind.get(read.id, -1)):  # stable: the others keep their order
         try:
             with transaction(context.pool) as connection:
                 count += _warn(connection, read, now, passing=passing)
             _LOOKED[read.id] = now
-        except (Settling, *REFUSED):
+            _BEHIND.pop(read.id, None)
+        except Settling:
             left = True
+        except REFUSED:
+            left = True
+            _BEHIND.pop(read.id, None)
+            _BEHIND[read.id] = None
+            if not passing:
+                break  # the notification worker waits for one lock per look, however many are held
         except Exception:  # the other repositories are told all the same, and the next pass looks again
             LOG.exception("measuring.renew repository=%s: no warning written", read.id)
     return count, left

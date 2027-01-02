@@ -15,7 +15,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub import vm_size
+from agent_hub import signals, vm_size
 from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld
 from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
@@ -23,7 +23,7 @@ from agent_hub.ciplace import store as ciplace
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
-from agent_hub.measuring import place, plan, repositories, rules, settings, store
+from agent_hub.measuring import orders, place, plan, repositories, rules, settings, store
 from agent_hub.scheduler import occupancy
 from agent_runner.ci import measuring
 from agent_runner.ci.central_build import WITHDRAWN, Built
@@ -673,6 +673,36 @@ def test_a_refused_vm_goes_to_the_next_device_and_waits_when_none_is_left(scene:
     online(scene)
     assert placed(scene) == 1
     assert host(scene)[1]["placement"] == 3
+
+
+def test_a_refusal_is_told_to_the_warning_and_moves_no_run(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A VM its device started holds the warning back (`agent_hub.measuring.expiry`), so its end without a VM begins one
+    at once: by the device, or by the hub that has no order for it any more. A report that does not fit says nothing."""
+    run_of(scene, vm(4, UNIT))
+    told: list[tuple[str, Any]] = []
+    emit = signals.emit
+
+    def heard(name: str, **ids: Any) -> None:
+        if name.startswith("measuring."):
+            told.append((name, str(ids.get("job_id"))))
+        emit(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", heard)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is not None
+    told.clear()
+    assert end(scene, device, job, "refused", reason="no_capacity")
+    assert not end(scene, device, job, "refused", reason="no_capacity")
+    assert told == [(rules.ROWS, job["job_id"])]
+    assert placed(scene) == 1
+    device, job = host(scene)
+    claim = uuid7()
+    assert start(scene, device, job, claim) is not None
+    told.clear()
+    monkeypatch.setattr(orders, "order", lambda *_given, **_named: None)
+    assert start(scene, device, job, claim) is None
+    assert told == [(rules.ROWS, job["job_id"])]
 
 
 def test_refused_vms_without_a_device_cost_one_try(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:

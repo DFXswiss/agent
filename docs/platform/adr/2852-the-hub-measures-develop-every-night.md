@@ -399,15 +399,17 @@ So each pass of `measuring.renew` ends with a look at every repository whose lis
   Twelve hours still hold a working person's evening or morning, and a run with its merge takes about two.
   With a shorter lead time no renewal begins earlier, so it has the first half and a person the other; else each of its runs would be told as soon as it is planned.
 - **What counts**: a row that is in order but for its age, as for the renewal, and that nothing renews in time.
-  Only two things hold the warning back: a VM that measures or enters the row now and has ended before the row is too old, taken at the 2 hours after which the hub gives it up (`rules.SILENT`), and a pull request with its result that was merged within the hour.
+  Only two things hold the warning back: a VM that measures or enters the row now and has ended before the row is too old, taken at the 2 hours after which the hub gives it up (`rules.SILENT`), and a pull request with its result that was merged into develop within the hour.
   A run that is planned, waits for a device or ended without a result renews nothing, nor does a next try or the night to come: on 2027-01-02 develop of another repository turned red while a run of the night existed and measured none of its rows.
   An open pull request that renews a row or is named to repair it (`hub.entry_repair`) has its time until the warning time begins; then the notice names it, as the hub merges none (point 16).
 - **An ignored row that is red for another reason than its age** counts too: a failed run, a time over its maximum, one nobody measured and one the hub cannot read turn develop red when their ignore ends, and no renewal is for them.
   The end of the ignore is their time, and the reason is `ignore_ends`, or `to_merge` while an open pull request repairs them.
-- **At once** ([E-105](../KONZEPT.md#e-105)): what begins with an event is told right after its commit, on the notification worker: a VM that ended or was lost, a run that ended, a list of develop read or refused, a pull request of a run that moved, another lead time (signals `measuring.moved` and `measuring.rows`).
+  A new run that failed again repairs nothing, because its line keeps the ignore and its end.
+- **At once** ([E-105](../KONZEPT.md#e-105)): what begins with an event is told right after its commit, on the notification worker: a VM that ended, was lost or was refused by its device, a run that ended, a list of develop read or refused, a pull request of a run that moved, another lead time (signals `measuring.moved` and `measuring.rows`).
   So is an episode nobody could be told of, once a person becomes an admin (`log.appended`) or switches the preference on (`notifications.preferences`).
   A burst of events gives one look after the last one; only what the time alone begins waits for the job.
-  The look waits at most 320 ms for the lock of the starts and then comes again behind the other notifications.
+  The look waits at most 320 ms for the lock of the starts of one repository, ends there and comes again behind the other notifications, with that repository last.
+  So it holds them up for one such wait, however many repositories are held.
   The job judges what it knows now at the time of the last look: a warning that had begun by then is one an event brought.
   It leaves that one to the event path for 15 seconds, then tells it and logs it as a defect of that path, with the ID of the repository alone (`agent_measuring_expiry_missed_total`).
   A hub process that has not looked yet takes the time of the pass before, so it also logs what began while no hub ran.

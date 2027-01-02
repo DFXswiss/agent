@@ -53,7 +53,7 @@ MOVED = "measuring.moved"
 """The signal that something moved a run or ended it, sent after the commit (`agent_hub.measuring.signals`)."""
 ROWS = "measuring.rows"
 """The signal that an event changed what the renewal of the rows of an organization rests on, sent after the commit
-(`agent_hub.measuring.renewal.keep`)."""
+(`agent_hub.measuring.renewal.keep`, and the routes of a device that refused a VM)."""
 NO_ROOM = timedelta(hours=12)
 """A job that waited this long ends `unfinished` once no device started a VM of its organization within the same time.
 While others start it only waits for its turn within the bounds (`settings.Bounds`)."""

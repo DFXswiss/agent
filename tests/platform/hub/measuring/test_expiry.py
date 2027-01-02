@@ -27,6 +27,7 @@ from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.support import Heard, prompted
 from tests.platform.hub.measuring.test_lost_timing import _JOBS, _ROWS, _RUNS, JOBS, NIGHTS, ROWS
 from tests.platform.hub.measuring.test_night import begun
+from tests.platform.hub.measuring.test_publish import ran
 from tests.platform.hub.measuring.test_renewal import (
     AGED,
     DEVICE,
@@ -291,14 +292,43 @@ def test_a_night_to_come_is_no_renewal(desk: Desk, seed: Seed, core: str) -> Non
     assert reasons(desk) == [["not_started"]]
 
 
-@pytest.mark.parametrize("state", ["open", "merged"])
-def test_a_result_is_told_only_while_it_waits_for_its_merge(desk: Desk, seed: Seed, core: str, state: str) -> None:
+@pytest.mark.parametrize(
+    ("pull", "why"),
+    [(("open", "develop"), "to_merge"), (("merged", "develop"), None), (("merged", "release"), "no_result")],
+)
+def test_a_result_is_told_until_it_is_merged_into_develop(
+    desk: Desk, seed: Seed, core: str, pull: tuple[str, str], why: str | None
+) -> None:
+    """One merged into another branch renews no row of develop."""
+    state, base = pull
     assert renewed(desk) == 1
     finish(desk, NOON + 10 * MINUTE)
     merged = {"merged_at": NOON + 20 * MINUTE} if state == "merged" else {}
-    seed.pull(core, 7, state=state, **merged)
-    assert warned(desk, NOON + 30 * MINUTE) == (1 if state == "open" else 0)
-    assert reasons(desk) == ([["to_merge"]] if state == "open" else [])
+    seed.pull(core, 7, state=state, base=base, **merged)
+    assert warned(desk, NOON + 30 * MINUTE) == (0 if why is None else 1)
+    assert reasons(desk) == ([] if why is None else [[why]])
+
+
+@pytest.mark.parametrize("verdict", ["fail", "pass"])
+def test_only_a_good_result_ends_the_warning_of_an_ignored_red_row(
+    desk: Desk, seed: Seed, core: str, verdict: str
+) -> None:
+    """The line of a run that failed again keeps the ignore, so its merge leaves the row red from the same moment on."""
+    assert renewed(desk) == 1
+    finish(desk, NOON + 10 * MINUTE)
+    seed.pull(core, 7, state="merged", merged_at=NOON + 20 * MINUTE)
+    ends = f"{RED:%Y-%m-%dT%H:%M:%SZ}"
+    line = {
+        "was": ran("long", "2026-12-30T02:00:00Z", "fail") + ends,
+        "becomes": ran("long", "2026-12-30T12:40:00Z", verdict) + (ends if verdict == "fail" else ""),
+        "verdict": verdict,
+    }
+    seed.run(
+        "UPDATE hub.measuring_row SET entry = 'long', was = %(was)s, becomes = %(becomes)s, verdict = %(verdict)s", line
+    )
+    ignored(seed, "long", "result = 'fail'")
+    assert warned(desk, NOON + 30 * MINUTE) == (1 if verdict == "fail" else 0)
+    assert reasons(desk) == ([["ignore_ends"]] if verdict == "fail" else [])
 
 
 def test_an_open_pull_request_that_repairs_a_row_is_named_before_it_is_too_old(
@@ -490,6 +520,54 @@ def test_the_look_waits_for_no_start_for_long(desk: Desk, seed: Seed, core: str)
         assert expiry.warn_waiting(context(desk, SOON)) == (0, True)
         assert time.perf_counter() - began < 5
     assert warned(desk, SOON) == 1
+
+
+def test_the_look_waits_for_no_table_for_long(desk: Desk, seed: Seed, core: str, migrated_db: HubDatabase) -> None:
+    """Also not before it knows its repositories, as while a release changes one of their tables."""
+    seed.run(UNSET, {})
+    with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("LOCK TABLE hub.core_list IN ACCESS EXCLUSIVE MODE")
+        began = time.perf_counter()
+        assert expiry.warn_waiting(context(desk, SOON)) == (0, True)
+        assert time.perf_counter() - began < 5
+    assert warned(desk, SOON) == 1
+
+
+def test_a_look_waits_for_one_held_repository_and_takes_it_last_the_next_time(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However many are held, each look holds the notification worker up for one wait, and the free one is told. The job
+    has a thread of its own and goes on through all."""
+    seed.run(UNSET, {})
+    [back] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    app = seed.repo(APP)
+    seed.branch(app, "develop", head_sha=SHA_A, lists_sha=SHA_A)
+    for repo in (str(back[0]), app):
+        lists(seed, repo, TESTS)
+        row(seed, repo, TESTS, "unit", at=RUN, result="pass")
+    with transaction(desk.hub.pool) as connection:
+        one, two, free = (found[1] for found in connection.execute(expiry._READ).fetchall())
+    asked, lock = list[UUID](), store.lock
+
+    def noted(connection: store.Connection, repo: UUID) -> None:
+        asked.append(repo)
+        lock(connection, repo)
+
+    monkeypatch.setattr(store, "lock", noted)
+
+    def look(*, passing: bool = False) -> tuple[tuple[int, bool], list[UUID]]:
+        asked.clear()
+        return expiry.warn_waiting(context(desk, SOON), passing=passing), list(asked)
+
+    with transaction(desk.hub.pool) as holder:
+        lock(holder, one)
+        lock(holder, two)
+        assert look() == ((0, True), [one])
+        assert look() == ((0, True), [two])
+        assert look() == ((1, True), [free, one])
+        assert look(passing=True) == ((0, True), [free, two, one])
+    assert look() == ((2, False), [free, two, one])
+    assert look() == ((0, False), [one, two, free])
 
 
 def test_a_look_that_met_a_lock_comes_again_by_itself(

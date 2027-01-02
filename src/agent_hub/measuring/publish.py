@@ -123,7 +123,7 @@ _CARRIED = (
     f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
     " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
-    " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
+    " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.base = 'develop' AND p.merged_at > %s END"
 )
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
@@ -428,15 +428,18 @@ def carried(
     *,
     since: datetime,
     merged: datetime,
+    good: bool = False,
 ) -> dict[Entry, int | None]:
     """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, with its
-    number, or only in one that was merged after `merged`, whose rows the hub may not have read yet, with None. A pull
-    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
-    carries nothing."""
+    number, or only in one that was merged into develop after `merged`, whose rows the hub may not have read yet, with
+    None. A pull request the hub does not know yet counts as open while its run ended after `merged`. A line that stays
+    out (`sound`) carries nothing; with `good` neither does one that fails (`rules.good`)."""
     names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
     asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
     found: dict[Entry, int | None] = {}
     for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
+        if good and not rules.good(lists.row_of(name, becomes)):
+            continue
         if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
             found[name, entry] = number or found.get((name, entry))
     return found

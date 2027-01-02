@@ -5,8 +5,9 @@
   (`agent_hub.measuring.standstill.moved`), right after the answer: the device's request sends the signal and no more,
   and a failure of the work is logged there and reaches neither the request nor its transaction. After what happened to
   the VM of a job it also takes the rows off the page that waited for it (`agent_hub.measuring.renewal.there`).
-- `measuring.rows` (`rules.ROWS`; `org_id`): an event changed what the renewal of the rows rests on: a list of develop
-  was read or refused, a pull request of a run moved, a run ended, or the lead time is another one.
+- `measuring.rows` (`rules.ROWS`; `org_id`, or the `job_id` of a VM a device refused): an event changed what the renewal
+  of the rows rests on: a list of develop was read or refused, a pull request of a run moved, a run ended, the lead time
+  is another one, or a VM that was to renew rows was refused. A refusal moves no run, so it is no `measuring.moved`.
 
 After either the same worker tells the admins of the rows that nothing renews in time any more
 (`agent_hub.measuring.expiry.warn_waiting`), so a warning that begins with an event does not wait for the next pass of
