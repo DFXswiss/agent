@@ -16,10 +16,19 @@ like the attempt of a main session:
   with its reason and its parent's device learns that no attempt follows (`refused`);
 - the same holds for a child whose start the hub ended because it did not come up (`stalled`,
   `agent_hub.failover.watchdog`, ADR-2928): `planned` takes the reason, which the attempt's first transition names;
+- and for a child whose start a restart of its device's runner cut off (`device_shutdown`, `SHUTDOWN`): the runner
+  that comes back fails every child it finds in a start state without a start task, all of them in one burst, and
+  none of them ran. `agent_hub.sessions.transitions.apply` asks `planned` for it unless the hub wanted the child
+  stopped (`stopping`), as the watchdog does for `stalled`. One more condition holds for this reason: the parent's
+  device announced `subagent.retry_reasons`, so its runner holds the parent's ping for a local child with this end
+  until the hub's decision is listed; an older runner pings at once, so for it the end stays the child's end. The
+  device that restarted is alive again and is a candidate like every other one; the attempt goes to another one
+  while one has room (`Plan.avoid`), as after the other two reasons. The outbox stores at most one such end per
+  transaction (`agent_hub.outbox.process.part_of`), so the attempts of a burst never share one;
 - the attempt is a new child session of the same parent, operation, depth, owner, profile, identity and models, whose
   `retry_of` names the **first** child of the chain - the session ID the parent holds - and whose first transition
-  `requested` carries the reason of the end before it, `capacity_exhausted` or `stalled` (audit `session.requested`
-  by the hub with that reason);
+  `requested` carries the reason of the end before it, `capacity_exhausted`, `stalled` or `device_shutdown` (audit
+  `session.requested` by the hub with that reason);
 - a review child of the second program (ADR-1882, `agent_hub.agents.review_child`) keeps what makes it one: its
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
   state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
@@ -131,6 +140,7 @@ from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     SUBAGENT_BESIDE,
     SUBAGENT_RETRY,
+    SUBAGENT_RETRY_REASONS,
     announced,
     other_announced,
     outdated_devices,
@@ -149,6 +159,9 @@ from agent_hub.usage import binding
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.sessions.child_retry")
 REASON = "capacity_exhausted"
+SHUTDOWN = "device_shutdown"
+"""The end of a start that a restart of its device's runner cut off (`agent_runner.subagents.controller`): the child
+was in a start state without a start task when the daemon came back, so nothing of it ran."""
 ENDING = ("stopping", "stopped", "failed")
 RECONCILE_HINT = "reconcile"
 """The hint that makes the parent's device read its device state now (`agent_hub.operations.remote.RECONCILE_HINT`;
@@ -358,13 +371,14 @@ class Plan:
     once every one is used up; its `needs` is the device feature it needs besides `runtime`, its `devices` those that
     open it."""
     avoid: str | None = None
-    """The device that refused the child, or never gave it a VM (`agent_hub.failover.watchdog`): the attempt goes to
-    another one while one has room (ADR-2928)."""
+    """The device that refused the child, never gave it a VM (`agent_hub.failover.watchdog`) or cut its start off by
+    a restart of its runner: the attempt goes to another one while one has room (ADR-2928)."""
     unusable: str | None = None
     """Why no combination is usable now (`quota`, `credential`, `no_device`): the attempt falls back with this
     reason (`start`)."""
     reason: str = REASON
-    """Why the child before it ended, the reason of the attempt's first transition: the refusal, or `stalled`."""
+    """Why the child before it ended, the reason of the attempt's first transition: the refusal, `stalled`, or
+    `device_shutdown` (`SHUTDOWN`)."""
 
     @property
     def keeps(self) -> bool:
@@ -376,8 +390,8 @@ def planned(
     connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, reason: str = REASON
 ) -> Plan | None:
     """The next attempt after the start of the child `session_id` of the locked task ended with `reason` - its device
-    refused it, or the hub ended a start that did not come up -, None when that ends the child (module docstring). Runs
-    before the end is stored."""
+    refused it, the hub ended a start that did not come up, or a restart of its device's runner cut the start off
+    (`SHUTDOWN`) -, None when that ends the child (module docstring). Runs before the end is stored."""
     if task.state == "closed":
         return None
     # a main session has no parent: no row (the parent of a child requested it, so it runs on a device)
@@ -394,6 +408,8 @@ def planned(
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
         return None  # an older runner does not follow the chain: the refusal ends the child as before
+    if reason == SHUTDOWN and not announced(connection, parent_device, SUBAGENT_RETRY_REASONS):
+        return None  # an older runner pinged the parent with this end already: it stays the child's end
     if not other_device(connection, task.wg_id, parent_device):
         return None  # no other device could ever take it: the child ends with its reason (Review 2 of #1310)
     attempts = cast(

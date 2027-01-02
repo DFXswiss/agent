@@ -2498,7 +2498,7 @@
         },
         "refused_children": {
           "type": "array",
-          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted, or whose start the hub ended because it did not come up (stalled, START-CONFIRMED), before they worked, listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
+          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted, whose start the hub ended because it did not come up (stalled, START-CONFIRMED), before they worked, and those their device ended with device_shutdown (a start a restart of its runner cut off; listed whether they worked or not, a child that worked always without an attempt), listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
           "items": {
             "type": "object",
             "properties": {
@@ -2516,6 +2516,16 @@
           },
           "minItems": 0,
           "maxItems": 10000
+        },
+        "retry_reasons": {
+          "type": "array",
+          "description": "SUBAGENT-RETRY: the reasons of a child's end that the hub follows with an attempt while the child never worked (capacity_exhausted, stalled, device_shutdown of a start a restart of its device's runner cut off; a later hub may name more). The runner holds the parent's ping of a local child that never started and ended with one of them until refused_children names the hub's decision. Sent only to a device that announced subagent.retry_reasons. Absent: an older hub, which decides for capacity_exhausted and stalled alone, or a device without the feature",
+          "items": {
+            "$ref": "../common.json#/$defs/error_code"
+          },
+          "uniqueItems": true,
+          "minItems": 0,
+          "maxItems": 16
         },
         "ci_placements": {
           "type": "array",

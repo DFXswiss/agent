@@ -42,7 +42,13 @@ extension point `<area>/device_state.py:SECTION`).
 - `refused_children` (SUBAGENT-RETRY), only to a device that announced `subagent.retry`: the children of its sessions
   that have not ended that a device refused for capacity before they worked, each with the hub's next attempt or
   without one (`agent_hub.operations.remote.refused`), so the parent's device learns the hub's decision instead of
-  waiting - as long as the parent lives, also when the device reads its state only much later.
+  waiting - as long as the parent lives, also when the device reads its state only much later. Listed the same way
+  are the children whose start the hub ended `stalled`, and every child its device ended `device_shutdown` (a start
+  a restart of the runner cut off; `agent_hub.operations.remote.REFUSED_SQL`).
+- `retry_reasons` (SUBAGENT-RETRY), only to a device that announced `subagent.retry_reasons`: the reasons of a
+  child's end the hub decides an attempt for (`agent_hub.operations.remote.RETRY_REASONS`), a constant of this hub read
+  from no table. The runner holds the parent's ping of a local child that never started and ended with one of them
+  until `refused_children` names the hub's decision (`agent_runner.subagents.retries.reasons`).
 """
 
 from __future__ import annotations
@@ -52,7 +58,7 @@ from typing import Any
 
 from agent_hub.automerge import mergerules
 from agent_hub.db.kept import Read
-from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.device.features import SUBAGENT_RETRY, SUBAGENT_RETRY_REASONS
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import (
     FINDING_CLASSES,
@@ -153,6 +159,7 @@ def _self_merge(request: StateRequest) -> dict[str, Any]:
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     follows = request.announced(SUBAGENT_RETRY)
+    names = follows and request.announced(SUBAGENT_RETRY_REASONS)
     return {
         "limits": {
             "api": API,
@@ -184,6 +191,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
+        # the reasons the hub decides an attempt for, only to a runner that takes them from here: it holds the
+        # parent's ping of a local child that ended with one of them until `refused_children` names the decision
+        "retry_reasons": list(remote.RETRY_REASONS) if names else OMIT,
     }
 
 
@@ -193,4 +203,4 @@ def lists(request: StateRequest) -> tuple[Read, ...]:
     return remote.listing_read(request.device_id, request.now), remote.refused_read(request.device_id)
 
 
-SECTION = Section(("limits", "remote_children", "refused_children"), provide, lists, _ahead)
+SECTION = Section(("limits", "remote_children", "refused_children", "retry_reasons"), provide, lists, _ahead)

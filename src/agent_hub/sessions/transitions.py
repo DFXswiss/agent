@@ -47,7 +47,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14) - for a child
    session that never worked `agent_hub.sessions.child_retry` decides and creates its next attempt on another device
-   the same way (the owner's order of 2026-12-15); a `failed`
+   the same way (the owner's order of 2026-12-15), and so for a child that never worked whose start a restart of its
+   device's runner cut off (`device_shutdown`) and that the hub did not want stopped (`_child_reason`); a `failed`
    for want of a model access (`agent_hub.sessions.model_kinds.REASONS`) gets the same attempt when a credential of the
    owner that serves the session arrived while the start ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the
    owner's next write of such a credential creates it); a
@@ -109,6 +110,7 @@ from agent_hub.sessions.derive import (
     STARTUP,
     STATES,
     STOPPED,
+    STOPPING,
     SUSPENDED,
     WORKING,
     resync_step,
@@ -664,11 +666,13 @@ def apply(
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, now) if state == FAILED else (None, "", (False, None), None)
     )
-    # a child a device refused for capacity: its next attempt on another device (`agent_hub.sessions.child_retry`)
+    # a child a device refused for capacity, or whose start a restart of its device's runner cut off: its next attempt
+    # (`agent_hub.sessions.child_retry`)
+    again_for = _child_reason(session, state, checked) if attempt is None and plan is None else None
     child = (
-        child_retry.planned(connection, task, session.id, received_at)
-        if state == FAILED and checked == retry.REASON and attempt is None and plan is None
-        else None
+        None
+        if again_for is None
+        else child_retry.planned(connection, task, session.id, received_at, reason=again_for)
     )
     record(
         connection,
@@ -735,6 +739,21 @@ def _follow(
         )
     if state == IDLE:
         rebalance.after_turn(connection, task, session, after_turn, effects)
+
+
+def _child_reason(session: SessionRow, state: str, reason: str | None) -> str | None:
+    """The reason `agent_hub.sessions.child_retry.planned` is asked with for the end `state` with `reason` of
+    `session`, None when the end asks for no attempt of a child: `capacity_exhausted` of a device without room, and
+    `device_shutdown` of a start a restart of the runner cut off, unless the hub wanted the session stopped before
+    (`stopping`) - the condition `agent_hub.failover.watchdog` holds for `stalled`. Whether the session is a child
+    that never worked, and everything else, `planned` decides."""
+    if state != FAILED:
+        return None
+    if reason == retry.REASON:
+        return retry.REASON
+    if reason == child_retry.SHUTDOWN and session.state != STOPPING:
+        return child_retry.SHUTDOWN
+    return None
 
 
 def _next(

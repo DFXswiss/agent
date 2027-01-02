@@ -331,6 +331,14 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+SUBAGENT_RETRY_REASONS = "subagent.retry_reasons"
+"""The runner takes the reasons of a child's end that the hub follows with an attempt from the device state
+(`retry_reasons`, contracts/changes/SUBAGENT-RETRY.md, `agent_runner.subagents.retries.reasons`): for a local child
+that never started and ended with one of them it holds the parent's ping until the hub's decision is listed in
+`refused_children`, whatever the reason is. The hub sends the list only to such a device, and plans an attempt for a
+reason beyond `capacity_exhausted` and `stalled` - a start a restart of the runner cut off, `device_shutdown` - only
+for a parent whose device announced it (`agent_hub.sessions.child_retry.planned`): an older runner pings the parent
+with the child's end at once and would then see an attempt the parent no longer expects."""
 ADMIN_PRIVATE = "model.admin_private"
 """The runner admits an access order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, by its own verified logs, while the device state names
@@ -456,7 +464,7 @@ contracts/changes/ADR-1027-child-program.md) and starts the child on that agent 
 to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
 only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
 first program on the other one's access."""
-MAX_FEATURES = 80
+MAX_FEATURES = 88
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -619,7 +627,13 @@ configured central executor.
 
 Since `browser.operate` (ADR-5285) every runner announces one more: counted as `test_features.py` does, the largest
 valid announcement is 79 tokens, so the next feature has to raise the bound. The token sorts early and stays; a hub of
-72 or less cuts one more token for it, only of a fully configured central executor."""
+72 or less cuts one more token for it, only of a fully configured central executor.
+
+Since `subagent.retry_reasons` (contracts/changes/SUBAGENT-RETRY.md, "A start a restart cut off") every runner
+announces one more, so the largest valid announcement is 80 tokens. A hub of 80 keeps them all and has no room for
+another one, so the bound rises to 88 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value,
+and `devices[].features` takes 88. The token sorts before `subscriptions`; a hub of 72 or less cuts one more token for
+it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
