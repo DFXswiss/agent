@@ -2045,6 +2045,27 @@ def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection
     assert stored_ci(writer, "branch") == ("failure", {"failure": 1, "success": 1})
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["named", "left out"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_re_run_counted_beside_a_newer_pass_still_replaces_the_older_failure(
+    writer: Connection, kind: str, named: bool
+) -> None:
+    """Review 1 of #5836: the read that asked at 5 counted the running 40 beside the passed 41 of `CI`. The failed 39 of
+    `Nightly` showed beside both in the branch's read that asked at 1 and is written last. Of a pull request an earlier
+    read writes nothing after a later one."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("Nightly", "Vendor", "success", 501), kind="check_suite")
+    deliver(writer, 2, 39, "failure", VENDOR, at=1050, later=3, suite=501)
+    deliver(writer, 3, 40, None, VENDOR, at=1060, later=4)
+    running = graphql.Check("check_run", "build", "", "in_progress", None, 40, at(1060), None)
+    passed = graphql.Check("check_run", "build", "CI", "completed", "success", 41, None, None)
+    read_head(writer, repo, kind, named=(running, passed), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1, "success": 1})
+    last = (nightly("completed", "failure", 39),) if named else ()
+    read_head(writer, repo, "branch", named=last, now=FIXED_NOW + timedelta(seconds=1))
+    assert stored_ci(writer, "branch") == ("pending", {"pending": 1, "success": 1})
+
+
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_run_renamed_after_github_was_asked_is_no_pair_under_its_new_name(writer: Connection, kind: str) -> None:
     """Review 1 of #5233: the answer names 39 and 41 as `build`; a delivery called 41, which stands apart, `lint`."""
