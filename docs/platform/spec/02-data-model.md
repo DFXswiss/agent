@@ -3154,7 +3154,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`,
     `pull_id` NULL (GitHub's ID of the pull request a `created` or `adopted` row named, check `core_pull_task_pull_id_check`; migration `20261231054500_core_pull_task_pull_id`, ADR-695 addendum of 2026-12-31:
-    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time and author's login, without one only by the times, `at` being the hub's receive time of the end, and never when it names another ID than `core_pull.github_id` (addendum of 2027-01-02, which names the gap that stays); a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
+    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time and author's login, without one only by the times, `at` being the hub's receive time of the end,
+    and never when it names another ID than `core_pull.github_id` (addendum of 2027-01-02, which names the gap that stays); a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
     A row that makes the rule name a task sets `core_pull.claimed` of its pull request (trigger `core_pull_task_claims`); closing or reopening a task sets it anew for its working rows (trigger `task_core_pull_claims`).
