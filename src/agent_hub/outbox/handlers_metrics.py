@@ -544,6 +544,7 @@ def _tell_reachable(device: UUID) -> None:
 
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
+    item.unwritten = True  # the checks of `owners` and `check_entity` only read
     known = owners(item, body)
     claims: dict[str, tuple[UUID, str]] = {}
     checked: dict[CheckKey, bool] = {}
@@ -564,6 +565,7 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
                 *(getattr(sample, name) for name in COLUMNS),
             )
         )
+    item.unwritten = False
     rows = hold(item, known, checked, rows)
     newest: dict[tuple[str, str], tuple[Any, ...]] = {}
     for row in rows:
