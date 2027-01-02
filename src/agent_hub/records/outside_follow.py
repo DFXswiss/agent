@@ -27,6 +27,8 @@ from `agent_hub.merging.requests`, and both writers above load it when they run.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
@@ -91,10 +93,21 @@ class Settled(NamedTuple):
 
     ended: list[UUID]
     """The rows whose hold it ended."""
-    followed: list[UUID]
-    """The rows whose `by_person` it wrote again."""
     left: frozenset[UUID]
     """The rows that still have to follow (`LEFT`)."""
+
+
+Written = Callable[[Iterable[UUID]], None]
+"""Names the rows a transaction has written, called in it right before its commit."""
+Change = Callable[[], AbstractContextManager[Written]]
+"""Opens around a transaction of its own and gives its `Written`; an error that leaves it says that nothing of it was
+kept."""
+
+
+@contextmanager
+def unnamed() -> Iterator[Written]:
+    """The `Change` of a caller that does not ask which rows were written."""
+    yield lambda _rows: None
 
 
 def follow(connection: Any, org: UUID | None) -> list[UUID]:
@@ -110,20 +123,21 @@ def still(pool: Any, org: UUID) -> frozenset[UUID]:
         return frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
 
 
-def settle(pool: Any, org: UUID) -> Settled:
+def settle(pool: Any, org: UUID, change: Change = unnamed) -> Settled:
     """End the holds of `org` whose reason is gone and let who can merge the others follow, each transaction announced
-    after its commit, until one leaves nothing beyond its limits."""
+    after its commit, until one leaves nothing beyond its limits. Each names its rows to `change`, a row whose hold
+    ended and whose `by_person` was written again in the same one once."""
     ended: list[UUID] = []
-    followed: list[UUID] = []
     while True:
-        with outside_hold.announced(pool, follow=False) as connection:
+        with change() as written, outside_hold.announced(pool, follow=False) as connection:
             released = [
                 [row[0] for row in connection.execute(statement, {"org": org}).fetchall()]
                 for statement in (requests.RELEASE, ADMIT)
             ]
             other = follow(connection, org)
-        ended += [row for rows in released for row in rows]
-        followed += other
+            over = [row for rows in released for row in rows]
+            written(dict.fromkeys([*over, *other]))
+        ended += over
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break
-    return Settled(ended, followed, still(pool, org))
+    return Settled(ended, still(pool, org))
