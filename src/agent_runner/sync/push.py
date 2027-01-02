@@ -549,22 +549,26 @@ class Pusher:
                 await conn.commit()
                 pushed = await outbox.pushed_origin_seq(conn)
                 assert pushed is not None
-            pushed = await outbox.pass_unproven(conn, pushed)
-            await self._questions(conn, pushed)
-            try:
-                await self._release(conn)
-                batch = await self._walk(conn, pushed)
-                while batch.unsealable is not None:
-                    await self._hold(conn, batch.unsealable)
-                    pushed = await outbox.pass_unproven(conn, pushed)
+            passed = await outbox.pass_unproven(conn, pushed)
+            batch = _Batch()
+            if not passed:
+                await self._questions(conn, pushed)
+                try:
+                    await self._release(conn)
                     batch = await self._walk(conn, pushed)
-            except CryptoError:
-                corrupt = True
-            else:
-                corrupt = False
-            if corrupt:
-                await conn.rollback()
-                raise await self._fail(CORRUPT)
+                    while batch.unsealable is not None and not passed:
+                        await self._hold(conn, batch.unsealable)
+                        passed = await outbox.pass_unproven(conn, pushed)
+                        batch = _Batch() if passed else await self._walk(conn, pushed)
+                except CryptoError:
+                    corrupt = True
+                else:
+                    corrupt = False
+                if corrupt:
+                    await conn.rollback()
+                    raise await self._fail(CORRUPT)
+        if passed:
+            raise await self._stop(UNPROVEN)  # stored with the position above; nothing behind it was sent
         self._acked, self._unsaved = None, False  # committed with the batch
         return pushed, batch
 
@@ -646,8 +650,8 @@ class Pusher:
 
     async def _fail(self, code: str, reason: str | None = None) -> SyncFatal:
         """Stop until an operator clears the marker. That settles every question, but for `UNSETTLED`, which keeps
-        them, and `UNPROVEN`, which tells the operator of every number that is open and keeps them (`_keep_open`)."""
-        self.fatal, first = code, self._asked
+        them."""
+        self.fatal = code
         # the store has both (`_questions`) and is read again once the marker is cleared, also for the flush when this
         # process ends, and when only the confirmation of this commit is lost
         self._asked = self._narrowed = None
@@ -655,32 +659,32 @@ class Pusher:
         self._answers = []
         self._row, self._given, self._late, self._slow = 0, 0, 0, False
         async with self.pool.connection() as conn:
-            if reason == UNPROVEN:
-                await outbox.order_lock(conn)  # an item written meanwhile is named or gets a number behind the range
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
             if reason != UNSETTLED:
                 await outbox.settle(conn)
-            if reason == UNPROVEN and first is not None:
-                await self._keep_open(conn, first)
         self._acked = None
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
         return SyncFatal(code)
 
-    async def _keep_open(self, conn: Any, first: int) -> None:
+    async def _keep_open(self, first: int) -> None:
         """Log and keep which items nothing proves anything about: from `first` to the last one written so far, as far
         as the hub's position reaches; an item written later gets a number behind that (`outbox.UNPROVEN`). Logged
-        before the commit, whose confirmation may get lost. The caller holds the outbox lock."""
-        found = await outbox.kinds(conn, first, self._hub_at)
-        through = first
-        for _kind, _count, highest in found:
-            through = max(through, highest)
-        items = ",".join(f"{kind}:{count}" for kind, count, _highest in found)
-        self.line(f"conflict_range from={first} to={through} hub={self._hub_at} items={items}")
-        await outbox.set_unproven(conn, self._hub_at)
+        before the commit, whose confirmation may get lost: then the store is read again (`_questions`)."""
+        self._asked_read = False
+        async with self.pool.connection() as conn:
+            await outbox.order_lock(conn)  # an item written meanwhile is named or gets a number behind the range
+            found = await outbox.kinds(conn, first, self._hub_at)
+            through = first
+            for _kind, _count, highest in found:
+                through = max(through, highest)
+            items = ",".join(f"{kind}:{count}" for kind, count, _highest in found)
+            self.line(f"conflict_range from={first} to={through} hub={self._hub_at} items={items}")
+            await outbox.set_unproven(conn, self._hub_at)
+        self._asked_read, self._open = True, self._hub_at
 
     def _body(self, batch: _Batch) -> dict[str, Any]:
         """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when that
@@ -861,9 +865,11 @@ class Pusher:
 
     async def _unproven(self, origin_seq: int) -> PushOutcome:
         """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
-        if self._met == outbox.UNMET:
-            return self._taken(origin_seq, UNPROVEN)
-        raise await self._stop(UNPROVEN)
+        if self._met != outbox.UNMET:
+            if origin_seq > self._open:
+                await self._keep_open(origin_seq)
+            self.line(f"item_unproven origin_seq={origin_seq} item_kind={resync.RUNTIME}")
+        return self._taken(origin_seq, UNPROVEN)
 
     async def _stop(self, reason: str) -> SyncFatal:
         """A conflict nothing settles: the outbox stops for an operator (`_fail`)."""
@@ -966,11 +972,10 @@ class Pusher:
             # the hub may have been restored since its last answer, and may have taken the item from a late push
             self.line(f"position_late origin_seq={first}")
             return PushOutcome(more=True)
-        target = self._behind(hub_last)
         if reason is None:
             async with self.pool.connection() as conn:
                 try:
-                    lost = await outbox.adopt_after_loss(conn, self.storage_key, target)
+                    lost = await outbox.adopt_after_loss(conn, self.storage_key, hub_last)
                 except CryptoError:
                     await conn.rollback()
                     lost, corrupt = None, True
@@ -981,23 +986,18 @@ class Pusher:
             reason = "not_contiguous" if lost is None else None
         if reason is not None:
             raise await self._stop(reason)
-        # with the hub further on, an item written since a lost repair may meet one more conflict
-        self.conflict_repairable = target < hub_last
+        self.conflict_repairable, open_range = False, self._open > 0
         self._asked, self._narrowed, self._open = None, None, 0
         self.reseal.clear()  # numbers moved: a pending reseal named an item that has another number now
-        self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={target} lost={lost}\n")
+        self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={hub_last} lost={lost}\n")
         self.log.flush()
+        if open_range:
+            raise await self._stop(UNPROVEN)  # the marker is stored with the new numbers, before any of them is sent
         return PushOutcome(more=True)
-
-    def _behind(self, hub_last: int) -> int:
-        """The position the items follow in a repair: the hub's, or the one kept at a stop for a missing receipt
-        (`outbox.UNPROVEN`) while an item up to it is open. Nothing behind that one was sent before, unless a power cut
-        took this very repair: then the items get the numbers again under which the hub may have them already."""
-        return min(hub_last, self._open or hub_last)
 
     async def _conflict_reason(self, pushed: int, first: int) -> tuple[str | None, int]:
         """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
-        if not self.conflict_repairable:
+        if not self.conflict_repairable and not self._open:  # with a range open the outbox stops anyway
             return "after_answer", 0
         if first != pushed + 1:
             return "not_contiguous", 0
@@ -1008,7 +1008,7 @@ class Pusher:
             raise HubTransportError("position_unconfirmed")
         if last < first:
             return "hub_behind", last
-        if self._behind(last) - pushed > LOSS_LIMIT:
+        if last - pushed > LOSS_LIMIT:
             return "too_far", last
         return None, last
 

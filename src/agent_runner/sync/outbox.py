@@ -90,6 +90,7 @@ CHANNEL = "runner_outbox"
 PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
+CONFLICT = "origin_seq_conflict"
 ASKED = "outbox_asked"
 """The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> <word>` (`asked`)."""
 MET, SUSPECTED, UNMET = "first", "check", "back"
@@ -512,15 +513,19 @@ async def set_unproven(conn: AsyncConnection[Any], hub: int) -> None:
     await set_state(conn, UNPROVEN, str(hub))
 
 
-async def pass_unproven(conn: AsyncConnection[Any], pushed: int) -> int:
-    """`pushed_origin_seq`, moved on to the position of a stop for a missing receipt once no item up to it is left to
-    push: the hub has others under the numbers in between, and the next item follows that position."""
+async def pass_unproven(conn: AsyncConnection[Any], pushed: int) -> bool:
+    """End a range nothing is proven about (`UNPROVEN`) once no item of it is left to push: the hub's position then
+    counts as pushed, since the hub has others under the numbers in between, and the outbox stops for an operator. All
+    of it is one commit, so every item has the number it keeps before anything behind the range is sent. True then."""
+    if await get_state(conn, UNPROVEN) is None:
+        return False
     hub = await unproven(conn, pushed)
-    if not hub or await kinds(conn, pushed + 1, hub):
-        return pushed
+    if hub and await kinds(conn, pushed + 1, hub):
+        return False
     await acknowledge(conn, hub)
     await delete_state(conn, UNPROVEN)
-    return hub
+    await set_state(conn, FATAL, CONFLICT)
+    return True
 
 
 async def kinds(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[str, int, int]]:
@@ -674,8 +679,8 @@ async def due(conn: AsyncConnection[Any]) -> bool:
         "WITH state AS (SELECT (SELECT value::bigint FROM runner.sync_state WHERE key = %s) AS pushed)"
         " SELECT pushed IS NULL OR EXISTS (SELECT 1 FROM runner.outbox WHERE origin_seq > pushed)"
         " OR EXISTS (SELECT 1 FROM runner.outbox_held)"
-        " OR EXISTS (SELECT 1 FROM runner.sync_state WHERE key = %s) FROM state",
-        (PUSHED, FATAL),
+        " OR EXISTS (SELECT 1 FROM runner.sync_state WHERE key = ANY(%s)) FROM state",
+        (PUSHED, [FATAL, UNPROVEN]),
     )
     row = await cur.fetchone()
     assert row is not None
@@ -769,6 +774,8 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(hub_last))
+    if await unproven(conn, pushed):
+        await set_state(conn, FATAL, CONFLICT)  # with the new numbers, so none of them is sent before (`UNPROVEN`)
     await forget_questions(conn)
     await _renumbered(conn)  # the shift is at least 1: `hub_last > pushed` above
     alert = {
