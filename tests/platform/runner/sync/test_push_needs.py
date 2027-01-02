@@ -1175,8 +1175,8 @@ def test_every_state_of_a_range_charges_no_item_twice(
 ) -> None:
     """The table of 05-runner.md section 2.3: after every commit from the conflict to the last acknowledgement the
     runner ends, and the store has that commit or only an earlier one, while the hub goes on with all it got. No
-    measurement is ever charged twice, the log names the item of each one that is not charged, and both together are
-    the running time of each session and day."""
+    measurement is ever charged twice, the log names the item of each one that is not charged while the hub has its
+    receipts, and both together are the running time of each session and day."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -1216,6 +1216,9 @@ def test_every_state_of_a_range_charges_no_item_twice(
                     if receipts == "all-deleted":  # an hour passed: a number the hub gave to another item says nothing
                         for tick in ticks_of(new):
                             left.pop(tick, None)
+                        if older and later > at:  # nor does the older hub that has only the first measurement of one
+                            begun = {number for tick, number in (await in_store(env)).items() if tick in charged}
+                            left = {tick: number for tick, number in left.items() if number not in begun}
                     log = env.log()[: had.logged] + env.log()[before:]
                     assert set(left.values()) <= named(log), case
                     proven = at == later or (at >= closed and not older)  # else which ticks followed may be lost

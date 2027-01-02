@@ -752,6 +752,7 @@ Steps (each idempotent):
   When the process ends before that push and the receipt goes too, no later process knows of the conflict, and the item stays uncharged.
   When only the confirmation of the commit that divides an item is lost, the store says whether it happened: the item goes on as a divided one, or is asked for again.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
+  The log names the item (`runtime_taken … as=first`) while the hub has its receipt; once that is gone as well, the item is `replayed` without a name.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
