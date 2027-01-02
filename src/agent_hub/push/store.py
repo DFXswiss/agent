@@ -148,6 +148,19 @@ def unread(connection: Any, user: UUID) -> int:
     return int(found[0])
 
 
+def counted(connection: Any, user: UUID) -> tuple[int, int]:
+    """`unread`, and when it was counted: microseconds of the database's clock at the start of the transaction, which is
+    before the count reads anything. Every change of the count is followed by one counted in a transaction that began
+    after its commit, so of two counts the one with the later time is right, in whatever order they arrive. Call it in
+    a transaction that has changed nothing."""
+    found = connection.execute(
+        "SELECT count(*), (extract(epoch FROM transaction_timestamp()) * 1000000)::bigint FROM hub.notification"
+        " WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL",
+        (user,),
+    ).fetchone()
+    return int(found[0]), int(found[1])
+
+
 def used(connection: Any, subscription_id: UUID, now: datetime) -> None:
     """The push service accepted a message for the subscription."""
     connection.execute("UPDATE hub.push_subscription SET last_used_at = %s WHERE id = %s", (now, subscription_id))
