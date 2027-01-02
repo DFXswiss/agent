@@ -643,7 +643,7 @@ class Named:
             waits.append((row[0] - at).total_seconds())
         wait = max(0.0, min([INTERVAL_SECONDS, *waits]))
         ARMED_AT[0] = at + timedelta(seconds=wait)
-        if waits:
+        if wait < INTERVAL_SECONDS:  # a time no earlier than the period is the period the loop waits anyway
             next_pass(NAMED_NAME, wait)
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:

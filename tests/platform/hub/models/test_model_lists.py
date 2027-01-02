@@ -11,7 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -1343,6 +1343,11 @@ def test_the_wait_for_a_time_a_row_names_is_what_is_left_of_it_when_the_pass_end
     assert asked == [(lists.NAMED_NAME, 0.0)]
 
 
+def _waiting(job: lists.Named) -> tuple[Names, datetime | None]:
+    """What waits behind the batch in flight, and since when."""
+    return job.waiting, job.waiting_asked
+
+
 def test_names_that_arrive_while_a_batch_is_in_flight_wait_as_the_next_batch(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1382,7 +1387,7 @@ def test_names_that_arrive_while_a_batch_is_in_flight_wait_as_the_next_batch(
     assert _pass(keys, job) == 0
     assert sorted(computed) == mine
     assert (job.names, job.asked) == (Names(users=strangers), keys.hub.clock())
-    assert (job.waiting, [job.waiting_asked]) == (Names(), [None])
+    assert _waiting(job) == (Names(), None)
     assert asked == [(lists.NAMED_NAME, 0.0)] * (len(mine) + 1)
     # and that batch ends with the pass that finds none of it
     assert _pass(keys, job) == 0
