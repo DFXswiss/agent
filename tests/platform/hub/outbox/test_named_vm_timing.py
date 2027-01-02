@@ -35,6 +35,15 @@ CALLS = 50
 SESSIONS = 20
 
 
+def judge(name: str, seen: list[float], figures: timing.Timings, needed: str) -> None:
+    """Print the figures of a form with its slowest statement; the form ran the statement `needed`."""
+    print(_figures(f"POST /v1/device/outbox {name}", seen))
+    ran = [one for one in figures.snapshot().statements if one.owner.endswith("/v1/device/outbox")]
+    slowest = max(ran, key=lambda one: one.largest)
+    print(f"  slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:100]!r}")
+    assert timing.shape_of(needed).digest in {one.shape.digest for one in ran}
+
+
 @pytest.mark.timing
 def test_the_reports_about_a_named_vm_hold_the_bound(history: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:
     outbox = history
@@ -93,7 +102,7 @@ def test_the_reports_about_a_named_vm_hold_the_bound(history: Outbox, monkeypatc
         "session_transition, another VM": (not_ordered, SHOWN_SQL),
         "session_transition, another VM again": (again, SHOWN_SQL),
     }
-    over = {}
+    slowest = {}
     for name, (form, needed) in forms.items():
         form()  # warm
         form()
@@ -101,14 +110,9 @@ def test_the_reports_about_a_named_vm_hold_the_bound(history: Outbox, monkeypatc
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         seen = [form() for _call in range(CALLS)]
-        print(_figures(f"POST /v1/device/outbox {name}", seen))
-        ran = [one for one in figures.snapshot().statements if one.owner.endswith("/v1/device/outbox")]
-        slowest = max(ran, key=lambda one: one.largest)
-        print(f"  slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:100]!r}")
-        assert timing.shape_of(needed).digest in {one.shape.digest for one in ran}
-        if max(seen) > BOUND_SECONDS:
-            over[name] = f"{max(seen) * 1000:.1f} ms"
-    assert not over, over
+        judge(name, seen, figures, needed)
+        slowest[name] = max(seen)
+    assert {name: seconds for name, seconds in slowest.items() if seconds > BOUND_SECONDS} == {}
     # one row for each new VM and for each of the two known ones, however often they were reported
     shown = outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = %s", NOT_ORDERED)
     assert shown == [(CALLS + 2 + len(known),)]

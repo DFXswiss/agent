@@ -177,8 +177,8 @@ DEVICE_STATEMENT = _statement(
 statement: `STATEMENT` of every device, `DEVICE_STATEMENT` of one (`device`). The VMs come by `vm_wg`, their sessions by
 `session_vm_occupying` and `session_vm_suspended`, the refusals by `session_named_failed`, the pending sessions by
 `session_vm_pending`, those of a VM that went away by `session_named_next`. The samples of the sessions of one device
-come by the primary key of `metric_latest`, those of every device from its fresh rows read once (`metric_latest_recent`): thousands of single probes by a text key took more
-than half of the statement. Their upper bound `infinity` excludes nothing: with a lower bound alone the plan for all
+come by the primary key of `metric_latest`, those of every device from its fresh rows read once
+(`metric_latest_recent`): thousands of single probes by a text key took more than half of the statement. Their upper bound `infinity` excludes nothing: with a lower bound alone the plan for all
 values, which a registration takes (`agent_hub.operations.rehearsal.KEEP_PLANS`), expects a third of the table and may
 read it whole, as in `agent_hub.central.device_state.ROUTED`. They are one object by session ID, built once, and each
 session looks its own sample up by the key: joined as rows, a plan that expected too few of them compared every session
@@ -189,7 +189,8 @@ transition to `vm_ready`, so only a session before that state has none."""
 @dataclass(frozen=True)
 class OnWay:
     """A session on its way to the VM the hub named for it (`agent_hub.scheduler.vmnames`), which is made or restarted
-    for it: one placed on a device whose VM is not known yet and that joins no running one, or one whose VM went away."""
+    for it: one placed on a device whose VM is not known yet and that joins no running one, or one whose VM went
+    away."""
 
     vm_id: str
     program: str
@@ -266,6 +267,17 @@ def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str], resting: list[s
     )
 
 
+def _coming(bodies: list[Mapping[str, Any]], following: bool) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """By VM the programs of the sessions on their way to it, which take its room there, and of the suspended ones that
+    come back to it (`_vm`); with `following` those take room as well. `read` looks up the live VMs alone."""
+    joining: dict[str, list[str]] = {}
+    resting: dict[str, list[str]] = {}
+    for body in bodies:
+        there = resting if body["rests"] and not following else joining
+        there.setdefault(body["join"] or body["named"], []).append(body["program"])
+    return joining, resting
+
+
 def read(
     connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | str | None = None, following: bool = False
 ) -> Found:
@@ -277,33 +289,21 @@ def read(
         {"wg": wg_id, "device": device, "fresh": now - FRESH, "refused": now - REFUSED_FOR, "await": now - AWAIT},
     ).fetchall()
     found = Found(per_task=any(body["per_task"] for _device, _vm_id, body in rows))
-    live = {vm_id for _device, vm_id, _body in rows if vm_id is not None}
-    joining: dict[str, list[str]] = {}
-    resting: dict[str, list[str]] = {}
+    waiting = [(device_id, body) for device_id, vm_id, body in rows if vm_id is None]
+    joining, resting = _coming([body for _device, body in waiting], following)
     late: set[tuple[str, str]] = set()
-    named: list[tuple[str, Mapping[str, Any]]] = []
-    for device_id, vm_id, body in rows:
-        if vm_id is not None:
+    for device_id, body in waiting:
+        if body["follows"] or body["join"] is not None:
             continue
-        if body["follows"]:
-            named.append((device_id, body))
-            if body["named"] in live:
-                there = resting if body["rests"] and not following else joining
-                there.setdefault(body["named"], []).append(body["program"])
-        elif body["join"] is not None:
-            joining.setdefault(body["join"], []).append(body["program"])
-        else:
-            programs = found.awaiting.setdefault(device_id, {})
-            programs[body["program"]] = programs.get(body["program"], 0) + 1
-            if body["late"]:
-                late.add((device_id, body["program"]))
-            if body["named"] is not None:
-                named.append((device_id, body))
-                if body["named"] in live:  # the VM made or restarted for it is known by now: it takes its room there
-                    joining.setdefault(body["named"], []).append(body["program"])
+        programs = found.awaiting.setdefault(device_id, {})
+        programs[body["program"]] = programs.get(body["program"], 0) + 1
+        if body["late"]:
+            late.add((device_id, body["program"]))
     for device_id, program in late:
         del found.awaiting[device_id][program]  # the VM on its way did not come: nobody joins it any more
-    for device_id, body in named:
+    for device_id, body in waiting:
+        if body["join"] is not None or body["named"] is None:
+            continue
         overdue = not body["follows"] and (device_id, body["program"]) in late
         found.on_way.setdefault(device_id, []).append(
             OnWay(body["named"], body["program"], str(body["task"]), late=overdue, usable=bool(body["usable"]))

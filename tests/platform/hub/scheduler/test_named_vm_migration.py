@@ -1,5 +1,5 @@
-"""MIG-01 for migration 20270102163000_session_named_vm: the open sessions of before get the VM they are on, else the one
-they were named for, and none of another device or workgroup."""
+"""MIG-01 for migration 20270102163000_session_named_vm: the open sessions of before get the VM they are on, else the
+one they were named for, and none of another device or workgroup."""
 
 from __future__ import annotations
 
