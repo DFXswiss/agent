@@ -748,13 +748,21 @@ def test_a_merge_without_its_commit_is_read_again_while_a_merge_request_waits_fo
         reader = Reader({"repository": {"guard": None, "pullRequest": pull}})
         return asyncio.run(outside_read.read_due(context(ops, on), reader, scope, outside_read.Budget()))
 
+    def due_in() -> float:
+        now = ops.hub.clock()
+        found = outside_read.next_due(context(ops, on), scope, now, now + timedelta(hours=1))
+        seconds: float = (found - now).total_seconds()
+        return seconds
+
     found = "SELECT state, facts ->> 'merge_commit' FROM hub.pull_record_pull"
     assert reads(None) == 1
     assert ops.desk.rows(found) == [("merged", None)]
     assert reads(None) == 0  # nobody waits for it
+    assert due_in() == 3600.0  # so no pass is asked for it either
     now = ops.hub.clock()
     ops.desk.execute(WAITS_FOR_THE_COMMIT, uuid7(), now, now)
     assert reads(None) == 1
+    assert due_in() == outside_read.READ_SECONDS
     ops.hub.clock.advance(outside_read.RECENT_SECONDS)
     assert reads(None) == 0  # not for ever
     ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s, read_at = %s", ops.hub.clock(), ops.hub.clock())

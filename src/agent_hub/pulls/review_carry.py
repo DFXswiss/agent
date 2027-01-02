@@ -876,7 +876,7 @@ async def judge_outside(context: Any, app: GitHubApp | None, scope: Any, pace: P
     the installation's `scope` (`github_access.Scope`); how many reviews were carried over. A carried review may finish
     a head without any check, so it wakes the job that holds such a head, as a recorded one does
     (`records.outside_merge.finished_later`)."""
-    from agent_hub.records import outside_hold  # noqa: PLC0415 - the records import the pulls area
+    from agent_hub.records import outside, outside_hold  # noqa: PLC0415 - the records import the pulls area
 
     if app is None or scope is None or not scope.known or not outside_on(context):
         return 0
@@ -888,4 +888,5 @@ async def judge_outside(context: Any, app: GitHubApp | None, scope: Any, pace: P
     carried = await _run(context, app, pace, find)
     if carried:
         outside_hold.wake()
+        outside.wake_read()
     return len(carried)

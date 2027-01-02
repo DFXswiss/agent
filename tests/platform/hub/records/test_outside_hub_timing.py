@@ -12,7 +12,7 @@ two review records each; the measured pull request with a clean Review 1 and Rev
 Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
 outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), the same Ready
 refused on pending checks (`outside_ready.DUE_NOW`, the review findings of #2549), and the statements of the jobs - the
-reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
+read's `outside_read.DUE`, `outside_read.NEXT` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
 `outside_write.COMPARED`, `outside_ready.HELD`, `outside_write.OUTCOME` and `outside_write.SETTLE` (of the claims every
 `PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
 and the statements of the hub's merge
@@ -295,6 +295,12 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         rows = due.fetchall()
         assert len(rows) == outside_read.PER_PASS
         took.setdefault("due", []).append(ms)
+        until = now + timedelta(minutes=1)
+        following = {**asked, "until": until, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
+        soonest, ms = _timed(partial(connection.execute, outside_read.NEXT, following))
+        [(when,)] = soonest.fetchall()
+        assert when < now  # rows are due
+        took.setdefault("next", []).append(ms)
         written = outside_read.write_params(rows[0], "open", FACTS, now)
         _cursor, ms = _timed(partial(connection.execute, outside_read.WRITE, written))
         took.setdefault("write", []).append(ms)

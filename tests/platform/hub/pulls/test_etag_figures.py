@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import httpx
 import psycopg
@@ -257,11 +258,21 @@ def _outside(context: Any) -> GitHubApp | None:
     return reader.Reader(None)._outside(context)
 
 
+def _outside_read(context: Any) -> GitHubApp | None:
+    from agent_hub.records import outside_reading  # noqa: PLC0415 - it imports auto-merge's rules
+
+    found = reader.reader_of(context).app
+    assert found is not None
+    with mock.patch.object(outside_reading, "LANE", outside_reading.Lane()):
+        return outside_reading._client(context, found)
+
+
 @pytest.mark.parametrize(
     ("make", "client"),
     [
         (lambda context: reader.reader_of(context).app, "pulls.read"),
         (_outside, "pulls.read.outside"),
+        (_outside_read, "pulls.read.outside"),
         (lambda context: ready._client(context, reader.Reader(None)), "pulls.ready"),
         (linked.app_of, "pulls.linked"),
         (check.app_of, "glance.stages"),

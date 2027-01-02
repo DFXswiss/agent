@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks
 from agent_doubles.github.repos import Pull, Repo
-from agent_hub import github_access
+from agent_hub import features, github_access
 from agent_hub.pulls import review_source, shown
 from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import created, delivery, reader, repos, store
@@ -1569,6 +1569,56 @@ def test_a_review_of_an_older_head_or_of_another_model_does_not_count(
         None,
         False,
     )
+
+
+def counted_review() -> Any:
+    """A Review 2 comment that counts its merge blockers in place of the flag (the switch `finding_classes`)."""
+    block = comments.payload(comments.SECOND, head=REVIEWED, blocks_merge=None, merge_blockers=0)
+    return comment(102, comments.comment(block), at="2026-11-21T11:10:00Z")
+
+
+def classes(scene: Scene, *names: str) -> None:
+    scene.world.context.config = SimpleNamespace(features=features.Switches("local", frozenset(names)))
+
+
+def test_a_review_that_counts_its_merge_blockers_is_read_by_the_switch(scene: Scene) -> None:
+    """Red on the old state: the covered reader read every comment as if `finding_classes` were off, so a clean Review 2
+    of today stood as `invalid` on the head."""
+    shown_ = "review2_result, review2_on_head, merge_ready"
+    scene.github.repos[NAME].pulls[11].comments = [reviewed(1), counted_review()]
+    classes(scene)
+    scene.run()
+    assert scene.world.pull(11, shown_)[0] == "invalid"
+    classes(scene, features.FINDING_CLASSES)
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11], scene.world.clock())
+    scene.run(60)
+    assert scene.world.pull(11, shown_) == ("no_defect", True, True)
+
+
+def test_a_row_with_an_invalid_review_is_read_again_once_by_a_new_process(scene: Scene) -> None:
+    """An earlier hub stored `invalid`, and nothing of the quiet pull request changes on GitHub."""
+    scene.github.repos[NAME].pulls |= {
+        11: ready(comments=[reviewed(1), counted_review()]),
+        12: ready(12),  # a valid one is not read again
+    }
+    classes(scene)
+    scene.run()
+    assert scene.world.pull(11, "review2_result, due_at") == ("invalid", None)
+    assert scene.run(60) == 0  # this process asked for it already
+    classes(scene, features.FINDING_CLASSES)
+    assert scene.world.scope is not None
+    scene.reader = reader.Reader(scene.reader.app, scene.world.scope)
+    scene.run(60)
+    assert scene.asked() == [("pull", "app", 11)]
+    assert scene.world.pull(11, "review2_result, merge_ready") == ("no_defect", True)
+    # one that stays invalid is not asked for again and again
+    broken = comments.comment(comments.payload(comments.SECOND, head=REVIEWED, blocks_merge="true"))
+    scene.github.repos[NAME].pulls[11].comments = [reviewed(1), comment(102, broken, at="2026-11-21T11:10:00Z")]
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11], scene.world.clock())
+    scene.run(60)
+    assert scene.world.pull(11, "review2_result") == ("invalid",)
+    assert scene.run(60) == 0
+    assert scene.asked() == []
 
 
 def test_a_review_record_of_the_platform_decides_before_the_comments(

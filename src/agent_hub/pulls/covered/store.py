@@ -317,6 +317,13 @@ MARK_HEAD: LiteralString = (
     + _SOON
     + " WHERE p.repo_id = %(repo)s AND p.state = 'open' AND p.head_sha = %(head)s"
 )
+MARK_INVALID: LiteralString = (
+    "WITH kept AS MATERIALIZED (SELECT p.id FROM hub.covered_pull p WHERE p.repo_id = ANY(%(repos)s)"
+    " AND p.state = 'open' AND 'invalid' IN (p.review1_result, p.review2_result) ORDER BY p.id FOR NO KEY UPDATE OF p)"
+    " UPDATE hub.covered_pull p SET due_at = " + _SOON + " FROM kept WHERE p.id = kept.id"
+)
+"""The open pull requests whose stored review is `invalid` (ranges of `covered_pull_open`), the rows taken in the order
+of their IDs as `refresh` names them."""
 DUE: LiteralString = (
     "SELECT p.repo_id, p.number FROM hub.covered_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
     " AND p.due_at <= %(now)s AND p.repo_id = ANY(%(repos)s) ORDER BY p.due_at, p.id LIMIT %(limit)s"
@@ -358,6 +365,12 @@ def mark(connection: Any, repo: Repo, numbers: Collection[int], now: datetime) -
 def mark_head(connection: Any, repo: Repo, head_sha: str, now: datetime) -> None:
     """The open pull requests with this head are due: one of its checks changed."""
     connection.execute(MARK_HEAD, {"repo": repo.id, "head": head_sha, "now": now, "every": READ_SECONDS})
+
+
+def mark_invalid(connection: Any, repos: Collection[UUID], now: datetime) -> int:
+    """The open pull requests of `repos` with an `invalid` review are due for a full read (`MARK_INVALID`); how many."""
+    asked = {"repos": list(repos), "now": now, "every": READ_SECONDS}
+    return int(connection.execute(MARK_INVALID, asked).rowcount)
 
 
 def due(
@@ -442,13 +455,17 @@ def rollup_of(value: str | None) -> str | None:
     return value if value is not None and _ROLLUP.fullmatch(value) else None
 
 
-def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]) -> dict[str, Any]:
+def reviews(
+    connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment], *, classes: bool = False
+) -> dict[str, Any]:
     """The review columns of a read (module docstring). A review record from before the repository took its name is
-    one of the repository that had the name and does not count, also at the same head (`OUTSIDE`)."""
+    one of the repository that had the name and does not count, also at the same head (`OUTSIDE`). `classes` is the
+    switch `finding_classes`, with which a comment is read as the core repositories read it (ADR-2294): a Review 2 that
+    counts its merge blockers is `invalid` without it."""
     from agent_hub.records import outside  # noqa: PLC0415 - the records import the pulls area
 
     model = core.review2_model(repo.full_name, pull.base)
-    read = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in comments]
+    read = [(comment, a38_reviews.read_comment_once(comment.body, classes=classes)) for comment in comments]
     of_comments = [(comment, review) for comment, review in read if review is not None]
     row = None
     if outside.kept():
@@ -499,10 +516,12 @@ def overtaken(before: Mapping[str, Any] | None, claim: Claim) -> bool:
     return before is not None and before["generation"] != claim.generation
 
 
-def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, claim: Claim, now: datetime) -> bool:
-    """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
-    (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
-    `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
+def write_read(
+    connection: Any, repo: Repo, pull: Pull, *, asked: datetime, claim: Claim, now: datetime, classes: bool = False
+) -> bool:
+    """Store a full read GitHub was asked for at `asked`, its review comments by `classes` (`reviews`). Its next read is
+    none, unless one was asked for since (`due_at` is no longer the claim's `again`) or GitHub still works out the merge
+    state: then once after `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
 
     A delivery that came while GitHub answered may hold a newer state than the answer: one that closed the pull request,
     or one with a new head. The answer is the older one when a delivery wrote the row since the claim (`overtaken`),
@@ -547,7 +566,7 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, clai
         "ci": derive.rollup(derive.counted_results(counted))[0],
         "rollup": rollup_of(pull.rollup),
         "comments": pull.comment_count,
-        **reviews(connection, repo, pull, pull.comments),
+        **reviews(connection, repo, pull, pull.comments, classes=classes),
         "read_at": now,
         "asked_at": asked,
     }

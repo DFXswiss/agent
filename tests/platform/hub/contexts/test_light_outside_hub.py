@@ -27,6 +27,7 @@ from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
 from agent_hub.records import (
+    outside,
     outside_hold,
     outside_light,
     outside_merge,
@@ -138,11 +139,12 @@ def test_a_clean_review1_record_marks_the_start_and_the_job_dispatches_each_ligh
     marked(ops)
     client = Client()
     provider = Provider(ops.desk.org, client)
-    woken = wakes(outside_hold.FOLLOW_JOB)
+    woken, due = wakes(outside_hold.FOLLOW_JOB), wakes(outside.READ_JOB)
     assert started(ops, None) == {"wait": 1}
-    assert wakes(outside_hold.FOLLOW_JOB) == woken
+    assert (wakes(outside_hold.FOLLOW_JOB), wakes(outside.READ_JOB)) == (woken, due)
     assert started(ops, provider) == {"done": 1}
     assert wakes(outside_hold.FOLLOW_JOB) > woken  # a hold for a head without checks ends with the start
+    assert wakes(outside.READ_JOB) == due + 2  # the claim and the outcome each made the row due for the hub's read
     inputs = {"ref": BRANCH, "inputs": {"head": HEAD, "pr": str(NUMBER)}}
     workflows = f"/repos/{REPO.lower()}/actions/workflows"
     assert client.sent == [
@@ -369,8 +371,9 @@ def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = 'claimed'")
     client = Client()
     assert started(ops, Provider(ops.desk.org, client)) == {}  # a claim of just now may still be sending
-    stuck = outside_write.STUCK.total_seconds() + 1
+    stuck, due = outside_write.STUCK.total_seconds() + 1, wakes(outside.READ_JOB)
     assert started(ops, Provider(ops.desk.org, client), seconds=stuck) == {outside_light.UNSETTLED: 1}
+    assert wakes(outside.READ_JOB) == due + 1
     assert client.sent == []
     assert lights(ops) == [(HEAD, outside_light.UNSETTLED)]
 

@@ -522,7 +522,7 @@ class Reader:
     was_held: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
     outside: GitHubApp | None = None
-    """The client of the read outside the core repositories (`_outside`), None until a pass needs it."""
+    """The client of the work outside the core repositories (`_outside`), None until a pass needs it."""
     compare_rest: bool = False
     """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
     for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
@@ -635,14 +635,13 @@ class Reader:
             # then the scope of a later Review 1 (ADR-1476), after the carry-over, which may spare the review
             await scope.judge_due(context, self.app)
             # last the pull requests outside the core repositories, while the hub acts for them (switch
-            # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
-            from agent_hub.records import outside_merge, outside_read  # noqa: PLC0415 - they import auto-merge's rules
+            # `pull_records_outside_hub`); their own read is the job `records.outside_read`, which no hold of a step
+            # above skips (`agent_hub.records.outside_reading`)
+            from agent_hub.records import outside_merge  # noqa: PLC0415 - it imports auto-merge's rules
 
             # the reviews of their heads that only took the base branch in (ADR-2930), before what reads the reviews; no
             # condition of it is the switch of the hub's own Ready and merge there
             await review_carry.judge_outside(context, self._outside(context), self.scope)
-            # each read also says of a finished head without any check why the hub does not merge it
-            await outside_read.read_due(context, self._outside(context), self.scope, after=outside_merge.unchecked)
             # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
             await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:
@@ -656,10 +655,10 @@ class Reader:
         return changed
 
     def _outside(self, context: Any) -> GitHubApp | None:
-        """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
-        the first pass that needs it while the hub acts for them or carries reviews over there
-        (`review_carry.outside_on`); None without either or without a client. It shares
-        the reader's rate guard (`GitHubApp.guard`): both read with the one installation and its one budget, so a hold
+        """The client of this reader's work outside the core repositories, the builds and the carried reviews
+        (`github_access.client_for` with `outside`), made on the first pass that needs it while the hub acts for them or
+        carries reviews over there (`review_carry.outside_on`); None without either or without a client. It shares the
+        reader's rate guard (`GitHubApp.guard`): both read with the one installation and its one budget, so a hold
         of either holds both and the reader's state names it. The guard is tied on every pass, so a client made before
         the reader's own still takes its guard once that exists (a hint of Review 2 of #2549)."""
         from agent_hub.pulls import review_carry  # noqa: PLC0415 - the records import the pulls area

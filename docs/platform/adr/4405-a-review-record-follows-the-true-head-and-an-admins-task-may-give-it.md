@@ -33,6 +33,7 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 
 1. The row of a pull request outside the core repositories (`hub.pull_record_pull`) takes the head from three sources.
    They are the registrations of a creation, push or rebase, the hub's own read, and a read of the session that gives an accepted verdict.
+   Since 2027-01-02 a fourth is what GitHub named to the hub already (section "The head GitHub named to the hub already").
 2. No verdict asks for a read of GitHub ([E-93](../KONZEPT.md#e-93)).
    Only the reads the hub's background synchronizer makes on its own schedule count as an observation of the hub.
 3. A read moves the head only when it began after every read and registration the row keeps, and at the earliest five minutes after the last registration.
@@ -69,7 +70,7 @@ The hub's newest read is no such time: it carries its SHA beside it, in `facts` 
 | `read_at` while `facts` names a head | its own read, when it ends | its own read, when it ends | yes |
 | `head_observed_at`, with the head in `head_observed` | the trigger `pull_record_pull_observed`, when a read without a head empties `facts` | the same trigger | yes |
 | `head_read_at` | its own read that named the kept head, with its start | the trigger empties it with a new head | yes, and it alone answers `stale_head` for an open pull request |
-| `head_seen_at` | a session's read that moved the row | the trigger empties it with a new head | yes |
+| `head_seen_at` | a session's read that moved the row, or since 2027-01-02 GitHub's time of the head it named to the hub | the trigger empties it with a new head | yes |
 | `head_confirmed_at` | a session's read that named the kept head | the trigger empties it with a new head | yes |
 | `head_moved_at` | its own read that moved the row or first confirmed a session's head | the trigger empties it with a new head | no need: `head_read_at` is as late |
 | `left_read_at` | the trigger `pull_record_pull_left`, with a new head | the same trigger | yes, and that alone |
@@ -148,6 +149,23 @@ After a later registration it therefore compares the newest review of each run w
    Waiting for the hub's own read instead would leave the reviews behind for good where `pull_records_outside_hub` is off, because the hub then makes no such read.
 7. The runner registers every `github.get_pull_request` outside the core repositories that showed a head, also a second one of the same head, since only a read late enough after a registration can count.
 
+### The head GitHub named to the hub already
+
+Added on 2027-01-02 (#5878).
+On 2027-01-01 the hub refused six verdicts of one pull request outside the core repositories as `head_not_seen`, although they stood at the head GitHub showed.
+
+1. A webhook delivery or the reader of the covered repositories keeps GitHub's head of an open pull request in `hub.covered_pull`, with GitHub's own `updated_at` ([ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)).
+   The hub reads that row by its keys (`outside.TOLD_AT`) before a verdict waits or is refused for its head.
+2. It decides for the verdict only when the pull request is open there, names exactly the verdict's head, and was updated after every registration and read the row knows.
+   What was said before another repository took the name (`name_taken_at`) does not count, and a pull request the hub read as merged takes no head this way.
+3. The five minutes after a registration do not apply: they are for a read GitHub may still answer with the old head, while this head is the one GitHub had at that time.
+4. The accepted verdict takes the head into the row in its own transaction (`outside.TOLD`), and the row then stands as after a session's read: nothing becomes due for a read of GitHub, and the hub's next read confirms or corrects the head.
+5. A registration of an older push may reach the hub after that.
+   It leaves the head when GitHub still names the kept head, and both GitHub's `updated_at` and the move of the row are no earlier than the time the hub accepted that push (`outside._TOLD_LATER`).
+   The task, the workgroup and the time of the newest registration move all the same.
+   The time such a registration carries is the one its end reached the hub, which does not say when GitHub took the push.
+   What a head kept wrongly this way costs is named under "Limits".
+
 ### A verdict at a head the hub does not keep
 
 1. Another head than the kept one refuses nothing at once, in a core repository and outside them, for a review record and for a visual review record.
@@ -190,6 +208,11 @@ What can still be refused, and the step that works:
 - An open row the hub reads and nobody works on is read every 30 minutes; there the session's read is the way.
 - A pull request nobody created, pushed to or rebased through the platform has no row, so it has no record (`not_core`); its review stays a comment.
 - A verdict of a task that is neither the pull request's nor an admin's stores no record (`other_task`); a session of one of the two gives it.
+- A push the hub accepted before the row moved to a head GitHub named, and that GitHub took after that, loses its head while GitHub's word of it has not reached the hub.
+  The hub's read corrects it, but only one that begins at least five minutes after the newest registration (`outside.MOVED`).
+  A verdict at its head corrects it sooner only when GitHub updates the pull request again after that registration, since the delivery of that push itself is dated before it and does not count (`outside.TOLD_AT`).
+- A registration of an older push that arrives after GitHub's time of the newer head and before its verdict makes that verdict wait, since GitHub's time is then older than the newest registration.
+  It errs on the safe side: the wait ends as for every other head the hub has not seen.
 - A device that lies about the head of a read, or about the pull request it read where no tag can be compared, can move the row to a false head, as it can with a registered push.
   The hub's next read corrects it where the hub reads the repository.
 - A verdict that names no read of its own, also every verdict of an older runner, confirms nothing: a proven read from before it can still move the row.

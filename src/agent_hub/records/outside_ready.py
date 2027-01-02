@@ -39,7 +39,7 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 Accepted, check H3e marks the row (`MARK`: the head, the operation, the account and the time) and the hub's own writer
 marks it ready outside the request path (`agent_hub.records.outside_write`); the device writes nothing. A Ready the
 writer has not settled (`IN_FLIGHT`) is never replaced: one at the same head counts as this one's mark. A refusal a
-newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass (`DUE_NOW`), so a Ready asked on a
+newer read may change (`READ_DECIDES`) makes the row due for the read job's next pass (`DUE_NOW`), so a Ready asked on a
 quiet row is decided within a minute or two, not half an hour (Review 2 of #2549).
 
 Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_listed_name`), `READY` (the row by
@@ -107,7 +107,7 @@ DUE_NOW: LiteralString = (
     "UPDATE hub.pull_record_pull SET read_due_at = GREATEST(%(now)s, read_at + %(fast)s)"
     " WHERE id = %(id)s AND read_due_at > GREATEST(%(now)s, read_at + %(fast)s)"
 )
-"""A refusal the hub's read decides (`READ_DECIDES`) makes the row due for the reader's next pass, never sooner than
+"""A refusal the hub's read decides (`READ_DECIDES`) makes the row due for the read job's next pass, never sooner than
 `outside_read.READ_SECONDS` after its last read (Review 2 of #2549); by its primary key, and only `read_due_at`, which
 keeps no version of the row. A row not read yet is due already and stays as it is."""
 READ_DECIDES = frozenset(
@@ -207,11 +207,13 @@ def mark(connection: Any, row: Kept, *, head: str, operation: UUID, actor: int |
     return connection.execute(MARK, params).fetchone() is not None
 
 
-def due_now(connection: Any, row: Kept, found: str | None, now: datetime) -> None:
-    """Make the row due for the reader's next pass when the hub's read decides the refusal `found` (`DUE_NOW`)."""
-    if found in READ_DECIDES:
-        params = {"id": row.id, "now": now, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
-        connection.execute(DUE_NOW, params)
+def due_now(connection: Any, row: Kept, found: str | None, now: datetime) -> bool:
+    """Make the row due for the next pass of the job `records.outside_read` when the hub's read decides the refusal
+    `found` (`DUE_NOW`); whether its next read came nearer, so the caller wakes that job (`outside.DUE_SIGNAL`)."""
+    if found not in READ_DECIDES:
+        return False
+    params = {"id": row.id, "now": now, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
+    return bool(connection.execute(DUE_NOW, params).rowcount)
 
 
 def fresh(row: Kept, now: datetime) -> Mapping[str, Any] | None:

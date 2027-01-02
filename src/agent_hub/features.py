@@ -558,17 +558,17 @@ answer `404` for it."""
 PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
 """The hub acts itself for the pull requests outside the core repositories (docs/platform/pull-request-records.md, "The
 hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
-only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
-rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
-such a pull request from that read and its review records instead of `not_coordinated`, the job `records.outside_write`
-marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of its light checks, which
-the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's start registers the
-Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`; while `hub_pr_live` is on the
-full one, which writes Ready alike), which also lets the hub write Ready in the core repositories. While
-`merge_executor` is on as well, the reader builds the facts of auto-merge of such a pull request and the job
-`records.outside_merge` asks the one merge executor for its merge on the rule and the conditions of a core pull request
-(`agent_hub.records.outside_merge`). Off, all of that is exactly as before: nothing reads GitHub for such a pull
-request, H3e answers `not_coordinated`, no record marks a start, no writer is registered and nothing is merged."""
+only while `pull_records` and `pull_records_all_repositories` are on as well. On, the job `records.outside_read` reads
+the open rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a
+Ready of such a pull request from that read and its review records instead of `not_coordinated`, the job
+`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
+its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
+start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`; while
+`hub_pr_live` is on the full one, which writes Ready alike), which also lets the hub write Ready in the core
+repositories. While `merge_executor` is on as well, the reader builds the facts of auto-merge of such a pull request and
+the job `records.outside_merge` asks the one merge executor for its merge on the rule and the conditions of a core
+pull request (`agent_hub.records.outside_merge`). Off, all of that is exactly as before: nothing reads GitHub for such a
+pull request, H3e answers `not_coordinated`, no record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,

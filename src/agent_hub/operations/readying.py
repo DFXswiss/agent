@@ -324,6 +324,13 @@ class Decision:
     """The account the session acts as (`ReadyFacts.actor`), kept with the intent for the job's revalidation."""
     outside: outside_ready.Kept | None = None
     """The row of an accepted Ready outside the core repositories, which `record` marks instead of an intent."""
+    due: bool = False
+    """The refusal made the row due for the hub's read (`outside_ready.due_now`), as the mark of an accepted one
+    does."""
+
+    def reads(self) -> bool:
+        """Whether the decision lets the hub read the row sooner, so its registration wakes that read."""
+        return self.due or self.outside is not None
 
 
 def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
@@ -781,12 +788,12 @@ def outside_decision(
     if row is None or now is None:
         return Decision(code=CODE, reason="not_coordinated")
     found = outside_ready.reason(row, head_sha=head_sha, task=task_id, own=facts.own(), now=now)
-    # a refusal a newer read may change makes the row due for the reader's next pass (`outside_ready.DUE_NOW`)
-    outside_ready.due_now(connection, row, found, now)
+    # a refusal a newer read may change makes the row due for the hub's next read (`outside_ready.DUE_NOW`)
+    due = outside_ready.due_now(connection, row, found, now)
     if found is None and not writes_for(org):
         found = "hub_writer_unavailable"
     if found is not None:
-        return Decision(code=CODE, reason=found)
+        return Decision(code=CODE, reason=found, due=due)
     return Decision(head_sha=head_sha, task=task_id, own=facts.own(), outside=row)
 
 

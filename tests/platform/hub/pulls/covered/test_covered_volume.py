@@ -266,7 +266,7 @@ def test_every_statement_at_the_size_of_the_page(
     assert record(figures, "covered.statements_at_size", *written) > 15
 
 
-@pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "OPEN"])
+@pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "MARK_INVALID", "OPEN"])
 def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     full: World, owner: psycopg.Connection[Any], name: str
 ) -> None:
@@ -274,6 +274,7 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     given: Any = {
         "DUE": {"org": ORG, "now": full.clock(), "repos": [repo.id], "limit": 30},
         "MARK_HEAD": {"repo": repo.id, "head": "0" * 40, "now": full.clock(), "every": 60},
+        "MARK_INVALID": {"repos": [repo.id], "now": full.clock(), "every": 60},
         "OPEN": (repo.id,),
     }[name]
     statement = getattr(store, name)

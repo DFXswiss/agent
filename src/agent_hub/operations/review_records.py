@@ -144,6 +144,13 @@ behind a switch of its own. While the switch is off such a repository answers `n
 refuses nothing at once, and no verdict makes anybody read GitHub (KONZEPT E-93): it is decided by what the hub knows
 and by the reads its background synchronizer makes anyway (`_outside_head`, `_core_head`).
 
+- Outside the core repositories the hub first looks at what GitHub told it already: a webhook delivery or the reader of
+  the covered repositories keeps GitHub's head of an open pull request (`hub.covered_pull`, ADR-4518). When that is the
+  verdict's head, named later than every registration and read the row knows, the verdict waits for nothing
+  (`outside.told_at`, one statement by keys), and an accepted one takes the head into the row (`outside.told`). It is
+  GitHub's word and no device's, so it also outweighs an older observation that would answer `stale_head`.
+  Known limit: a registration of an older push that reaches the hub after GitHub's time of the newer head, but before
+  its verdict, is newer than that time, so the verdict waits as for a head the hub has not seen. That is the safe side.
 - Outside the core repositories the registration may name a finished `github.get_pull_request` of the session's task
   that showed the verdict's head (`RecordFacts.read`). The hub proves by its own rows that it was a read of exactly this
   pull request and when it accepted it (`outside.READ`); the head is the word of the device, as the head of a registered
@@ -518,7 +525,9 @@ class Decision:
     "A head the hub does not keep")."""
     moved: tuple[str, datetime] | None = None
     """The head the row leaves for that of the record, and when the hub accepted the session's read that named the
-    new one (`record`)."""
+    new one (`record`), or when GitHub named it (`told`)."""
+    told: bool = False
+    """Whether `moved` is the time GitHub named the head, which the hub held already (`outside.told_at`)."""
     confirmed: datetime | None = None
     """When the hub accepted the session's read that named the head of the record while the row kept it already, later
     than every read and registration the row knows it by (`record`); None without one."""
@@ -538,11 +547,12 @@ class Decision:
 class _Head:
     """What the hub knows of a verdict's head it does not keep (module docstring, "A head the hub does not keep"): the
     reason it is `refused` with (of `OTHER_HEAD`), while it waits the one it ends with (`again`), or None for a head the
-    session's read moves the row to (`began`)."""
+    session's read, or GitHub's own word the hub holds (`told`), moves the row to (`began`)."""
 
     refused: str | None = None
     again: awaited.Waiting | None = None
     began: datetime | None = None
+    told: bool = False
 
 
 @dataclass(frozen=True)
@@ -917,6 +927,7 @@ def _decide_outside(
         kept_task=None if given.admin is None else pull.task,
         by_admin=given.admin,
         moved=None if head.began is None else (pull.head, head.began),
+        told=head.told,
         confirmed=None if head.began is not None else _confirmed(connection, pull, facts, org=org, task=task),
     )
 
@@ -950,10 +961,14 @@ def _outside_refused(
 
 def _outside_head(connection: Connection, pull: outside.Held, facts: RecordFacts, asked: _Asked) -> _Head:
     """What the hub knows of the head `facts` names while the row keeps another one (module docstring, "A head the hub
-    does not keep"); nothing is written. `stale_head` once a read of the hub that began after the verdict first came
-    named the row's head, or the hub read the pull request as merged at another one. Taken with a session's read that
-    moves the row. Else it waits, until the first repetition at or after `WAIT`, while the hub reads the row or the read
-    the registration names may still end, and then it is `head_not_seen`."""
+    does not keep"); nothing is written. Taken first when GitHub named this head after everything the row knows
+    (`outside.told_at`), unless the hub read the pull request as merged. `stale_head` once a read of the hub that began
+    after the verdict first came named the row's head, or the hub read the pull request as merged at another one. Taken
+    with a session's read that moves the row. Else it waits, until the first repetition at or after `WAIT`, while the
+    hub reads the row or the read the registration names may still end, and then it is `head_not_seen`."""
+    named_at = None if pull.state == "merged" else outside.told_at(connection, pull.id, facts.head_sha)
+    if named_at is not None and pull.newest < named_at:
+        return _Head(began=named_at, told=True)
     since = asked.since(connection)
     if pull.named != facts.head_sha and (
         pull.state == "merged" or (pull.head_read_at is not None and pull.head_read_at >= since)
@@ -1069,9 +1084,10 @@ def record(
             effects.org_frame(kept.org, frames.FRAME, {"org_id": str(kept.org)})
         return
     if decision.moved is not None:
-        # the row takes the head of the session's read before the record is stored there, so its counts are the row's
-        given = decision.record
-        outside.seen(connection, given.repo, given.head, began=decision.moved[1])
+        # the row takes the head of the session's read, or the one GitHub named, before the record is stored there, so
+        # its counts are the row's
+        given, take = decision.record, outside.told if decision.told else outside.seen
+        take(connection, given.repo, given.head, began=decision.moved[1])
     elif decision.confirmed is not None:
         # the row keeps this head already: only how late a session's read named it, so no older read moves it back
         outside.confirm(connection, decision.record.repo, decision.record.head, began=decision.confirmed)
@@ -1091,7 +1107,8 @@ def record(
         outside_light.mark(connection, found, switches=switches, now=now)
         outside_hold.tell(connection, effects)
         # its task is now one that worked on the pull request, so an `off` of its link may hold it; and it may have
-        # finished a head without any check, whose hold the same job writes (`outside_merge.finished_later`)
+        # finished a head without any check, whose hold the same job writes (`outside_merge.finished_later`); the signal
+        # also wakes the hub's read, for which the record made the row due (`records.signals`)
         effects.signal(outside_hold.FOLLOW_SIGNAL)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with

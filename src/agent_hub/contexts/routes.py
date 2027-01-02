@@ -1142,6 +1142,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         effects.flush()  # the frames of a link the row made (`store.new_link`), and the pass of its state
         if not replayed:
             outside_hold.wake()  # and its task worked on it
+            if head is not None:
+                outside.wake_read()  # the hub reads the new head outside the core repositories once it is due
             if pull is not None:
                 merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
             if body.role in created_pulls.ROLES:

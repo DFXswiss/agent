@@ -6,6 +6,9 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
   light checks its clean Review 1 record marked waits for the job's outcome -, and a change after its last read (a
   Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
 - the reads of any hour stop at `HOUR_MAX`, and the hour after has room again;
+- the job `records.outside_read` reads apart from the reader's pass under its guard, and a pass that reads nothing says
+  why (#5878); each pass asks for the next one when the next row falls due, and whatever makes a row due wakes the job
+  (KONZEPT E-105);
 - a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write;
 - a Ready GitHub answered without its head is `unconfirmed`, the first read after it turns it into `compare`, and the
   writer decides it once from that read: `done` for the decided head out of draft, `unwritten` for a draft, back to
@@ -19,18 +22,35 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from datetime import timedelta
+from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.jobs import wakes
 from agent_hub.prflow import live
-from agent_hub.records import outside_read, outside_ready, outside_write
+from agent_hub.pulls import reader as pull_reader
+from agent_hub.pulls.github_app import GitHubAppError, RateGuard
+from agent_hub.records import (
+    outside,
+    outside_checks,
+    outside_merge,
+    outside_read,
+    outside_reading,
+    outside_ready,
+    outside_write,
+)
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
+    HUB_OFF,
+    NUMBER,
     OWN,
     TYPE,
     Installation,
@@ -52,8 +72,9 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     target,
     writer,
 )
-from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, noted
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_review_records import verdict
 
 ON = features.Switches("local", frozenset(features.FEATURES))
 __all__ = ["fresh_budget", "installation", "ops", "writer"]
@@ -131,6 +152,213 @@ def test_the_reads_of_an_hour_stop_at_the_bound(ops: Ops) -> None:
     assert budget.room(ops.hub.clock()) == outside_read.HOUR_MAX
     assert _pass(ops, reader, budget) == 1
     assert budget.room(ops.hub.clock()) == outside_read.HOUR_MAX - 1
+
+
+class Lane:
+    """The job `records.outside_read` of this process beside a reader of the installation, whose guard it shares."""
+
+    def __init__(self, ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.ops, self.guard = ops, RateGuard()
+        self.client: Any = Reader(ANSWER)
+        self.scope = Installation(ops.desk.org)
+        self.beside: Any = SimpleNamespace(app=SimpleNamespace(guard=self.guard), scope=self.scope)
+        self.budget = outside_read.Budget()
+        self.next: list[float] = []  # when each pass asked for the next one
+
+        def asked_for(name: str, seconds: float) -> None:
+            assert name == outside.READ_JOB
+            self.next.append(seconds)
+
+        monkeypatch.setattr(outside_reading, "next_pass", asked_for)
+        monkeypatch.setattr(outside_reading, "LANE", outside_reading.Lane())
+        monkeypatch.setattr(outside_read, "BUDGET", self.budget)
+        monkeypatch.setattr(pull_reader, "current", lambda: self.beside)
+        monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: self.client if outside else None)
+
+    def run(self, switches: features.Switches = ON) -> int:
+        return outside_reading.run(context(self.ops, switches))
+
+    def hold(self, seconds: float) -> None:
+        self.guard.hold(self.ops.hub.clock().timestamp() + seconds)
+
+
+@pytest.fixture
+def lane(ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> Iterator[Lane]:
+    caplog.set_level(logging.INFO, logger="agent_hub.records")
+    yield Lane(ops, monkeypatch)
+    if outside_reading.LANE.loop is not None:
+        outside_reading.LANE.loop.close()
+
+
+def said(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the log says of the skipped passes."""
+    return [message for message in caplog.messages if message.startswith("records.outside_read ")]
+
+
+def test_the_job_reads_what_is_due_beside_the_reader(ops: Ops, lane: Lane, caplog: pytest.LogCaptureFixture) -> None:
+    """Red on the old state: the read was a step of the reader's pass, after every build and queued read."""
+    kept(ops)
+    assert (lane.run(), lane.run()) == (1, 0)
+    assert len(lane.client.asked) == 1
+    assert lane.client.guard is lane.guard  # one budget with the reader
+    assert said(caplog) == []  # nothing due is no skipped pass
+
+
+@pytest.mark.parametrize("reason", ["client", "no client", "hold", "scope", "budget"])
+def test_a_pass_that_reads_nothing_says_why(
+    ops: Ops, lane: Lane, caplog: pytest.LogCaptureFixture, reason: str
+) -> None:
+    kept(ops)
+    client = lane.client
+    if reason == "client":
+        lane.beside = None
+    elif reason == "no client":
+        lane.client = None
+    elif reason == "hold":
+        lane.hold(30)
+    elif reason == "scope":
+        lane.scope.known = False
+    else:
+        lane.budget.limit = 0
+    assert lane.run() == 0
+    assert client.asked == []
+    assert said(caplog) == [f"records.outside_read skipped: {reason.removeprefix('no ')}, 1 passes"]
+    assert lane.next == [outside_reading.SPACING_SECONDS]  # looked at again soon, not after the interval
+
+
+def test_a_reason_that_lasts_is_counted_and_not_logged_with_every_pass(
+    ops: Ops, lane: Lane, caplog: pytest.LogCaptureFixture
+) -> None:
+    kept(ops)
+    lane.hold(70)
+    for _round in range(13):
+        assert lane.run() == 0
+        ops.hub.clock.advance(outside_reading.SAY_SECONDS / 12)
+    ops.hub.clock.advance(10)
+    lane.scope.known = False
+    assert lane.run() == 0
+    lane.scope.known = True
+    assert lane.run() == 1
+    assert said(caplog) == [
+        "records.outside_read skipped: hold, 1 passes",
+        "records.outside_read skipped: hold, 13 passes",
+        "records.outside_read no longer skipped: hold, 13 passes",
+        "records.outside_read skipped: scope, 1 passes",
+        "records.outside_read no longer skipped: scope, 1 passes",
+    ]
+
+
+def test_a_hold_that_begins_with_the_read_leaves_the_row_due(
+    ops: Ops, lane: Lane, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Held:
+        async def graphql(self, _query: str, _variables: dict[str, Any]) -> Any:
+            raise GitHubAppError("throttled")
+
+    kept(ops)
+    answering, lane.client = lane.client, Held()
+    assert lane.run() == 0
+    assert said(caplog) == ["records.outside_read skipped: hold, 1 passes"]
+    assert lane.next == [outside_reading.SPACING_SECONDS]
+    outside_reading.LANE.app = answering
+    assert lane.run() == 1
+
+
+def test_the_job_does_nothing_while_the_hub_does_not_act_outside(
+    ops: Ops, lane: Lane, caplog: pytest.LogCaptureFixture
+) -> None:
+    kept(ops)
+    assert lane.run(HUB_OFF) == 0
+    assert (lane.client.asked, said(caplog), lane.next) == ([], [], [])
+
+
+def test_the_next_pass_begins_when_the_next_row_falls_due(
+    ops: Ops, lane: Lane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of fa04263 (KONZEPT E-105): a due row waited for the job's timer."""
+    kept(ops)
+    with monkeypatch.context() as full:
+        full.setattr(outside_read, "PER_PASS", 0)
+        assert lane.run() == 0
+    assert lane.next.pop() == 0.0  # never read, and that pass had no room for it
+    assert lane.run() == 1
+    assert lane.next.pop() == outside_reading.INTERVAL_SECONDS  # due in a minute: the safety net comes first
+    ops.hub.clock.advance(outside_read.READ_SECONDS - 15)
+    assert lane.run() == 0
+    assert lane.next.pop() == 15.0
+
+
+def test_the_next_pass_follows_a_change_of_a_quiet_row_and_never_a_row_read_no_more(ops: Ops, lane: Lane) -> None:
+    _quiet(ops)
+    assert lane.run() == 0
+    assert lane.next.pop() == outside_reading.INTERVAL_SECONDS
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock() + timedelta(seconds=1))
+    ops.hub.clock.advance(outside_read.READ_SECONDS - 10)
+    assert lane.run() == 0
+    assert lane.next.pop() == 10.0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = read_at, read_due_at = 'infinity'")
+    assert lane.run() == 0
+    assert lane.next.pop() == outside_reading.INTERVAL_SECONDS
+
+
+def test_the_job_is_woken_and_a_burst_is_one_pass() -> None:
+    [job] = outside_reading.JOBS
+    assert (job.name, job.wakeable, job.spacing_seconds) == (outside.READ_JOB, True, outside_reading.SPACING_SECONDS)
+
+
+def woken(act: Callable[[], object]) -> int:
+    """How often `act` woke the job `records.outside_read`."""
+    before = wakes(outside.READ_JOB)
+    act()
+    return wakes(outside.READ_JOB) - before
+
+
+def test_a_new_head_and_a_review_record_wake_the_read(ops: Ops) -> None:
+    _task, session = ops.session()
+    assert woken(partial(noted, ops, session, "github.create_pull_request", "created")) == 1
+    recorded = verdict(ops, session, repo=REPO, number=NUMBER, run=1, findings=[])
+    assert woken(partial(ops.register, recorded)) == 1
+
+
+def test_an_accepted_ready_and_a_refused_one_the_read_decides_wake_the_read(ops: Ops) -> None:
+    _reader, session = _quiet(ops)
+    ops.hub.clock.advance(outside_ready.FRESH.total_seconds())
+    assert woken(partial(ops.register, ops.request(session, TYPE, ready_target=target()))) == 1
+    # the row is due already, so the second refusal moves nothing
+    assert woken(partial(ops.register, ops.request(session, TYPE, ready_target=target()))) == 0
+    read(ops)
+    assert woken(partial(ops.register, ops.request(session, TYPE, ready_target=target()))) == 1
+
+
+def test_a_refusal_no_read_changes_wakes_nothing(ops: Ops) -> None:
+    _reader, session = _quiet(ops, review2=False)
+    assert woken(partial(ops.register, ops.request(session, TYPE, ready_target=target()))) == 0
+
+
+def test_each_outcome_of_the_writer_wakes_the_read(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted(ops)
+    with monkeypatch.context() as unbuilt:
+        unbuilt.setattr(github_access, "process_scope", lambda: None)
+        assert woken(partial(carried, ops, Lifecycle())) == 0  # deferred: the row did not change
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert woken(partial(carried, ops, Headless())) == 1  # the comparison waits for the read
+    assert _pass(ops, Reader(_answer(head=HEAD, draft=False))) == 1
+    assert woken(partial(carried, ops, Lifecycle())) == 1  # the comparison's outcome
+    assert woken(partial(carried, ops, Lifecycle())) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = 'claimed'")
+    stuck = outside_write.STUCK.total_seconds() + 1
+    assert woken(partial(carried, ops, Lifecycle(), seconds=stuck)) == 1  # a claim a stopped hub left
+
+
+def test_a_check_github_named_wakes_the_read(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept(ops)
+    read(ops, {**CLEAN, "checks": "none"})
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    monkeypatch.setattr(outside_checks, "TOLD", outside_checks.Told())
+    outside_checks.TOLD.add([(row, HEAD)])
+    assert woken(partial(outside_merge.appeared, context(ops, ON))) == 1
+    outside_checks.TOLD.add([(row, HEAD)])
+    assert woken(partial(outside_merge.appeared, context(ops, ON))) == 0  # known already
 
 
 def test_a_ready_of_a_pull_request_out_of_draft_already_is_stale_at_once(ops: Ops) -> None:

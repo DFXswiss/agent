@@ -10,6 +10,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,6 +22,7 @@ from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.pulls import shown
 from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import created, delivery, repos, store
+from agent_hub.records import outside
 from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER, World, fact
 
 NAME = "invented-org/tool"
@@ -123,6 +125,20 @@ def test_a_new_head_has_no_check_and_no_merge_state_yet(covered: World) -> None:
     assert covered.pull(12, "ci, mergeable, mergeable_current") == ("success", "clean", False)
     opened(covered, at=1300, base="release", head=OTHER)
     assert covered.pull(12, "head_sha, ci, rollup, mergeable") == (OTHER, "none", None, None)
+
+
+def test_a_pushs_delivery_names_the_head_of_the_platforms_row_until_the_pull_request_ends(covered: World) -> None:
+    """What a review record outside the core repositories asks (`outside.told_at`, #5878): the delivery of a push names
+    the new head with GitHub's own time, and that of the end names none any more."""
+    row = covered.recorded_pull(NAME, 12, covered.task())
+    opened(covered)
+    ask = partial(outside.told_at, covered.writer, row)
+    assert (ask(HEAD), ask(OTHER)) == (covered.pull(12, "updated_at")[0], None)
+    opened(covered, at=1300, head=OTHER)
+    assert (ask(HEAD), ask(OTHER)) == (None, covered.pull(12, "updated_at")[0])
+    ended = pull(state="closed", closed=1400)
+    hand(covered, "pull_request", gh.pull_request(github(head=OTHER), ended, "closed", 1400))
+    assert ask(OTHER) is None
 
 
 def test_a_payload_without_a_field_marks_the_read(covered: World) -> None:

@@ -12,7 +12,8 @@ records of its earlier heads with their total, the findings of the round's recor
 person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's
 review facts of the round's head with and without the number and of the round's earlier head without it (`GET
 /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). After the rounds the
-verdicts of a head the hub does not keep and of another task (`_true_heads`, ADR-4405). Every request and every
+verdicts of a head the hub does not keep and of another task (`_true_heads`, ADR-4405), at a head GitHub named to the
+hub already too, and the late registration of an older push (`_told_heads`, #5878). Every request and every
 statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
 hub call inventory. The test marked `timing` holds the bound; the test of every run (ADR-3753) makes one round of the
 same calls beside a few pull requests, with the same answers and statements, and judges no time."""
@@ -85,6 +86,19 @@ FROM hub.pull_record_pull p CROSS JOIN generate_series(1, %(busy)s) k
 WHERE p.org_id = %(org)s AND p.repo = %(repo)s
 """
 """The earlier records of the measured pull request."""
+COVERED = 120
+COVERED_SEED = f"""
+INSERT INTO hub.covered_repo (id, org_id, full_name, state, due_at, first_seen_at)
+SELECT {V7}, %(org)s, CASE WHEN r = 1 THEN %(repo)s ELSE 'example-org/covered-' || r END, 'covered', %(now)s, %(now)s
+FROM generate_series(1, %(covered)s) r;
+INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,
+  created_at, updated_at, changed_at)
+SELECT {V7}, %(org)s, c.id, n, 'x', 'someone', true, 'open', 'develop', 'feature-' || n, lpad(to_hex(n), 40, '0'),
+  %(now)s, %(now)s, %(now)s
+FROM hub.covered_repo c CROSS JOIN generate_series(1, 1 + %(pulls)s / %(covered)s) n WHERE c.org_id = %(org)s
+"""
+"""What GitHub's deliveries named to the hub: the covered repositories with their open pull requests, one of them the
+measured one."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record", "hub.task_todo_item")
 FINDINGS = "GET /v1/orgs/{org}/records/{record}/findings"
 """The findings of a record outside the core repositories: the record, its row's name (`store.OUTSIDE_NAMES`, primary
@@ -245,6 +259,38 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
             (ops.desk.org, REPO, again),
         ).fetchall()
         assert kept == accepted
+    _told_heads(ops, owner, session, took)
+
+
+def _told_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
+    """The verdict at a head GitHub named to the hub already (`outside.TOLD_AT`, `outside.TOLD`, #5878), and the
+    registration of an older push that arrives after it and leaves the head (`outside.NOTE`), `ROUNDS` times each,
+    beside `PULLS` open covered pull requests of `COVERED` repositories."""
+    now = ops.hub.clock()
+    for statement in COVERED_SEED.split(";"):
+        owner.execute(statement, {"org": ops.desk.org, "now": now, "repo": REPO, "pulls": PULLS, "covered": COVERED})
+    owner.execute("ANALYZE hub.covered_repo, hub.covered_pull")
+    for round_ in range(ROUNDS):
+        pushed, _answer = ops.decide(session, "github.push")
+        ops.hub.clock.advance(1)
+        head = _head(3 * ROUNDS + 2 + round_)  # past every head of `_true_heads`, also with one round
+        owner.execute(
+            "UPDATE hub.covered_pull p SET head_sha = %s, updated_at = %s FROM hub.covered_repo c"
+            " WHERE c.id = p.repo_id AND c.org_id = %s AND c.full_name = %s AND p.number = 1",
+            (head, ops.hub.clock(), ops.desk.org, REPO),
+        )
+        ops.hub.clock.advance(1)
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=head)
+        moved, ms = _timed(partial(ops.register, body))
+        assert told(moved.json()) == ACCEPTED
+        took.setdefault("record of a head GitHub named", []).append(ms)
+        ops.finish(pushed)
+        older = {"repo": REPO, "number": 1, "head_sha": _head(4 * ROUNDS + 2 + round_)}
+        answer, ms = _timed(partial(involve, ops, session, pushed, "pushed", pull=older))
+        assert answer == (200, {"replayed": False})
+        took.setdefault("pushed before the head of the record", []).append(ms)
+        kept = "SELECT head_sha FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = 1"
+        assert owner.execute(kept, (ops.desk.org, REPO)).fetchall() == [(head,)]
 
 
 def _vacuumed(database: HubDatabase, *tables: str) -> None:

@@ -167,8 +167,9 @@ def test_both_reviews_stay_valid_for_ready_the_merge_a_device_and_the_page(ops: 
     read(ops, {**CLEAN, "head_sha": NEWER})
     assert asked(ops, session, target(head=NEWER)) == refusal("review1_missing")
     assert (words(ops), facts(ops)["review1"]) == ((None, None), None)
-    app, pace = Outside(), Pace()
+    app, pace, due = Outside(), Pace(), wakes(outside.READ_JOB)
     assert judge(ops, app, pace) == 2
+    assert wakes(outside.READ_JOB) == due + 1  # the carried reviews made the row due for the hub's read
     assert comparisons(ops) == [(1, HEAD, "patch", None, True, True), (2, HEAD, "patch", None, True, True)]
     assert carried(ops) == [(1, NEWER, HEAD), (2, NEWER, HEAD)]
     assert app.asked.count(f"pulls/{NUMBER}") == 1

@@ -25,7 +25,9 @@ through the device API on a real PostgreSQL:
 - the previous hub code, after a rollback, reads nothing of GitHub for a head only a session's read named, and takes and
   passes over the registrations of such a row as of any other;
 - what a read said of a head goes with that head, whichever hub writes the next one, so a registration of a rollback's
-  delayed pushes is never held back by it (drawn histories: `test_records_head_histories.py`).
+  delayed pushes is never held back by it (drawn histories: `test_records_head_histories.py`);
+- the head GitHub named to the hub already (`hub.covered_pull`) decides a verdict without any read, and the registration
+  of an older push that arrives after it does not take the head away (#5878).
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -45,6 +47,7 @@ from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import review_records
 from agent_hub.pulls import handoff, review_carry
+from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.records import awaited, outside, outside_light, outside_merge, outside_read
 from tests.platform.hub.contexts.support import Checkpoints
@@ -1159,6 +1162,192 @@ def test_a_registration_restores_the_true_head_the_previous_hub_took_away(ops: O
     answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{HEAD}?number=544").json()
     assert answer["pull"] == {"number": 544, "head_sha": HEAD}
     assert (answer["review1"]["counts"], answer["review2"]["counts"]) == (True, True)
+
+
+# --- the head GitHub named to the hub already (`hub.covered_pull`, #5878) --------------------------------------------
+
+
+OLDER = "7" * 40
+"""The head of an older push whose registration reaches the hub late."""
+
+
+def github_names(ops: Ops, head: str, **change: Any) -> datetime:
+    """GitHub names `head` for the open pull request now, as a webhook delivery or the reader of the covered
+    repositories keeps it; `change` are other values of the repository (`repo_state`, `taken`) or the pull request.
+    GitHub's time."""
+    now: datetime = ops.hub.clock()
+    given = {"repo_state": "covered", "taken": None, "number": 544, "state": "open", "at": now} | change
+    ops.desk.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, state, name_taken_at, due_at, first_seen_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, full_name) DO NOTHING",
+        *(uuid4(), ops.desk.org, REPO.lower(), given["repo_state"], given["taken"], now, now),
+    )
+    [(repo,)] = ops.desk.rows("SELECT id FROM hub.covered_repo WHERE org_id = %s", ops.desk.org)
+    ops.desk.execute(
+        "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, changed_at) VALUES (%s, %s, %s, %s, 'x', 'someone', true, %s, 'main', 'feature', %s,"
+        " %s, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
+        " updated_at = EXCLUDED.updated_at",
+        *(uuid4(), ops.desk.org, repo, given["number"], given["state"], head, now, given["at"], now),
+    )
+    return now
+
+
+@pytest.mark.parametrize("row", ["read", "out of scope", "never read"])
+def test_the_head_github_named_to_the_hub_decides_the_verdict_at_once(ops: Ops, row: str) -> None:
+    """Red on the old state: the verdict waited three minutes for the hub's own read, or ended at once where that read
+    does not reach the repository, with `head_not_seen` both times, while the hub held GitHub's head all along."""
+    task, session = created(ops, read=row == "read")
+    if row == "out of scope":
+        observes(ops, None, state=outside_read.OUT_OF_SCOPE)
+    elif row == "never read":
+        ops.hub.clock.advance(outside_read.NEW_SECONDS + 1)
+    ops.hub.clock.advance(1)
+    named = github_names(ops, NEWER)
+    ops.hub.clock.advance(1)
+    body = verdict(ops, session, **PULL, head_sha=NEWER, details=True)
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    assert ops.desk.rows("SELECT head_sha, run FROM hub.pull_record") == [(NEWER, 1)]
+    assert (audited(ops), left(ops)) == ([("accepted", None, None, None)], [HEAD])
+    # GitHub's time, as the time of a head the hub's own read has not named yet
+    assert ops.desk.rows("SELECT head_seen_at, head_read_at FROM hub.pull_record_pull") == [(named, None)]
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "another head",
+        "closed",
+        "merged",
+        "another number",
+        "no newer than the hub's read",
+        "older than the name",
+        "a row older than the name",
+        "no longer covered",
+    ],
+)
+def test_what_github_named_counts_only_for_exactly_this_open_pull_request_and_when_it_is_newer(
+    ops: Ops, why: str
+) -> None:
+    task, session = created(ops)
+    first = ops.hub.clock()
+    ops.hub.clock.advance(10)
+    changes: dict[str, dict[str, Any]] = {
+        "closed": {"state": "closed"},
+        "merged": {"state": "merged"},
+        "another number": {"number": 545},
+        "no newer than the hub's read": {"at": first},
+        "older than the name": {"at": first + timedelta(seconds=1), "taken": first + timedelta(seconds=2)},
+        "a row older than the name": {"taken": first + timedelta(seconds=1)},
+        "no longer covered": {"repo_state": "not_installed"},
+    }
+    github_names(ops, OLDER if why == "another head" else NEWER, **changes.get(why, {}))
+    waits(ops, verdict(ops, session, **PULL, head_sha=NEWER))
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+
+
+def test_a_row_the_hub_read_as_merged_takes_no_head_github_named_later(ops: Ops) -> None:
+    _task, session = created(ops, read=False)
+    assert reads(ops, HEAD, state="MERGED") == 1
+    ops.hub.clock.advance(1)
+    github_names(ops, NEWER)
+    answer = ops.register(verdict(ops, session, **PULL, head_sha=NEWER)).json()
+    assert told(answer) == refused("stale_head")
+
+
+def test_a_head_github_named_outweighs_an_older_read_that_names_another_one(ops: Ops) -> None:
+    """The hub's read after the verdict first came still named the old head (`stale_head`); the push was just later."""
+    task, session = created(ops)
+    due(ops)
+    body = verdict(ops, session, **PULL, head_sha=NEWER)
+    waits(ops, body)
+    ops.hub.clock.advance(1)
+    assert reads(ops, HEAD) == 1
+    ops.hub.clock.advance(1)
+    github_names(ops, NEWER)
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+
+
+def test_a_verdict_refused_for_its_own_facts_moves_no_head_github_named(ops: Ops) -> None:
+    task, session = created(ops)
+    ops.hub.clock.advance(1)
+    github_names(ops, NEWER)
+    wrong = {**PULL, "findings": [{"class": "merge_blocker"}]}
+    assert told(ops.register(verdict(ops, session, **wrong, head_sha=NEWER)).json()) == refused("harm_missing")
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    assert left(ops) == [None]
+
+
+def test_a_head_github_named_makes_the_hub_read_nothing(ops: Ops) -> None:
+    """KONZEPT E-93, as for a head a session's read named: neither the row nor the review of the left head is due."""
+    _task, session = created(ops)
+    assert told(ops.register(verdict(ops, session, **{**PULL, "run": 2})).json()) == ACCEPTED
+    now = ops.hub.clock()
+    ops.desk.execute("UPDATE hub.pull_record_pull SET read_at = %s, read_due_at = %s", now, now + timedelta(minutes=30))
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert outside.told(connection, pull, NEWER, began=ops.hub.clock())
+        assert not outside.told(connection, pull, HEAD, began=ops.hub.clock())  # no newer than what the row knows
+    assert ops.desk.rows("SELECT head_sha FROM hub.pull_record_pull") == [(NEWER,)]
+    assert chosen(ops) == ([], [])
+    assert previously(ops) == []
+
+
+def late(ops: Ops, session: str, *, confirmed: bool = False) -> str:
+    """A push of the session to `OLDER` whose end the hub has not got yet, a newer push outside the platform GitHub told
+    the hub of, and a verdict at its head `NEWER` (which the hub's own read `confirmed`); the operation of the push."""
+    pushed, _answer = ops.decide(session, "github.push")
+    ops.hub.clock.advance(5)
+    github_names(ops, NEWER)
+    ops.hub.clock.advance(5)
+    assert told(ops.register(verdict(ops, session, **PULL, head_sha=NEWER)).json()) == ACCEPTED
+    ops.hub.clock.advance(5)
+    if confirmed:
+        ops.desk.execute("UPDATE hub.pull_record_pull SET read_due_at = %s", ops.hub.clock())
+        assert reads(ops, NEWER) == 1
+        ops.hub.clock.advance(5)
+    return pushed
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["by GitHub's word alone", "after the hub's read"])
+def test_a_late_registration_of_an_older_push_leaves_the_head_of_the_record(ops: Ops, confirmed: bool) -> None:
+    """The end of an older push reaches the hub after the verdict. Red on the old state: the time it reached the hub
+    made it the newest word, so the row went back to the head of that push and the record stood at no head."""
+    task, session = created(ops)
+    ops.hub.clock.advance(60)
+    pushed = late(ops, session, confirmed=confirmed)
+    ops.finish(pushed)
+    pull = {"repo": REPO, "number": 544, "head_sha": OLDER}
+    assert involve(ops, session, pushed, "pushed", pull=pull) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    [(by,)] = ops.desk.rows("SELECT noted_by::text FROM hub.pull_record_pull")
+    assert by == pushed  # the registration counts all the same, for the task and the order of the next ones
+    answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{NEWER}?number=544").json()
+    assert answer["review1"]["counts"] is True
+
+
+@pytest.mark.parametrize("why", ["a later push", "GitHub names it no more"])
+def test_a_push_github_may_have_taken_later_still_moves_the_head(ops: Ops, why: str) -> None:
+    task, session = created(ops)
+    ops.hub.clock.advance(60)
+    pushed = late(ops, session)
+    if why == "a later push":
+        pushed, _answer = ops.decide(session, "github.push")
+    else:
+        github_names(ops, OLDER)
+    ops.hub.clock.advance(5)
+    ops.finish(pushed)
+    pull = {"repo": REPO, "number": 544, "head_sha": OLDER}
+    assert involve(ops, session, pushed, "pushed", pull=pull) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, OLDER, task, 0, 0)]
+
+
+def test_the_records_read_the_covered_repositories_by_the_words_of_their_store() -> None:
+    assert outside.COVERED_STATES == covered_store.READ_STATES
+    assert outside.NAME_SINCE == covered_store.SINCE
 
 
 OWN_TIMES = ("head_read_at", "head_seen_at", "head_confirmed_at", "head_moved_at")
