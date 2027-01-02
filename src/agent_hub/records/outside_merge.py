@@ -1124,6 +1124,12 @@ class _Watch:
 
 
 WATCH = _Watch()
+SEEN = (
+    "records.outside_follow row=%s behind without a wake so far: the timed pass noticed it, and a later line of this"
+    " process says whether its event was lost; without one the process ended first"
+)
+"""The log line of each such row at once, in the pass that found it: `_Watch.late` ends with the process, and a row that
+was written is not found again, so this line is what stays of it after a restart."""
 LOST = (
     "records.outside_follow row=%s found by the timed pass: no wake announced the change of a link, a role or a"
     " review record (a defect of the event path)"
@@ -1187,7 +1193,8 @@ def follow(context: Any) -> int:
     (`outside_hold.wake`): the holds follow now (`outside_follow.settle`, and `finished_later` for a head without a
     check), under the switches of `sweep`; the number of holds ended. A row another
     transaction holds is no reason to wait for the timer: the next pass begins after the next of `RETRIES`, until
-    nothing is left. What the timer alone finds was announced by nobody and is logged (`_lost`)."""
+    nothing is left. What the timer alone finds was announced by nobody and is logged, at once (`SEEN`) and once it is
+    judged (`_lost`)."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return 0
     scope = github_access.scope_for(context.config)
@@ -1209,6 +1216,8 @@ def follow(context: Any) -> int:
     unwritten = failed | locked
     if timed:
         found, ended = _found(finished, done), monotonic()
+        for row in found:
+            LOG.warning(SEEN, row)
         WATCH.late += [(row, ended) for row in found]
         WATCH.excused = unwritten & WATCH.excused.union(found)
     else:

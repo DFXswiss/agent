@@ -358,6 +358,34 @@ def test_a_retry_for_a_locked_row_judges_no_other_row_before_its_wake_can_come(o
     assert len(job.lost()) == 1
 
 
+def test_a_restart_before_the_judgement_keeps_each_find(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5735: the timed pass corrects a row, a retry 0.1 seconds later judges it not yet, and the hub
+    restarts. The new process cannot find the corrected row again, so its line stands in the log before."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row, before)] = ops.desk.rows("SELECT id, by_person FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)  # nobody is woken
+
+    def seen() -> list[tuple[int, str]]:
+        """The lines that name the row, also those of its judgement."""
+        return [(line.levelno, line.getMessage()) for line in job.caplog.records if str(row) in line.getMessage()]
+
+    job()
+    assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
+    assert seen() == [(logging.WARNING, outside_merge.SEEN % row)]
+    job.now += outside_merge.RETRIES[0]
+    job()
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())  # the restart
+    for _pass in range(2):
+        job.too_late()
+        job()
+    assert seen() == [(logging.WARNING, outside_merge.SEEN % row)]
+
+
 def test_two_lost_events_of_one_row_right_after_each_other_are_both_named(ops: Ops, job: Follower) -> None:
     """Review 2 of #5735: the row was kept once, so the second correction within `WAKE_SECONDS` was never logged."""
     ready(ops, guardless(wording=False))
