@@ -52,6 +52,11 @@ Producer: the hub; consumers: the web and the agent tool.
   `changed_at` is null while the device reports the figures it refused with: until then it gets no VM of that size or a
   larger one.
   Fixtures: `valid/vm-refusal.json`, `invalid/vm-refusal-with-session.json`.
+- `ws/sse/device_refusal.json`: the new frame `device_refusal` of `GET /v1/stream`, `{device_id, vm_refusal}`, when a
+  refusal is stored and when it ends ([KONZEPT E-105](../../docs/platform/KONZEPT.md#e-105)), to the organizations that
+  list the device.
+  A client that does not know it drops it.
+  Fixtures: `ws/sse/frame/valid/device-refusal.json`, `ws/sse/frame/invalid/device-refusal-without-device.json`.
 
 ## Roll-out
 

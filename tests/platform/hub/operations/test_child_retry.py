@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.agents.combinations import CODEX, RUNTIME_FEATURES
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.operations import children, placement
+from agent_hub.operations import children
 from agent_hub.scheduler import jobs, load, settings
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE

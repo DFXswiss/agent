@@ -1010,9 +1010,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
         each = [
             item
             for item in many
-            if capacity_room.has_room(
-                item, CHILD_NEED, capacity_room.booked_mib(connection, item.device_id, now)
-            )
+            if capacity_room.has_room(item, CHILD_NEED, capacity_room.booked_mib(connection, item.device_id, now))
         ]
     found = [item.device_id for item in chosen]
     assert found == [item.device_id for item in each]

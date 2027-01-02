@@ -30,7 +30,6 @@ from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
 from agent_hub.http import timing
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody

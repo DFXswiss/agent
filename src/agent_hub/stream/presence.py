@@ -193,12 +193,14 @@ class Heartbeat:
     (not because a newer connection took its place); `capacity_changed` announces the new capacity (or a load score
     that is fresh again); `returned`: the heartbeat cleared an offline time left on the device row, so the device is
     announced again as after a connect (`announce_presence`). Only a heartbeat of the device's living connection and of
-    a device that may be used clears one, so `returned` is never true beside `revoked` or without `current`."""
+    a device that may be used clears one, so `returned` is never true beside `revoked` or without `current`.
+    `refused`: the frames to send when its figures ended a refused VM start (`scheduler.refusals.announce`)."""
 
     current: bool
     revoked: bool = False
     capacity_changed: bool = False
     returned: bool = False
+    refused: tuple[tuple[UUID, dict[str, Any]], ...] = ()
 
 
 # The device rule of the signature gate (agent_hub.device.keys): active, principal enabled, an org device still an
@@ -443,15 +445,19 @@ def heartbeat(
     # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
     kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
     changed = device[1] != kept
+    refused: tuple[tuple[UUID, dict[str, Any]], ...] = ()
     if changed:
         # written before the measurement, so the reservations of its free figure count from this heartbeat's disk
         # measurement (`diskroom.RESERVED_SQL` reads `disk_measured_s` and `updated_at` of the stored capacity)
         connection.execute(
             "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
         )
-        refusals.settle(connection, device_id, kept, now)  # the refused VM starts these figures end (ADR-5880)
+        if refusals.settle(connection, device_id, kept, now):  # the refused VM starts these figures end (ADR-5880)
+            refused = refusals.frames(connection, device_id)
     revived = _revived(connection, device_id, now, capacity, device[2], figures=capacity, clock=clock)
-    return Heartbeat(current=True, capacity_changed=changed or revived, returned=returned is not None)
+    return Heartbeat(
+        current=True, capacity_changed=changed or revived, returned=returned is not None, refused=refused
+    )
 
 
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:

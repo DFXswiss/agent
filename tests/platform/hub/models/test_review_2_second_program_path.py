@@ -35,7 +35,6 @@ from typing import Any
 
 import pytest
 
-from agent_hub.operations import placement
 from agent_runner.github import a38_models
 from agent_runner.model import ordered, orders
 from agent_runner.operations import checks

@@ -22,8 +22,17 @@ export const isDeviceVmRefusal = (value: unknown): value is DeviceVmRefusal =>
   count(value.need_mib) &&
   count(value.free_mib) &&
   typeof value.refused_at === 'string' &&
+  !Number.isNaN(Date.parse(value.refused_at)) &&
   (value.changed_at === null || typeof value.changed_at === 'string');
 
-/** The refusal of a row while it stands (the badge), else null. */
-export const standingRefusal = (value: DeviceVmRefusal | undefined): DeviceVmRefusal | null =>
-  value !== undefined && value.changed_at === null ? value : null;
+/** The newer of what a list said of a device and what the live channel brought, while it stands (the badge), else null:
+ *  a later refusal replaces an earlier one, and of the same refusal the one that ended is the newer. */
+export function standingRefusal(
+  listed: DeviceVmRefusal | undefined,
+  pushed: DeviceVmRefusal | undefined,
+): DeviceVmRefusal | null {
+  const known = [listed, pushed].filter((value) => value !== undefined);
+  const newest = Math.max(...known.map((value) => Date.parse(value.refused_at)));
+  const current = known.filter((value) => Date.parse(value.refused_at) === newest);
+  return current.every((value) => value.changed_at === null) ? (current[0] ?? null) : null;
+}

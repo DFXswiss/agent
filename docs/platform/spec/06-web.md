@@ -4945,6 +4945,7 @@ The row reads no more than it shows (`outdated=10`); the list page reads all of 
 The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
 The i symbol beside its measured values names their source (measured on the physical device by its runner; the VMs below have their own values) (`devices.item.values.info`, C15); the values end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
 While the hub orders no new VM on the device because it refused one and its figures have not changed since (`vm_refusal` without `changed_at`), the card shows a warning with what was short, what the VM needs and what was free (`devices.item.vm-refused`).
+The warning comes and goes with the live frame `device_refusal` (03-api.md §5).
 The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,

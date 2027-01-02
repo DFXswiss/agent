@@ -99,7 +99,10 @@ async def _device(
     for name in ("_refuse", "_log_refusal", "_numbers"):
         setattr(manager, name, partial(getattr(VmManager, name), manager))
     try:
-        return await cast(Any, VmManager._take_slot)(manager, "wg", size[0], diskfit.start_gib(size[1]))
+        short: str | None = await cast(Any, VmManager._take_slot)(
+            manager, "wg", size[0], diskfit.start_gib(size[1])
+        )
+        return short
     except refused.VmRefused as exc:
         return exc
 

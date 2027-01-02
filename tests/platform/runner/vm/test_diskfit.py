@@ -142,7 +142,8 @@ def test_the_room_is_the_free_space_less_the_reserve_and_the_vms_being_started()
     starting = figures(512 * GIB, None, grown, 926 * GIB, [(16, False), (16, True)])
     assert starting is not None
     assert starting.room_mib() == found.room_mib() - 32 * 1024
-    assert starting.heartbeat()["disk_container_starting_mib"] == 32 * 1024  # reported, so the hub counts the same starts
+    # reported, so the hub counts the same starts
+    assert starting.heartbeat()["disk_container_starting_mib"] == 32 * 1024
     limited = figures(512 * GIB, 60 * GIB, [], 926 * GIB, [(16, False), (15, True)])
     assert limited is not None
     assert limited.room_mib() == (60 - 20 - 15) * 1024  # the session VM does not lie on the work volume

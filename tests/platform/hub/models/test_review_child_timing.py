@@ -39,7 +39,6 @@ from agent_hub.http import maximum, timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
 from agent_hub.notifications import signals as notifications
-from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, real_decisions

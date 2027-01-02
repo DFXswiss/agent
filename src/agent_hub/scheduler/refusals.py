@@ -13,6 +13,8 @@ order is the start of the session the transition names.
   refusal stands, no VM that needs as much or more is ordered there (`holds`); a session that joins a running VM, and a
   smaller VM, are judged as ever.
 - `newest` serves the newest refusal of each device with its cause (`GET /v1/orgs/{org}/devices`).
+- `frames` carries the same value to the open pages of the organizations that list the device, after the commit that
+  stored a refusal or its end (the frame `device_refusal`, KONZEPT E-105): no page waits for its next read.
 
 A runner from before the change sends no refusal: nothing is stored, and the device takes nothing until its next
 heartbeat, as for every refusal (`Candidate.refused`). Rows are never removed (rule E-66).
@@ -32,11 +34,14 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import counters
 from agent_hub.scheduler.diskroom import CONTAINER_FREE, CONTAINER_STARTING, VM_HOST_MIB
+from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
 REPORTS = "refusal_reports"
 """The device state field that tells a runner that this hub reads `refusal` of a failed transition and the counter
 `disk_container_starting_mib` of a heartbeat; an older hub refuses both."""
+FRAME = "device_refusal"
+"""The frame of `GET /v1/stream` that carries the newest refusal of one device."""
 REASON = "capacity_exhausted"
 """The failure reason of a refused start."""
 MEMORY, TURN, DISK = "memory", "turn", "disk"
@@ -98,22 +103,22 @@ def record(connection: Connection, session_id: UUID | str, refused: Refused | No
 SETTLE_SQL = (
     "UPDATE hub.vm_refusal SET changed_at = %(now)s WHERE device_id = %(device)s AND changed_at IS NULL"
     " AND coalesce(abs(reported_mib - CASE WHEN resource = 'disk' THEN %(disk)s::bigint ELSE %(memory)s::bigint END)"
-    f" >= least({CHANGE_MIB}, greatest(need_mib - free_mib, 1)), true)"
+    f" >= least({CHANGE_MIB}, greatest(need_mib - free_mib, 1)), true) RETURNING 1"
 )
 """The refusals of a device its newly reported figures end (module docstring), by the partial index `vm_refusal_open`,
 which holds only the ones that stand."""
 
 
-def settle(connection: Connection, device_id: UUID, capacity: Mapping[str, Any], now: datetime) -> None:
+def settle(connection: Connection, device_id: UUID, capacity: Mapping[str, Any], now: datetime) -> bool:
     """End the refusals of the device that the capacity it reports now changed (`SETTLE_SQL`); a figure it no longer
-    reports ends them as well."""
+    reports ends them as well. Whether one ended."""
     params = {
         "now": now,
         "device": device_id,
         "disk": reported_mib(DISK, capacity),
         "memory": reported_mib(MEMORY, capacity),
     }
-    connection.execute(SETTLE_SQL, params)
+    return bool(connection.execute(SETTLE_SQL, params).fetchall())
 
 
 OPEN_SQL = (
@@ -166,3 +171,19 @@ def newest(connection: Connection, devices: Sequence[str]) -> dict[str, dict[str
         }
         for row in rows
     }
+
+
+def frames(connection: Connection, device_id: UUID | str) -> tuple[tuple[UUID, dict[str, Any]], ...]:
+    """The frame `FRAME` with the newest refusal of the device for each organization that lists the device; the caller
+    sends them after its commit."""
+    from agent_hub.operations.waiting import ORGS_SQL  # noqa: PLC0415 - that package places with this one
+
+    device = str(device_id)
+    data = {"device_id": device, "vm_refusal": newest(connection, [device])[device]}
+    return tuple((org, data) for _device, org in connection.execute(ORGS_SQL, ([device],)).fetchall())
+
+
+def announce(found: Iterable[tuple[UUID, dict[str, Any]]]) -> None:
+    """Send the `frames` of a committed change."""
+    for org, data in found:
+        publish(Audience("org", org), FRAME, data)

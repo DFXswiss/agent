@@ -1,6 +1,6 @@
 """MIG-01 for migration 20270102101500_vm_refusal (ADR-5880): it applies on the previous schema with data, which stays
-as it is. The hub's writer stores a refusal and ends it, never removes one (rule E-66), and the table takes no figure that
-says nothing."""
+as it is. The hub's writer stores a refusal and ends it, never removes one (rule E-66), and the table takes no figure
+that says nothing."""
 
 from __future__ import annotations
 

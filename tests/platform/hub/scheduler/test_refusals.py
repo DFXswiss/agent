@@ -15,8 +15,9 @@ from agent_hub.scheduler import diskroom, jobs, refusals
 from agent_hub.scheduler.core import NoPlacement, Placement
 from agent_hub.scheduler.refusals import Refused
 from agent_hub.stream import presence
-from tests.platform.hub.conftest import uuid7
-from tests.platform.hub.device.support import Actor
+from agent_hub.stream.publish import Audience, MemoryPublisher
+from tests.platform.hub.conftest import contracts_registry, uuid7
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_capacity_refusal import decide, mains, online_candidates
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
@@ -37,16 +38,18 @@ SHORT = Refused("memory", NEED, 900)
 """The device had 900 MiB when the start came: it changed after its report."""
 
 
-def beat(desk: Desk, device: Actor, capacity: dict[str, int]) -> None:
+def beat(desk: Desk, device: Actor, capacity: dict[str, int]) -> presence.Heartbeat:
     """A heartbeat as the live channel stores it, one second later."""
     now = desk.hub.clock.advance(1)
     with desk.hub.pool.connection() as connection, connection.transaction():
         [(instance, connected)] = connection.execute(
             "SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", (device.id,)
         ).fetchall()
-        assert presence.heartbeat(
+        found = presence.heartbeat(
             connection, UUID(device.id), instance=instance, connected_at=connected, now=now, capacity=capacity
-        ).current
+        )
+    assert found.current
+    return found
 
 
 def refuse(desk: Desk, session: str, refused: Refused | None, device: Actor | None = None) -> None:
@@ -238,3 +241,29 @@ def test_the_device_list_names_the_newest_refusal(alone: Desk) -> None:
     assert listed()[device.id] == {**shown, "changed_at": format_time(alone.hub.clock())}
     with alone.hub.pool.connection() as connection:
         assert refusals.newest(connection, []) == {}
+
+
+def test_a_refusal_reaches_the_open_pages_at_once(alone: Desk, published: MemoryPublisher) -> None:
+    """The frame with the value of the device list, to the organization that lists the device, when the refusal is
+    stored; its end comes with the heartbeat that ended it, and nothing is sent for a heartbeat that ended none."""
+    device = alone.scene.device
+    _task, first = alone.started()
+    published.clear()
+    refuse(alone, first, SHORT)
+    at = alone.hub.clock()
+    shown = {"resource": "memory", "need_mib": NEED, "free_mib": 900, "refused_at": format_time(at), "changed_at": None}
+    sent = [item for item in published.items() if item.frame == refusals.FRAME]
+    org = UUID(alone.scene.org)
+    assert [(item.audience, item.data, item.wg_id) for item in sent] == [
+        (Audience("org", org), {"device_id": device.id, "vm_refusal": shown}, None)
+    ]
+    contracts_registry().validate("ws/sse/device_refusal.json", sent[0].data)
+    assert beat(alone, device, {**REPORT, "pool_ready": 1}).refused == ()
+    found = beat(alone, device, {**REPORT, "memory_measured_free_mib": 0}).refused
+    ended_now = {**shown, "changed_at": format_time(alone.hub.clock())}
+    assert found == ((org, {"device_id": device.id, "vm_refusal": ended_now}),)
+    published.clear()
+    refusals.announce(found)
+    assert [(item.audience, item.frame, item.data) for item in published.items()] == [
+        (Audience("org", org), refusals.FRAME, found[0][1])
+    ]

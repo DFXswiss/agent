@@ -1,15 +1,25 @@
-// ADR-5880 section 2: the badge of a device that refused the start of a VM and whose figures have not changed since, with
-// what was short, what the VM needed and what the device had free. The hub judges (`vm_refusal`); the client compares
-// nothing.
+// ADR-5880 section 2: the badge of a device that refused the start of a VM and whose figures have not changed since,
+// with what was short, what the VM needed and what the device had free. The hub judges (`vm_refusal`); the client
+// compares no figures. Every change comes as a live frame (`core/store/slices/deviceRefusal.ts`), so the badge comes
+// and goes with the event.
 import '../../../core/i18n/lazy/device-card';
 import { type DeviceVmRefusal, standingRefusal } from '../../../core/org/vm-refusal';
 import { StateLabel } from '../../calm/StateLabel';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
 
-/** The badge for `refusal` while it stands, else nothing. `testId` names the badge, `${testId}.state` its state word. */
-export function VmRefused(props: { readonly refusal: DeviceVmRefusal | undefined; readonly testId: string }) {
+/** The badge while a refusal stands, else nothing. `refusal` is what the page's list says of the device. `testId` names
+ *  the badge, `${testId}.state` its state word. */
+export function VmRefused(props: {
+  readonly device: string;
+  readonly refusal: DeviceVmRefusal | undefined;
+  readonly testId: string;
+}) {
   const { t, locale } = useI18n();
-  const found = standingRefusal(props.refusal);
+  const { app } = useAppEnv();
+  const pushed = useStore((state) => state.deviceRefusal[props.device], app.store);
+  const found = standingRefusal(props.refusal, pushed);
   if (found === null) return null;
   const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   return (

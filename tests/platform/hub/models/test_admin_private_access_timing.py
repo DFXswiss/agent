@@ -63,7 +63,6 @@ from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.http import maximum, timing
 from agent_hub.models import access, jobs
-from agent_hub.operations import placement
 from agent_hub.scheduler import load, reach, sessionvms, settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store

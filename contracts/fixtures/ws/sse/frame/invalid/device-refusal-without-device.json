@@ -1,0 +1,12 @@
+{
+  "event": "device_refusal",
+  "data": {
+    "vm_refusal": {
+      "resource": "memory",
+      "need_mib": 8400,
+      "free_mib": 900,
+      "refused_at": "2027-01-02T10:00:00.000Z",
+      "changed_at": null
+    }
+  }
+}

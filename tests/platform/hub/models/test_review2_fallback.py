@@ -25,7 +25,6 @@ from agent_hub.automerge.rules import review as hub_review
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import limits
-from agent_hub.operations import placement
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import store as pulls_store
 from agent_hub.scheduler import jobs

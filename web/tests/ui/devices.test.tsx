@@ -330,6 +330,26 @@ describe('device list', () => {
     }
   });
 
+  it('follows a refused VM start by the live frame without a read', async () => {
+    const { w } = await deviceWorld({ as: 'bob' });
+    const device = w.others.dev1.id;
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(device)).getByTestId('devices.item.version')).toBeVisible());
+    const badge = () => within(item(device)).queryByTestId('devices.item.vm-refused');
+    const pushed = (changed_at: string | null) =>
+      act(() => {
+        const refusal = { resource: 'memory', need_mib: 8400, free_mib: 2048, refused_at: '2027-01-02T10:00:00.000Z' };
+        applyFrame(w.store, 'device_refusal', { device_id: device, vm_refusal: { ...refusal, changed_at } }, 0);
+      });
+    expect(badge()).toBeNull();
+    const before = reads(w).length;
+    pushed(null);
+    expect(badge()!.dataset.resource).toBe('memory');
+    pushed('2027-01-02T10:00:15.000Z');
+    expect(badge()).toBeNull();
+    expect(reads(w)).toHaveLength(before);
+  });
+
   it('names the operations of a device that wait for their start, and none for a calm or malformed row', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, {

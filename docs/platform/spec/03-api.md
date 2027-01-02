@@ -6830,6 +6830,9 @@ A refused client waits the
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
+- Frame: `device_refusal`
+  - Data: `{device_id, vm_refusal}`: the device refused the start of a VM, or its figures changed since (§4.5, `contracts/changes/VM-REFUSAL.md`), to the browsers of each organization that lists the device, after the commit.
+    Of this value and that of a list the newer `refused_at` counts, of the same refusal the one that names `changed_at`; after a reconnect the client reads its list again
 - Frame: `org_models`
   - Data: `{org_id, computed_at}`: the hub stored the model list of the organization anew for the person (`GET /v1/orgs/{org}/models`, ADR-5092), to the user channel of that person alone, after the commit of the job that stored it (`models.lists_named`, `models.lists`).
     Sent for the person's first list of the organization, for one that says something else than the one before and for one that takes the place of a list too old to be answered; a list computed again with the same content sends none.

@@ -20,7 +20,6 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
-from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
