@@ -282,10 +282,11 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
     single request at the volume of `_estate`: the reading of a user's own login and - since #1979 - of an
     organization that holds the family's subscription record, each with windows and with `unavailable`, and a reading
-    that names the end of the login. Run on the base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
-    record of an organization of the family, so its forms run only after). Both polling devices are central executors
-    that take the measurement (`as_central`), each push announced again outside the measure. After each series the
-    stored reading is the one its pushes reported (`_kept`): a report the hub ignores is less work than one it keeps."""
+    that names the end of the login. Run on the base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures
+    before and after (`BEFORE`; the base has no record of an organization of the family, so its forms run only after).
+    Both polling devices are central executors that take the measurement (`as_central`), each push announced again
+    outside the measure. After each series the stored reading is the one its pushes reported (`_kept`): a report the
+    hub ignores is less work than one it keeps."""
     meter = keys.bill.meter
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
@@ -341,9 +342,10 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         # with the end of the login the device read (ADR-092 section 2), which is kept with the record and its history
         copy = {"id": further, "sig": b64u_encode(bytes(sig))}
         days = iter(range(30, 10_000))
+        start = _now(keys)  # one time for all: every push moves the hub's clock
 
         def ending(day: int) -> None:
-            ends = format_time(_now(keys) + timedelta(days=day))
+            ends = format_time(start + timedelta(days=day))
             push(org, keys.device, record=further, read_copy=copy, login_ends_at=ends)
 
         def kept() -> int:
