@@ -11,7 +11,9 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.credentials.acting import RETRIES, Retry
+from psycopg.types.json import Jsonb
+
+from agent_runner.credentials.acting import RETRIES, Retry, sent_with
 from agent_runner.crypto.ids import uuid7, uuid7_ms
 from agent_runner.github import events
 from agent_runner.modes import drivers
@@ -418,7 +420,10 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
 
     Until the answer, and when it is lost, the guest may hold an earlier text or this one: only the jobs both name are
     kept (`sending`), so a job the session may not have got is handed again, never lost. A job only one of them names
-    can then be done twice (ADR-3486, consequences).
+    can then be done twice (ADR-3486, consequences). What each registration named is kept beside it with its attempt
+    (`notice_attempts`, `acting.sent_with`): the acceptance names the one the guest took, and from then on the prompt
+    holds exactly that one's jobs, also after a restart (`acting.prompt_accepted`, #5547). A guest that names no attempt
+    leaves the shorter list.
 
     A new prompt is stored with an empty list (`acting.continuation`, `holds_jobs`): nothing of it was sent, so the
     first registration's jobs are kept whole. A list counts as empty too once the refusal of the attempt bound with it
@@ -453,7 +458,7 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
         row = await (await conn.execute(_KEPT, (notice.prompt_id, notice.session_id))).fetchone()
         if row is None:
             return None  # accepted already: what it holds is known
-        listed, bound, refused = row
+        listed, bound, refused, known = row
         before = [notice.id] if listed is None else list(listed)
         # a refusal that named no attempt may be of an earlier registration than the one the guest holds
         emptied = not before or (refused and bound is not None)
@@ -461,12 +466,15 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
         earlier.append((before, both, bound, refused))
         # before the commit: a refusal read from now on waits for this row
         RETRIES[notice.prompt_id] = Retry(notice.session_id, bound)
-        attempt = _attempt(bound)
+        # later than every attempt sent before: one the guest did not take is bound no longer, but still known
+        before_it = [one for one in (bound, known[-1]["last"] if known else None) if one is not None]
+        attempt = _attempt(max(before_it, default=None))
         named = await current_guest(conn, vm_id, JOBS_ATTEMPT)
         # as a first registration: nothing was sent, or the guest refused the list the runner knows
         first = bound is None and (not before or (listed is not None and refused))
         sends = None if first and not named else attempt
-        await conn.execute(_SEND, (both, sends, unreported_id, notice.prompt_id, notice.session_id))
+        named_so_far = Jsonb(sent_with(known, attempt if named else None, covers))
+        await conn.execute(_SEND, (both, sends, unreported_id, named_so_far, notice.prompt_id, notice.session_id))
         return attempt if named else None
 
     def sent() -> None:
@@ -637,27 +645,29 @@ _BOUND_LISTED = (
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
 _KEPT = (
-    "SELECT notice_covers::text[], notice_attempt::text, refused_at IS NOT NULL FROM runner.platform_prompt"
-    " WHERE prompt_id = %s AND session_id = %s AND accepted_at IS NULL FOR UPDATE"
+    "SELECT notice_covers::text[], notice_attempt::text, refused_at IS NOT NULL, notice_attempts"
+    " FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s AND accepted_at IS NULL FOR UPDATE"
 )
-"""The jobs kept with the prompt about to be registered, the attempt bound with it and whether the guest refused that
-one, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
+"""The jobs kept with the prompt about to be registered, the attempt bound with it, whether the guest refused that one
+and what each registration before named, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
 _SEND = (
     "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid, refused_at = NULL,"
-    " notice_unreported = %s::uuid WHERE prompt_id = %s AND session_id = %s"
+    " notice_unreported = %s::uuid, notice_attempts = %s WHERE prompt_id = %s AND session_id = %s"
 )
-"""The registration about to be sent (`_keeping`; the primary key), with its open report (`STORED`). The refusal of an
-earlier one, which `_KEPT` read, goes with the attempt it named."""
+"""The registration about to be sent (`_keeping`; the primary key), with its open report (`STORED`) and what it names.
+The refusal of an earlier one, which `_KEPT` read, goes with the attempt it named."""
 _LOCK = "SELECT xmin::text FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s FOR UPDATE"
 """Waits for a refusal the journal is storing (`acting.prompt_refused`), before it is read (`_store_answers`; the
 primary key), and answers the version of the row, which tells whether that refusal was stored (`acting.RETRIES`)."""
 _BACK = (
-    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid,"
+    "UPDATE runner.platform_prompt SET notice_covers = CASE WHEN accepted_at IS NOT NULL AND notice_attempts IS NULL"
+    " THEN notice_covers ELSE %s::uuid[] END, notice_attempt = %s::uuid,"
     " refused_at = CASE WHEN %s AND accepted_at IS NULL THEN COALESCE(refused_at, now()) ELSE refused_at END"
     " WHERE prompt_id = %s AND session_id = %s"
 )
 """The guest refused the registration: the attempt before it is bound again, with its refusal (`_keeping`; the primary
-key)."""
+key). An acceptance read meanwhile that named its registration told exactly what the prompt holds (`acting._MATCHED`),
+which this answer does not change."""
 _KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
 """The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
 answer to the registration."""

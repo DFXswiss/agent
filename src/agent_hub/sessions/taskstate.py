@@ -157,6 +157,12 @@ def read_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
     return None if row is None else _task(row)
 
 
+def read_tasks(connection: Connection, task_ids: Collection[UUID]) -> dict[UUID, TaskRow]:
+    """`read_task` of several tasks in one statement, by ID; an unknown task is left out."""
+    found = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[])", (list(task_ids),))
+    return {row[0]: _task(row) for row in found.fetchall()}
+
+
 def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
     """`lock_task` without waiting, for a job that waits for no lock another transaction holds (ADR-1191): the global
     audit lock only tried first (`agent_hub.audit.chain.try_audit_lock`: `AuditHeld` while another transaction holds

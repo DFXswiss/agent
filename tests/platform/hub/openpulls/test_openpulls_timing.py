@@ -225,8 +225,9 @@ def test_the_reads_of_the_next_step_stay_below_their_maximum(
 def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """`store._FORMER`, which every pass asks once per own pull request, and `store._RETIRE` of everything it finds,
-    each in a transaction of its own with the wait for the pool's connection and the commit (ADR-1191 section 6). The
+    """`store._FORMER`, which every pass asks once per own pull request, `store._RETIRE` of as many orders as one
+    transaction retires, and `store._retire_former` with everything it does while it holds the global audit lock, each
+    in a transaction of its own with the wait for the pool's connection and the commit (ADR-1191 section 6). The
     measured head has `EARLIER` handed orders of its task and one order on offer to the idle session of each of the
     other `ORDERS` - 1 tasks, beside everything `_orders` seeds. The orders are put on offer again outside the timer."""
     repo = _orders(ops, owner)
@@ -249,20 +250,28 @@ def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
     )
     quiet(migrated_db, *(f"hub.{table}" for table in ORDERS_SEEDED))
     pool, now = ops.hub.pool, _now(ops) + LATER
-    place = (list(store.ENDED), UUID(repo), 1, head, task)
+    most = store.FORMER_LIMIT
+    place = (list(store.ENDED), UUID(repo), 1, head, task, most + 1)
     found = ops.desk.rows(
         "SELECT id FROM hub.core_pull_order WHERE repo_id = %s AND number = 1 AND task_id <> %s", repo, task
     )
     orders = [row[0] for row in found]
-    assert len(orders) == ORDERS - 1
+    assert len(orders) == ORDERS - 1 > most
+    with pool.connection() as connection:
+        pull = store.read_pull(connection, UUID(repo), 1)
+    assert pull is not None
 
     def former() -> None:
         with transaction(pool) as connection:
-            assert len(connection.execute(store._FORMER, place).fetchall()) == ORDERS - 1
+            assert len(connection.execute(store._FORMER, place).fetchall()) == most + 1
 
     def retire() -> None:
         with transaction(pool) as connection:
-            assert len(connection.execute(store._RETIRE, (now, orders)).fetchall()) == ORDERS - 1
+            assert len(connection.execute(store._RETIRE, (now, orders[:most])).fetchall()) == most
+
+    def part() -> None:
+        with transaction(pool) as connection:
+            assert store._retire_former(connection, pull, now) is False  # more are left
 
     def offered() -> None:
         ops.desk.execute(
@@ -272,8 +281,9 @@ def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
         )
 
     resets: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
-        (f"_FORMER ({ORDERS - 1})", former, lambda: None),
-        (f"_RETIRE ({ORDERS - 1})", retire, offered),
+        (f"_FORMER ({most + 1} of {ORDERS - 1})", former, lambda: None),
+        (f"_RETIRE ({most})", retire, offered),
+        (f"_retire_former ({most} of {ORDERS - 1})", part, offered),
     )
     for name, call, reset in resets:
         spent: list[float] = []
