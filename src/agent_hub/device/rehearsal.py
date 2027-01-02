@@ -31,9 +31,7 @@ answered from it.
   thread that opens the hub's connections and before it is lent, within `RENEW_SECONDS`: with eight devices asking
   without a pause, the slowest request was the first one on such a connection. One that replaces a broken connection, or
   that a borrower waits for, is lent as it is, and the first request that reads the state on it prepares the statements.
-- A request that rolls its transaction or a savepoint back undoes it for its connection: psycopg then drops every
-  prepared statement of the connection (`psycopg.transaction`), and the next request that reads the state on it prepares
-  them again.
+- A request that rolls its transaction or a savepoint back leaves them (`agent_hub.db.statements`).
 - A hub without an active device that ever connected has nothing to read, so its connections stay unprepared.
 
 At its end it writes one line on the logger `agent_hub.device_connections`:

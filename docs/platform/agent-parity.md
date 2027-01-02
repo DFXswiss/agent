@@ -2842,6 +2842,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:step_invalid
   - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
   - Kind: built
+- Step: next:item_length
+  - Way without a person: `vault rotate --id --merge` with a value of 1 to 4096 characters for that field on stdin, or the step again with another field of the item
+  - Kind: built
 - Step: next:not_offered
   - Way without a person: `session show --session`, then the command again
   - Kind: built
