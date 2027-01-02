@@ -451,11 +451,12 @@ def test_a_checkpoint_git_held_answers_once_its_vm_is_deleted(rig: Rig) -> None:
     run(rig, body)
 
 
-@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
-def test_an_ended_session_without_an_answer_is_asked_again_only_while_its_vm_runs(
-    rig: Rig, vm_state: str, asked: bool
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+@pytest.mark.parametrize("vm_state", ["running", "stopped"])
+def test_an_ended_session_without_an_answer_is_not_asked_by_the_time_of_the_device(
+    rig: Rig, state: str, vm_state: str
 ) -> None:
-    """Red before for the running VM: only an idle or suspended session was. Nothing starts a VM for an ended one."""
+    """Red before for the running VM: it was asked every hour for as long as that VM ran."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
@@ -464,13 +465,13 @@ def test_an_ended_session_without_an_answer_is_asked_again_only_while_its_vm_run
         ck.guest.fail["export_context"] = GuestRefused("context_export", 403, "forbidden")
         assert await Checkpointer(ck.contexts).round() == 1
         assert await stored(ck, sid) == ("dropped", None)
-        await ended(env, sid)
+        await ended(env, sid, state)
         vm = await ck.pk.vm()
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (vm_state, vm.id))
+        await vm_runs(env, vm.id, vm_state)
         await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
         assert await rest.round(ck.contexts) == 1
-        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+        assert await reports(ck) == [("unknown", False)]
+        assert await objects_due(ck, vm.id) == []
 
     run(rig, body)
 
@@ -495,12 +496,10 @@ def test_a_terminal_gone_from_an_ended_session_asks_only_a_vm_that_runs(rig: Rig
             return
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False)]
+        await vm_runs(env, vm.id, "running")
         await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
         assert await rest.round(ck.contexts) == 0
         assert await objects_due(ck, vm.id) == []
-        await vm_runs(env, vm.id, "running")
-        assert await rest.round(ck.contexts) == 0
-        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid]
 
     run(rig, body)
 
@@ -512,8 +511,8 @@ async def unreachable(ck: CKit) -> None:
 
 @pytest.mark.parametrize("end", ["failed", "stopped"])
 def test_a_session_the_runner_ends_in_the_middle_of_its_turn_is_reported(rig: Rig, end: str) -> None:
-    """ADR-4681 section 8. Red before: only a record of the guest ended the turn, so no report was ever sent, and the
-    task of such an earlier session stayed `files_unknown` although its guest answered again later."""
+    """ADR-4681 section 8. Red before: only a record of the guest ended the turn, so no report was ever sent. The device
+    asks the ended session by no time of its own; the record its guest still sends later asks it."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -533,7 +532,9 @@ def test_a_session_the_runner_ends_in_the_middle_of_its_turn_is_reported(rig: Ri
         assert await rest.round(ck.contexts) == 1
         assert await objects_due(ck, vm.id) == []  # a due request would keep a dead VM from being replaced
         await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
-        await rest.round(ck.contexts)
+        assert await rest.round(ck.contexts) == 0
+        assert await objects_due(ck, vm.id) == []
+        await observe(ck, sid, state="failed", at=AT)
         assert [row.session_id for row in await due_rows(ck)] == [sid]
         await guest_changes(ck, guest_features.NO_WORKSPACE.name)
         ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict", cause="workspace_clean")

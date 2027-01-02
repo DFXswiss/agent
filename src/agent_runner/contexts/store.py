@@ -261,10 +261,10 @@ async def turn_cut(
 ) -> None:
     """The runner itself ended the main session in the middle of its turn (`sessions.events.turn_cut`), so maybe no
     record of its guest ever says so: it rests from now on, and nothing is known of its workspace. It counts as one
-    whose request was dropped without an answer, so it is reported at once and asked while its VM runs
-    (`mark_unanswered`); no new request is due, which would keep a VM that does not come back from being replaced. An
-    export under way began during the turn: its request gets the next number, so it is no answer for this rest, and is
-    made again. A session that rested already stays as it is."""
+    whose request was dropped without an answer, so it is reported as unknown at once; no new request is due, which
+    would keep a VM that does not come back from being replaced. An export under way began during the turn: its request
+    gets the next number, so it is no answer for this rest, and is made again. A session that rested already stays as
+    it is."""
     await conn.execute(
         "INSERT INTO runner.context_session AS c"
         " (session_id, task_id, org_id, wg_id, last_at, checkpoint_state, turn_ended)"
@@ -287,8 +287,8 @@ from being replaced (`vm_retire.pending`)."""
 
 async def unasked(conn: AsyncConnection[Any], session_id: str, *, at: datetime) -> bool:
     """A terminal on the resting session is gone (`forget_rest`): whether the session is not asked about its workspace
-    now (`_NOT_ASKED`). It then counts as one whose request was dropped without an answer, so it is reported as unknown
-    and asked when its VM runs again (`mark_unanswered`). A request that is due already stays."""
+    (`_NOT_ASKED`). It then counts as one whose request was dropped without an answer, so it is reported as unknown. A
+    request that is due already stays."""
     cur = await conn.execute(
         "UPDATE runner.context_session c SET checkpoint_state = 'dropped', last_at = %s"
         f" WHERE c.session_id = %s AND c.due_at IS NULL AND {_NOT_ASKED}",
@@ -301,9 +301,9 @@ async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: d
     """A commit of these sessions was pushed (`gittree.record_push_of_task`). Of those at rest become due again the ones
     whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
     an export under way may have read the commits before the push, so its request gets the next number and its answer
-    counts no more (`_ANSWER`). An ended one whose VM does not run is not asked now (`_NOT_ASKED`): its answer is
-    unknown until the VM runs (`mark_unanswered`) or is deleted. Returns how many sessions have something to do for the
-    export loop, which the caller wakes after its commit (`gittree.saved`)."""
+    counts no more (`_ANSWER`). An ended one whose VM does not run is not asked (`_NOT_ASKED`): its answer is unknown
+    until the VM is deleted. Returns how many sessions have something to do for the export loop, which the caller wakes
+    after its commit (`gittree.saved`)."""
     if not session_ids:
         return 0
     resting = f"c.session_id = ANY(%s::uuid[]) AND c.turn_ended AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}"
@@ -324,14 +324,14 @@ async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: d
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). One that ended is asked only while its VM runs, since nothing starts a VM for it and a due
-    request of it would keep the stopped VM from being replaced (`vm_retire.pending`). Returns how many became due."""
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: the device makes no request of it
+    by a time of its own, only for an event (`ask_again`, the end of a terminal). Nor is one that ever was the main
+    orchestrator (`_NOT_ORCHESTRATOR`). Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
         " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
         " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
-        " AND CASE WHEN s.state IN ('idle', 'suspended') THEN v.state <> 'deleted'"
-        " ELSE s.state IN ('stopped', 'failed') AND v.state = 'running' END"
+        " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
         " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),

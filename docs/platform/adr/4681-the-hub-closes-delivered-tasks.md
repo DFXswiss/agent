@@ -203,10 +203,12 @@ The first of these that holds keeps the task open and is the reason of its recor
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
-  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists.
+  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the session is idle or suspended and its VM exists.
+  A session that ended is never asked again by a time of the device, only for an event: a push of its commits or the end of a terminal, while its VM runs.
 - The runner itself can end a main session in the middle of its turn: its guest does not answer any more, or it is stopped while its VM does not run.
   Maybe no record of the guest ever follows, so the runner marks the rest itself (`contexts.store.turn_cut`) in the transaction that ends the session.
-  Nothing is known of its workspace, so the session is `files_unknown` at once, and it is asked again every hour while its VM runs.
+  Nothing is known of its workspace, so the session is `files_unknown` at once, until its guest still reports the end and answers, or a person closes the task.
+  Once a later main session took over, the deletion of its VM ends that hold as well.
   A request that is due at once was not chosen: it would keep a VM that never comes back from being replaced.
   A checkpoint that began during the turn is no answer for the rest.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
@@ -254,7 +256,7 @@ The first of these that holds keeps the task open and is the reason of its recor
 - The device then asks each resting session whose commit was saved again, and the pushing session too, whose turn may have ended before its push.
   It asks as soon as the push is stored, not at its next poll.
   An export that is under way at the push may have read the commits before it, so its answer does not count and the session is asked once more.
-  A session that ended and whose VM does not run is not asked: it is `files_unknown` until the VM runs again or is deleted.
+  A session that ended and whose VM does not run is not asked: it is `files_unknown` until the VM is deleted.
 - A commit the push did not name stays unsaved, which keeps a task open and loses nothing.
   That holds for the commits below a push from before the update of the runner as well: what the device kept of such a push names its head alone.
 - Like unknown modes, an unpushed commit changes only the answer for the rest: the checkpoint names the commit, so it holds no switch of a VM.
@@ -276,8 +278,8 @@ The first of these that holds keeps the task open and is the reason of its recor
   The runner sends `checks` to a hub with `contexts.api` 5, and reports the rest again once the hub names it.
 - The update of a runner checks each resting session that did not end and whose VM still exists once more, because the runner before may have forgotten a terminal and did not look at commits.
   It also marks the rest of each main session that the runner before ended in the middle of its turn.
-  A session whose VM is stopped stays `files_unknown` until the VM runs again.
-  One that ended after the update is not asked before that, also not after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold as well.
+  An idle or suspended session whose VM is stopped stays `files_unknown` until the VM runs again.
+  One that ended and whose VM does not run is not asked, also not after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold.
   One that ended before the update is not asked at all unless its checkpoint was due already, also while its VM runs: it stays `files_unknown` until the VM is deleted.
   It may have been the main orchestrator, which is never checkpointed, and once the runner before deleted its orchestrator row nothing tells it apart.
   The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`, 05-runner.md section 17.6), so it is not asked either once that row is deleted, also when its last request is dropped only afterwards.
@@ -318,7 +320,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, a push of its commits by the task, or the deletion of its VM; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
-| `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
+| `files_unknown`, a dropped checkpoint | every later close | the device, every hour until the session ends; then a next turn, or a person; no limit |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
 | `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |

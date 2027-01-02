@@ -10,16 +10,17 @@ audit `session.rest {workspace, terminal, attaches, checks}` once per rest and a
   at GitHub names (`store.Proof`), `unknown` when no request of this rest answered it. A checkpoint answers it, and so
   does a guest that refuses the export for its conversation alone (none, no complete turn, over its limit;
   `checkpoint.WORKSPACE_CAUSES`). A later request without an answer (the VM is gone) takes none away. While the first
-  request of the rest is due nothing is sent, and one that was `dropped` without an answer is made again every `AGAIN`.
+  request of the rest is due nothing is sent, and one that was `dropped` without an answer is made again every `AGAIN`
+  until the session ends (`store.mark_unanswered`).
   A rest whose checkpoint was `git` but left the file modes open is `unknown` only while the VM exists: with its
   deletion the files are gone, and git holds what the checkpoint named. A session the runner itself ended in the middle
-  of its turn is `unknown` at once and is asked every `AGAIN` while its VM runs (`store.turn_cut`);
+  of its turn is `unknown` at once (`store.turn_cut`);
 - `terminal`: whether a terminal is attached. `terminal.requests` stores each one before it is granted
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is
   due, because the person may have changed files, and the report after it says so. A session that ended and whose VM
-  does not run is `unknown` instead and is asked once the VM runs (`store.unasked`): a due checkpoint would keep that
-  VM from being replaced;
+  does not run is `unknown` instead and is not asked (`store.unasked`): a due checkpoint would keep that VM from being
+  replaced;
 - `attaches`: how many terminals the session had until this report (the row's `terminal_attaches`). The hub got
   the number of each one before it was paired, and holds the task open until a report names it;
 - `checks`: what this runner compares before it says `git` (`CHECKS`). The hub believes no `git` without it, since an
@@ -75,7 +76,8 @@ GIT, UNKNOWN = store.SAVED, "unknown"
 TERMINAL = "+terminal"
 """The end of a kept report (`rest_reported`) that named an attached terminal."""
 AGAIN = timedelta(hours=1)
-"""How long after a request that was dropped without an answer the next one is made (`store.mark_unanswered`)."""
+"""How long after a request that was dropped without an answer the next one is made, never for a session that ended
+(`store.mark_unanswered`)."""
 _ANSWER = (
     f"COALESCE(c.workspace_state, CASE WHEN c.checkpoint_state = '{GIT}'"
     f" AND (SELECT v.state FROM runner.vm v WHERE v.id = s.vm_id) = 'deleted' THEN '{GIT}' END, '{UNKNOWN}')"

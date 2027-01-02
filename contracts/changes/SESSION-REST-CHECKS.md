@@ -11,6 +11,7 @@ Follow-up of #5176, pull request #5301, [ADR-4681](../../docs/platform/adr/4681-
 - `api/device-state.response.json`: `contexts.api` 5 says that the hub takes `checks`.
 - Hub migration `20270101185100_session_rest_checks`: `hub.session.rest_checks`, NULL for a report without the number.
 - A main session the runner itself ends in the middle of its turn is reported as well: `unknown` at once, and with an answer once its guest gave one.
+  The device asks no session that ended by a time of its own.
 - Runner migration `20270102005317_rest_commits`: no new column.
   It marks the checkouts of commits that were never pushed, marks the rest of each main session that ended in the middle of its turn, has each resting session reported again, and each that did not end checked before.
   A session that ended before the update is reported as `unknown` until its VM is deleted, unless its checkpoint was due already.

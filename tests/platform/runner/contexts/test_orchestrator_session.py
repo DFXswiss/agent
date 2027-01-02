@@ -138,18 +138,17 @@ def test_a_terminal_on_an_orchestrator_needs_the_hold_of_the_hub(rig: Rig) -> No
 
 
 def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) -> None:
-    """Red before: an ended session whose request was dropped before the pairing was asked again while its VM ran, as
-    soon as the orchestrator's row was deleted."""
+    """Red before: a resting session whose request was dropped before the pairing was asked again as soon as the
+    orchestrator's row was deleted."""
 
     async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
+        ck, sid = await prepared(env, state="idle")
         await observe(ck, sid, state="idle", at=AT)
         [due] = await due_rows(ck)
         async with env.pool.connection() as conn:
             await store.drop_due(conn, sid, due_seq=due.due_seq, at=ck.contexts.now())
         assert await stored(ck, sid) == ("dropped", None)
         await make_orchestrator(env, sid, ck.contexts.now())
-        await ended(env, sid)
         later = ck.contexts.now() + rest.AGAIN
         async with env.pool.connection() as conn:
             assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
@@ -175,7 +174,8 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
         now = ck.contexts.now()
         if way != "never":
             await make_orchestrator(env, sid, now)
-        await ended(env, sid)
+        if way == "restored":  # the migration asks a session that did not end
+            await ended(env, sid)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
             if way == "forget":

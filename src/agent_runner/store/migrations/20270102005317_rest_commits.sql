@@ -31,8 +31,8 @@ UPDATE runner.context_session c SET terminal_open = true
     AND (c.due_at IS NOT NULL OR s.state NOT IN ('stopped', 'failed'));
 -- One that ended is not asked, whether its VM runs or not, unless its checkpoint was due already. It may have been the
 -- main orchestrator, which is never checkpointed (05-runner.md section 17.6), and with the row of `runner.orchestrator`
--- deleted nothing tells it apart any more. Its answer is unknown until its VM is deleted. Without a `checkpoint_state`
--- of `dropped` no later round asks it either (`agent_runner.contexts.store.mark_unanswered`).
+-- deleted nothing tells it apart any more. Its answer is unknown until its VM is deleted. No later round asks a session
+-- that ended either (`agent_runner.contexts.store.mark_unanswered`).
 UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = NULL
   FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
   WHERE s.id = c.session_id AND c.turn_ended AND c.due_at IS NULL

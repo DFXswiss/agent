@@ -1716,7 +1716,7 @@ covers that.
     For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal`, `attaches` and `checks`) and the hub decides the close.
     The device itself decides that every main session of a task is reported, also one that ended, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
     It also decides that a push of the task asks the sessions again whose commits it saved, and that a main session the runner ended in the middle of its turn rests without an answer.
-    A session that ended is asked only while its VM runs.
+    A session that ended is asked only for such an event and while its VM runs, never by a time of the device.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
@@ -1725,7 +1725,7 @@ covers that.
   - Kind: retry-policy, threshold
   - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342), `mark_unanswered`; `src/agent_runner/contexts/rest.py` `AGAIN`
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
-    A resting main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
+    An idle or suspended main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium

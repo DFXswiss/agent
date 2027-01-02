@@ -2894,12 +2894,12 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   Each report is queued in a transaction that locks the session's `context_session` row and reads it again, so a report never gets a number after the transitions of a later turn.
   A terminal is counted in the store before it is granted (`context_session.terminal_attaches`, `terminal_open`, `store.terminal_attached`), so neither a restart nor a full round forgets it.
   When a terminal left, a new checkpoint is due before the next report.
-  A session that ended and whose VM does not run is `unknown` instead and asked once the VM runs (`store.unasked`), since a due checkpoint would keep that VM from being replaced.
+  A session that ended and whose VM does not run is `unknown` instead and is not asked (`store.unasked`), since a due checkpoint would keep that VM from being replaced.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
-  It is never made again for a session that is or was the main orchestrator (section 17.6).
-  A main session the runner itself ends in the middle of its turn (`sessions.events.turn_cut`: a guest that does not answer, a stop without a running VM) is marked as such a request, so it is `unknown` at once and asked while its VM runs.
+  A request of an idle or suspended session that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that ended, nor for one that is or was the main orchestrator (section 17.6).
+  A main session the runner itself ends in the middle of its turn (`sessions.events.turn_cut`: a guest that does not answer, a stop without a running VM) is marked as such a request, so it is `unknown` at once.
   A directory that stands on a commit no branch at GitHub names makes it `git_unsaved` (`gittree.Tip.unpushed`).
   A push of the task saves that commit, also below the pushed one and also with the signed result of a push on another device (`gittree.record_push_of_task`, `operations.results.pushed`).
   The sessions it saved a commit for and the pushing one are asked again (`store.ask_again`), and an export under way at the push is no answer.
