@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/org_models.json",
+  "title": "stream frame org_models",
+  "description": "Data of the stream frame org_models of GET /v1/stream (03-api.md section 5, ADR-5092): the hub stored the model list of an organization anew for the person, sent only to that person; it names the organization and the time of the computation and no model, and the client reads GET /v1/orgs/{org}/models again.",
+  "$ref": "objects.json#/$defs/data_org_models"
+}

@@ -185,6 +185,7 @@ FEATURES = (
     "vnc",
     "terminal",
     "terminal.files",
+    "browser.operate",
     "task.model",
     "telegram",
     "code.runner_outdated",
@@ -363,6 +364,8 @@ contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device;
 (`github.automerge.REASON_TEXTS`, ADR-4767), so the hub tells them only to such a device;
 `notice.checks_unread` - it has a text for the reason `checks_unread` there (ADR-695 section 10 point 7), so the hub
 names it only to such a device and tells an older one `checks` or `guard`;
+`browser.operate` - a person's agent operates the browser of a session here (`workvm.requests`, ADR-5285), so the agent
+tool sends that request only to such a device;
 `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"

@@ -100,7 +100,10 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
 - Every transaction that writes the row of a repository and rows of its pull requests takes the repository's row first.
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.
-  The job `pulls.covered_repos` holds every row of a repository it goes on to write in the order of the names, in one statement (`KEPT_IDS` in `src/agent_hub/pulls/covered/repos.py`), as a batch of the job `pulls.covered_created` takes the rows of its repositories.
+  Before it writes a row of a repository, the job `pulls.covered_repos` takes every such row it goes on to write, in the order of the names (`HELD` in `src/agent_hub/pulls/covered/repos.py`), as a batch of the job `pulls.covered_created` takes the rows of its repositories.
+  These are the rows the set changes, the rows whose `only_created` is to follow the webhooks, and the rows of new names, which have no row to hold and are added by the same statement at their place among the names.
+  No later statement of the pass writes a row of a repository outside them: the statement that lets `only_created` follow the webhooks writes among these rows alone (`FLAG` in `src/agent_hub/pulls/covered/created.py`).
+  A row whose `only_created` another writer changed after the pass read it is none of them and follows the webhooks with the next pass, a minute later.
   So two of them never wait for each other's rows.
   No request waits for such a hold (ADR-1191).
   The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
@@ -111,6 +114,8 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   Only the minute job `pulls.covered_repos` covers that repository again then, as it covers every retired repository an installation reaches with an open pull request the platform created (`_state` in `src/agent_hub/pulls/covered/repos.py`).
   A repository the job brings back in a timed pass that no wake announced is a lost event of the request's wake: the job logs it as a defect of the event path, by the ID of the repository's row (`_lost` in `src/agent_hub/pulls/covered/created.py`, rule E-105 point 6).
   The request commits before it wakes the job, so the job judges what a timed pass found only when its next pass begins: a wake that came by then announced it, and nothing is logged.
+  A pass is several transactions, and what those before a failed one committed is kept for that judgement all the same: the pass that tries again finds none of it, so it would otherwise never be logged.
+  A failed pass is not taken as begun, so a wake that announced it still announces the pass that tries again.
   The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
   The relay's transaction of a `repository` delivery, which goes on to store the row of the repositories outside the figures, holds the rows of the repository the same way (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`).
   A registration of a pull request whose row a delivery wrote already sets `platform` in that row, so it can wait for one write transaction of that same pull request and for nothing else.
@@ -120,6 +125,10 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   A registration, a link and a review record name a pull request by the repository's name: one from before that time is of the repository before and gives the new pull request no creation by the platform (ADR-4675), no responsible task and no review result, also at the same head.
   The title of a pull request is its own and names its task as before.
   What the platform registers from that time on counts as everywhere.
+  Whether a registration is taken in is read without a lock, so the name can be given to another repository between that read and the write of the pull request's row.
+  The write is therefore bound to the repository the read answered of, by the time the row keeps of the name and by GitHub's ID (`KEEP_PULL` in `src/agent_hub/pulls/covered/created.py`): under a row that is of another repository by then it writes nothing, unless the registration is newer than the time the name was taken.
+  A registration of the very instant the name was taken, which the times tell from neither repository, is decided by that comparison.
+  The job `pulls.covered_created` holds the rows of its repositories from before that write to its commit; a request holds none and waits for none, and compares as its statement reads the row.
   The time of a registration is `head_at`, or `registered_at` while a session's read alone names the head and `head_at` is 1970 (`src/agent_hub/records/outside.py`).
   A registration the platform made in the new repository before the hub learned its ID is older than that time and is not taken in, since the hub cannot tell it from one of the repository before.
 - The reader asks whether a closed pull request the platform created is open again with the turn of the ended row, read without a write (`claim_ended`).

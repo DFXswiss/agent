@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.credentials import records
+from agent_hub.errors import ERROR_STATUSES
 from agent_runner.central_models import records as central_records
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
@@ -20,6 +22,8 @@ from agent_runner.requests.hints import HANDLERS as HINTS
 from agent_runner.requests.reconcile import STEPS
 from agent_runner.requests.service import Flow, RequestService, ResponseFormat, service_for
 from agent_runner.requests.tasks import TASKS
+from agent_runner.sync.codes import HUB_ERROR_CODES
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import WALL, Env, Stored, kit_env, pid, seal_request
 from ..reconcile.rig import CERT_SEQ, DEVICE, World, org_log
@@ -339,6 +343,52 @@ def test_a_handler_does_nothing_lasting_once_the_hub_serves_the_request_no_more(
         assert f"closed request_id={root} code={code}" in env.log()
 
     run(store_dsn, body)
+
+
+def _confirmed(error: Exception) -> tuple[str, str]:
+    """The code `RequestService.confirm` closes with when its question ends with `error`, and the log."""
+
+    async def request(_method: str, _path: str) -> dict[str, Any]:
+        raise error
+
+    log = io.StringIO()
+    context: Any = SimpleNamespace(host=SimpleNamespace(clock=None, sleep=None), log=log)
+    sync: Any = SimpleNamespace(client=SimpleNamespace(request=request))
+    with pytest.raises(service_module.RequestClosed) as closed:
+        asyncio.run(RequestService(context, sync, {}).confirm("r1"))
+    return closed.value.code, log.getvalue()
+
+
+def test_every_answer_of_the_hub_to_the_question_before_an_act_is_decided() -> None:
+    """ADR-4880: every code of the hub with every status it may have. Only `403`, `404` and a revoked device key say
+    that the hub serves the request no more; everything else refuses nobody (`UNREACHABLE`), and its log line names
+    what came."""
+    assert set(ERROR_STATUSES) == HUB_ERROR_CODES  # no code is left out
+    refused = set()
+    for code, statuses in ERROR_STATUSES.items():
+        for status in statuses:
+            said, log = _confirmed(HubRefusal(status, code))
+            if said == service_module.UNREACHABLE:
+                assert log == f"runner.requests confirm_unanswered request_id=r1 status={status} code={code}\n"
+            else:
+                assert (said, log) == (code, "")
+                refused.add((status, code))
+    by_status = {(s, code) for code, found in ERROR_STATUSES.items() for s in found if s in (403, 404)}
+    assert refused == by_status | {(401, "key_revoked")}
+    assert {(404, "not_found"), (403, "forbidden")} <= refused
+    assert _confirmed(HubRefusal(500, "unavailable"))[0] == service_module.UNREACHABLE  # every `5xx`
+
+
+@pytest.mark.parametrize(
+    "reason", ["hub_unreachable", "response_invalid", "response_unsigned", "response_signature_invalid"]
+)
+def test_an_answer_that_is_lost_or_cannot_be_read_refuses_nobody(reason: str) -> None:
+    """ADR-4880: `response_invalid` is also what the client makes of a code nobody knows (`sync.http`)."""
+    said, log = _confirmed(HubTransportError(reason, status=403))
+    assert (said, log) == (
+        service_module.UNREACHABLE,
+        f"runner.requests confirm_unanswered request_id=r1 reason={reason}\n",
+    )
 
 
 def test_wait_follow_up_gives_none_when_nothing_arrives(store_dsn: str) -> None:
@@ -757,6 +807,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "telegram.link",
             "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
             "github.person_act",  # an act of a person on GitHub (ADR-3726)
+            "browser.operate",  # the steps of a person's agent in a sandbox browser (ADR-5285)
         }
         env.context.stopping.set()
         await task.run(env.context)
