@@ -307,6 +307,7 @@ class FakeGitHub:
         context: str,
         description: str,
         target_url: str | None = None,
+        basis: str = "new",
     ) -> None:
         self._fail("status")
         self.statuses.append((sha, context, state, description, target_url))

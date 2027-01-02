@@ -31,7 +31,9 @@ DESCRIPTION_MAX = 140
 """GitHub keeps at most 140 characters of a status description."""
 OPEN = frozenset({"queued", "running"})
 FAILURE = frozenset({"failed", "timed_out"})
-WORDS = {"failed": "failed", "timed_out": "timed out", "cancelled": "cancelled", "error": "error"}
+OUTDATED = "outdated"
+"""A check that passed before a restart while another controller reported it since (`controller.Run.outdated`)."""
+WORDS = {"failed": "failed", "timed_out": "timed out", "cancelled": "cancelled", "error": "error", OUTDATED: OUTDATED}
 
 
 def shorten(text: str) -> str:

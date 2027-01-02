@@ -1370,7 +1370,7 @@ def test_a_resumed_book_repeats_no_result_over_the_one_of_another_controller(
     else:
         scene.lost = ["POST"]
     _reports(scene, saved, RESULTS[saved], "server_error" if made == "missing" else "unreachable")
-    scene.time += 30
+    scene.time += 90  # within a minute the clocks leave it open which one came first (`SKEW_S`)
     _stands(scene, newer)
     if made == "older hub":
         monkeypatch.setattr(cireports, "decide", lambda *_asked: ("adopt", 1, None))

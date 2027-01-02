@@ -143,7 +143,19 @@ from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_cli.pr_guard_config import CONFIG_PATH as GUARD_CONFIG
 from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
 from agent_runner.ci import aggregate, light
-from agent_runner.ci.check_runs import OLDER_END, Book, Commit, Creation, Key, Place, Word
+from agent_runner.ci.check_runs import (
+    NEW,
+    OLDER_END,
+    OVERTAKEN,
+    OWN,
+    SAVED,
+    Book,
+    Commit,
+    Creation,
+    Key,
+    Place,
+    Word,
+)
 from agent_runner.ci.definition import PATH, STAMP, stamped, version_in
 from agent_runner.ci.reports import CREATIONS_MAX, Decision, OwnRun, Reports, reports_of
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
@@ -206,6 +218,10 @@ ROOMLESS_MAX = 10_000
 commit status of such a one stands, and its name gets a check run with its next report."""
 REPLACED = "no result of its own: the newer report of this name counts"
 """The text of a check run that ends because a newer one of its name was created."""
+OUTDATED = "outdated: another controller reported here since; order the check again"
+"""The text in place of a saved success another controller's report overtook (`AppGitHub._give_way`)."""
+SKEW_S = 60.0
+"""How far GitHub's clock may be from this one's, as the hub counts it (`agent_hub.ghmirror.cireports.SKEW`)."""
 NEUTRAL = "neutral"
 """The conclusion, and the state of the report (`Word`), of a check the definition no longer names (`retire_run`). It is
 no state of a commit status (`STATES`)."""
@@ -728,6 +744,13 @@ class AppGitHub:
     roomless: dict[Key, Word] = field(default_factory=dict)
     """The last report of each name whose commit status GitHub took while the book had no room for its check run
     (`Book.place`), at most `ROOMLESS_MAX`: a poll creates the check run once there is room (`_make_roomless`)."""
+    saved: set[Key] = field(default_factory=set)
+    """The names whose last report is one of an earlier start (`check_runs.SAVED`)."""
+    posted: dict[Key, list[str]] = field(default_factory=dict)
+    """The states of the commit statuses this process posted of each name, in order, after the last one from before."""
+    made: dict[Key, set[int]] = field(default_factory=dict)
+    """The check runs this process created, or took for the run of a creation of its own (`_find_asked`). These three
+    hold the commits that are followed (`tidy_runs`)."""
     began: float = field(init=False)
     log: Callable[[str], None] = _nothing
     failed: Callable[[str], None] = _nothing
@@ -910,21 +933,29 @@ class AppGitHub:
         context: str,
         description: str,
         target_url: str | None = None,
+        basis: str = NEW,
     ) -> None:
-        if state not in STATES:
-            raise ValueError(state)
-        if context == APPROVAL:
-            raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
+        """Report a result (module docstring, `status`). `basis` is what it rests on (`check_runs.NEW`, `MIXED`,
+        `SAVED`): a saved one waits for the hub's record (`AWAITED`) and gives way to another controller's (`stand`,
+        `_give_way`)."""
+        if state not in STATES or context == APPROVAL:  # the approval gate's name is never agent CI's (ADR-871)
+            raise ValueError(f"{context}: {state}")
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
-        word, key = Word(state, text, target_url), (repository.key, sha, context)
+        word, key, saved = Word(state, text, target_url), (repository.key, sha, context), basis == SAVED
+        stands = await self._may_go(repository, key, word, basis)
+        if stands is None:
+            return
         if repository.as_statuses:
             # an older report, whose check run nobody needs any more, also when GitHub took this one without an answer
             self.roomless.pop(key, None)
-            await self._post_status(repository, key, word)
+            if not stands:  # a green one there is not repeated: it might follow a newer one of another controller
+                await self._post_status(repository, key, word)
         if not repository.as_check_runs and key not in self.runs.places:
             return  # a name that has a check run on this commit goes on with it, or that one would contradict it
         try:
-            await self.check_run(repository, sha, state=state, context=context, description=text, target_url=target_url)
+            await self.check_run(
+                repository, sha, state=state, context=context, description=text, target_url=target_url, saved=saved
+            )
         except GitHubUnavailable as refused:
             if refused.kind not in (AWAITED, AS_STATUS, "forbidden"):
                 raise
@@ -945,6 +976,117 @@ class AppGitHub:
             return
         if not repository.as_statuses:
             await self._beside(repository, key, word)
+
+    async def _may_go(self, repository: Repository, key: Key, word: Word, basis: str) -> bool | None:
+        """Whether a report on `basis` goes out (`status`): None where it gave way, True where the commit status says
+        its success already."""
+        saved, stands = basis == SAVED, False
+        if basis == NEW:
+            self._renewed(key, word.state)
+        else:
+            found = await self.stand(repository, key, word.state)
+            if found is None and (saved or word.state == "pending"):
+                raise GitHubUnavailable(AWAITED)  # a failure of this process never waits for it
+            if saved and found == OVERTAKEN:
+                await self._give_way(repository, key, word)
+                return None
+            stands = word.state == "success" and await self._stands(repository, key)
+        if saved:
+            self.saved.add(key)
+        else:
+            self.saved.discard(key)
+        return stands
+
+    async def stand(self, repository: Repository, key: Key, state: str) -> str | None:
+        """How a report `state` from before this start stands to the hub's record of its name (`check_runs.OVERTAKEN`,
+        `OWN`). None while the record is not whole for everything from before this process began (`Reports.settled`), or
+        while the run of a creation of this controller is looked for: then nobody knows yet.
+
+        A check run is of another controller when it is newer than the file knew at the start and this process did not
+        make it. A status names neither time nor author: one that says what neither this process posted nor the file
+        knows of this controller's last one (`Book.posted`) is another controller's; where the file knows none, a
+        `pending` may be its own. The check run counts before the status; where the repository reports statuses only it
+        is the older one, so the status counts first, and it alone once this controller posted one. What another one
+        said is kept (`Book.others`) until a new result follows it (`_renewed`)."""
+        place = self.runs.places.get(key)
+        if place is not None and place.asked is not None and not place.asked.over:
+            return None
+        found = await self._reported(repository, key[1])
+        if found is None or (found.kept and not found.settled):
+            return None
+        before, made = 0 if place is None else place.before, self.made.get(key, set())
+        newest = next((run for run in found.runs if run.name == key[2] and run.number not in made), None)
+        there, kept = found.statuses.get(key[2]), self.runs.posted.get(key)
+        own = {*self.posted.get(key, ()), *((state, "pending") if kept is None else (kept,))}
+        status = there if there not in own else None
+        run = self._state_of(newest) if newest is not None and newest.number > before else None
+        said = (run or status) if repository.as_check_runs else (status or (run if kept is None else None))
+        if said is not None:
+            self.runs.others[key] = said
+        self.runs.save()
+        return OWN if self.runs.others.get(key, state) == state else OVERTAKEN
+
+    @staticmethod
+    def _state_of(run: OwnRun) -> str:
+        """What a check run says as the state of a commit status: any end but a result is an `error`."""
+        if run.phase != "completed":
+            return "pending"
+        return run.conclusion if run.conclusion in ("success", "failure") else "error"
+
+    def overtaken(self, repository: Repository, sha: str, context: str) -> bool:
+        """Whether another controller said anything but `success` of the name since the last new result here."""
+        return self.runs.others.get((repository.key, sha, context), "success") != "success"
+
+    def _renewed(self, key: Key, state: str) -> None:
+        """A new report of this process follows what another controller said (`Book.others`). A success of it is over
+        with any new result; anything else only with a new success, since the aggregate rests on saved results too."""
+        there = self.runs.others.get(key)
+        if there is not None and state != "pending" and "success" in (state, there):
+            del self.runs.others[key]
+
+    async def _stands(self, repository: Repository, key: Key) -> bool:
+        """Whether the commit status of the name says `success` already."""
+        mine = self.posted.get(key)
+        if mine is not None:
+            return mine[-1] == "success"
+        found = await self._reported(repository, key[1])
+        return found is not None and found.statuses.get(key[2]) == "success"
+
+    async def _give_way(self, repository: Repository, key: Key, word: Word) -> None:
+        """A saved report (`word`) another controller's overtook is not made. What that one left unfinished is ended
+        without a result, since nobody works on it any more; what this process itself said after it, or left open
+        before, would stand for good, so that says `word`, and `OUTDATED` instead of a success."""
+        self.roomless.pop(key, None)
+        found = await self._reported(repository, key[1])
+        instead = word
+        if word.state == "success":
+            version = version_in(word.description)
+            instead = Word("error", OUTDATED if version is None else stamped(version, OUTDATED), word.link)
+        mine = self.posted.get(key)
+        there = None if found is None else found.statuses.get(key[2])
+        own = there == "pending" if mine is None else there in (None, mine[-1]) and mine[-1] != instead.state
+        if own:
+            await self._post_status(repository, key, instead)
+        place = self.runs.place(key) if repository.as_check_runs else self.runs.places.get(key)
+        if place is None:
+            return
+        if place.word is None:
+            place.word = word
+        place.fresh = place.owed = False
+        yielded = found is not None and self._yields(found.runs, key, place)
+        if yielded or place.run is None:
+            await self._end_older(repository, key, place)
+        elif place.phase != "completed" or place.run in self.made.get(key, set()):
+            await self.check_run(
+                repository,
+                key[1],
+                state=instead.state,
+                context=key[2],
+                description=instead.description,
+                target_url=instead.link,
+                saved=True,
+            )
+        self.runs.save()
 
     def _said(self, key: Key, word: Word) -> None:
         """The commit status says `word` and its check run could not be written. The report is made all the same: made
@@ -990,12 +1132,14 @@ class AppGitHub:
             await client.request("POST", f"/repos/{repository.repo}/statuses/{key[1]}", body=body)
 
         await self._call(repository, post)
+        self.posted.setdefault(key, [self.runs.posted.get(key, "pending")]).append(word.state)
+        self.runs.posted[key] = word.state
         there = self.runs.standing.get(key[:2])
         if there is None and not repository.as_statuses:
             self.partly.setdefault(key[:2], {})[key[2]] = word
         elif there is not None:
             there[key[2]] = word
-            self.runs.save()
+        self.runs.save()
 
     def _not_done(self, error: GitHubUnavailable) -> None:
         """A write that a later poll makes. What waits for the hub, or what it decided, is no failure of GitHub."""
@@ -1023,9 +1167,10 @@ class AppGitHub:
         context: str,
         description: str,
         target_url: str | None = None,
+        saved: bool = False,
     ) -> int:
         """The result `status` names, as a check run of the app (module docstring, `check_run`); the ID of the run that
-        shows it."""
+        shows it. One of an earlier start (`saved`) gives way to a newer run (`Place.fresh`)."""
         if state not in STATES:
             raise ValueError(state)
         if context == APPROVAL:
@@ -1037,7 +1182,7 @@ class AppGitHub:
         if place is None:
             raise GitHubUnavailable(AWAITED)  # the book has no room to note it: made again later
         place.word, place.owed = Word(state, description, target_url), repository.as_statuses
-        place.fresh = True
+        place.fresh = not saved
         answered = await self._after_refusal(repository, key, place)
         if answered == self._report(key, place.word) and not repository.as_statuses:
             raise GitHubUnavailable(AS_STATUS)  # the hub's answer to the report GitHub refused before
@@ -1198,6 +1343,7 @@ class AppGitHub:
                 else:
                     self.runs.save()
             raise
+        self.made.setdefault(key, set()).add(number)
         if body["status"] == "completed":
             self.ended.append(number)
         return number
@@ -1347,17 +1493,19 @@ class AppGitHub:
         same = conclusion is not None and newest.conclusion == conclusion
         place.run, place.phase, place.shown = newest.number, "completed", place.word if same else None
         place.owed = False
+        self.runs.others[key] = self._state_of(newest)
         return True
 
     async def _unseen(self, repository: Repository, key: Key, place: Place) -> bool:
         """Whether a report this process did not make may get a run of its own without a grant of the hub: only once the
         hub's record is whole for everything from before this process began (`Reports.settled`), and it gives way to no
-        run there (`_yields`). Until then it waits (`AWAITED`)."""
+        run there (`_yields`). Until then it waits (`AWAITED`). Where the hub keeps no record of the repository there is
+        nothing to wait for."""
         found = await self._reported(repository, key[1])
         if found is not None and self._yields(found.runs, key, place):
             self.runs.save()
             return False
-        if found is None or not found.settled:
+        if found is None or (found.kept and not found.settled):
             raise GitHubUnavailable(AWAITED)
         return True
 
@@ -1405,6 +1553,7 @@ class AppGitHub:
             if place.run is not None and place.phase != "completed":
                 place.older.append(place.run)
             place.run, place.phase, sent = taken.number, taken.phase, asked.sent
+            self.made.setdefault(key, set()).add(taken.number)
             if sent is None and taken.phase == "completed":  # an older file: the hub took it for what is said now
                 sent = word
             # an ended one shows what was sent only with the same result: another one never stands for it
@@ -1420,7 +1569,9 @@ class AppGitHub:
             self._answered(place, asked)
             return None
         if decision.what in ("create", "done", "status"):
-            if self._yields(runs, key, place, since=asked.at):
+            # GitHub's clock may be off by `SKEW_S`: in doubt a success gives way, and any other report does not
+            skew = -SKEW_S if place.word is not None and place.word.state == "success" else SKEW_S
+            if self._yields(runs, key, place, since=asked.at + skew):
                 unproven = asked.unproven or decision.reason != "absent"
                 self._given_up(place, replace(asked, unproven=unproven), word)
                 return None
@@ -1534,6 +1685,8 @@ class AppGitHub:
         version = None if place.word is None else version_in(place.word.description)
         place.word = Word(NEUTRAL, REMOVED if version is None else stamped(version, REMOVED))
         place.fresh = True
+        self.saved.discard(key)
+        self.runs.others.pop(key, None)
         await self._show(repository, key, place, place.word)
 
     def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]:
@@ -1593,6 +1746,11 @@ class AppGitHub:
         known = {key[:2] for key in self.runs.places} | self.runs.unread
         self.partly = {commit: words for commit, words in self.partly.items() if commit in known}
         await self._make_roomless(repository, shas)
+        gone = {key for key in (*self.saved, *self.posted, *self.made) if key[0] == repository.key}
+        for key in {key for key in gone if key[1] not in shas and key not in self.runs.places}:
+            self.saved.discard(key)
+            self.posted.pop(key, None)
+            self.made.pop(key, None)
         self.runs.save()
 
     async def _make_roomless(self, repository: Repository, shas: set[str]) -> None:
@@ -1611,6 +1769,7 @@ class AppGitHub:
                     context=key[2],
                     description=word.description,
                     target_url=word.link,
+                    saved=key in self.saved,
                 )
             except GitHubUnavailable as error:
                 if key not in self.runs.places:
@@ -1647,6 +1806,8 @@ class AppGitHub:
             if place.asked is None and (place.owed or (place.open and place.shown != word)):
                 await self._show(repository, key, place, word)
             await self._end_older(repository, key, place)
+        if not place.fresh and (word.state == "pending" or await self.stand(repository, key, word.state) != OWN):
+            return  # the other controller's status stands, as its check run does; of a check that runs the next report
         await self._beside(repository, key, word)
 
     async def _read_commit(self, repository: Repository, sha: str) -> None:
