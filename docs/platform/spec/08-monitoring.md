@@ -479,8 +479,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `outcome` (`sent`, `failed`)
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  - A pull request of which only running checks changed is built on purpose at most once in 95 seconds ([ADR-2939](../adr/2939-the-facts-of-a-merge-are-built-by-the-event.md), "No build per step of a check"): it counts among the waiting ones, but its wait, its lag and its lateness count from the end of that wait, as long as no newer change came
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_pull_facts_deferred_total` (pull requests a job took and did not build yet, because only their running checks changed, since the start of the hub process; hub textfile, ADR-2939, `agent_hub.pulls.metrics.Facts`); a pull request counts each time a step of a check is judged, so it is no number of builds saved; no alert
+  - Type: counter
+  - Labels: `job` (`pulls.read`, `pulls.ready`; a line for each, 0 without one)
 - Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
   `review_late` has no review job and `light_late` no light checks 15 minutes after nothing else was left to wait for;
   `step_failed` counts the decisions of the hub that failed three times in a row, one for each pull request or hand-back, and one for a failure of a whole task; a pull request counts once for each cause it has); counted from the coordinator's kept states by one statement per write; hub textfile, `agent_hub.coordinator.standstill`
@@ -1039,7 +1043,8 @@ The rules:
 - Rule: `agent-hub-pull-facts-late` (warning, the follow-up of #2576)
   - Expression (sketch): `max by (server) (agent_hub_pull_facts_wait_seconds) > 120` - how long the oldest change of an open head waits for its facts of auto-merge, as the pull reader measures it at the start of a pass, at most every 30 seconds (the gauge stands still while it runs no pass), in `agent_hub.prom`; the log line `pulls.facts late` names the heads.
     Facts nothing changed since count from an age of 780 s on, so the rule fires as well when those of an open pull request are older than 900 s (`hubfacts.BOUND_S`, ADR-2939).
-    Those of one that became due with older facts count from then on, and those of every one from a start of the hub on
+    Those of one that became due with older facts count from then on, and those of every one from a start of the hub on.
+    A pull request the hub left to wait while only its running checks changed (`hubfacts._waits`) counts from the end of that wait, so the rule fires up to 95 seconds later after such a step, and as before after any other change
   - For: 0m
 - Rule: `agent-hub-coordinator-standstill` (warning, ADR-1417)
   - Expression (sketch): `max by (server, cause) (agent_hub_coordinator_standstill) > 0` - a pull request the hub leads waits without a named reason, its review job or light checks start late, or the hub's decision of it keeps failing, in `agent_hub.prom`; the hub counted 2 or 15 minutes, or three failures in a row, before it names one, so one is an error

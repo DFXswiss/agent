@@ -148,6 +148,9 @@ FACTS_WAIT = "agent_hub_pull_facts_wait_seconds"
 FACTS_LAG = "agent_hub_pull_facts_lag_seconds"
 FACTS_LATE = "agent_hub_pull_facts_late_total"
 FACTS_FAILING = "agent_hub_pull_facts_failing"
+FACTS_DEFERRED = "agent_hub_pull_facts_deferred_total"
+FACTS_JOBS = ("pulls.read", "pulls.ready")
+"""The jobs that build the facts (`buildhours.READ`, `buildhours.READY`), the values of the label `job`."""
 LAG_BUCKETS = (5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 900.0, 3600.0)
 """Upper bounds in seconds of the lag of a build after its change; 120 is the bound of `hubfacts.LATE_S`."""
 
@@ -162,8 +165,11 @@ class Facts:
     change and are measured apart, Reviews 1 and 2 of #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the
     lag of each build of a change when its facts were kept (`hubfacts._lagged`, Review 2 of #2617: before, when it was
     taken, without the time of the build), and the counter `agent_hub_pull_facts_late_total` of those kept later than
-    `hubfacts.LATE_S`. Cumulative since the start of the hub process where it counts, written by the job
-    `storage.textfile`; the alert rule `agent-hub-pull-facts-late` fires on the wait. Thread-safe."""
+    `hubfacts.LATE_S`. Where a build waited on purpose while only checks changed (`agent_hub.automerge.pendingwait`),
+    the wait and the lag count from the end of that wait, and the counter `agent_hub_pull_facts_deferred_total{job}`
+    counts how often a job took a pull request and left it to wait. Cumulative since the start of the hub process where
+    it counts, written by the job `storage.textfile`; the alert rule `agent-hub-pull-facts-late` fires on the wait.
+    Thread-safe."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -173,6 +179,7 @@ class Facts:
         self._counts = [0] * (len(LAG_BUCKETS) + 1)
         self._sum = 0.0
         self._late = 0
+        self._deferred = dict.fromkeys(FACTS_JOBS, 0)
 
     def waiting(self, count: int, oldest_s: float, *, failing: int = 0) -> None:
         """The reader's last measurement of what waits, and of the failing builds."""
@@ -187,11 +194,19 @@ class Facts:
             self._sum += max(0.0, lag_s)
             self._late += int(late)
 
+    def deferred(self, job: str, count: int) -> None:
+        """`count` pull requests a call of `job` (`FACTS_JOBS`) took and did not build, because only their checks
+        changed (`hubfacts._waited`)."""
+        if job not in FACTS_JOBS:
+            raise ValueError(f"unknown job {job!r}")
+        with self._lock:
+            self._deferred[job] += count
+
     def lines(self) -> list[str]:
-        """The gauges, the histogram and the counter in the Prometheus text format."""
+        """The gauges, the histogram and the counters in the Prometheus text format, every job also without one yet."""
         with self._lock:
             waiting, wait, counts, total, late = self._waiting, self._wait, list(self._counts), self._sum, self._late
-            failing = self._failing
+            failing, deferred = self._failing, dict(self._deferred)
         lines = [
             f"# HELP {FACTS_WAITING} Open heads whose facts of auto-merge are older than their newest change or 780 s.",
             f"# TYPE {FACTS_WAITING} gauge",
@@ -216,6 +231,9 @@ class Facts:
             f"# HELP {FACTS_LATE} Builds of the facts of auto-merge kept more than 120 s after the head changed.",
             f"# TYPE {FACTS_LATE} counter",
             f"{FACTS_LATE} {late}",
+            f"# HELP {FACTS_DEFERRED} Pull requests taken and not built yet, as only their running checks changed.",
+            f"# TYPE {FACTS_DEFERRED} counter",
+            *(f'{FACTS_DEFERRED}{{job="{job}"}} {deferred[job]}' for job in FACTS_JOBS),
         ]
         return lines
 

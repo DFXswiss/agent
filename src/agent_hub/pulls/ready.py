@@ -13,6 +13,13 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
 While nothing of these is due it builds a few overdue facts of any other open pull request, a draft included, so all of
 them stay within `hubfacts.BOUND_S` (`hubfacts.OVERDUE_PER_CALL`), but none while the budget is below `RESERVE`.
 
+Not every event is a build (ADR-2939, amendment of 2027-01-02): while the checks of a head run, every step of each of
+them names its pull requests, and a pull request of which nothing else changed since its last build is built at most
+once in `pendingwait.WAIT_S` (`hubfacts._waits`). The end of the checks and of the light checks among them, a failed
+check, an ordered Ready and every other change are built at once as before. No merge, no Ready and no order of a review
+takes the facts that stay meanwhile (`hubfacts.current`), and what the hub shows of them follows the newest step of a
+check by up to that long plus the queue and the build.
+
 Before the builds each pass reads the merge bases the light checks of the hub's own queue wait for, one small request
 per head, also below the reserve (`agent_hub.pulls.mergebase`): `cicontrol.plan` wakes the job when it queues them.
 

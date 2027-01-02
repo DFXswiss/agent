@@ -2,7 +2,9 @@
 
 A delivery of GitHub or a review record that changed a pull request says so here after its commit (`announce`, from
 `handoff.enqueue`), and wakes the job `pulls.ready` (`agent_hub.pulls.ready`), which builds the facts of these pull
-requests before every other due one (`agent_hub.automerge.hubfacts.build_told`).
+requests before every other due one (`agent_hub.automerge.hubfacts.build_told`). One of which nothing but a step of a
+check changed while its checks run may be left without a build for a while, and its announcement is served all the same
+(`agent_hub.automerge.pendingwait`).
 The set lives in the hub process only and decides nothing: what is due is read from the database, a key lost with a
 restart or dropped at the bound only loses its place in front, and the job's own interval builds it all the same.
 

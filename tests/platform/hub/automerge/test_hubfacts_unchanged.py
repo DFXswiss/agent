@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import basestate, hubdecide, hubfacts, mirrored, standing, unchanged
+from agent_hub.automerge import basestate, hubdecide, hubfacts, mirrored, pendingwait, standing, unchanged
 from agent_hub.automerge.rules import gate
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.coordinator import light as platform_light
@@ -258,7 +258,10 @@ def test_a_check_that_starts_to_run_builds_nothing(stored: Desk, monkeypatch: py
     lane = Lane(Scene(stored, monkeypatch, STATES["running"]), monkeypatch)
     stored.deliver(("check_run", checks.run(2, "queued", 2, name="test")))
     lane.scene.reader(ci="pending", ci_counts='{"pending": 2}')
-    lane.ready()
+    lane.due()
+    lane.build()
+    lane.due(pendingwait.WAIT_S)  # sooner, a head whose checks run is not built again for its checks alone
+    lane.build()
     stored.deliver(("check_run", checks.run(2, "in_progress", 3, name="test")))
     lane.due(mirrored.PROVEN_S + 1)  # the ledger looked beyond the news
     assert lane.build() == 0
@@ -744,6 +747,7 @@ def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pyt
         told(lane, state, push=push)
         lane.due()
         lane.github.spent()
+        pendingwait.WAITS.clear()  # the requests of a build are counted, not when it runs (`test_pendingwait`)
         every = lane.build()
         found[step] = (every, len(lane.github.spent()))
         # the facts are those a build straight from GitHub's answers gives

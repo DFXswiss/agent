@@ -5,7 +5,9 @@ of the facts (`agent_hub.automerge.hubfacts`) spend them, so this module counts 
 only: nothing reads it to decide what is built, when or how.
 
 `measured` surrounds one pull request a job took (`hubfacts.build_due`, `hubfacts.build_told`), from the question to the
-mirror to the kept facts, and counts it once under these labels, all of them fixed words of the hub:
+mirror to the kept facts, and counts it once under these labels, all of them fixed words of the hub. A pull request a
+job took and left to wait because only its checks changed while they run (`hubfacts._waits`) is no build and counts
+under none (`uncounted`):
 
 - `job`: `pulls.read` or `pulls.ready`.
 - `trigger`: why the pull request was due, the first that holds (`hubfacts._TRIGGER`):
@@ -108,6 +110,8 @@ class Build:
     """The requests sent for it; its name is the trigger."""
     proof: Proof = field(default_factory=Proof)
     outcome: str = FAILED
+    counted: bool = True
+    """False for a pull request a job took and deliberately did not build (`uncounted`): no build, so no row."""
 
 
 CURRENT: contextvars.ContextVar[Build | None] = contextvars.ContextVar("buildhours_current", default=None)
@@ -167,7 +171,8 @@ def measured(job: str, trigger: str) -> Iterator[Build]:
     finally:
         CURRENT.reset(current)
         github_calls.SHARE.reset(shared)
-        BUILDS.ended(build)
+        if build.counted:
+            BUILDS.ended(build)
 
 
 def proof() -> Proof:
@@ -181,6 +186,15 @@ def ended(outcome: str) -> None:
     build = CURRENT.get()
     if build is not None:
         build.outcome = outcome
+
+
+def uncounted() -> None:
+    """The pull request of this context is not built: it waits while only its checks change
+    (`agent_hub.automerge.pendingwait`). It counts as no build, under no label; the job that took it logs how many it
+    left (`hubfacts._waited`)."""
+    build = CURRENT.get()
+    if build is not None:
+        build.counted = False
 
 
 def flush(context: Any) -> int:
