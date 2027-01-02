@@ -2297,7 +2297,7 @@ search is not switched on: open a search page with url, like a person."
   - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros (in Hungary `06`) aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
     the country code stands for no area code after a zero, also where the two look alike (`041` and `+41`);
     one zero more in front fills a number up, unless a space, a bracket or a `(0)` then sets a country code apart (`0041 123` for `041 123`);
-    a zero behind the country code makes up for no area code that looks like it (`+41 0123` for `041 123`);
+    a zero behind a country code of two or three digits that a `+` or a gap sets apart makes up for no area code that looks like it (`+41 0123` for `041 123`);
   - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
