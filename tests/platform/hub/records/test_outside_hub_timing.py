@@ -136,6 +136,19 @@ LIGHT_CLAIMED = (
 )
 """Twice as many with a start a stopped hub left claimed (`outside_light.SETTLE`), enough for every round's 20."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
+LIVE = 2000
+"""The live merge requests outside the core repositories, far more than a hub ever holds at once."""
+WAITED_FOR = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, attempts, created_at, updated_at)
+SELECT {V7}, %(org)s, %(wg)s, p.repo, p.number, 'develop', p.head_sha, 'hub', 'records_outside', 'v1',
+  'waited-for-' || p.number, 'queued', 'merge_unconfirmed', 1, %(now)s, %(now)s
+FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'merged' ORDER BY p.number LIMIT %(live)s;
+UPDATE hub.pull_record_pull p SET updated_at = %(now)s - interval '3 minutes', read_at = %(now)s - interval '2 minutes'
+FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = p.repo AND q.number = p.number
+"""
+"""A merge request that waits for the merge commit of `LIVE` merged rows, which no read named yet, each due for its next
+read (the third part of `outside_read.DUE`)."""
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
     "checkpoints",
@@ -200,8 +213,10 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_ma
         "UPDATE hub.pull_record_pull SET state = 'open', facts = %s, read_at = %s WHERE repo = %s",
         (Jsonb(FACTS), now, REPO),
     )
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
-    quiet(migrated_db, *SEEDED)
+    for statement in WAITED_FOR.split(";"):
+        owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now, "live": LIVE})
+    owner.execute("ANALYZE " + ", ".join((*SEEDED, "hub.merge_request")))
+    quiet(migrated_db, *SEEDED, "hub.merge_request")
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {}
@@ -270,8 +285,12 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
     """The statements of the reader pass and of the writer, each on its own connection as the jobs send them."""
     now = ops.hub.clock()
     busy = now - timedelta(seconds=outside_read.READ_SECONDS)
-    asked = {"org": ops.desk.org, "now": now, "busy": busy, "limit": outside_read.PER_PASS}
+    recent = now - timedelta(seconds=outside_read.RECENT_SECONDS)
+    asked = {"org": ops.desk.org, "now": now, "busy": busy, "recent": recent, "limit": outside_read.PER_PASS}
     with ops.hub.pool.connection() as connection, connection.transaction():
+        # with the merged rows a live merge request waits for (`WAITED_FOR`)
+        waited = "SELECT count(*) FROM hub.merge_request WHERE origin = 'records_outside' AND state = 'queued'"
+        assert connection.execute(waited).fetchone() == (LIVE,)
         due, ms = _timed(partial(connection.execute, outside_read.DUE, asked))
         rows = due.fetchall()
         assert len(rows) == outside_read.PER_PASS
@@ -516,6 +535,20 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     took.setdefault("first check named", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
     took.setdefault("bare", []).append(ms)
+    connection.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:no_checks' WHERE id = %s", (row[0],))
+    connection.execute("SAVEPOINT told")
+    told_check = {"id": row[0], "head": row[5], "now": now}
+    written, ms = _timed(partial(connection.execute, outside_merge.CHECK_TOLD, told_check))
+    assert written.rowcount == 1
+    took.setdefault("first check ends a hold", []).append(ms)
+    connection.execute("ROLLBACK TO SAVEPOINT told")
+    connection.execute(
+        "UPDATE hub.pull_record_pull SET merge_by = 'person', facts = facts || %s WHERE id = %s",
+        (Jsonb({"own_branch": True}), row[0]),
+    )
+    found, ms = _timed(partial(connection.execute, outside_merge.OWN_BRANCH_HELD, (row[0],)))
+    assert found.fetchone() is not None
+    took.setdefault("own branch held", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
     took.setdefault("checked", []).append(ms)
     appeared = {"id": row[0], "head": row[5], "now": now}
@@ -778,8 +811,8 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
-            found, ms = _timed(partial(connection.execute, outside_follow.LEFT, release))
-            assert found.fetchone() == (False,)
+            left, ms = _timed(partial(outside_follow.still, ops.hub.pool, UUID(str(ops.desk.org))))
+            assert left == frozenset()
             took.setdefault("one unnamed: what is left, none", []).append(ms)
         # Review 2 of #4791: the held rows by their index, never by a walk of the table
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + requests.RELEASE, release).fetchall())
@@ -878,9 +911,9 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
                 found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW, follow))
                 assert found.rowcount == rows
                 took.setdefault(f"who can merge follows, {case}", []).append(ms)
-                left, ms = _timed(partial(connection.execute, outside_follow.LEFT, follow))
-                assert left.fetchone() == (rows > 0,)  # of the more than 1,000 held rows the rest still has to
-                took.setdefault(f"what is left, {case}", []).append(ms)
+            left, ms = _timed(partial(outside_follow.still, ops.hub.pool, UUID(str(ops.desk.org))))
+            assert len(left) == (held - rows if rows else 0)  # of the more than 1,000 held rows the rest, by its IDs
+            took.setdefault(f"what is left, {case}", []).append(ms)
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))

@@ -20,7 +20,8 @@ times, its freeze revision, its repository's revision or, of the same inputs, it
 stored decision's times or revisions are newer (#2383). The reads of the switch `finding_classes` count the merge
 blockers of the review records at the head they read (`engine.HEAD_BLOCKERS`, #2383) over two review records of every
 open pull request at its head and two at an older head, on the index `pull_record_review`.
-The ageing step has a test of its own: it walks every live decision, so it is measured over all of them.
+The ageing step has a test of its own: it walks every live decision, so it is measured over all of them, each of its
+statements and each whole look (`decide.age`) for the bound of ADR-1869.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ SEEDED = (
 )
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = maximum.DEFAULT_SECONDS
+LOOK = 0.45
+"""The longest look the 0.95 s of ADR-1869 reckon with (`decide`, "The bound from that time to the mark")."""
 CALLS = 20
 OPEN = 3_000
 CLOSED = 20_000
@@ -159,6 +162,34 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         call()
         took = time.perf_counter() - started
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+
+
+def _each_look(
+    label: str, pool: ConnectionPool[psycopg.Connection[Any]], ats: list[Any], marks: int, bound: float | None = LOOK
+) -> None:
+    """Each whole look at the times `ats`, which marks `marks` views, within `bound`; the longest is printed."""
+    took: list[float] = []
+    for at in ats:
+        started = time.perf_counter()
+        found = decide.age(pool, at)
+        took.append(time.perf_counter() - started)
+        assert found == (marks, [])
+    print(f"look, {label} ({marks} marked): at most {max(took) * 1000:.1f} ms of {len(took)}")
+    assert bound is None or max(took) <= bound, f"look, {label}, took {max(took) * 1000:.1f} ms (ADR-1869)"
+
+
+def _whole_looks(pool: ConnectionPool[psycopg.Connection[Any]], unmark: Callable[[], None], now: Any) -> None:
+    """Whole looks over the seeded views, whose facts are as many milliseconds older than `now` as their number."""
+    valid = timedelta(seconds=hubfacts.MAX_AGE_S)
+    unmark()
+    _each_look("the ended ones, whose facts are not kept", pool, [now], ENDED_LIVE, bound=None)
+    _each_look("none aged", pool, [now] * CALLS, 0)
+    # the oldest facts first: each look finds the next batch of views that reached their age
+    ages = [now + valid - timedelta(milliseconds=CLOSED + OPEN - n * decide.AGED_BATCH) for n in range(1, CALLS + 1)]
+    _each_look("a batch aged", pool, ages, decide.AGED_BATCH)
+    unmark()
+    _each_look("all aged", pool, [now + valid], OPEN + ENDED_LIVE, bound=None)
+    _each_look("all marked", pool, [now + valid] * CALLS, 0)
 
 
 def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...] | dict[str, Any]) -> str:
@@ -326,12 +357,16 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     """`decide.age` and `decide._expires_in` over `OPEN` open pull requests and `ENDED_LIVE` that wait for their end:
     while every view is of facts that decide, while every one aged and is marked already (the longest walk, which reads
     each view and finds none), and while a batch is found and marked; `decide._readable` over the marked ones, without
-    a change of the repository, while it cannot be read and once it can again. At last one step marks every view."""
+    a change of the repository, while it cannot be read and once it can again. Then whole looks that mark no view and a
+    batch each, and two that mark thousands at once, which are printed alone: facts are not all built at one time. Each
+    view is of facts of a time of its own, the largest answer of `decide._NEXT_BUILT`."""
     repo = _seed(owner, clock)
     unmarked = Jsonb(tree.view(OUTCOMES, "develop"))
     everything = "UPDATE hub.core_pull_decision SET shown_rules = %s, source_changed_at = %s"
     owner.execute(everything, (unmarked, clock()))
-    owner.execute("UPDATE hub.core_pull_facts SET source_read_at = %s", (clock(),))
+    own_time = "%s::timestamptz - number * interval '1 millisecond'"
+    owner.execute(f"UPDATE hub.core_pull_decision SET shown_facts_built_at = {own_time}", (clock(),))
+    owner.execute(f"UPDATE hub.core_pull_facts SET source_read_at = %s, built_at = {own_time}", (clock(), clock()))
     owner.execute("UPDATE hub.core_pull SET changed_at = %s WHERE state = 'open'", (clock() - timedelta(seconds=1),))
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(migrated_db, *SEEDED)
@@ -351,7 +386,8 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     assert "core_pull_decision_live" in _plan(writer, decide._AGED, keys(now))
     assert aged(now) == []
     _each_call("aged, none", lambda: aged(now))
-    assert next_built() == ([now],)
+    numbers = range(CLOSED + OPEN, CLOSED - ENDED_LIVE, -1)
+    assert next_built() == ([now - timedelta(milliseconds=number) for number in numbers],)
     _each_call("next expiry", next_built)
     found = aged(late)
     assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
@@ -378,9 +414,12 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     )
     quiet(migrated_db, *SEEDED)
     _readable_again(writer, owner, repo, keys(now))
-    owner.execute(everything, (unmarked, clock()))
-    assert decide.age(hub_pool, late) == (OPEN + ENDED_LIVE, [])
-    assert decide.age(hub_pool, late) == (0, [])
+
+    def unmark() -> None:
+        owner.execute(everything, (unmarked, clock()))
+        quiet(migrated_db, *SEEDED)
+
+    _whole_looks(hub_pool, unmark, now)
 
 
 @pytest.mark.timing

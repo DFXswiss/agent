@@ -20,7 +20,7 @@ from agent_hub.models import access, allowed
 from agent_runner.model import ordered, orders, selection
 from agent_runner.sessions import desired as runner_desired
 from tests.platform.hub.models.programs import Program, both
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import CATALOG, T0, _decide, _settings, _task
 from tests.platform.hub.models.test_pinned import _desk
 from tests.platform.hub.models.test_program_choice import _new, _no_relay, ready
@@ -237,7 +237,7 @@ def test_no_picker_offers_and_no_request_takes_a_model_that_ended(
     gone, catalog = _gone(program), keys.hub.config.model_catalog
 
     def listed() -> tuple[bool, list[str]]:
-        found = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models").json()
+        found = stored_models(keys.hub, keys.bill.scene.writer, keys.org).json()
         reasons = [item["reason"] for item in found["withheld"] if item["model_id"] == gone]
         return gone in [item["model_id"] for item in found["models"]], reasons
 

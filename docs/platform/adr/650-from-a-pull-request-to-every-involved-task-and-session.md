@@ -273,6 +273,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   `pull_of_branch` judges by develop's rule unchanged (`_spans`, `_pulls`, `_joined`, `_judged`, `_fits`); what this
   addendum changes there is how the rows are read: the bounded reads of a number below, in statements of at most
   `store._BATCH` pairs, and one snapshot of the store per push or rebase (`store.snapshot`).
+  Since #5626 equal times have one order.
+  Pull requests of one number that began at the same moment follow each other by what identifies them, then by their last proof, then by their facts: first those known by a creation or an adoption alone, then those an observation names with an ID, last those known by their branch alone (`store._known_by`).
+  In the same place the lower number comes first, then the one that began first.
   Outside `pull_of_branch` it changes the comparison of IDs for a session's own creations (`OWN_CREATION`,
   `settle_own_adoptions`) and `store.read_before`, which tell the new #1 of a repository made anew from the old #1.
 - The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
@@ -336,9 +339,12 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   device keeps every `POST` before it leaves and how it ended, so the final result of an operation is no evidence about
   an earlier `POST` of it, and an operation without a `POST` claims and excludes nothing.
   A find another session's `POST` may have opened is undecided: it names those rows, is registered as `adopted` at once
-  (its link waits for the decision as long as every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
+  (the hub links it with that row, ADR-608; the device's own registration of the link waits for the decision as long as
+  that of every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
   creation as soon as each of them is known to have opened nothing or another pull request.
   The same operation is then registered again as `created`; the hub takes that one change of a role (03-api.md,
   `POST /v1/device/pr-involvement`), so nobody waits for the decision to know that the session works on it.
   Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.
+  Of several finds of one session one alone is its creation, whether it was decided at once or later: the result is
+  stored and compared under one lock (`operations.creations.keep_one`, follow-up of #5101).

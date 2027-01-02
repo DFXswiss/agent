@@ -345,7 +345,7 @@ def test_a_refused_row_is_a_failed_check_of_the_head(
     monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
     text = entry()
-    triage = {"stale": 1, "red": False, "checks": "success", "rerun": [[1, 2]], "going": True}
+    triage = {"stale": 1, "red": False, "checks": "success", "rerun": [[1, 2]], "going": True, "unread": True}
     read, before = Read(added(text), text=text), built(triage=triage)
     after = run(monkeypatch, writer, scene, read, before)
     assert after.facts[check_details.KEY][ignores.KEY] == [[ROW, ignores.UNNAMED]]

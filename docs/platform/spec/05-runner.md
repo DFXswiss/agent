@@ -619,6 +619,10 @@ Steps (each idempotent):
   The steps `vm_assigning` and `vm_ready` of a start that waits for the hub also go at once in a request of their own (`ahead: true`), beside the push that is on the way, while the newest device state says `starts_ahead: true`.
   They keep their numbers and stay in the outbox; a start with any other transition still waiting there goes with the outbox alone.
   Without an answer they go again after 10 s (`confirm.ASK_S`), with the read of the device state that was there before.
+  The steps after them, `sandbox_ready`, `agent_starting` and `prompt_delivering` or the `failed` that ends the start, go the same way while the device state says `start_steps_ahead: true` and another item waits in front of one of them (`sync/starts.py`).
+  `failed` goes with the outbox alone while an item before it there reports a prompt of the task as withdrawn or refused, an instruction of the session as refused, or the refusal of its model access (`access_refused`): the hub decides on the next attempt by them.
+  The first turn and what follows it go with the outbox alone, so a turn that is over never reads as work for as long as the outbox runs behind (KONZEPT E-106).
+  A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
@@ -739,8 +743,9 @@ Steps (each idempotent):
   A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
   during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
-  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
-  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  `agent_hub.events.notify.HINTED_KINDS`) and not for `operation.params` and `operation.result`, which whoever needs
+  one fetches by its operation (`FETCHED_KINDS` there), so it asks for every pull it waits for itself: a wraps run that
+  stored a key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
   (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
   had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
   remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
@@ -1526,7 +1531,7 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded with the file modes in each form the guest takes, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
 as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
@@ -1565,8 +1570,13 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    It also keeps every resting child, whatever the hub says, while a job the child started runs, or any job runs in a work VM the child's end would delete: its session VM, and the task VM when no other session of the task stays (ADR-093 addendum PR-5102).
    A session that is `stopping` does not stay.
    A job of a session below the child, or in a work VM of one, keeps the child as well, because the child's end ends them too.
+   For a session below it on another device the hub says so: it names the child with `jobs_below` while a job is reported running at any depth below it, and then never with `parent_rests` (ADR-093 addendum PR-5503).
    Once the work VMs answered, the device reads again which of them would go, and asks the ones that came in meanwhile before it ends the child.
-   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
+   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
+   A call that may start a job, and a start of a work VM in flight, count as a running job; the device looks for them after its last wait.
+   From then on a call of a session that goes starts no job (tool error `unavailable`).
+   It may start one again only once the child's row says that the child stays; when that row could not be read, the slot pass reads it (§3.7).
+   A task VM that another session leaves while the child is being stopped stays as long as a job runs in it; the slot pass deletes it afterwards (§3.7).
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM
@@ -1826,6 +1836,12 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - `stopping` and the instance runs (an interrupted stop) → `running` again (the idle pass decides);
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
+    After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
+    Only a session that neither ended nor is ending takes this hold away.
+    Its row is locked and checked again in the transaction that removes the hold, so an end under way is waited for.
+    A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
+    Its hold stays only while a VM of the task, on this or another device, is neither gone nor marked and no session keeps it.
+    A session VM is kept by its own session until that ended, the task VM by any session of the task that neither ended nor is ending.
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
@@ -2140,11 +2156,13 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
 the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
 place, then counts as changed.
+A guest with the change `CONTEXT-MODE-BITS` gets them as `executable_bits`, one bit per path of the tree in code point order, because the paths by name can double the request.
 Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
+When the request body with these bits exceeds `TREE_REQUEST_BYTES`, the runner sends the names instead where they fit; it never leaves known modes out to make a request fit, since a changed mode would then count as saved.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES` with the modes in each form the guest takes, when the tree of a
 repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
@@ -2592,6 +2610,7 @@ An
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
 The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
+A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
@@ -2879,7 +2898,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  A request of an idle or suspended session that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that ended, nor for one that is or was the main orchestrator (section 17.6).
+  An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
@@ -2922,6 +2943,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
+  A session marked as a former orchestrator (section 17.6) is exported no more: its cached archive is sealed again as a new object with the time of the checkpoint, and goes up.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
@@ -3256,7 +3278,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
   final, or has not ended and has a routed instruction its device has neither accepted nor refused while its
   operation is `accepted` or `executing` or runs a job: the child's device reports `jobs`
-  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
+  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs or in one of a session below it on that device.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
 
@@ -5317,7 +5339,7 @@ The owner and an active agent of the owner get the same answer (ADR-106 §3b; th
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
-`workvm-vnc start` with a one-time password (`failed upstream_error` when it does not start), response
+`workvm-vnc start` with a one-time password (`failed` with `screen_gone`, `screen_unreachable`, `screen_not_started` or, for any other cause, `upstream_error` when it does not start; starting and stopping one screen never overlap), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
 (`vnc/tunnel.py`: AES-256-GCM per direction, the record number as nonce).
@@ -5327,6 +5349,7 @@ given up, the login or the browser session ended), `idle` (`idle_seconds` withou
 `{step:"done", reason}`.
 The hub's remote screen channels wait up to 120 s for the other end of the tunnel (`unpaired`) after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 The password and the key are never logged.
+A tunnel the hub does not take is tried again twice, signed anew (`vnc/requests.py` `hub_end`), before the end is `unreachable`.
 As long as the screen of a session's platform browser is offered or connected, that browser stays open and its session does not act in it ([ADR-106](../adr/106-vnc-when-a-human-is-needed.md) section 4a, 13-work-vm.md §13.2).
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
@@ -5350,7 +5373,9 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume and every lookup of the right and
+of the pane included, so the answer comes while the window still waits; a pane found only later is not granted; a resume
+that takes longer goes on, and the log names its error): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
@@ -5358,7 +5383,7 @@ upstream_error` when it cannot be read) is read first; then the device
 joins `GET /v1/device/terminal/{request}`, sends the host key and a fresh tunnel key as `{step:"terminal", key, host_key}`
 and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
-For a main session the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+For a main session, also the main orchestrator's (§17.6), the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
 It sends the keys only once the hub holds the task: the hub's answer to the join names the number (`Agent-Terminal-Held`).
 Without that header, or with another number, the hub is of an older release: the answer is `failed flow_unavailable` and no key is sent, whatever `contexts.api` the hub named.
 When the join fails, it is `failed upstream_unreachable`.
@@ -5690,6 +5715,10 @@ That report covers only the item that names the prompt, since another one may ha
 others again.
 For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`), for a notice of an
 open pull request the order and the marks of the refused rows kept the same way.
+Registrations of one prompt may name different jobs or rows, and the answer to each may be lost: the runner keeps what
+each one named with its attempt (`notice_attempts`), and the acceptance names the one the guest took, so exactly that
+one's are reported, also after a restart of the daemon.
+With a guest that names no attempt only what all of them named is reported.
 A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
@@ -7082,6 +7111,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
+  It sends no `jobs` until they answered, counts an unreadable answer as a running job and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.
@@ -7453,8 +7485,15 @@ Billing is unchanged.
 Nor is it suspended when idle (§6.3): a suspend would end its run, and the guest keeps
 the keys only while the session runs; the guest ends the orchestrator only when the session is stopped or failed (and
 when the runner ends it).
-The runner deletes the row once the session ended, together with a checkpoint still due
-for it.
+The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
+for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A session that once was the orchestrator never gets a checkpoint either: it keeps a mark in `runner.orchestrator_session` (runner migration `20270102034527_orchestrator_session`) that outlasts the row, so nothing that arrives late asks for one.
+The mark is written with the pairing, and for a takeover (§17.7) before the new session's guest gets the state.
+It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
+Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
+An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

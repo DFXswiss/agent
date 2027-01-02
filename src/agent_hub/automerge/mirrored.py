@@ -198,15 +198,17 @@ ARRIVING = (
     "SELECT CASE WHEN count(*) = %(ahead)s THEN max(n.seq) ELSE max(n.seq) FILTER (WHERE EXISTS (SELECT 1"
     " FROM unnest(%(hooks)s::text[]) h(hook) JOIN hub.gh_delivery_gap g ON g.hook = h.hook"
     " AND g.delivery_id = n.delivery_id WHERE g.repository_id IS NULL OR g.repository_id = %(repository)s)) END"
-    " FROM (SELECT w.seq, w.delivery_id FROM hub.github_delivery_raw w CROSS JOIN hub.gh_position p"
-    " WHERE p.name = 'projector' AND w.seq > p.seq ORDER BY w.seq LIMIT %(ahead)s) n"
+    " FROM (SELECT w.seq, w.delivery_id FROM hub.github_delivery_raw w"
+    " WHERE w.seq > (SELECT p.seq FROM hub.gh_position p WHERE p.name = 'projector')"
+    " ORDER BY w.seq LIMIT %(ahead)s) n"
 )
 """The newest stored delivery that still waits for the projector and that a gap of the repository, or of no named one,
 was listed for: a lost delivery that arrived after all, by a redelivery or from GitHub's record (`deliveryledger
 .contents`). Its gap closes when it is stored, which is before its content is projected, so until then the mirror lacks
 what it says as it did while the gap was open, whatever number the build waits through (`load`). The stored deliveries
 after the projector's position by the primary key, at most `AHEAD` of them, each with one probe of the gaps' unique
-index per webhook; while `AHEAD` wait, the newest of them counts, as in `SCENE`."""
+index per webhook; while `AHEAD` wait, the newest of them counts, as in `SCENE`. The position is a subquery of its own:
+joined, the server may walk the primary key from the oldest stored delivery on and drop all up to the position."""
 _GIVEN_UP = (
     " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
     " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"

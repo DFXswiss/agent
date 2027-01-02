@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-25.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): for a test run of this repository the assignment comes first, and the ignored entry names its task; a run that is red only for an overrun of 100 ms needs no assignment.
+Amended by [ADR-5456](5456-the-hub-starts-the-task-that-repairs-an-ignored-row.md) (2027-01-02): the hub starts the assigned task.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-72](../KONZEPT.md#e-72), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no

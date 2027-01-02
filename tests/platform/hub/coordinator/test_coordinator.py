@@ -2665,6 +2665,9 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of(found, False) == ((), 0)
     assert store.triage_of(None, True) == ((), 0)
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
+    unread = {**found, "triage": {"red": True, "rerun": [], "unread": True}}
+    assert (store.rerun_unread(unread, True), store.rerun_unread(unread, False)) == (True, False)
+    assert not any(store.rerun_unread(one, True) for one in (found, None, {"checks": "success"}))
 
 
 @pytest.mark.parametrize("triage", [False, True])

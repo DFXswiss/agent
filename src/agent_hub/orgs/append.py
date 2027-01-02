@@ -12,8 +12,8 @@
 4. L1-L8 before every entry against the hub's own verified log, the rotation obligation (the hub computes R itself,
    `409 rotation_required`) and W3 for every wrap plus the distribution of every new epoch (`agent_hub.log.batch`),
    with `now` (invitation expiry, certification validity), the decertified platform devices excluded and the support
-   roster of the verified platform log (wraps to support persons, ADR-096; read after the org row lock, so a
-   platform-log append that ends a role is ordered against the batch);
+   roster of the verified platform log (wraps to support persons, ADR-096; read after the org row lock, which
+   the job `support.tell_people` takes as well after a role ended, so it sees what a batch before it stored);
 5. `accept` of a user: `pub` is the appender's registered identity (`log_accept`) and the invitation is not bound to
    another registered user (`409 invite_registered`, 04-crypto.md section 5.2a); the invitation (of a user or a device)
    is marked used, its package deleted and the use audited (`invite.use`); `support_grant`/`support_revoke` (ADR-096):

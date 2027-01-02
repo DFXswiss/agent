@@ -4,6 +4,9 @@ A run measures one commit, and develop moves on while it does. The VM that enter
 list it changed, as it was and as it is. A row whose columns of the run (`_run`) are others on develop by now was
 renewed there and keeps its line, so the commit never takes back a result of develop and never has a conflict in a list.
 A line that differs in anything else, as after new columns of the list, gets the new values of the run alone (`_onto`).
+Its maximum may then be another one than the values were judged by. A duration the VM reported is judged by it anew. Any
+other value enters only while the row is still good, or still not good, as the VM's own line was (`_line`).
+The header is no row: no change replaces it, also not one of a row named like its first column.
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
@@ -64,7 +67,7 @@ def carry(
     of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them."""
     lines = text.split("\n")
     plain = _plain(lines)
-    places = {line: at for at, line in enumerate(plain)}
+    places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
     named, odd = _read(plain)
     newer, refused, unreadable, gone, added = [], [], [], [], []
     for change in changes:
@@ -126,7 +129,10 @@ def _formed(name: str, line: str, columns: int) -> bool:
 def _line(held: str | None, change: Change, columns: int, *, entries: bool, until: datetime | None) -> str | None:
     """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
     line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
-    without one or where the hub does not know it: the line as it is written never has a later one."""
+    without one or where the hub does not know it: the line as it is written never has a later one. By its maximum
+    the line as it is written is good or not, as the change says (`Change.good`). Where it says nothing and the VM
+    reported no duration for it (`Change.measured`), the line as it is written is good exactly when the VM's own line
+    is."""
     if held is None or held == change.was:
         line = change.becomes if _fits(change, columns, new=held is None) else None
     elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
@@ -134,7 +140,10 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     else:
         line = None
     row = None if line is None else lists.row_of(change.list, line)
-    if row is None or row.ignored_unreadable:
+    if row is None or row.ignored_unreadable or change.good not in (None, good(row)):
+        return None
+    unsaid = change.good is None and not change.measured  # neither a reported duration nor what the hub says of it
+    if unsaid and good(row) != good(lists.row_of(change.list, change.becomes)):
         return None
     return line if row.ignored_until is None or (until is not None and row.ignored_until <= until) else None
 
@@ -193,10 +202,11 @@ def _by_default(line: tuple[str, ...] | None, width: int, *, needed: bool) -> bo
     return _MAXIMUM.fullmatch(maximum) is not None and int(maximum) <= DEFAULT_MAXIMUM
 
 
-def _read(lines: Iterable[str]) -> tuple[dict[str, list[int]], list[str]]:
-    """The places of the readable lines by their first field, and the other lines as `_in` compares them."""
+def _read(lines: Sequence[str]) -> tuple[dict[str, list[int]], list[str]]:
+    """The places of the readable lines below the header by their first field, and the other lines there as `_in`
+    compares them."""
     named, odd = dict[str, list[int]](), list[str]()
-    for at, line in enumerate(lines):
+    for at, line in enumerate(lines[1:], 1):
         found = lists.fields(line)
         if found is None:
             odd.append(_APART.sub("", line))

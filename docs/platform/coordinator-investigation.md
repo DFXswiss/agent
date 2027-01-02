@@ -288,8 +288,10 @@ The other sections describe the state at the commit named at the top unless a se
   - Repaired after this investigation by a savepoint around each part of the decision and a count of the failures that is shown and audited ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "One failing pull request stops no other").
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
+  - Repaired after this investigation by the job `coordinator.withdraw` ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
 - **G8**: An open pull request of a closed task in the mode is worked on by nobody.
   - The sweep skips closed tasks, and the guard counts the mode as somebody who works on it.
+  - Repaired after this investigation: the guard counts the mode only while the task is open (the same addendum).
 - **G9**: The step costs too much beside the work of the whole platform.
   - One push to the base decides every pull request of a task once per pull request, inside the workers that build the facts.
   - Closed pull requests are read again in every pass, and the time of a pass is recorded nowhere.
@@ -327,6 +329,7 @@ The other sections describe the state at the commit named at the top unless a se
 - **G25**: The head of a fork waited for its checks without a limit or a signal.
   - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
+  - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
 - **G27**: No alert was found that uses the late and silent steps.
   - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`); it also counts the decisions that keep failing (G6).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.

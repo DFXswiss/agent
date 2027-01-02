@@ -117,6 +117,35 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("device", "profile"): "writes the profile files of a device into a directory of this computer",
     ("telegram-prompt",): "the guest's own command for a Telegram text of the user (`guest_command`)",
 }
+OPERATE_COMMANDS = (
+    "open",
+    "close",
+    "handover",
+    "run",
+    "navigate",
+    "snapshot",
+    "click",
+    "hover",
+    "type",
+    "select",
+    "press",
+    "scroll",
+    "wait",
+    "screenshot",
+    "tabs",
+    "upload",
+    "download",
+    "evaluate",
+    "dialog",
+)
+"""The commands of `agent_platform.operate`: they hold a WebSocket to the hub, and a session's relay carries one request
+and its answer at a time. A model in a session has the `browser_*` tools for its own browser (ADR-5285)."""
+SESSION_REFUSED.update(
+    {
+        ("browser", name): "operates a browser over a live connection, which the session's relay does not carry"
+        for name in OPERATE_COMMANDS
+    }
+)
 LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
     # MCP server staged for the call is admitted, `unstaged`)

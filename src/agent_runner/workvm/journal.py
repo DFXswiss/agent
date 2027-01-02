@@ -27,7 +27,7 @@ A call is counted in `running` the moment it is taken, one that reached a VM (`m
 effect of its task, and every call that ended is counted for its task (`Moves.call_ended`).
 
 A body that is not `{pending_id, tool, arguments}` with a UUID, a known tool and valid arguments (`RULES`, and the
-combinations of `COMBINED`) is refused
+combinations of `browser_rules.COMBINED`) is refused
 (`JournalRecordInvalid`); the journal moves on and the guest's call times out.
 
 Every call is answered within the time its guest waits (`guest_waits`: `wait_seconds`, default 30, plus 5 s, at most
@@ -62,9 +62,9 @@ from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.jsontext import storable
 from agent_runner.mac.manager import NO_STOCK, Macs
 from agent_runner.mac.service import macs_for
-from agent_runner.operations.journal import storable
 from agent_runner.profiles import check as profile_check
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_moving, watch
@@ -72,6 +72,14 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm import runfiles
 from agent_runner.workvm.browser import Browsers
+from agent_runner.workvm.browser_rules import (
+    BROWSER_RULES,
+    arguments_valid,
+    is_integer,
+    is_rel_path,
+    is_text,
+    is_url,
+)
 from agent_runner.workvm.manager import GUEST_MARGIN, GUEST_MAX, NOT_ENABLED, CallFailed, WorkVms
 from agent_runner.workvm.resultfiles import Kept
 from agent_runner.workvm.service import browsers_for, runs_of, workvms_for
@@ -82,8 +90,6 @@ _JOB_RE = re.compile(r"^j-[0-9a-f]{12}$")
 _RUN_RE = re.compile(r"^tr-[0-9a-f]{12}$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _CWD_RE = re.compile(r"^/[^\x00-\x1f\x7f]*$")
-_REL_RE = re.compile(r"^[^/\x00-\x1f\x7f][^\x00-\x1f\x7f]*$")
-_URL_RE = re.compile(r"^https?://[^\x00-\x20\x7f]+$")
 MAX_SAFE = 2**53 - 1
 PENDING_MEMORY = 4096
 MAX_CALLS_PER_SESSION = 16
@@ -124,18 +130,6 @@ def guest_waits(arguments: Mapping[str, Any]) -> float:
     return min(GUEST_MARGIN + requested, GUEST_MAX)
 
 
-def _text(value: object, low: int, high: int) -> bool:
-    return isinstance(value, str) and low <= len(value) <= high
-
-
-def _integer(value: object, low: int, high: int) -> bool:
-    return type(value) is int and low <= value <= high
-
-
-def _rel_path(value: object) -> bool:
-    return isinstance(value, str) and 1 <= len(value) <= 4096 and _REL_RE.fullmatch(value) is not None
-
-
 def _env(value: object) -> bool:
     return (
         isinstance(value, list)
@@ -145,7 +139,7 @@ def _env(value: object) -> bool:
             and set(item) == {"name", "value"}
             and isinstance(item["name"], str)
             and _ENV_NAME_RE.fullmatch(item["name"]) is not None
-            and _text(item["value"], 0, 32768)
+            and is_text(item["value"], 0, 32768)
             for item in value
         )
     )
@@ -189,19 +183,19 @@ def _cores(value: object) -> bool:
     """`cpus` of a call that may obtain a VM (`common.json#/$defs/vm_cpus`, `agent_runner.vm_size`): an integer within
     the outer bound of every class's sizes (1 to 16); whether it is a size of the device class's table (1, 2, 4, 8, 12
     on M6; 1, 2, 4, 8, 16 on M5) the start decides."""
-    return _integer(value, vm_size.MIN_CPUS, vm_size.MAX_CPUS)
+    return is_integer(value, vm_size.MIN_CPUS, vm_size.MAX_CPUS)
 
 
 RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]]] = {
     "workvm_exec": (
         {
             "target": _machine,
-            "command": lambda v: _text(v, 1, 65536),
+            "command": lambda v: is_text(v, 1, 65536),
             "cwd": lambda v: isinstance(v, str) and len(v) <= 4096 and _CWD_RE.fullmatch(v) is not None,
             "env": _env,
-            "stdin": lambda v: _text(v, 0, 1048576),
-            "timeout_seconds": lambda v: _integer(v, 1, 604800),
-            "wait_seconds": lambda v: _integer(v, 0, 30),
+            "stdin": lambda v: is_text(v, 0, 1048576),
+            "timeout_seconds": lambda v: is_integer(v, 1, 604800),
+            "wait_seconds": lambda v: is_integer(v, 0, 30),
             "sync": lambda v: v in ("to_vm", "none"),
             "vault": _vault,
             "ssh_keys": _ssh_keys,
@@ -213,9 +207,9 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
         {
             "target": _machine,
             "job_id": lambda v: isinstance(v, str) and _JOB_RE.fullmatch(v) is not None,
-            "offset": lambda v: _integer(v, 0, MAX_SAFE),
-            "limit": lambda v: _integer(v, 1, 32768),
-            "wait_seconds": lambda v: _integer(v, 0, 30),
+            "offset": lambda v: is_integer(v, 0, MAX_SAFE),
+            "limit": lambda v: is_integer(v, 1, 32768),
+            "wait_seconds": lambda v: is_integer(v, 0, 30),
         },
         frozenset({"job_id"}),
     ),
@@ -232,19 +226,19 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
         {
             "target": _machine,
             "direction": lambda v: v in ("to_vm", "from_vm", "from_run"),
-            "path": _rel_path,
+            "path": is_rel_path,
             "run_id": lambda v: isinstance(v, str) and _RUN_RE.fullmatch(v) is not None,
         },
         frozenset({"direction"}),
     ),
     "workvm_browse": (
         {
-            "url": lambda v: isinstance(v, str) and len(v) <= 4096 and _URL_RE.fullmatch(v) is not None,
+            "url": is_url,
             "action": lambda v: v in ("read", "screenshot", "click", "fill"),
-            "selector": lambda v: _text(v, 1, 1024),
-            "text": lambda v: _text(v, 0, 65536),
-            "wait_ms": lambda v: _integer(v, 0, 30000),
-            "path": _rel_path,
+            "selector": lambda v: is_text(v, 1, 1024),
+            "text": lambda v: is_text(v, 0, 65536),
+            "wait_ms": lambda v: is_integer(v, 0, 30000),
+            "path": is_rel_path,
             "cpus": _cores,
         },
         frozenset({"url"}),
@@ -255,102 +249,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
 VM."""
 
 
-def _strings(low: int, high: int, length: int) -> Callable[[object], bool]:
-    return lambda value: (
-        isinstance(value, list) and low <= len(value) <= high and all(_text(item, 0, length) for item in value)
-    )
-
-
-def _paths(value: object) -> bool:
-    return isinstance(value, list) and 1 <= len(value) <= 16 and all(_rel_path(item) for item in value)
-
-
-def _url(value: object) -> bool:
-    return isinstance(value, str) and len(value) <= 4096 and _URL_RE.fullmatch(value) is not None
-
-
-def _bool(value: object) -> bool:
-    return isinstance(value, bool)
-
-
-def _target(value: object) -> bool:
-    return _text(value, 1, 1024)
-
-
-def _browser(fields: Mapping[str, Callable[[object], bool]], required: frozenset[str] = frozenset()) -> Any:
-    """A browser tool's rules: its own fields and `snapshot` (section 13.4)."""
-    return ({**fields, "snapshot": _bool}, required)
-
-
-BROWSER_RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]]] = {
-    "browser_navigate": _browser(
-        {
-            "url": _url,
-            "history": lambda v: v in ("back", "forward", "reload"),
-            "query": lambda v: _text(v, 1, 512),
-            "wait_until": lambda v: v in ("load", "domcontentloaded", "networkidle"),
-        }
-    ),
-    "browser_snapshot": ({}, frozenset()),
-    "browser_click": _browser(
-        {
-            "target": _target,
-            "x": lambda v: _integer(v, 0, 1279),
-            "y": lambda v: _integer(v, 0, 799),
-            "double": _bool,
-            "button": lambda v: v in ("left", "right", "middle"),
-        }
-    ),
-    "browser_hover": _browser({"target": _target}, frozenset({"target"})),
-    "browser_type": _browser(
-        {"target": _target, "text": lambda v: _text(v, 0, 65536), "submit": _bool, "clear": _bool},
-        frozenset({"target", "text"}),
-    ),
-    "browser_select": _browser({"target": _target, "values": _strings(1, 64, 1024)}, frozenset({"target", "values"})),
-    "browser_press": _browser({"key": lambda v: _text(v, 1, 64)}, frozenset({"key"})),
-    "browser_scroll": _browser({"target": _target, "dy": lambda v: _integer(v, -100000, 100000)}),
-    "browser_wait": _browser(
-        {
-            "text": lambda v: _text(v, 1, 1024),
-            "gone": lambda v: _text(v, 1, 1024),
-            "url": lambda v: _text(v, 1, 4096),
-            "ms": lambda v: _integer(v, 0, 20000),
-            "timeout_ms": lambda v: _integer(v, 0, 20000),
-        }
-    ),
-    "browser_evaluate": _browser({"expression": lambda v: _text(v, 1, 65536)}, frozenset({"expression"})),
-    "browser_upload": _browser({"target": _target, "paths": _paths}, frozenset({"target", "paths"})),
-    "browser_dialog": _browser(
-        {"action": lambda v: v in ("accept", "dismiss"), "text": lambda v: _text(v, 0, 4096)}, frozenset({"action"})
-    ),
-    "browser_tabs": _browser(
-        {
-            "action": lambda v: v in ("list", "new", "select", "close"),
-            "index": lambda v: _integer(v, 0, 63),
-            "url": _url,
-        },
-        frozenset({"action"}),
-    ),
-    "browser_download": _browser({"target": _target, "url": _url, "path": _rel_path}),
-    "browser_screenshot": _browser({"path": _rel_path, "full_page": _bool}),
-}
-"""Argument rules of the platform browser tools (`contracts/mcp/objects.json#/$defs/input_browser_*`, section 13.4;
-a test compares the key sets)."""
-
-TOOL_RULES = {**RULES, **BROWSER_RULES}
-
-
-def _one_of(arguments: Mapping[str, Any], *names: str) -> int:
-    return sum(1 for name in names if name in arguments)
-
-
-COMBINED: Mapping[str, Callable[[Mapping[str, Any]], bool]] = {
-    "browser_navigate": lambda a: _one_of(a, "url", "history", "query") == 1,
-    "browser_click": lambda a: ("target" in a) != ("x" in a or "y" in a) and ("x" in a) == ("y" in a),
-    "browser_wait": lambda a: _one_of(a, "text", "gone", "url", "ms") >= 1,
-    "browser_download": lambda a: _one_of(a, "target", "url") == 1,
-}
-"""Rules across the arguments of a tool (exactly one of, at least one of; section 13.4)."""
+TOOL_RULES: Mapping[str, Any] = {**RULES, **BROWSER_RULES}
 
 
 def parse(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -364,20 +263,10 @@ def parse(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
         or tool not in TOOL_RULES
         or not isinstance(arguments, dict)
         or not storable(arguments)
+        or not arguments_valid(tool, arguments, TOOL_RULES)
     ):
         raise JournalRecordInvalid(KIND)
-    fields, required = TOOL_RULES[tool]
-    if not required <= set(arguments) or not set(arguments) <= set(fields):
-        raise JournalRecordInvalid(KIND)
-    if not all(fields[name](value) for name, value in arguments.items()):
-        raise JournalRecordInvalid(KIND)
-    if not COMBINED.get(tool, _anything)(arguments):
-        raise JournalRecordInvalid(KIND)
     return pending_id, tool, arguments
-
-
-def _anything(_arguments: Mapping[str, Any]) -> bool:
-    return True
 
 
 class Calls:
