@@ -257,13 +257,16 @@ async def record_push_of_task(
     brought. They are pushed for every session of the task on this device, whichever made them and wherever the push
     ran: an earlier session must not hold the task for a commit its successor saved, also as the base of an own one.
     The directories did not change, so each row keeps its place among those of its session: just after the base it was
-    made on, which a checkpoint may have given the same time (`touch`), and before any later commit. A commit nobody
-    names here stays unsaved, and a push of another workgroup (`wg_id`) saves nothing, whatever task it names. The
-    sessions whose commits were marked are asked again (`store.ask_again`), and returned; the caller wakes the export
-    loop after its commit (`saved`)."""
+    made on, which a checkpoint may have given the same time (`touch`), and before any later commit. That base can be an
+    unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its directory and keeps
+    its time: moved like the commit made on it, the order of their IDs would decide which one the directory stands on,
+    and moved alone it would hide that commit, which is not saved yet. A commit nobody names here stays unsaved, and a
+    push of another workgroup (`wg_id`) saves nothing, whatever task it names. The sessions whose commits were marked
+    are asked again (`store.ask_again`), and returned; the caller wakes the export loop after its commit (`saved`)."""
     cur = await conn.execute(
         "UPDATE runner.git_tree t SET pushed = true, branch = COALESCE(t.branch, %s),"
-        " updated_at = t.updated_at + interval '1 microsecond' FROM runner.session s"
+        " updated_at = t.updated_at + interval '1 microsecond' * CASE WHEN t.branch IS NULL THEN 0 ELSE 1 END"
+        " FROM runner.session s"
         " WHERE s.task_id = %s AND s.wg_id = %s AND t.session_id = s.id AND t.commit_sha = ANY(%s::text[])"
         " AND NOT t.pushed RETURNING t.session_id::text",
         (branch, task_id, wg_id, sorted(set(commits))),

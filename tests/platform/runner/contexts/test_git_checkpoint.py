@@ -388,6 +388,49 @@ def test_a_push_by_the_next_session_saves_the_commit_of_the_one_before(rig: Rig)
     run(rig, body)
 
 
+@pytest.mark.parametrize("pushes", ["one", "the base first", "the base last"])
+@pytest.mark.parametrize(("below", "above"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_push_of_a_detached_base_and_its_commit_keeps_their_order(
+    rig: Rig, *, below: str, above: str, pushes: str
+) -> None:
+    """The directory is a checkout by ID of the task's unpushed commit `below`, `above` was made on it, and a checkpoint
+    gave both rows the same time. Red before with the rising IDs, where a push that named both moved both alike: the
+    directory stood on `below` again and the clean files of `above` counted as unsaved. Red before with a push of the
+    base alone: it moved past `above`, which counted as saved while no branch named it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        made: dict[str, Any] = {
+            "directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature", "entries": [],
+        }  # fmt: skip
+        await checked_out(ck, sid, "3" * 40)
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_commit(conn, sid, parent="3" * 40, commit=below, **made)
+        await checked_out(ck, sid, below, None)
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_commit(conn, sid, parent=below, commit=above, **made)
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert tip.head is not None
+            assert (tip.base.commit, tip.head.commit) == (below, above)
+            assert await gittree.touch(conn, sid, [tip]) == 2
+        named = {"one": [[below, above]], "the base first": [[below], [above]], "the base last": [[above], [below]]}
+        saved: set[str] = set()
+        for commits in named[pushes]:
+            async with ck.pk.env.pool.connection() as conn:
+                at = ck.contexts.now()
+                assert await gittree.record_push_of_task(conn, TASK, "feature", commits, wg_id=WG, at=at) == [sid]
+            saved.update(commits)
+            async with ck.pk.env.pool.connection() as conn:
+                [tip] = await gittree.tips(conn, sid)
+                stands = await gittree.stands_on(conn, sid, REPO_DIR)
+            assert ((tip.head or tip.base).commit, tip.unpushed) == (above, above not in saved)
+            assert stands == ([above] if above in saved else [above, below])
+
+    run(rig, body)
+
+
 async def push_of_task(ck: Any, conn: Any, commit: str, *, task: str = TASK, wg: str = WG) -> list[str]:
     return await gittree.record_push_of_task(conn, task, "feature", [commit], wg_id=wg, at=ck.contexts.now())
 
