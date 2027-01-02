@@ -1450,8 +1450,9 @@ def misplaced(root: Path, definition: Any) -> list[str]:
     importers: dict[str, dict[str, str]] = {source: {} for source in (*entries, *bare)}
     """By source file, the first test file of each run that imports it."""
     for test in sorted(imports):
+        holding = heavy.runs_of_file(definition, test)
         for source in imports[test]:
-            for name in heavy.runs_of_file(definition, test):
+            for name in holding:
                 importers[source].setdefault(name, test)
     for source, listed in entries.items():
         wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]

@@ -43,7 +43,7 @@ def _schema_files(root: Path) -> list[str]:
 
 
 def _fixtures(root: Path, schemas: list[str]) -> list[tuple[str, str, str]]:
-    cases = []
+    cases: list[tuple[str, str, str]] = []
     for rel in schemas:
         for kind in ("valid", "invalid"):
             folder = f"fixtures/{rel.removesuffix('.json')}/{kind}"
