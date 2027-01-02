@@ -13,6 +13,7 @@
 --
 -- Additive: no row changes. The previous hub code writes only rows with an account, and it joins the account's right, so
 -- it counts no row without one: beside this version or after a rollback it holds such a pull request.
+-- 20270101060050_rules_release_lock_order locks the table together with those the other pending migrations change.
 
 ALTER TABLE hub.rules_release
   ALTER COLUMN account_id DROP NOT NULL,

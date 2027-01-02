@@ -169,6 +169,15 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert State.of(waiting.json(NOW)) == waiting
     assert step(red, waiting, machine.RERUN_WAIT).wait_reason == "rerun_pending"
     assert order_of(step(red, waiting, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+    # one of them passed meanwhile: the same wait with its first begin. Red on the old state: `fix_checks` at once
+    fewer = step(replace(red, timed_out=(42,)), waiting, 5 * MINUTE)
+    assert (fewer.wait_reason, fewer.order, fewer.limited, fewer.limited_since) == (
+        "rerun_pending",
+        None,
+        (41, 42),
+        NOW,
+    )
+    assert order_of(step(replace(red, timed_out=(42,)), fewer, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
     # the second start ended red again, with other runs: a red head
     assert order_of(step(replace(red, timed_out=(43,)), waiting, MINUTE)).kind == "fix_checks"
     assert order_of(step(replace(red, timed_out=()), waiting, MINUTE)).kind == "fix_checks"
