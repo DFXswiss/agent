@@ -732,7 +732,10 @@ Plain.yaml_implicit_resolvers = {
             ("null", "~|null|Null|NULL|"),
             ("bool", "true|True|TRUE|false|False|FALSE"),
             ("int", "[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
-            ("float", r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN)"),
+            (
+                "float",
+                r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN)",
+            ),
             ("merge", "<<"),
         )
     ]

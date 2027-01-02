@@ -442,7 +442,8 @@ def test_a_canceller_that_starts_to_work_fails() -> None:
     working = {**FILES, "nothing.yml": {"on": {"workflow_call": None}, "jobs": {"n": {"if": True}}}}
     errors = check(working)
     has(errors, "nothing.yml: triggers")
-    has(errors, 'cancel-a.yml main: the YAML gives "push"')
+    has(errors, 'cancel-a.yml main: the YAML gives "PR + push"')  # closing a pull request starts it too
+    has(errors, 'cancel-b.yml develop: the YAML gives "PR"')
 
 
 def gate_with(script: str) -> dict[str, Any]:
