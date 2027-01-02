@@ -111,7 +111,7 @@ _TRIED = (
     " AND m.reason IS DISTINCT FROM %(taken)s GROUP BY r.list, r.entry, due_at)"
     " SELECT t.list, t.entry, t.due_at, t.tries, m.state, m.reason, m.ended_at, r.at IS NOT NULL, r.was IS NOT NULL,"
     " j.reason, e.reason, CASE WHEN (SELECT n.left_out->t.list ? t.entry FROM hub.measuring_run n"
-    " WHERE n.org_id = m.org_id AND n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
+    " WHERE n.org_id = m.org_id AND n.repo_id = m.repo_id AND n.number = m.number"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) THEN NULL ELSE p.state END, m.number"
     " FROM tried t JOIN hub.measuring_run m ON m.id = t.last"
     " JOIN hub.measuring_row r ON r.run_id = m.id AND r.list = t.list AND r.entry = t.entry"

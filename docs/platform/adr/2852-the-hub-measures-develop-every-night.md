@@ -208,7 +208,7 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): th
     A refresh that a version of the hub before this one left open has no kept text: its text comes with the next commit, at the latest that of the next night.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
-    It knows the pull request by its own row of the finished run alone: repository, number and head.
+    It knows the pull request by its own row of the run alone: repository, number and head.
     No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
     The hub builds the facts the dispatch decides on for every pull request a measuring run wrote (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): before, only a task, a review, a merge request or a release made them due, so no check ever started.
@@ -348,7 +348,10 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   A pull request of a run stands for a row only when its newest commit holds the row's new line (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
   The hub keeps with the run which rows that commit does not hold (`measuring_run.left_out`), so such a row gets its next run and is not named as waiting for the merge.
   Among them are the rows only an earlier run has that no longer counts for the pull request (point 7).
-  When the hub writes the commit anew, these rows of the new commit count from the moment GitHub moved the branch to it; until then those of the commit before do.
+  They are all rows a run of the pull request has a new line for but for those the lists got, so also a row whose line did not fit when the commit was written and would fit develop's list later.
+  When the hub writes a commit, for a new run or anew, these rows of the new commit count from the moment GitHub moved the branch to it; until then those of the commit before do.
+  The text of the pull request has no part in it: a new run belongs to the open pull request from that moment on, also when GitHub refuses the text until the run fails (`measuring_run.number`), and the next run keeps its rows.
+  The hub asks for the head of the branch at the begin of every pass and once more before such a run fails, so a move whose answer was lost counts as well.
 - A row is left to the coming night only when it ends at least 36 hours after the window opens: the last limit of a run, 24 hours, within which its results are entered however slow the devices are, and 12 hours for the merge.
   So at the default no row is left to a night that has not begun; that needs a lead time above 36 hours.
 - From 04:45 on the night takes over from a renewal that still runs: it ends that run and measures its rows with all the others, once its own run can start, and the run it ended counts as no try of its rows.

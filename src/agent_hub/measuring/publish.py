@@ -23,7 +23,8 @@ the new commit before the branch moves to it, and until GitHub took this text it
 that commit and that text (`writer.Repository.finish`) and reads nothing at GitHub: the head and the pull request are
 what the central synchronization read, and what changed on develop or in its lists since changes no word of the text.
 Which rows the new commit does not hold counts only once GitHub moved the branch to it, whichever pass that was
-(`store.on_branch`): until then the pull request holds the rows of the commit before.
+(`store.on_branch`): until then the pull request holds the rows of the commit before. The same holds for the commit of a
+new run, which belongs to the open pull request from that moment on, also when its text never arrives and the run fails.
 The provider looks up in the hub's record by itself, before each of the two writes, that exactly this commit and this
 pull request are open (`dfx_app.pending`).
 
@@ -139,15 +140,18 @@ _CARRIED = (
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
     f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.number IS NOT NULL"
+    " AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
     " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
 )
+"""The lines of the runs that have a pull request (`store.on_branch`), whatever became of its text."""
 _LEFT_OUT = (
     "SELECT DISTINCT ON (m.number) m.number, m.left_out FROM hub.measuring_run m"
-    " WHERE m.org_id = %s AND m.repo_id = %s AND m.number = ANY(%s) AND m.state = 'done'"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.number = ANY(%s)"
     " ORDER BY m.number, m.created_at DESC, m.id DESC"
 )
-"""What the commit at the head of each of some pull requests does not hold, of all its runs: the last run wrote it."""
+"""What the commit at the head of each of some pull requests does not hold, of all its runs: the last run wrote it. A
+run has the number once GitHub has its commit there (`store.on_branch`)."""
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
     " CASE WHEN r.report IS NULL THEN (SELECT m.reason FROM hub.measuring_job m WHERE m.id = r.job_id)"
@@ -155,10 +159,26 @@ _ROWS = (
     f" {_HELD} FROM hub.measuring_row r LEFT JOIN hub.measuring_job j ON j.id = r.enter_job_id{_DEVELOP}"
     " WHERE r.run_id = %s ORDER BY r.list, r.entry"
 )
+_SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+"""Every statement of the transaction sees the same state of the database."""
 Connection = store.Connection
 LeftOut = store.LeftOut
 Entry = tuple[str, str]
 """A row by its list and its name."""
+
+
+@dataclass(frozen=True)
+class Changes:
+    """The changed lines of a pull request with a run (`changes`). `lines` are the sound ones by the path of their file,
+    of each row the newest; `earlier` the rows of those an earlier run brought; `ignored` by its list the ignores
+    `sound` judged the lines by, with the rows that left it: the writer holds the line it enters against the same ones
+    (`rows.carry`). `rows` are all rows these runs have a new line for, also those without a sound one: another list of
+    develop may make a line sound that was not when the commit was written."""
+
+    lines: Mapping[str, Sequence[store.Change]]
+    earlier: Collection[Entry]
+    ignored: Mapping[str, Ignored]
+    rows: Collection[Entry]
 
 
 @dataclass(frozen=True)
@@ -452,12 +472,8 @@ def facts(
     )
 
 
-def changes(
-    connection: Connection, run: Run, number: int | None
-) -> tuple[dict[str, list[store.Change]], set[Entry], dict[str, Ignored]]:
-    """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, the
-    rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by, with the rows that
-    left it: the writer holds the line it enters against the same ones (`rows.carry`)."""
+def changes(connection: Connection, run: Run, number: int | None) -> Changes:
+    """The changed lines of the pull request `number` with this run (module docstring)."""
     of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
     runs = [run.id, *(row[0] for row in of_pull)]
     rows = connection.execute(_CHANGES, (run.repo_id, BASE, BASE, BASE, runs)).fetchall()
@@ -485,7 +501,7 @@ def changes(
             if run_id != run.id:
                 earlier.add(row)
     known = {name: Ignored(mark, until.get(name, {}), frozenset(left.get(name, ()))) for name, mark in marks.items()}
-    return found, earlier, known
+    return Changes(found, earlier, known, {(row[0], row[1]) for row in rows})
 
 
 def _pushed_out(connection: Connection, run: Run, number: int | None, now: datetime) -> set[Entry]:
@@ -558,14 +574,16 @@ def _write(
     moved: Callable[[str], None] | None = None,
 ) -> tuple[writer.Written, LeftOut]:
     """Write the commit and the pull request of the run onto what GitHub has (`standing`), and the rows the commit does
-    not hold although a run of the pull request has a new line for them: those no list took, those that are newer on
-    develop, and those of the runs that no longer count (`_pushed_out`). `keep`, which takes these rows too, `refreshes`
-    and `moved` are as in `writer.Proposal`."""
+    not hold although a run of the pull request has a new line for them: those whose line is not `sound`, those no list
+    took, those that are newer on develop, and those of the runs that no longer count (`_pushed_out`). `keep`, which
+    takes these rows too, `refreshes` and `moved` are as in `writer.Proposal`. The lines and the counts of the text are
+    read from one snapshot, so both judge a line by the same row of develop."""
     with transaction(context.pool) as connection:
-        changed, earlier, ignored = changes(connection, run, standing.number)
+        connection.execute(_SNAPSHOT)
+        changed = changes(connection, run, standing.number)
         pushed_out = _pushed_out(connection, run, standing.number, context.clock())
         rows = connection.execute(_ROWS, (run.repo_id, BASE, run.id)).fetchall()
-    if not changed:
+    if not changed.lines:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
     left: dict[str, list[str]] = {}
@@ -576,27 +594,66 @@ def _write(
         out |= {(one.list, one.entry): text.GONE for one in outcome.gone}
         out |= {(one.list, one.entry): text.MOVED for one in outcome.moved}
         written = {(one.list, one.entry): one.becomes for one in outcome.entered}
-        every = {(one.list, one.entry) for lines in changed.values() for one in lines}
-        for name, entry in sorted((every | pushed_out) - written.keys()):
+        for name, entry in sorted({*changed.rows, *pushed_out} - written.keys()):
             left.setdefault(name, []).append(entry)
-        newer = {(changed[path][0].list, entry) for path, entries in outcome.newer.items() for entry in entries}
-        said = facts(run, rows, len(earlier & written.keys()), out, written, newer=newer)
+        newer = {(changed.lines[path][0].list, entry) for path, some in outcome.newer.items() for entry in some}
+        said = facts(run, rows, len(written.keys() & set(changed.earlier)), out, written, newer=newer)
         return _title(run), text.body(said, [entry for entries in outcome.newer.values() for entry in entries])
 
     def kept(commit: str, said: str) -> None:
         keep(commit, said, left)  # the writer asked for the text before (`writer.Text`)
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, kept, run.ended_at, refreshes, ignored, moved)
-    return repository.write(standing, changed, proposal), left
+    proposal = writer.Proposal(
+        text.message(run.head), words, run.commit, kept, run.ended_at, refreshes, changed.ignored, moved
+    )
+    return repository.write(standing, changed.lines, proposal), left
+
+
+def _on_branch(context: Any, run: Run, commit: str, number: int) -> None:
+    """GitHub has this commit at the head of the branch of the open pull request `number`: when it is that of the run,
+    the pull request holds its rows from now on (`store.on_branch`), and the same transaction stores the rows that need
+    a person anew."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+
+    effects, now = Effects(), context.clock()
+    with transaction(context.pool) as connection:
+        if store.on_branch(connection, run.id, commit, number):
+            renewal.keep(connection, run.org_id, now, effects=effects)
+    effects.flush()
+
+
+def _standing(context: Any, run: Run, repository: writer.Repository) -> writer.Standing:
+    """What GitHub has before the write. The branch may have a commit of this run whose move an earlier pass did not
+    hear of (`_on_branch`)."""
+    standing = repository.standing()
+    if standing.branch is not None and standing.number is not None:
+        _on_branch(context, run, standing.branch, standing.number)
+    return standing
 
 
 def _publish(context: Any, run: Run) -> tuple[writer.Written, LeftOut]:
-    def keep(commit: str, _text: str, _left: LeftOut) -> None:
-        with transaction(context.pool) as connection:
-            store.wrote(connection, run.id, commit)
-
     repository = _repository(run)
-    return _write(context, run, repository, repository.standing(), keep)
+    standing = _standing(context, run, repository)
+
+    def keep(commit: str, _text: str, left: LeftOut) -> None:
+        with transaction(context.pool) as connection:
+            store.wrote(connection, run.id, commit, left)
+
+    def moved(commit: str) -> None:
+        if standing.number is not None:  # else `store.published` names the pull request the hub opens for the commit
+            _on_branch(context, run, commit, standing.number)
+
+    return _write(context, run, repository, standing, keep, moved=moved)
+
+
+def _last_look(context: Any, run: Run) -> None:
+    """The run ends without its text: look once more whether the branch has its commit (`_standing`)."""
+    try:
+        _standing(context, run, _repository(run))
+    except (writer.NotWritten, DfxAppError) as error:
+        LOG.warning("measuring.publish run=%s head_unknown=%s", run.id, error.code)
+    except Exception:  # the run ends all the same
+        LOG.exception("measuring.publish run=%s: the head of the branch is unknown", run.id)
 
 
 def _told(context: Any, run: Run, commit: str) -> None:
@@ -609,24 +666,22 @@ def _refresh(context: Any, run: Run) -> bool:
     """Send the kept text of the run's own open pull request, of a refresh that broke off or once more, and write the
     commit of the run anew on the newest develop when that commit is in conflict (module docstring). False when nothing
     is to do: the pull request is merged, closed or has another head by now."""
-    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+    number = run.number
+    if number is None:  # `_CONFLICTS` finds none such
+        return False
 
     def moved(commit: str) -> None:
-        effects, now = Effects(), context.clock()
-        with transaction(context.pool) as connection:
-            if store.on_branch(connection, run.id, commit):
-                renewal.keep(connection, run.org_id, now, effects=effects)  # the new commit may hold other rows
-        effects.flush()
+        _on_branch(context, run, commit, number)
 
     repository = _repository(run)
-    if run.text is not None and run.commit is not None and run.number is not None:
-        repository.finish(run.number, run.commit, _title(run), run.text, moved=moved)
+    if run.text is not None and run.commit is not None:
+        repository.finish(number, run.commit, _title(run), run.text, moved=moved)
         _told(context, run, run.commit)
         if not run.conflict:
             return True
     standing = repository.standing()
     head = standing.branch
-    if head is None or head != run.commit or standing.number is None or standing.number != run.number:
+    if head is None or head != run.commit or standing.number != number:
         return False
 
     def keep(commit: str, said: str, left: LeftOut) -> None:
@@ -636,7 +691,7 @@ def _refresh(context: Any, run: Run) -> bool:
 
     # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
     anew = replace(run, commit=None)
-    written, _left = _write(context, anew, repository, standing, keep, refreshes=standing.number, moved=moved)
+    written, _left = _write(context, anew, repository, standing, keep, refreshes=number, moved=moved)
     _told(context, run, written.commit)
     return True
 
@@ -713,6 +768,8 @@ def publish_waiting(context: Any) -> int:
         LOG.warning("measuring.publish run=%s not_written=%s", run.id, code)
         now = context.clock()
         if _ends(context, run, code, now):
+            if code not in FINAL | NO_WRITER:  # with these GitHub answered each move, or was not asked
+                _last_look(context, run)
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)

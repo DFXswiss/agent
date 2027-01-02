@@ -2051,8 +2051,9 @@ The backup exports none of them: a restored hub projects its audit again.
     index (`org_id`, `repo_id`, `created_at`) WHERE `night` IS NULL AND `started_by` IS NULL (`measuring_run_renewal`, since `20261231184500_measuring_renewal`): the runs that renew rows before they are too old
   - Renewal: a run with neither `night` nor `started_by` is one the job `measuring.renew` started (`agent_hub.measuring.renewal`); the tries of a row are counted from these runs and kept nowhere else.
     One the night took over from is `failed` with the reason `night_began`, which the audit row `measuring_run.stop` of the hub also names, and counts as no try.
-  - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` is the commit the hub wrote for it and `number` the pull request it ended with, by which the hub knows that pull request (`agent_hub.prflow.measured`).
+  - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` is the commit the hub wrote for it and `number` the pull request it belongs to, by which the hub knows that pull request (`agent_hub.prflow.measured`).
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
+    It gets the `number` of a pull request that is open already once GitHub moved the branch to its commit, and keeps it when it fails because the text was never written.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
     `follows_sha` NULL and `text_base` NULL (since `20261230155500_measuring_refresh`) belong to a commit the hub wrote anew for an open pull request: the head of the branch it follows, which is the hub's own as well, and the head of develop it was written on, only until the text of the pull request says what it holds.
@@ -2060,9 +2061,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `text_again_at` NULL (since `20261231074000_measuring_text_again`) is set when GitHub took the text, also that of a new run: from then on the hub sends it once more, so that an older text that arrived late does not stay, and then empties all three.
     Beside a `text_base` it is a stale time an earlier version of the hub left, and counts for nothing.
     A text of another commit than `commit_sha` is never written: an earlier version of the hub wrote a newer commit and kept no text.
-    `left_out` names, by their list, the rows a run of the pull request has a new line for and the commit at the head of the branch does not hold, as `{"test-results": ["a run"]}`: also those newer on develop, and those of the last 72 hours from runs that no longer count for the pull request.
-    Of several runs of one pull request the newest one counts, and NULL says nothing is known.
-    `left_next` holds the same for a commit the hub wrote anew, until GitHub moved the branch to it; then it becomes `left_out` and is emptied.
+    `left_out` names, by their list, the rows a run of the pull request has a new line for and the commit at the head of the branch does not hold, as `{"test-results": ["a run"]}`: also those whose line did not fit when the commit was written, those newer on develop, and those of the last 72 hours from runs that no longer count for the pull request.
+    Of several runs of one pull request the newest one counts, whatever its state, and NULL says nothing is known.
+    `left_next` holds the same for a new commit, of a run that has not ended or written anew, until GitHub moved the branch to it; then it becomes `left_out` and is emptied.
     `stands_since` is since when nothing moved a run under way, `stands_at` when the job `measuring.night` noticed, and `stands_why` the reason: `not_planned`, `not_published`, `no_task`, `no_device`, `no_order` (since `20270101113000_measuring_standstill_repairs`), `not_started`, `not_placed`, `vm_silent` or `unknown`.
     The hub empties them right after the event that moved the run again, and a run that ended keeps them.
     `stands_failed` is the kind of the error by which the hub cannot write these three, as a code without the text of the error, and `stands_failed_at` since when; the next write that works empties both, and a run that ended keeps them.

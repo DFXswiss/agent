@@ -105,7 +105,8 @@ class Proposal:
     there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
     says by the name of a list what its rows are ignored until on develop, and which rows left it, as the hub read it
     last. `ended` is the end of the run by the hub's own clock, the same in every pass, so a repeated one writes the
-    same files. `moved` is that of `Repository.finish`, for a new commit that `refreshes`."""
+    same files. `moved` takes a new commit once GitHub confirmed that the branch is there, before the text of the pull
+    request is written."""
 
     message: str
     text: Text
@@ -255,6 +256,8 @@ class Repository:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:
             self._move(commit)
+        if proposal.moved is not None:
+            proposal.moved(commit)
         return commit
 
 

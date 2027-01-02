@@ -5,8 +5,8 @@ Such a pull request holds only values the repository's own scripts wrote, and a 
 needs a model, and the run has to end while every model provider is down: so the hub orders none, and neither takes the
 pull request out of draft nor asks for its merge.
 
-It is known by the hub's own row alone (`IS_ONE`): a finished measuring run names exactly this repository, number and
-head. Only the job `measuring.publish` writes that row, so no title, label, branch or author makes a pull request one,
+It is known by the hub's own row alone (`IS_ONE`): a measuring run names exactly this repository, number and head.
+Only the job `measuring.publish` writes that row, so no title, label, branch or author makes a pull request one,
 and a commit somebody adds to it ends the exemption.
 """
 

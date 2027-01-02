@@ -120,8 +120,9 @@ def test_the_rows_of_the_runs_are_read_at_volume(scene: Scene, migrated_db: HubD
         measured("measuring.changes", time.perf_counter() - started, f"_PUSHED_OUT, {2 * ROWS} lines")
         assert len(pushed_out) == ROWS
     assert publish._pushed_out(connection, run, 7, NOW) == set()
-    found, taken, _known = publish.changes(connection, run, 7)
-    assert (sum(map(len, found.values())), len(taken)) == (ROWS, RENEWALS * RENEWED)
+    found = publish.changes(connection, run, 7)
+    assert (sum(map(len, found.lines.values())), len(found.earlier)) == (ROWS, RENEWALS * RENEWED)
+    assert len(found.rows) == ROWS
 
     entries = [(TIME, f"GET /v1/volume/{k}") for k in range(1, ENDPOINTS + 1)]
     entries += [(TEST, f"hub/volume {k}") for k in range(ENDPOINTS + 1, ROWS + 1)]

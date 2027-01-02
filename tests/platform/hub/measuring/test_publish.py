@@ -22,7 +22,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.pending import PENDING, SERVES, pending_of
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.http import maximum
-from agent_hub.measuring import publish, rules, store, text, writer
+from agent_hub.measuring import publish, renewal, rules, store, text, writer
 from agent_hub.measuring.rows import carry
 from agent_hub.pulls import lists, owner
 from tests.platform.hub.conftest import HubDatabase
@@ -781,8 +781,7 @@ def test_a_value_of_production_the_vm_measured_as_well_enters_only_over_the_maxi
     report = store.Report(TIME, "GET /n", "a line", "fail", 653.4)
     ident = scene.run(result("red", "pass", "pass"), (report, f"{was},500,", f"{back},500,"))
     run = publish.Run(ident, ORG, scene.repo, CORE, "a" * 40, False, scene.now, scene.now)
-    found, _earlier, _known = publish.changes(scene.connection, run, None)
-    [change] = found[TIMES]
+    [change] = publish.changes(scene.connection, run, None).lines[TIMES]
     assert change.judged == math.inf
     carried = carry(f"{MAXIMA}\n{was},{now}\n", [change], entries=True, ended=scene.now)
     assert (carried.refused, [one.becomes for one in carried.entered]) == (
@@ -1851,6 +1850,127 @@ def test_the_rows_of_a_new_commit_count_once_the_branch_moved_to_it(
     assert scene.text(run) == (None, None)
 
 
+def updated(scene: Scene) -> UUID:
+    """A run of the row `open` that waits to update the pull request with the rows `red` and `green` of an earlier one;
+    somebody renewed `red` on develop meanwhile, so the new commit does not hold that row."""
+    for name in ("red", "green", "open"):
+        scene.develop(name, "pass", "")
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"), renews=True)
+    assert scene.publish() == 1
+    scene.pull("clean")
+    scene.renewed()
+    return scene.run(result("open", "pass", "pass"), renews=True)
+
+
+def stands(scene: Scene) -> tuple[set[str], set[str]]:
+    """The rows an open pull request holds, for the start of a renewal and for the tries of a row."""
+    carried = scene.carried(*((TEST, name) for name in ("red", "green", "open")))
+    tried = renewal.tried(scene.connection, ORG, scene.repo, timedelta(hours=24), scene.now)
+    return {name for _list, name in carried}, {one.entry for one in tried.values() if one.pull == "open"}
+
+
+BEFORE, AFTER = ({"red", "green"},) * 2, ({"green", "open"},) * 2
+"""What `stands` says of the scene `updated` by the earlier commit and by the new one."""
+
+
+def test_the_rows_of_a_new_run_count_once_the_branch_moved_to_its_commit(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever becomes of the text: also when GitHub refuses it until the run fails. The next run keeps its rows."""
+    run = updated(scene)
+    stored: list[UUID] = []
+    monkeypatch.setattr("agent_hub.measuring.renewal.keep", lambda _db, org, _now, **_named: stored.append(org))
+    first = scene.github.refs[BRANCH]
+    scene.github.refused[MOVE] = 502
+    assert scene.publish() == 0
+    assert (scene.state(run)[:3], scene.github.refs[BRANCH]) == (("publishing", None, None), first)
+    assert (stands(scene), stored) == (BEFORE, [])
+    scene.github.refused["PATCH pulls/7"] = 502
+    assert scene.publish() == 0
+    head = scene.github.refs[BRANCH]
+    assert (scene.state(run), head != first) == (("publishing", None, 7, head), True)
+    assert (stands(scene), scene.left(run), stored) == (AFTER, {TEST: ["red"]}, [ORG])
+    scene.now += publish.GIVE_UP
+    scene.github.refused["PATCH pulls/7"] = 502
+    assert scene.publish() == 1
+    assert scene.state(run) == ("failed", "github_pull_http_502", 7, head)
+    assert (stands(scene), scene.left(run)) == (AFTER, {TEST: ["red"]})
+    scene.run(result("red", "pass", "pass"))
+    assert scene.publish() == 1
+    assert ran("open", AT, "pass") in scene.github.branch().files[TESTS]
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["next pass", "last pass"])
+def test_a_commit_github_moved_the_branch_to_without_an_answer_counts_as_well(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, ends: bool
+) -> None:
+    """The next pass sees it before it does anything else, and the last one looks once more."""
+    run = updated(scene)
+    scene.now += publish.GIVE_UP if ends else timedelta()
+    answers = scene.github.request
+
+    def request(method: str, path: str, **sent: Any) -> Any:
+        answer = answers(method, path, **sent)
+        if method == "PATCH" and path.endswith(f"git/refs/heads/{BRANCH}"):
+            raise RuntimeError("no answer")
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.github, "request", request)
+        assert scene.publish() == int(ends)
+    head = scene.github.refs[BRANCH]
+    if not ends:
+        assert (scene.state(run), stands(scene)) == (("publishing", None, None, head), BEFORE)
+        scene.github.refused["POST git/trees"] = 502
+        assert scene.publish() == 0
+    expected = ("failed", "github_failed") if ends else ("publishing", None)
+    assert (scene.state(run), stands(scene)) == ((*expected, 7, head), AFTER)
+
+
+def without_its_ignore(scene: Scene) -> UUID:
+    """A run with a good row and a red one whose line lost the ignore the row has on develop, so it stays out."""
+    scene.develop("red", "fail", SOON)
+    lines = ran("red", OLD, "fail") + SOON, ran("red", AT, "fail")
+    return scene.run((store.Report(TEST, "red", "a line", "fail"), *lines), result("green", "pass", "fail"))
+
+
+def takes_back(scene: Scene) -> None:
+    """Somebody takes the ignore of `red` back on develop, and the hub reads it."""
+    scene.connection.execute("UPDATE hub.core_list_row SET ignored_until = NULL WHERE entry = 'red'")
+
+
+def test_a_pull_request_never_stands_for_a_line_that_fits_only_after_its_commit(scene: Scene) -> None:
+    run = without_its_ignore(scene)
+    red, green = (TEST, "red"), (TEST, "green")
+    assert scene.publish() == 1
+    assert ran("red", AT, "fail") not in scene.github.branch().files[TESTS]
+    for _looks in range(2):
+        assert scene.left(run) == {TEST: ["red"]}
+        assert scene.carried(red, green) == {green: 7}
+        takes_back(scene)
+    scene.connection.execute("UPDATE hub.measuring_run SET left_out = NULL")
+    assert scene.carried(red, green) == {red: 7, green: 7}  # the line alone is sound by now
+
+
+def test_the_text_and_the_commit_are_made_from_the_same_state_of_the_lists(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Somebody takes an ignore back between the two reads: the row stays out of the commit, and the text says so."""
+    run = without_its_ignore(scene)
+    read = publish.changes
+
+    def meanwhile(*asked: Any) -> publish.Changes:
+        found = read(*asked)
+        takes_back(scene)
+        return found
+
+    monkeypatch.setattr(publish, "changes", meanwhile)
+    assert scene.publish() == 1
+    assert ran("red", AT, "fail") not in scene.github.branch().files[TESTS]
+    assert {"- Test runs: 1 green, 0 red", "**Not finished: 1**", "| `red` |"} <= set(scene.body())
+    assert scene.left(run) == {TEST: ["red"]}
+
+
 def readers(path: str, found: dict[str, str]) -> lists.Row:
     """The one row of the list `path` among the files of a commit, as every reader merges it with its entries."""
     name, folder = (TEST if path == TESTS else TIME), path.removesuffix(".csv") + "/"
@@ -2189,14 +2309,14 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
         )
         measured("measuring.refreshed", time.perf_counter() - started, "6,000 runs")
         assert kept
-        assert not store.on_branch(scene.connection, newest, follows)  # the run has a newer commit
+        assert not store.on_branch(scene.connection, newest, follows, 7)  # the run has a newer commit
         assert scene.left(newest) != {TEST: [commit]}
         started = time.perf_counter()
-        moved = store.on_branch(scene.connection, newest, commit)
+        moved = store.on_branch(scene.connection, newest, commit, 7)
         measured("measuring.refreshed", time.perf_counter() - started, "on_branch, 6,000 runs")
         assert moved
         assert scene.left(newest) == {TEST: [commit]}
-        assert not store.on_branch(scene.connection, newest, commit)  # a pass before did it
+        assert not store.on_branch(scene.connection, newest, commit, 7)  # a pass before did it
     assert not store.refreshed(scene.connection, newest, "d" * 40, "a text", follows="a" * 40, base="c" * 40)
     due = NOW + publish.AGAIN
     for number in range(10):
@@ -2214,3 +2334,23 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
                 "SELECT text_base, text_sha, open_text, text_again_at FROM hub.measuring_run WHERE id = %s", (newest,)
             ).fetchone()
             assert row == kept_text
+    keeps_its_commits(scene, newest, commits)
+
+
+def keeps_its_commits(scene: Scene, newest: UUID, commits: Sequence[str]) -> None:
+    """The run has not ended and keeps one commit after the other; each call goes to `WORK measuring.refreshed`."""
+    scene.connection.execute(
+        "UPDATE hub.measuring_run SET state = 'publishing', ended_at = NULL, number = NULL, left_out = NULL"
+        " WHERE id = %s",
+        (newest,),
+    )
+    assert not store.on_branch(scene.connection, newest, commits[-1], 7)  # an earlier version kept nothing with it
+    for commit in commits[1:]:  # the commits of a run that has not ended
+        started = time.perf_counter()
+        store.wrote(scene.connection, newest, commit, {TEST: [commit]})
+        measured("measuring.refreshed", time.perf_counter() - started, "wrote, 6,000 runs")
+        assert scene.left(newest) != {TEST: [commit]}
+        assert store.on_branch(scene.connection, newest, commit, 7)
+        assert (scene.state(newest), scene.left(newest)) == (("publishing", None, 7, commit), {TEST: [commit]})
+    assert store.on_branch(scene.connection, newest, commits[-1], 8)  # another open pull request of the same branch
+    assert (scene.state(newest)[2], scene.left(newest)) == (8, {TEST: [commits[-1]]})
