@@ -706,6 +706,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The coordinator's own job `rerun` excuses nothing, since it decided the same and only a further attempt shows that it was done; nor does a wait excuse a re-run the hub sends itself.
   - A running fix holds more than its own kind (`parity_waits.BESIDE_FIX`), as the machine decides it: the fix of a Review 2 holds the re-run and the fix of a red check, which come before the fix of a Review 1; the fix of a red check holds the re-run, and a Review 1 while the check is red.
     Since #3841 the coordinator's own job `rerun` holds a Review 1 in the same way, since a red check ends the wait for the reviews.
+    Since #5667 a job `rerun` no session got yet holds a Review 2 and the fix of a red check only until its retry has shown (`parity_waits.RERUN_ENDS`), and a Review 1 or the fix of a review beside it is not judged (`parity_waits.RERUN_UNSAID`).
+    Since #5961 the days of the last week are compared again by that (`parity_store.RULES` 9), so a day that was `explained` there by the number 8 gets a result of its own number.
     The coordinator and the planner count every red check of the head there but the rows of the heavy runs, and the comparison keeps only the runs of the light workflows.
     Since #4199 a Review 1 beside such a job is therefore not judged (`reason_not_kept`) where no light run of the head was red by then: the job was for another check, and no row keeps its end.
     While the checks are pending again beside that fix, a Review 2 waits for them.

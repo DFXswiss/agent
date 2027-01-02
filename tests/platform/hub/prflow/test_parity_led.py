@@ -423,6 +423,32 @@ def test_a_whole_pass_records_a_day_by_the_setting_of_each_tasks_workgroup(
     assert (last.result, last.detail["led_seconds"], last.detail["rules"]) == ("ok", 24 * 3600, RULES)
 
 
+BEFORE_RERUN_WAIT = 8
+"""The number of the rules from before a job `rerun` no session got yet ended by itself (#5667)."""
+
+
+def test_a_day_compared_by_the_rules_before_the_wait_for_a_rerun_is_compared_again(
+    stored: Stored, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole pass of the hub of today takes the day an earlier hub recorded by the number 8: the earlier rows stay,
+    the new result names today's number, and the day is done then."""
+    assert RULES > BEFORE_RERUN_WAIT
+    with monkeypatch.context() as patch:
+        patch.setattr(parity_store, "RULES", BEFORE_RERUN_WAIT)
+        assert _run()["days"] == 1
+        assert _run() == {}  # by its own number the day is done
+    first = list(stored.recorded)
+    assert (first[-1].detail["event"], first[-1].detail["rules"]) == (COMPARED, BEFORE_RERUN_WAIT)
+    assert _run()["days"] == 1
+    assert stored.recorded[: len(first)] == first
+    again = stored.recorded[len(first) :]
+    assert {row.detail["day"] for row in again} == {DAY.isoformat()}
+    assert [row.detail["event"] for row in again].count(COMPARED) == 1
+    assert (again[-1].detail["event"], again[-1].detail["rules"]) == (COMPARED, RULES)
+    assert _run() == {}
+    assert stored.recorded == first + again
+
+
 def test_a_comparison_that_failed_is_recorded_as_failed_and_stays_due(
     stored: Stored, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
