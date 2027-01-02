@@ -325,7 +325,7 @@ CLOSED_TASK = " WHERE org_id = %(org)s AND reason = 'closed'"
         ("UPDATE hub.task_attention SET category = 'working', reason = 'working'" + QUESTION, {ORG}, False, ([], 0)),
         ("UPDATE hub.task_attention SET category = 'done', reason = 'closed'" + QUESTION, {CLOSED}, False, ([], 0)),
         ("UPDATE hub.task_attention SET since = now(), seq = seq + 1" + QUESTION, set(), False, ([2], 1)),
-        ("UPDATE hub.task_attention SET since = now()" + CLOSED_TASK, {CLOSED}, False, ([2], 1)),
+        ("UPDATE hub.task_attention SET since = now()" + CLOSED_TASK, {CLOSED}, True, ([2], 1)),
         ("UPDATE hub.task_attention SET since = since, seq = seq + 1" + CLOSED_TASK, set(), False, ([2], 1)),
         ("DELETE FROM hub.task_attention" + QUESTION, {ORG}, True, ([], 0)),
     ],
@@ -451,13 +451,25 @@ def test_each_number_waits_for_the_marks_of_its_own_queue(situation: Situation, 
     assert numbers(writer, "done", desk.org) == ([(newer, 1)], 1)
 
 
-def test_a_closed_task_whose_beginning_alone_changes_is_counted_again(situation: Situation, newer: str) -> None:
+def test_a_closed_task_whose_beginning_alone_changes_wakes_the_job_which_counts_it_and_tells_the_person(
+    situation: Situation, newer: str, heard: Heard, migrated_db: HubDatabase
+) -> None:
+    """Out of the stored start of the day and back. Red while the change only left its mark: nobody woke the job."""
     desk, writer = situation.desk, situation.scene.writer
     assert finished(situation, writer, desk.org) == ([(newer, 1)], 1)
-    earlier = "UPDATE hub.task_attention SET since = since - interval '3 days' WHERE org_id = %s AND reason = 'closed'"
-    desk.execute(earlier, newer)
-    settle(situation)
-    assert numbers(writer, "done", desk.org) == ([], 0)
+    heard.persons()
+    stored = "SELECT org_id::text, tasks, others FROM hub.attention_org_done WHERE person_id = %s"
+    moved = "UPDATE hub.task_attention SET since = since + %s WHERE org_id = %s AND reason = 'closed'"
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as listener:
+        listener.execute(f"LISTEN {JOB_CHANNEL}")
+        for days, tasks in ((-3, 0), (3, 1)):
+            desk.execute(moved, timedelta(days=days), newer)
+            woken = [item.payload for item in listener.notifies(timeout=0.2)]
+            assert organizations.JOB in woken
+            settle(situation)
+            assert set(desk.rows(stored, writer.id)) == {(newer, tasks, 0), (str(desk.org), 0, tasks)}
+            assert heard.persons() == {str(writer.id)}
+            assert numbers(writer, "done", desk.org) == ([(newer, 1)] if tasks else [], tasks)
 
 
 def test_a_stored_record_wakes_the_job_after_its_commit(situation: Situation) -> None:
@@ -758,7 +770,7 @@ def test_the_migration_of_finished_today_takes_over_the_marks_that_stand(
     desk, writer = situation.desk, situation.scene.writer
     [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
     owner.execute("DROP FUNCTION hub.attention_org_done_mark() CASCADE")
-    owner.execute("DROP TRIGGER task_attention_org_since ON hub.task_attention")
+    owner.execute("DROP FUNCTION hub.attention_org_since() CASCADE")
     owner.execute("DROP TABLE hub.attention_org_done, hub.attention_org_day, hub.attention_org_done_due")
     desk.execute("UPDATE hub.task_attention SET reason = 'approval' WHERE org_id = %s AND reason = 'question'", newer)
     desk.execute("UPDATE hub.task_attention SET reason = 'idle' WHERE org_id = %s AND reason = 'closed'", newer)

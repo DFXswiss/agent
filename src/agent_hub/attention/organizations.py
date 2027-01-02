@@ -22,7 +22,8 @@ change stores meanwhile; rows, total and mark are read in one statement, so of o
 
 - A record that changed wakes the job after its commit, in the process that wrote it (`store.MOVED`): records are
   written often, and a commit that notifies holds the server's one lock of these commits (ADR-1191). A membership, an
-  access and the deletion of a record wake it with the commit, by the trigger. A gap of the bus wakes it as well.
+  access, the deletion of a record and a change of a closed task's `since` alone wake it with the commit, by the
+  trigger. A gap of the bus wakes it as well.
 - With the commit of a step each person whose numbers moved gets the live frame `attention_orgs`, and so does every
   person whose memberships or accesses changed or whose day was counted for the first time, also when each number is the
   one before: a page that read meanwhile got none, and it reads again now. The transaction of the count sends the frame

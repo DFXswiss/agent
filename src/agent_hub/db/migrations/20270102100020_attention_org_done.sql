@@ -21,7 +21,7 @@
 -- the copy. The marks that stand already are copied here.
 --
 -- A closed task whose `since` alone changes moves a number of a start and none of the open tasks, so it leaves its mark
--- by a trigger of its own, disjoint from `task_attention_org`.
+-- and wakes the job with its commit by a trigger of its own, disjoint from `task_attention_org`.
 --
 -- Locks: a running hub writes `task_attention` and the marks in one transaction and in either order. So both tables are
 -- locked first in the order of their names and in the weak mode, then as strongly as the triggers need them, without
@@ -100,11 +100,22 @@ CREATE TRIGGER attention_org_due_done AFTER INSERT ON hub.attention_org_due
   FOR EACH ROW WHEN (NEW.org_id IS NULL OR NEW.closed_wg IS NOT NULL) EXECUTE FUNCTION hub.attention_org_done_mark();
 ALTER TABLE hub.attention_org_due ENABLE ALWAYS TRIGGER attention_org_due_done;
 
+CREATE FUNCTION hub.attention_org_since() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  INSERT INTO hub.attention_org_due (org_id, closed_wg) VALUES (NEW.org_id, NEW.wg_id);
+  -- rare, and no hub code makes this change today: the one lock of the commits that notify (ADR-1191) is no concern
+  PERFORM pg_notify('hub_job_wake', 'attention.organizations');
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.attention_org_since() FROM PUBLIC;
+
 CREATE TRIGGER task_attention_org_since AFTER UPDATE OF since ON hub.task_attention
   FOR EACH ROW WHEN (OLD.category = 'done' AND OLD.reason = 'closed' AND OLD.since IS DISTINCT FROM NEW.since
     AND (OLD.org_id, OLD.wg_id, OLD.category, OLD.reason)
       IS NOT DISTINCT FROM (NEW.org_id, NEW.wg_id, NEW.category, NEW.reason))
-  EXECUTE FUNCTION hub.attention_org_mark('org_id');
+  EXECUTE FUNCTION hub.attention_org_since();
 ALTER TABLE hub.task_attention ENABLE ALWAYS TRIGGER task_attention_org_since;
 
 INSERT INTO hub.attention_org_done_due (person_id, org_id, closed_wg)

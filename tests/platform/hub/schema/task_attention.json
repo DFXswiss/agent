@@ -44,7 +44,7 @@
     ["task_attention_org", "A", ["row", "update"], "attention_org_mark"],
     ["task_attention_org_gone", "A", ["row", "delete"], "attention_org_mark"],
     ["task_attention_org_new", "A", ["row", "insert"], "attention_org_mark"],
-    ["task_attention_org_since", "A", ["row", "update"], "attention_org_mark"]
+    ["task_attention_org_since", "A", ["row", "update"], "attention_org_since"]
   ],
   "notes": {
     "columns": [

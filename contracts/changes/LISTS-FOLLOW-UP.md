@@ -20,7 +20,7 @@ Additive contract change (ADR-027 section 3) without a feature switch, after `LI
 ## Hub
 - Migration `20270102100010_pr_same_part`: the tags named as one pull request, and their tasks with order and number, kept by triggers at the commit of every change.
 - Migration `20270102100020_attention_org_done`: the starts a person's browsers named and the numbers since each, counted by the job `attention.organizations`, with marks of their own (`attention_org_done_due`), which the hub code before it does not remove during a rollout.
-  A closed task whose `since` alone changes leaves a mark too.
+  A closed task whose `since` alone changes leaves a mark too and wakes the job with the commit.
 
 ## Compatibility
 - An older client works with a newer hub: it reads `total` null already, and reads again on the frame.

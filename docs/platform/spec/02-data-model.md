@@ -692,7 +692,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` bigint identity PK, `person_id` uuid NULL, `org_id` uuid NULL (both NULL: everybody), `closed_wg` uuid NULL (the workgroup whose closed tasks moved, exactly with `org_id`); index (`person_id`) WHERE `org_id` IS NULL; the writer may read and delete
   - Notes: the marks of `attention_org_done`, so that hub code before this migration, which removes the marks of `attention_org_due` during a rollout, removes none of them.
     The trigger `attention_org_due_done`, enabled always, copies each mark of `attention_org_due` without an organization or with `closed_wg` in the transaction that leaves it; the migration copies those that stand already.
-    The trigger `task_attention_org_since` marks a closed task whose `since` alone changes.
+    The trigger `task_attention_org_since` marks a closed task whose `since` alone changes and wakes the job with that commit.
     While a mark of a person or of everybody stands here, the person's request with `of=done` answers no stored row and the total NULL; the marks of `attention_org_due` hold back the open situations.
     History class `3c`, not exported.
 - Table: `task_attention` [P]
