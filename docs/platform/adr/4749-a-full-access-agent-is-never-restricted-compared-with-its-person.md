@@ -83,7 +83,8 @@ These guards belong to the same pull request:
 - **The list of section 4:** `tests/platform/test_agent_route_parity_table.py` holds the table of the hub's guard to the entries of section 4 without a database, among the light checks.
 - **The steps that ask for the person:** `tests/platform/test_person_steps.py` reads the source of the hub, among the light checks, and finds every place that asks for a confirmation, a passkey or an approval of the person.
   Such a place is open to the agent with full access, or its row in `tests/platform/hub/agents/person_steps.py` names the pull request that opens it; a place added in the code alone fails.
-  No row stays closed: a row of section 4 that has no pull request yet is open work with a written reason and what follows, and the check fails when the reason is missing.
+  A row of section 4 that has no pull request yet is open work with a written reason and what follows, and the check fails when the reason is missing.
+  Only a standing rule keeps a step with the person: such a row names its rule, and the check fails when the rule is missing.
   The [list of these places](../agent-parity-inventory/person-steps.md) is held to the register by the same check.
 - **The web client:** `web/tests/core/swallowed.test.ts` with `web/tests/core/swallowed/scan.ts` fails when a write the hub refused is turned into nothing.
 - **The tool:** `tests/platform/tool/test_refusal_guard.py` fails when a command answers success although a part of its effect was refused; `src/agent_platform/refusals.py` is what every command reports with.
@@ -113,6 +114,7 @@ A place that is missing here is a defect all the same.
 Each group is opened by a later pull request of its own, unless an entry says otherwise.
 Such a pull request shows that nobody but the person's own agent with full access gains anything: no other user, no ordinary session, no revoked agent, no replayed or altered request.
 The [list of the places that ask for the person](../agent-parity-inventory/person-steps.md) names for every row that is still open the pull request that opens it, or the open work with its reason and what follows.
+One row is no defect: acting as support (D9) stays with the person by the standing rule on secrets, and the list names that rule.
 
 "Confirmation" means the person's single-use confirmation with a fresh passkey gesture ([ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
 Paths without a directory of their own lie in `src/agent_hub/`, and line numbers are those of commit `1d6cc9537c88efc8e22259d0ece5739630b45909`, as in the inventory.
@@ -178,6 +180,12 @@ The steps still behind the confirmation are named in the groups B and C.
 C3 and C4 ask for the ability alone.
 The working rules on who merges into `main` without an order stay as they are (section 2).
 
+What a person can do directly on github.com is possible for that person, and so for the person's agent with full access through the platform.
+The platform is never stricter than GitHub for them.
+The platform's ban on deleting binds what the built software does by itself, not what a user or an administrator orders.
+A merge into a production branch keeps its normal way.
+Pull request #5610 opens the deleting of a branch, and pull requests that follow it open the other acts of C2 with a general request to GitHub.
+
 #### Group D: screens, bridges, secrets and the remaining differences
 
 - **D1, the pass to a screen.**
@@ -197,6 +205,7 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
   In its session the tool refuses `host on`, `off`, `release`, `confirm`, `allow` and `revoke` as well (`src/agent_platform/relay.py:84` to `:89`).
   Set by: ADR-904 section 4, ADR-1528 section 3.
+  The protection level of the person's own laptop is the person's to set, and so their agent's with full access; pull request #5576 opens it.
 - **D5, showing the password of the organization's mail provider login.**
   Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
   Blocks: `POST /v1/orgs/{org}/kas/reveal` for every agent with an identity of its own.
@@ -218,6 +227,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: the rows `support-area` and `support-read-write`.
   Blocks: the agent of a support person reaches no workgroup released to support.
   Set by: [ADR-096](096-support-release.md) section 6, which left the case open.
+  Stays with the person: the DFX credentials stay protected with the person's hardware key, which is the standing rule on secrets.
+  No pull request opens this step, and it is no defect of this list.
 - **D10, the consents of a new provider account.**
   Place: `src/agent_runner/login/requests.py:594`.
   Blocks: the consents in an agent's request are dropped, and only the runner's log says so.
@@ -294,6 +305,10 @@ The platform then offers the closest possible way and names it.
   Its operator writes it there by hand, for a person's key as for an agent's.
 - **A key with a passphrase or on hardware that asks for a touch.**
   Closest way: a listed key of the agent's own.
+  The DFX credentials stay protected with the person's hardware key by the standing rule on secrets, so acting as support (D9) stays with the person.
+- **What GitHub allows the person.**
+  GitHub decides what an account may do there, and the platform is never stricter than GitHub for a person and their agent with full access.
+  A merge into a production branch keeps its normal way.
 - **What exists only in a browser**, such as its own session or its push subscription.
   Closest way: the agent's own key and `notifications list`.
 

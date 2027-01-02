@@ -26,19 +26,30 @@ Every name of an error code or reason that speaks of a person, a passkey, a gest
 - **not full access**: the place limits only a caller that was not given full access, or a revoked agent.
 - **sign-in**: the place is the sign-in of a person with a passkey; an agent signs in with its own key.
 - **open work**: the row has no pull request yet, and the table of the open work below names the written reason and what follows.
+- **stays with the person**: a standing rule keeps the step with the person, and the table of these rows below names the rule.
 
-No step stays closed: every row that is still open names the pull request that opens it, or it is open work with its reason.
+Every row that is still open names the pull request that opens it, or it is open work with its reason.
+Only a standing rule keeps a step with the person, and no place of the hub's source is in that state.
 A place that asks for a confirmation, a passkey or an approval is never open work: it is open, or it names the pull request that opens it.
+
+## What a person can do directly on github.com
+
+What a person can do directly on github.com is possible for that person, and so for the person's agent with full access through the platform.
+The platform is never stricter than GitHub for them.
+The platform's ban on deleting binds what the built software does by itself, not what a user or an administrator orders.
+A merge into a production branch keeps its normal way.
 
 ## The pull requests that open steps
 
 - #5003: group A: agents, sign-in and keys
 - #5312: group B: approval keys, deploy devices, deploy signatures and the release approval
 - #4990: group C: acts on GitHub with the person's own account
+- #5610: group C: deleting a branch on GitHub
 - #5429: group D: screens, and the switch and the release of the laptop bridge
 - #5546: group D: opening a screen from the hosted orchestrator
 - #5552: group D: serving the laptop bridge from the hosted orchestrator
-- #5437: group D: the mail provider login and the personal vault
+- #5576: group D: the protection level of the person's own laptop
+- #5813: group D: the mail provider login and the personal vault
 - #5505: group D: the mail provider login inside a session
 - #5431: group D: the terminal of a session and a task another orchestrator of the person leads
 - #5556: group D: the messages of the linked Telegram account
@@ -89,9 +100,9 @@ A pull request that opens a step changes the row of its place in the same change
 | `personacts/routes.py::_sealed` | reason | confirmation | C1 | opens | #4990 |
 | `vnc/routes.py::require_computer` | reason | computer | D3 | opens | #5546 |
 | `hostbridge/service.py::require_personal` | reason | computer | D4 | opens | #5552 |
-| `credentials/routes.py::reveal_org_kas.work` | reason | caller | D5 | opens | #5437 |
-| `credentials/orgkas.py::admit` | reason | caller | D6 | opens | #5437 |
-| `subscriptions/orgowned.py::_open_rotation` | reason | caller | D6 | opens | #5437 |
+| `credentials/routes.py::reveal_org_kas.work` | reason | caller | D5 | opens | #5813 |
+| `credentials/orgkas.py::admit` | reason | caller | D6 | opens | #5813 |
+| `subscriptions/orgowned.py::_open_rotation` | reason | caller | D6 | opens | #5813 |
 
 ## The routes of the request gate
 
@@ -112,14 +123,17 @@ The table follows `ORCHESTRATOR_EXCEPTIONS`, `EXCEPTIONS` and `AGENT_PROVEN_STEP
 ## The rows beyond the hub's source
 
 These rows of section 4 of ADR-4749 have no place the check finds in the hub's source, because they lie in the tool, in the runner or in a row of the parity matrix.
-Each names the pull request that opens it, or it is open work.
+Each names the pull request that opens it, or it is open work, or a standing rule keeps it with the person.
 
 | Row | What | By |
 |---|---|---|
-| D4 | the gate of the laptop bridge on the laptop itself | open work |
+| C2 | deleting a branch on GitHub | #5610 |
+| C2 | the other acts a person does directly on github.com | open work |
+| D4 | the protection level of the person's own laptop | #5576 |
 | D6 | the mail provider login inside a session | #5505 |
+| D7 | showing a value of the personal vault | #5813 |
 | D8 | the terminal of a session | #5431 |
-| D9 | acting as support | open work |
+| D9 | acting as support | stays with the person |
 | D12 | the messages of the linked Telegram account | #5556 |
 | D13 | a task or pull request another orchestrator of the person leads | #5431 |
 | D15 | the sign-in of a mailbox and of the Telegram account of the vault | open work |
@@ -131,6 +145,14 @@ It carries a written reason and what follows, and the check fails when one of th
 
 | Row | Why it has no pull request yet | What follows |
 |---|---|---|
-| D4 | the gate on the laptop builds on the serving of the bridge, which #5552 brings | a pull request of its own after #5552 |
-| D9 | how the agent of a support person reaches a workgroup released to support is being decided | a pull request of its own once the design is decided |
+| C2 | the general request for what a person does directly on github.com builds on #5610 | pull requests of their own after #5610, each named here with its number |
 | D15 | #5430 brings the sign-in pages of the other commands first | a pull request of its own after #5430 |
+
+## The rows that stay with the person
+
+A standing rule keeps such a row with the person, and no pull request opens it.
+The row names the rule, and the check fails when the rule is missing.
+
+| Row | The rule that keeps it with the person |
+|---|---|
+| D9 | the DFX credentials stay protected with the person's hardware key, which is the standing rule on secrets, so no pull request opens the step |

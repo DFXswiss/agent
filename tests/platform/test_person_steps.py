@@ -155,36 +155,55 @@ def test_what_only_the_person_can_give_always_names_its_pull_request() -> None:
 
 
 def test_every_open_row_names_its_pull_request_or_its_reason() -> None:
-    """No row stays closed: a row beyond the hub's source names the pull request that opens it, or it is open work with
-    a written reason and what follows; a reason nothing refers to fails too."""
+    """A row beyond the hub's source names the pull request that opens it, or it is open work with a written reason and
+    what follows, or a standing rule keeps it with the person and the row names that rule; a reason or a rule nothing
+    refers to fails too."""
     decision = DECISION.read_text(encoding="utf-8")
     for row in steps.BEYOND:
         assert STEP.fullmatch(row.step), row
         assert re.search(rf"^- \*\*{row.step}, ", decision, re.MULTILINE), row
         assert row.what, row
-        if row.by != steps.OPEN_WORK:
+        if row.by == steps.OPEN_WORK:
+            assert row.step in steps.WORK, f"{row.step}: open work names its reason and what follows in WORK"
+        elif row.by == steps.WITH_THE_PERSON:
+            assert row.step in steps.KEPT, f"{row.step}: a step that stays with the person names its rule in KEPT"
+        else:
             assert PULL.fullmatch(row.by), row
             assert row.by in steps.OPENERS, row
-        else:
-            assert row.step in steps.WORK, f"{row.step}: open work names its reason and what follows in WORK"
     waiting = {row.step for row in steps.BEYOND if row.by == steps.OPEN_WORK}
     waiting |= {place.step for place in steps.PLACES if place.state == steps.OPEN_WORK}
     assert sorted(set(steps.WORK) - waiting) == []
     for step, work in steps.WORK.items():
         assert len(work.reason.split()) > 3, step
         assert len(work.follows.split()) > 3, step
+    assert sorted(set(steps.KEPT) - {row.step for row in steps.BEYOND if row.by == steps.WITH_THE_PERSON}) == []
+    for step, rule in steps.KEPT.items():
+        assert len(rule.split()) > 3, step
+        assert not PULL.search(rule), step
 
 
 def test_open_work_without_a_reason_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(steps, "WORK", {step: work for step, work in steps.WORK.items() if step != "D9"})
-    with pytest.raises(AssertionError, match="D9: open work names its reason"):
+    monkeypatch.setattr(steps, "WORK", {step: work for step, work in steps.WORK.items() if step != "D15"})
+    with pytest.raises(AssertionError, match="D15: open work names its reason"):
         test_every_open_row_names_its_pull_request_or_its_reason()
+
+
+def test_a_step_that_stays_with_the_person_without_its_rule_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(steps, "KEPT", {})
+    with pytest.raises(AssertionError, match="D9: a step that stays with the person names its rule"):
+        test_every_open_row_names_its_pull_request_or_its_reason()
+
+
+def test_no_place_of_the_source_stays_with_the_person() -> None:
+    """A step a rule keeps with the person is a row beyond the source: every place the scan finds is open, has its own
+    form, or names what opens it."""
+    assert [place.where for place in steps.PLACES if place.by == steps.WITH_THE_PERSON] == []
 
 
 def test_every_pull_request_of_the_list_opens_a_row() -> None:
     named = {gated.by for gated in steps.GATE.values()}
     named |= {place.by for place in steps.PLACES if place.state == steps.OPENS}
-    named |= {row.by for row in steps.BEYOND}
+    named |= {row.by for row in steps.BEYOND if PULL.fullmatch(row.by)}
     named |= {pull for work in steps.WORK.values() for pull in PULL.findall(work.reason + work.follows)}
     assert sorted(set(steps.OPENERS) - named) == []
 
@@ -195,5 +214,6 @@ def test_the_document_holds_the_inventory() -> None:
     assert steps.table(text, steps.GATE_HEAD) == list(steps.gate_rows())
     assert steps.table(text, steps.BEYOND_HEAD) == list(steps.beyond_rows())
     assert steps.table(text, steps.WORK_HEAD) == list(steps.work_rows())
+    assert steps.table(text, steps.KEPT_HEAD) == list(steps.kept_rows())
     for pull, group in steps.OPENERS.items():
         assert f"- {pull}: {group}" in text

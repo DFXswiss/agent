@@ -212,7 +212,8 @@ SIGN_IN: State = "sign-in"
 """The person's own sign-in, registration or recovery, before anybody is signed in: an agent signs with its own key."""
 OPEN_WORK: State = "open work"
 """A defect that has no pull request yet: `step` names its row of ADR-4749 section 4, and `WORK` holds for that row the
-written reason and what follows. No step stays closed: a row without its reason fails."""
+written reason and what follows. A row without its reason fails; only a standing rule keeps a step with the person
+(`WITH_THE_PERSON`, `KEPT`)."""
 
 Asks = Literal["confirmation", "passkey", "approval", "caller", "computer"]
 """What the place asks for: the person's single-use confirmation, a gesture on a passkey, an approval a passkey gave, a
@@ -224,10 +225,12 @@ OPENERS: Mapping[str, str] = {
     "#5003": "group A: agents, sign-in and keys",
     "#5312": "group B: approval keys, deploy devices, deploy signatures and the release approval",
     "#4990": "group C: acts on GitHub with the person's own account",
+    "#5610": "group C: deleting a branch on GitHub",
     "#5429": "group D: screens, and the switch and the release of the laptop bridge",
     "#5546": "group D: opening a screen from the hosted orchestrator",
     "#5552": "group D: serving the laptop bridge from the hosted orchestrator",
-    "#5437": "group D: the mail provider login and the personal vault",
+    "#5576": "group D: the protection level of the person's own laptop",
+    "#5813": "group D: the mail provider login and the personal vault",
     "#5505": "group D: the mail provider login inside a session",
     "#5431": "group D: the terminal of a session and a task another orchestrator of the person leads",
     "#5556": "group D: the messages of the linked Telegram account",
@@ -236,10 +239,14 @@ OPENERS: Mapping[str, str] = {
 """The pull requests that open steps, each with its group of ADR-4749 section 4."""
 
 
+WITH_THE_PERSON = "stays with the person"
+"""A row no pull request opens: a standing rule keeps the step with the person, and `KEPT` holds that rule."""
+
+
 @dataclass(frozen=True)
 class Beyond:
-    """A row of ADR-4749 section 4 that is still open and has no place `scan` finds: `what` it is and `by`, the pull
-    request that opens it, or `OPEN_WORK` with its entry in `WORK`."""
+    """A row of ADR-4749 section 4 that has no place `scan` finds: `what` it is and `by`, the pull request that opens
+    it, `OPEN_WORK` with its entry in `WORK`, or `WITH_THE_PERSON` with its entry in `KEPT`."""
 
     step: str
     what: str
@@ -247,15 +254,26 @@ class Beyond:
 
 
 BEYOND: tuple[Beyond, ...] = (
-    Beyond("D4", "the gate of the laptop bridge on the laptop itself", OPEN_WORK),
+    Beyond("C2", "deleting a branch on GitHub", "#5610"),
+    Beyond("C2", "the other acts a person does directly on github.com", OPEN_WORK),
+    Beyond("D4", "the protection level of the person's own laptop", "#5576"),
     Beyond("D6", "the mail provider login inside a session", "#5505"),
+    Beyond("D7", "showing a value of the personal vault", "#5813"),
     Beyond("D8", "the terminal of a session", "#5431"),
-    Beyond("D9", "acting as support", OPEN_WORK),
+    Beyond("D9", "acting as support", WITH_THE_PERSON),
     Beyond("D12", "the messages of the linked Telegram account", "#5556"),
     Beyond("D13", "a task or pull request another orchestrator of the person leads", "#5431"),
     Beyond("D15", "the sign-in of a mailbox and of the Telegram account of the vault", OPEN_WORK),
 )
-"""The rows beyond the places of the hub's source, so that every open row names who opens it."""
+"""The rows beyond the places of the hub's source, so that every row names who opens it or the rule that keeps it."""
+
+KEPT: Mapping[str, str] = {
+    "D9": (
+        "the DFX credentials stay protected with the person's hardware key, which is the standing rule on secrets,"
+        " so no pull request opens the step"
+    ),
+}
+"""The rows in the state `WITH_THE_PERSON`, each with the rule that keeps it: a row without one fails the guard."""
 
 
 @dataclass(frozen=True)
@@ -267,13 +285,9 @@ class Work:
 
 
 WORK: Mapping[str, Work] = {
-    "D4": Work(
-        "the gate on the laptop builds on the serving of the bridge, which #5552 brings",
-        "a pull request of its own after #5552",
-    ),
-    "D9": Work(
-        "how the agent of a support person reaches a workgroup released to support is being decided",
-        "a pull request of its own once the design is decided",
+    "C2": Work(
+        "the general request for what a person does directly on github.com builds on #5610",
+        "pull requests of their own after #5610, each named here with its number",
     ),
     "D15": Work(
         "#5430 brings the sign-in pages of the other commands first",
@@ -769,7 +783,7 @@ PLACES: tuple[Place, ...] = (
         ("POST /v1/orgs/{org}/kas/reveal",),
         "shows the password of the organization's mail provider login",
         OPENS,
-        "#5437",
+        "#5813",
         "shows it on the proof of its own key",
     ),
     Place(
@@ -780,7 +794,7 @@ PLACES: tuple[Place, ...] = (
         KAS,
         "reads, stores, moves and removes that login",
         OPENS,
-        "#5437",
+        "#5813",
         "the hosted orchestrator does the same; the agent on a computer of the person passes today",
     ),
     Place(
@@ -791,7 +805,7 @@ PLACES: tuple[Place, ...] = (
         ("POST /v1/orgs/{org}/credentials/rotate",),
         "rotates the organization's key while that login is stored",
         OPENS,
-        "#5437",
+        "#5813",
         "the hosted orchestrator does the same; the agent on a computer of the person passes today",
     ),
 )
@@ -849,6 +863,7 @@ PLACES_HEAD = "| Place | Found by | Asks for | Row | State | By |"
 GATE_HEAD = "| Route of the gate | Row | The person | Opened by |"
 BEYOND_HEAD = "| Row | What | By |"
 WORK_HEAD = "| Row | Why it has no pull request yet | What follows |"
+KEPT_HEAD = "| Row | The rule that keeps it with the person |"
 
 
 def place_rows() -> Iterator[str]:
@@ -874,6 +889,12 @@ def work_rows() -> Iterator[str]:
     """The rows of the table of the open work in the document, in the order of `WORK`."""
     for step, work in WORK.items():
         yield f"| {step} | {work.reason} | {work.follows} |"
+
+
+def kept_rows() -> Iterator[str]:
+    """The rows of the table of the rows that stay with the person in the document, in the order of `KEPT`."""
+    for step, rule in KEPT.items():
+        yield f"| {step} | {rule} |"
 
 
 def table(text: str, head: str) -> list[str]:
