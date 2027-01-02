@@ -209,8 +209,9 @@ task is still undelivered then, so its device is told of it again. For an own pu
 step either (the switch-off itself changes that step); its notice then names none. For the same reason it is never
 retired while its task is the responsible one, and stays on offer whoever has the step (`_word`, `on_offer`), so its
 device is told of it again also while something runs ("Told again"). Where it names a model for a Review 2 that is due
-no longer, it stays on offer as well and is told without that model and without a step. Once another task is responsible it is retired as
-every other order ("Retired"); then it told nobody, and the word is still owed. "Waiting" and "Stopped" hold first.
+no longer, it stays on offer as well and is told without that model and without a step. Once another task is
+responsible it is retired as every other order ("Retired"); then it told nobody, and the word is still owed. "Waiting"
+and "Stopped" hold first.
 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the

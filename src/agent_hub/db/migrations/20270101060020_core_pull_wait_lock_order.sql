@@ -15,14 +15,14 @@
 -- requires: 20261231140500_rules_release
 -- requires: 20270101060000_core_branch_place
 --
--- 20270101165900_core_pull_wait_offered changes a twentieth table, `core_pull_wait`, which 20270101060030 does not
--- take. The guard of a running hub writes it in the same transactions in which it reads `core_pull`, so the migrations
--- could hold `core_pull` and wait for it while that hub holds it and waits for `core_pull`, until PostgreSQL aborts one
--- of them.
+-- 20270101165900_core_pull_wait_offered changes a twentieth table, `core_pull_wait`, which
+-- 20270101060030_release_lock_name_order does not take. The guard of a running hub writes it in the same transactions in
+-- which it reads `core_pull`, so the migrations could hold `core_pull` and wait for it while that hub holds it and
+-- waits for `core_pull`, until PostgreSQL aborts one of them.
 --
--- So this step takes all twenty the way 20270101060030 takes its nineteen: in the order of their names, in the weak
--- mode first, and then as strongly as the pending migrations need them, without waiting and given back while a request
--- holds one. The next steps have their locks already and wait for nobody.
+-- So this step takes all twenty the way 20270101060030_release_lock_name_order takes its nineteen: in the order of
+-- their names, in the weak mode first, and then as strongly as the pending migrations need them, without
+-- waiting and given back while a request holds one. The next steps have their locks already and wait for nobody.
 --
 -- No step is ever changed. Where the next ones have run already, this one runs as a late migration and holds the tables
 -- for a moment (ADR-504). It changes no schema.
