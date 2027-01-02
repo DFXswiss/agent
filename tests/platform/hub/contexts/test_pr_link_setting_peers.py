@@ -252,6 +252,40 @@ def test_a_moved_pull_request_is_looked_at_soon_after_another_process_had_the_lo
         holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
 
 
+@pytest.mark.parametrize("names", [False, True], ids=["no-link-named", "its-link-named"])
+def test_a_change_the_hub_made_is_looked_at_soon_after_another_process_had_the_lock(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    names: bool,
+) -> None:
+    """The run without the lock asks for an earlier next one also for a change the hub made without a request, whether
+    or not its caller names the links it shows on, until a pass of this process had the lock."""
+    for name, value in (("MARKED", linkstates.Asked()), ("TELL", linkstates.Tell())):
+        monkeypatch.setattr(linkstates, name, value)
+    for name in ("MOVED", "UNNAMED"):
+        monkeypatch.setattr(linkstates, name, threading.Event())
+    scene = _scene(checkpoints, ops, "involved")
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    job, context, missed = LinkStates(), job_context(checkpoints), (linkstates.JOB, linkstates.MISSED[0])
+    links = [(UUID(scene.wg), (1, scene.own))] if names else None
+    job(context)
+    asked.clear()
+    with checkpoints.outbox.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        linkstates.wake_to_tell([(UUID(str(ops.scene.org)), UUID(scene.wg))], links)
+        assert (linkstates.UNNAMED.is_set(), linkstates.ASKED.waiting() != set()) == (not names, names)
+        job(context)
+        assert asked == [missed]
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+        job(context)
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        job(context)
+        assert asked == [missed]  # nothing waits any more
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+
+
 def test_links_a_failed_statement_did_not_find_are_left_to_the_next_pass(
     checkpoints: Checkpoints,
     ops: Ops,  # noqa: F811

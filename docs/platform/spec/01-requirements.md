@@ -1932,6 +1932,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
   - Status: built
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
+- ID: E-109
+  - Ref: [E-109](../KONZEPT.md#e-109)
+  - Rule (short): An agent gets a job, does it and is ended by the hub; its conversation and its result lie in an archive at the hub, nothing is paused, the runner device is left as it was before the agent started, and a follow-up starts a new agent from the archive.
+    The rule holds for every agent, a subagent and a main session alike.
+  - Status: offen
+  - Where: [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
