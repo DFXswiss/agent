@@ -1063,8 +1063,8 @@ def test_an_end_its_device_keeps_for_a_running_job_is_not_stalled(desk: Desk, na
 def test_a_kept_end_is_judged_once_a_complete_heartbeat_leaves_the_subagent_out(desk: Desk) -> None:
     """A device that connected again and sent no complete heartbeat yet did not say that it has the subagent no more."""
     task, main, child = ending_child(desk)
-    desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
-    reconnects(desk, main)  # the device of both
+    beats(desk, main, {})  # the device of both; no later heartbeat proves this one complete
+    reconnects(desk, main)
     assert run(desk) == 0
     assert not ends(desk, task, child)
     for ended in (0, 1):  # the second heartbeat proves the first one complete
@@ -1080,7 +1080,7 @@ def test_a_kept_end_is_judged_once_a_complete_heartbeat_leaves_the_subagent_out(
     [
         ("UPDATE hub.session SET state_reason = NULL WHERE id = %s", "child"),
         ("UPDATE hub.session SET state_reason = 'device_short' WHERE id = %s", "child"),
-        ("UPDATE hub.session SET depth = 0, parent_session_id = NULL WHERE id = %s", "child"),
+        ("UPDATE hub.session SET depth = 0, parent_session_id = NULL, agent_path = NULL WHERE id = %s", "child"),
         ("UPDATE hub.task SET state = 'closed', closed_at = now(), status = 'completed' WHERE id = %s", "task"),
         ("UPDATE hub.session SET state = 'stopping' WHERE id = %s", "main"),
         ("UPDATE hub.session SET state = 'stopped' WHERE id = %s", "main"),
