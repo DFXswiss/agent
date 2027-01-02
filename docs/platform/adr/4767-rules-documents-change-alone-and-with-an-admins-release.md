@@ -109,6 +109,10 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   A repetition answers that by the operation's ID, also after a restart of the hub, and never the release of another operation.
 - **The scope is a table of its own beside `hub.rules_release`.**
   The unique key of that table stays, because the hub before this version writes by it during a rollout and after a rollback.
+- **Both migrations lock `core_pull` and `rules_release` together, first.**
+  A release reads the one and then writes the other, so a migration that holds `rules_release` and waits for `core_pull` can end in a deadlock with it.
+  The lock step of the release covers only a run it is part of; a database that follows develop ran it before.
+  So each of the two migrations takes both tables itself, in the way of that step: without waiting, given back while a request holds one, and for at most 60 seconds.
 - **The operation needs the head.**
   The hosted orchestrator shows its user a head and passes on their word for that one; the command takes the head the hub keeps when none is named and answers which one it was.
 - **A repository several organizations of the person list refuses the operation** (`several_orgs`), because it would release none of the two for certain.
