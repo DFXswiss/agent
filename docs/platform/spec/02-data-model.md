@@ -3256,7 +3256,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_repo_worked` **(new, #5163)**
   - Columns: `repo_id` PK FK → `core_repo`, `org_id`, `worked_at`, `listed` (bytea, null in a row of the hub before `20270102011000_core_repo_worked_listed`); writer grants SELECT, INSERT, UPDATE
   - Notes: when a pass of the job `coordinator.next_steps`, on any hub, last worked out every open pull request of a listed core repository it listed (hub migration `20270101172000_core_repo_worked`); only moved forward.
-    `worked_at` is the time of the pass's listing; the pass notes without the lock of the organizations (#5337).
+    `worked_at` is the time of the pass's listing; the pass notes without the lock of the organizations (#5337), except for an organization without a page, whose repositories it notes in the last step of the preparation of their rows, under the lock of its figures (#5545).
+    Of an organization without a known count (`core_pull_counted.known` false or no row) a core row of `core_pull_shown` counts as the pages store it when its coordinated repository has a current read, so the first save finds the rows of the repositories the note proves counted (#5545).
     `listed` is the SHA-256 of the IDs of the open pull requests the pass listed of the repository, in their order and joined by commas, written and moved with `worked_at` (hub migration `20270102011000_core_repo_worked_listed`, Review 1 of #5337): no clock of a reader or of another hub decides whether a pull request was listed.
     Read by the job `coordinator.saved_settings` (above).
     Derived (§2.10, class `3c`) and in no export: a restored hub's next pass writes it again.

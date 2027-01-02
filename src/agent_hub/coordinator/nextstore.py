@@ -46,8 +46,9 @@ which settles that organization alone from what the passes of any hub stored (`s
 `pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105). It
 waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
 repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
-first save counts them as well, and keeps the flag `counted` of the rows of each organization without a page as the
-first save would set it (`_precounted`, `shown.precount`), with its note of such an organization in the transaction of
+first save counts them as well. The pages store the flag `counted` of the rows of each organization without a known
+count as the first save would set it (`shown.store`, `shown.LIKELY`), and the pass corrects the rows no page wrote of
+each one without a page (`_precounted`, `shown.precount`), with its note of such an organization in the transaction of
 the last step, so that save finds the note and the rows of one pass, flips none of them and its counts come with one
 frame, not after a rewrite of every row (Review 2 and Review 1 of #5545). A save during those steps waits for no pass:
 their last step settles it with the note, and no settlement flips their rows before (Review 2 of #5545 at 6c2198b).
@@ -372,10 +373,10 @@ def _precounted(
     A first save during the steps stops none of them, and no settlement runs meanwhile (`shown.settle` is `Contended`
     while this hub prepares): the last step settles the organization with its note in its transaction and sends the
     frame `pulls` after its commit, so the page gets every count with the note that proves them, flipped by no one in
-    between, and not only with the next pass (Review 2 of #5545 at 6c2198b). The job the save woke leaves the
-    organization out meanwhile without taking the lock of its figures (`settle_saved`, `_preparing`), so no step loses
-    that lock to it; where this ends without that settlement, it wakes the job (`_left_saved`, Review 1 of #5545 at
-    39a112e)."""
+    between, and not only with the next pass (Review 2 of #5545 at 6c2198b). The job the save woke notes the
+    organization again meanwhile without taking the lock of its figures (`settle_saved`, `_preparing`), so no step loses
+    that lock to it, and after the end this wakes the job (`_left_saved`, Review 1 of #5545 at 39a112e), so a save the
+    last step did not read is settled right after it (Review 2 of #5545 at 4bb34f7)."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)
@@ -383,7 +384,7 @@ def _precounted(
     told: list[bool] = []
 
     def find(connection: Connection) -> shown.Prepared | None:
-        return shown.precounting(connection, org, context.clock(), worked=worked, listed_at=listed_at)
+        return shown.precounting(connection, org, context.clock(), listed_at=listed_at)
 
     try:
         with context.pool.connection() as fence, shown.preparing(fence, org):
@@ -413,16 +414,16 @@ def _precounted(
         if _lost(error):
             raise
         LOG.exception("coordinator.next_steps could not keep the rows of organization %s", org)
-    if not told:
-        _left_saved(context, org)
+    _left_saved(context, org)
 
 
 def _left_saved(context: Any, org: UUID) -> None:
-    """After a preparation that settled nothing (`_precounted`), wake `SAVED_JOB` for the organization where it has a
-    setting or a row of its figures by now: a save during the pass's pages, before the preparation began, or during
-    steps that ended early or whose last one read a snapshot before it. That job left the organization out while the
-    preparation lasted (`_preparing`), and this is asked after its end, so it always follows the save's run (Review 1 of
-    #5545 at 39a112e). A failure other than a lost connection, which raises, is logged: the next pass settles it."""
+    """After a preparation (`_precounted`), whether its last step settled or not, wake `SAVED_JOB` for the organization
+    where it has a setting or a row of its figures by now: a save during the pass's pages, before the preparation began,
+    during steps that ended early, or one that committed after the snapshot of the last step that settled (Review 2 of
+    #5545 at 4bb34f7). That job noted the organization again while the preparation lasted (`settle_saved`), and this is
+    asked after its end, so a save on this hub is settled after it whatever that job's pause (Review 1 of #5545 at
+    39a112e). A failure other than a lost connection, which raises, is logged: the next pass settles it."""
     try:
         with transaction(context.pool) as connection:
             saved_now = shown.saved_meanwhile(connection, org)
@@ -517,16 +518,22 @@ def settle_saved(context: Any) -> int:
     the settlement flips none of them and counts every figure from the rows in one run, and the page gets all of its
     counts with one frame, no rewrite of every row before it (Review 2 and Review 1 of #5545). An organization whose
     rows a pass still prepares, before any note proves them, is left out before its figures are asked for
-    (`_preparing`), neither noted again nor woken for: the last step of that preparation settles it with its note and
-    sends the frame, and a preparation that ends without that settlement wakes this job itself (`_precounted`). So no
-    run of this job takes the lock of the figures between two of its steps, which only try it (Review 2 of #5545 at
-    6c2198b, Review 1 at 39a112e). The number of organizations whose figures changed."""
+    (`_preparing`, which reads the lock table and takes no lock), noted again and the job woken after `PAUSE_SECONDS`:
+    so no run of this job takes the lock of the figures between two of the steps, which only try it (Review 1 of #5545
+    at 39a112e), and a save the last step did not read - committed after its snapshot, or while the hub that prepares
+    died - is settled by this hub after the end, not by the timed pass (Review 2 of #5545 at 4bb34f7). The last step
+    settles a save it reads with its note and sends the frame, and the end wakes this job too (`_precounted`,
+    `_left_saved`). The number of organizations whose figures changed."""
     taken = SAVED.take()
     try:
-        orgs = [org for org in taken if not _preparing(context, org)]
+        waiting = [org for org in taken if _preparing(context, org)]
     except Exception:
         SAVED.put(taken)  # none is lost: the next run, or the next pass, settles them
         raise
+    orgs = [org for org in taken if org not in waiting]
+    if waiting:
+        SAVED.put(waiting)
+        wake(SAVED_JOB, after=PAUSE_SECONDS)
     changed = 0
     for wait_ms in (0, shown.WAIT_MS):
         held: list[UUID] = []

@@ -141,6 +141,19 @@ def settled(
     return kept[0].largest
 
 
+def paged(owner: psycopg.Connection[Any], org: str, now: datetime) -> list[UUID]:
+    """The facts and steps of every open pull request of the organization, stored page by page as the pages of a pass
+    store them (`shown.store`, with its flag `counted`), in the caller's transaction. The open pull requests."""
+    opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
+    pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
+    for start in range(0, len(pulls), BATCH):
+        facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
+        work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
+        step = shown.Step(actor="author", work=work, outside=work, wgs=())
+        shown.store(owner, facts, dict.fromkeys(facts, step), now)
+    return pulls
+
+
 def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now: datetime) -> list[UUID]:
     """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
     `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor:
@@ -149,13 +162,7 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
     The open pull requests."""
     ident = UUID(str(org))
     with owner.transaction():
-        opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
-        pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
-        for start in range(0, len(pulls), BATCH):
-            facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
-            work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
-            step = shown.Step(actor="author", work=work, outside=work, wgs=())
-            shown.store(owner, facts, dict.fromkeys(facts, step), now)
+        pulls = paged(owner, org, now)
         listed: dict[UUID, list[UUID]] = {}
         for pull, repo in owner.execute(REPOS_OF, (org,)).fetchall():
             listed.setdefault(repo, []).append(pull)
@@ -482,7 +489,7 @@ kept the rows of an organization without a page (`shown.precount`) and noted the
 
 def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: timing.Timings) -> list[float]:
     """The end of a pass for an organization without a page, `nextstore._precounted` itself: the flag `counted` of
-    every row of a repository the pass worked out completely (`shown.precounting`, `shown.precount`), each statement
+    every row of a repository with a current read (`shown.precounting`, `shown.precount`), each statement
     measured at the hub. The seconds of each of its transactions whole, from the lock asked for to its release: each
     holds the organization, and a save waits behind it (Review 1 of #5545)."""
     context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
@@ -592,10 +599,11 @@ def saved_in_the_sweep(
     hub: Any, admin: Any, org: UUID, rows: list[Any], pulls: list[UUID], *, settlement_first: bool
 ) -> dict[str, float]:
     """One first sweep of `nextstore._precounted` over the rows of the organization without a page and without any
-    note, with the first save of the setting after its first step that flips rows: with `settlement_first` the run of
-    `coordinator.saved_settings` the save woke follows at once, else the next step. The seconds of the last step whole
-    (`last`, from the lock asked for to its release: it notes, settles and holds the organization), from its start to
-    the frame `pulls` (`note`), and from the save's request to that frame (`save`)."""
+    note, whose pages stored every row with its flag (`paged`), with the first save of the setting after its step out,
+    before its last step: with `settlement_first` the run of `coordinator.saved_settings` the save woke follows at
+    once, which notes it again and asks for no lock, else the last step. The seconds of the last step whole (`last`,
+    from the lock asked for to its release: it notes, settles and holds the organization), from its start to the frame
+    `pulls` (`note`), and from the save's request to that frame (`save`)."""
     written, flip = nextstore._written, shown._flip
     calls: list[tuple[float, float]] = []
     told: list[float] = []
@@ -609,7 +617,7 @@ def saved_in_the_sweep(
         start = time.perf_counter()
         found = written(context, orgs, work, **kwargs)
         calls.append((start, time.perf_counter()))
-        if len(calls) == 3 and not began:  # the preparation, the step out and the first step in
+        if len(calls) == 2 and not began:  # the preparation and the step out: the step in, with every flag set, is last
             began.append(time.perf_counter())
             saving.append(True)
             try:
@@ -617,7 +625,7 @@ def saved_in_the_sweep(
                 assert response.status_code == 200, response.text
                 if settlement_first:
                     assert nextstore.settle_saved(hub) == 0  # left to the preparation, asking for no lock
-                    assert nextstore.SAVED.take() == []
+                    assert nextstore.SAVED.take() == [org]  # noted again for the run after its pause
             finally:
                 saving.clear()
         return found
@@ -645,14 +653,14 @@ def saved_in_the_sweep(
 def test_a_first_save_during_the_first_sweep_at_the_volume_comes_with_the_note_of_its_rows(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """Review 2 of #5545 at 6c2198b, at the volume: the first save comes after the first step of the first sweep of an
-    organization without a page, before any note of a pass proves its rows, once with the settlement the save woke
-    first and once with the next step first. No settlement flips a prepared row meanwhile; the steps go on to the end
-    of the sweep, and the last one notes the repositories, settles the organization from that note and the prepared
-    rows and holds it for less than `shown.WAIT_MS`, every statement below the maximum; its frame brings every count
-    within one second of that note, which is when the hub first knows them (CONTRIBUTING E-105). The time from the save
-    to that frame is printed: it is the rest of the sweep, where before the fix the save waited for the next pass or
-    noted rows it had not prepared."""
+    """Review 2 of #5545 at 6c2198b and at 4bb34f7, at the volume: the pages of the first pass of an organization
+    without a page store every row with the flag the first save wants (`shown.store`, `shown.LIKELY`), and the first
+    save comes after the step out of the sweep that follows, before any note of a pass proves its rows, once with the
+    settlement the save woke first and once with the last step first. No settlement flips a row meanwhile; the last
+    step notes the repositories, settles the organization from that note and the rows and holds it for less than
+    `shown.WAIT_MS`, every statement below the maximum; its frame brings every count within one second of the save's
+    request, measured from that request (CONTRIBUTING E-105), where before the fix the rest of the sweep wrote every
+    row after the save and took more than one second."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
@@ -663,9 +671,13 @@ def test_a_first_save_during_the_first_sweep_at_the_volume_comes_with_the_note_o
         rows = [row for row in connection.execute(nextstore.OPEN).fetchall() if row[1] == ident]
     figures = timing.Timings()
     found: dict[str, dict[str, float]] = {}
+    flagged = "SELECT count(*) FILTER (WHERE counted) FROM hub.core_pull_shown WHERE org_id = %s"
     for settlement_first in (True, False):
         for statement in UNSET:
             owner.execute(statement, {"org": org})
+        with owner.transaction():
+            paged(owner, org, now)  # the pages of the first pass, before the save
+        assert owner.execute(flagged, (org,)).fetchall() == [(len(pulls),)]  # each row with the flag of the save
         quiet(migrated_db, *FACTS, "hub.core_pull_overview", "hub.core_repo_worked")
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(timing, "TIMINGS", figures)
@@ -682,7 +694,7 @@ def test_a_first_save_during_the_first_sweep_at_the_volume_comes_with_the_note_o
     job_summary(f"`routes/test_pull_overview_timing.py` (first save during the first sweep), in ms: {shown_ms}")
     assert longest < LIMIT_SECONDS  # ADR-1191
     assert max(one["last"] for one in found.values()) < shown.WAIT_MS / 1000  # a save waits behind it in its bound
-    assert max(one["note"] for one in found.values()) < 1.0  # CONTRIBUTING E-105: every count within 1 s of the note
+    assert max(one["save"] for one in found.values()) < 1.0  # CONTRIBUTING E-105: every count within 1 s of the save
 
 
 @pytest.mark.timing
