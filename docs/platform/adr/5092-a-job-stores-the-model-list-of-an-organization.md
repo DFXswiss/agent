@@ -137,7 +137,8 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     The order of a round: first the rows whose time has come and the kept changes, then the batches from the newest to the older ones, each with half of the pairs the pass may still take, and one of every 4 pairs the job computes is of the oldest batch.
     What was named last is therefore computed next, and the oldest batch goes on under a steady stream of names until it is through and the next one is the oldest.
     A round asks with one statement for the urgent pairs and one per batch, for at most 4 batches: the 3 newest and the oldest; a batch between them waits until newer ones are through or it is the oldest.
-    A pair a pass stored is not computed again by the same pass for a kept change its row already holds: only when the time its new row names has come, when a further change is kept, or by the pass that follows the margin of such a change.
+    A pair a pass stored is not computed again by the same pass for a kept change its row already holds: only when the time its stored row names has come, when a further change is kept, or by the pass that follows the margin of such a change.
+    That time is read from the row as it is stored when the round asks, so a nearer time the sweep stored for the pair meanwhile is computed by the running pass as well.
     The sweep keeps its pause after each pair and ends no pass early: where the runner has a single thread for both jobs, a pass of the sweep still holds up the named job for its up to 40 pairs, which this decision does not change.
 16. **A stored row is answered only while it is valid for its pair and the current membership** (amendment of 2027-01-02, after findings of the review of #5584; migration `20270102073147_org_model_list_valid`).
     The mark of decision 14 says that the jobs live; it says nothing about one pair, so a row carries two facts of its own and one rule reads them (`agent_hub.models.lists.ANSWERED`), for the request, the frame of decision 7 and the order of the sweep.
@@ -149,9 +150,12 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     A row with it is answered by its age alone, so it runs out five minutes after its own computation however long the failure lasts, as every row did before decision 14; the row of a computation that began after the failure clears it.
     The job that finds the failure stores it on the row at once; where that write fails as well, the failure stays owed in the memory of the process, and the sweep stores it before it renews its mark or does not renew it.
     The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - in its own share of every pass, after the minute a failed pair is left out.
+    A job leaves out at most 1,200 pairs at a time (`agent_hub.models.lists.MOST_LEFT_OUT`, as many as its pauses allow it to compute in that minute); beyond that number the pair that failed longest ago is left out no more and is due again, as its row says that a computation failed.
+    The statements that find the pairs (`DUE`, `NAMED`) read the pairs that are left out once into a set and look every member up in it, so their time does not grow with that number times the members, also as a prepared statement of a connection whose plan holds no values (amendment of 2027-01-02, #5887).
     The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does in the share of the pairs without a list.
     The memory of what is owed is kept per hub process.
     The mark vouches only for what a pass established: the sweep renews it after the reads every pair depends on, its pairs and what they share, and not at the beginning of the pass as decision 14 first said.
+    The text of migration `20270102023127_org_model_list_alive` still names the beginning of every pass; this decision says when the mark is written.
     A pass that fails before it could judge its pairs renews nothing, so while passes keep failing every row runs out by its own age after five minutes, and the first pass that succeeds begins the mark anew.
     The named job writes no mark.
     A frame that fails after the commit of a row is logged (`models.lists_unannounced`) and is no failed computation of that row.

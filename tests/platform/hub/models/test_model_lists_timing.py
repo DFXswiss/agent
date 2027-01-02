@@ -11,6 +11,10 @@ statements are read.
   row `WORK models.lists_named`.
 - Both jobs: `lists.FAILED`, by which a job stores that the computation of a pair failed, as an insert of a row that
   carries the failure alone and as an update of the row a pair has; a figure of both rows.
+- Both jobs while each leaves out as many pairs as it may (`lists.MOST_LEFT_OUT`) and `LEFT_ROWS` times as many rows
+  say that a computation failed: `lists.DUE` with every row asked for and `lists.NAMED`, each as the jobs call it
+  and once more planned for any values, as a prepared statement of a connection of the pool is; figures of the row
+  of each job.
 
 Each row takes the slowest of its figures: every statement called on its own, and the slowest statement the hub's own
 measure saw in the passes, which holds what the computation of a pair reads as well. The rows of the response times
@@ -172,6 +176,23 @@ STRAY = (
 )
 """The rows computed at a time that are neither of a member of the large organization nor of an organization that
 shows its records."""
+LEFT_ROWS = 3
+"""How many times `lists.MOST_LEFT_OUT` rows say that a computation failed while the jobs leave out as many pairs as
+they may (`_left_out`)."""
+CHUNK = 1_000
+"""The rows one statement of `_FAIL` changes."""
+_FAIL = (
+    "UPDATE hub.org_model_list l SET failed_at = %(now)s - make_interval(secs => s.place::int)"
+    " FROM (SELECT org_id, user_id, row_number() OVER (ORDER BY org_id, user_id) AS place FROM hub.org_model_list"
+    " WHERE org_id IN (SELECT md5('org-' || n)::uuid FROM generate_series(1, %(orgs)s) AS n)) s"
+    " WHERE s.org_id = l.org_id AND s.user_id = l.user_id AND s.place > %(first)s AND s.place <= %(last)s"
+)
+"""A failed computation on the rows of the seed from place `first` to `last`, each a second before the one before."""
+_FAILED_LAST = (
+    "SELECT org_id, user_id FROM hub.org_model_list WHERE failed_at IS NOT NULL"
+    " ORDER BY failed_at DESC, org_id, user_id LIMIT %s"
+)
+"""The pairs whose computation failed last."""
 
 
 def _id(name: str) -> UUID:
@@ -248,7 +269,8 @@ def _rows(connection: psycopg.Connection[Any], query: str, values: Any) -> list[
 
 def _due(now: datetime, *, everyone: bool) -> dict[str, Any]:
     """The values of `lists.DUE` as `lists.Pass._due` names them: nothing asked, or every row older than `now`."""
-    return {"before": now - lists.EVERY, "everyone": now if everyone else None, "failed": [], "count": lists.PAIRS}
+    asked = now if everyone else None
+    return {"before": now - lists.EVERY, "everyone": asked, **lists.left_out([]), "count": lists.PAIRS}
 
 
 def _named(now: datetime, **names: list[Any]) -> dict[str, Any]:
@@ -263,7 +285,7 @@ def _named(now: datetime, **names: list[Any]) -> dict[str, Any]:
         "keys": names.get("keys", []),
         "devices": names.get("devices", []),
         "margin": lists.MARGIN,
-        "failed": [],
+        **lists.left_out([]),
         "count": lists.PAIRS,
     }
 
@@ -390,6 +412,49 @@ def _failures(keys: Keys, at: datetime) -> dict[str, float]:
     return found
 
 
+def _left_out(keys: Keys, database: HubDatabase, now: datetime) -> tuple[dict[str, float], dict[str, float]]:
+    """The slowest single call of `lists.DUE` and `lists.NAMED` while a job leaves out as many pairs as it may
+    (`lists.MOST_LEFT_OUT`) and `LEFT_ROWS` times as many rows say that a computation failed, every row asked for:
+    the figures of the sweep and those of the named job. Each is called as the jobs call it, on a connection of the
+    hub's pool, and once more planned for any values (`plan_cache_mode`), as a prepared statement of such a
+    connection is: the pairs that are left out are then no constants of the plan."""
+    rows = LEFT_ROWS * lists.MOST_LEFT_OUT
+    with database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for first in range(0, rows, CHUNK):
+            admin.execute(_FAIL, {"now": now, "orgs": ORGS, "first": first, "last": min(first + CHUNK, rows)})
+    quiet(database, "hub.org_model_list")
+    sweep: dict[str, float] = {}
+    of_named: dict[str, float] = {}
+    with keys.hub.pool.connection() as connection:
+        connection.autocommit = True
+        pairs = [(org, user) for org, user in _rows(connection, _FAILED_LAST, (lists.MOST_LEFT_OUT,))]
+        assert len(pairs) == lists.MOST_LEFT_OUT
+        left = lists.left_out(pairs)
+        due = {**_due(now, everyone=True), **left}
+        named = {
+            "nothing named": {**_named(now), **left},
+            "the large organization": {**_named(now, orgs=[LARGE]), **left},
+        }
+        found = _rows(connection, lists.DUE, due)
+        # no pair that is left out is due; the failed pairs beyond them and the rows that stand take their turns
+        assert not {row[:2] for row in found} & set(pairs)
+        assert {row[4] for row in found} >= {1, lists.STANDS}
+        try:
+            for planned in ("", ", planned for any values"):
+                if planned:
+                    connection.execute("SET plan_cache_mode = force_generic_plan")
+                name = f"DUE, every row asked for and {lists.MOST_LEFT_OUT} pairs left out{planned}"
+                sweep[name] = _slowest(partial(_rows, connection, lists.DUE, due))
+                print(f"\nplan of {name}:\n{_plan(connection, lists.DUE, due)}")
+                for what, values in named.items():
+                    name = f"NAMED, {what} and {lists.MOST_LEFT_OUT} pairs left out{planned}"
+                    of_named[name] = _slowest(partial(_rows, connection, lists.NAMED, values))
+        finally:
+            connection.execute("RESET plan_cache_mode")
+    return sweep, of_named
+
+
 @pytest.mark.timeout(1800)
 def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with_its_pauses(
     keys: Keys, volume: None
@@ -464,7 +529,7 @@ def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_the_statements_and_the_passes_of_the_jobs_of_the_model_lists_at_volume(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, volume: None
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, volume: None, migrated_db: HubDatabase
 ) -> None:
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
@@ -502,8 +567,10 @@ def test_the_statements_and_the_passes_of_the_jobs_of_the_model_lists_at_volume(
     )
     # a failure either job stores, for a pair without a row and for one with a row: a statement of both jobs
     failures = _failures(keys, keys.hub.clock() + timedelta(hours=1))
+    # the statements of both jobs while each leaves out as many pairs as it may
+    left_sweep, left_named = _left_out(keys, migrated_db, keys.hub.clock())
     # the rows `WORK models.…` take the slowest figure each; no test judges them
-    for work, found in ((SWEEP_WORK, sweep | failures), (NAMED_WORK, of_named | failures)):
+    for work, found in ((SWEEP_WORK, sweep | failures | left_sweep), (NAMED_WORK, of_named | failures | left_named)):
         shown = {name: round(seconds * 1000, 1) for name, seconds in found.items()}
         print(f"{work}: ms of each statement {shown}")
         for name, seconds in found.items():
