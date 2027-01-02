@@ -159,7 +159,7 @@ from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
 from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
-from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.dfx_app.identity import LEVELS, PERMISSIONS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
 from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.github_budgets import hub_meter
@@ -554,10 +554,12 @@ def _other(value: object, wanted: object) -> bool:
 
 
 def _permissions(value: object) -> dict[str, str] | None:
-    """The permissions an answer of GitHub shows, None for anything but names with a level each."""
-    if not isinstance(value, dict) or not all(isinstance(level, str) and level for level in value.values()):
+    """The permissions an answer of GitHub shows, None for anything but names and for a level out of its form of one an
+    operation may ask for (`PERMISSIONS`); such a level of any other permission decides nothing and is left out."""
+    if not isinstance(value, dict):
         return None
-    return {str(name): level for name, level in value.items()}
+    shown = {str(name): level for name, level in value.items() if isinstance(level, str) and level}
+    return None if any(name in value and name not in shown for name in PERMISSIONS) else shown
 
 
 def _shown(
@@ -1214,14 +1216,9 @@ class DfxAppProvider:
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
-        With them, the repositories of the verified further installations (`reach`)."""
+        With them, the repositories of the verified further installations (`reach_answer`)."""
         found = self.reach_answer()
         return None if found is None else found.repos
-
-    def reach(self) -> tuple[frozenset[str], bool] | None:
-        """The names and the completeness of `reach_answer`, for a caller that takes no facts."""
-        found = self.reach_answer()
-        return None if found is None else (found.repos, found.partial)
 
     def reach_answer(self) -> Reached | None:
         """`installed_repositories`, whether it may lack the repositories of a further installation

@@ -18,12 +18,15 @@ from agent_hub import github_access
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.dfx_app.tokens import HubTokens
 from agent_hub.measuring import read, rules, sources
 from agent_hub.measuring.sources import Commit, SourceReader
 from agent_hub.measuring.writer import NotWritten
+from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.dfx_app import support as app
+from tests.platform.hub.dfx_app import test_further as further
 from tests.platform.hub.measuring.support import heard
 from tests.platform.hub.measuring.test_place import (
     CORE,
@@ -437,9 +440,11 @@ def test_a_link_that_comes_later_is_given_and_the_run_goes_on(
     assert kept(scene, run)[1:] == (None, None, None)
 
 
-def asked_after(scene: Moves, monkeypatch: pytest.MonkeyPatch, reader: SourceReader) -> tuple[UUID, VM]:
+def asked_after(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, reader: SourceReader, commit: Commit = COMMIT
+) -> tuple[UUID, VM]:
     """A run and its VM, which asks for its source a second after what the hub has read so far."""
-    monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=lambda _commit: reader.link(COMMIT))])
+    monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=lambda _commit: reader.link(commit))])
     run = run_of(scene, vm(4, UNIT))
     found = running(scene)
     later(scene, timedelta(seconds=1))
@@ -505,6 +510,47 @@ def test_a_repository_on_a_further_account_is_refused_only_by_a_check_from_after
     assert kept(scene, run) == ("measuring", None, None, None)
     checked[0] = (frozenset({NAME}) if granted else checked[0][0], wall())
     read_all()
+    assert fetched(scene) == int(granted)
+    assert ask(scene, *device)["state"] == ("ready" if granted else "gone")
+    assert kept(scene, run)[3] == (None if granted else "not_permitted")
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_the_scope_of_the_merge_executor_says_when_a_further_account_was_checked(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, granted: bool
+) -> None:
+    """The reader as the hub has it: its scope is the one the merge executor fills from the hub's tokens."""
+
+    def wall() -> float:
+        return float(scene.now().timestamp())
+
+    link = f"https://codeload.github.com/{further.GIFT}/legacy.tar.gz/{HEAD}?token=signed"
+    world = further.World()
+    world.gifts.clock = world.own.clock
+    world.gifts.selected = frozenset({"shop-api"})
+    world.gifts.answers["GET", f"/repos/{further.GIFT}/tarball/{HEAD}"] = (302, b"", {"location": link})
+    world.own.clock[0] = wall()
+    made = further._verified(world, key)
+    scope = github_access.Scope(app.TENANT, reach=HubTokens(lambda: made).reach, clock=wall, wall=wall)
+    monkeypatch.setattr(merging_jobs._Wired, "scope", scope)
+
+    def executor_pass() -> None:
+        later(scene, timedelta(seconds=1))
+        world.own.clock[0] = wall()
+        scope.refresh_installed(anew=True)
+        read_list(scope, further.GIFT)
+
+    executor_pass()
+    commit = Commit(app.TENANT, further.GIFT, None, HEAD)
+    run, device = asked_after(scene, monkeypatch, SourceReader(source=lambda: made), commit)
+    if granted:
+        world.gifts.selected = frozenset({"shop", "shop-api"})
+    executor_pass()  # after the VM asked, with the further account as it was checked before
+    assert fetched(scene) == 0
+    assert ask(scene, *device)["state"] == "waiting"
+    assert kept(scene, run) == ("measuring", None, None, None)
+    made.verify_further()  # the job `dfx_app.verify`
+    executor_pass()
     assert fetched(scene) == int(granted)
     assert ask(scene, *device)["state"] == ("ready" if granted else "gone")
     assert kept(scene, run)[3] == (None if granted else "not_permitted")

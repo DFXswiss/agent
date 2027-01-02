@@ -38,6 +38,7 @@ from agent_hub.dfx_app.provider import (
     DfxAppError,
     DfxAppProvider,
     Further,
+    Reached,
 )
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.dfx_app.tokens import HubTokens
@@ -382,6 +383,7 @@ def test_without_a_further_installation_nothing_is_asked(world: World, key: rsa.
         ({"permissions": None}, "further_unclear"),  # no permission dictionary: no grant (Review 2 of #4357)
         ({"account": {"id": 0, "login": "gift-org", "type": "Organization"}}, "further_unclear"),
         ({"suspended_at": 0}, "further_unclear"),
+        ({"permissions": {**FULL, "contents": 2}}, "further_unclear"),
     ],
 )
 def test_a_definite_refusal_ends_that_installation_and_no_other(
@@ -402,6 +404,15 @@ def test_a_definite_refusal_ends_that_installation_and_no_other(
     assert not [kept for kept in made.kept_keys() if kept.installation_id == 7373]
     assert _rest(_reader(world, made), "third-org/site").data == {}
     _own_works(world, made)
+
+
+def test_a_level_out_of_its_form_of_a_permission_no_operation_asks_for_ends_nothing(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    world.gifts.installation["permissions"]["administration"] = 2
+    found = _verified(world, key).verify_further()[7373]
+    assert isinstance(found, Further)
+    assert found.permissions == FULL
 
 
 def _looking(world: World, made: DfxAppProvider) -> Callable[[], Seen]:
@@ -1060,7 +1071,7 @@ def _world_changed(world: World, step: str) -> None:
 
 def _reached(made: DfxAppProvider) -> bool:
     """Whether the kept verification of the further installation lists `shop`: what a listing decides, the further
-    part of the reach (`DfxAppProvider.reach`, read without its own check here); the writer's token is judged by GitHub
+    part of the reach (`reach_answer`, read without its own check here); the writer's token is judged by GitHub
     at its mint, never by this list (module docstring of the provider, "Scope")."""
     kept = made._further.get(GIFTS.installation_id or 0)
     return kept is not None and GIFT in kept.repos
@@ -1243,7 +1254,7 @@ def test_a_result_cut_by_an_older_answer_is_asked_again_at_the_next_reach(world:
     steps = ("narrow", "A+", "Ar", "wide", "B+", "Br", "Aw", "Bw", "Bk", "X")
     assert _fenced(world, made, steps) == ([False], ["read"])
     assert made.further_pending()
-    found = made.reach()
+    found = made.reach_answer()
     assert found is not None
     assert GIFT in found[0]
     assert found[1] is False
@@ -1273,7 +1284,7 @@ def test_a_result_cut_or_kept_out_is_asked_again_whatever_ceiling_cut_it(
     made = _verified(world, key)
     assert _fenced(world, made, steps) == ([False], ["read"])
     assert made.further_pending()
-    found = made.reach()
+    found = made.reach_answer()
     assert found is not None
     assert GIFT in found[0]
     assert _kept_level(made, "contents") == "write"
@@ -1293,7 +1304,7 @@ def test_an_older_listing_kept_out_reopens_only_where_it_lists_other_repositorie
     steps = (*before, "A+", "B+", "Br", "Bw", "Bk", *after, "Ar", "Aw", "Ak", "S")
     assert _fenced(world, made, steps) == ([False], [])
     assert made.further_pending() is relisted
-    found = made.reach()
+    found = made.reach_answer()
     assert found is not None
     assert (GIFT in found[0]) is relisted
     assert not made.further_pending()
@@ -1313,7 +1324,7 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     made = _provider(world, key)
     made.verify()
     now = [0.0]
-    scope = Scope(TENANT, reach=made.reach, clock=lambda: now[0])
+    scope = Scope(TENANT, reach=made.reach_answer, clock=lambda: now[0])
     scope.refresh_installed()
     assert (scope.known, scope.reaches("dfxswiss/agent"), scope.reaches(GIFT)) == (True, True, False)
     # the own account is decided, the further one is not
@@ -1337,16 +1348,16 @@ def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(
     world.failing.append("gifts")
     made = _provider(world, key)
     made.verify()
-    answered = made.reach
+    answered = made.reach_answer
 
-    def verified_after() -> tuple[frozenset[str], bool] | None:
+    def verified_after() -> Reached | None:
         found = answered()
         world.failing.clear()
         assert isinstance(made.verify_further()[7373], Further)
         assert not made.further_pending()
         return found
 
-    monkeypatch.setattr(made, "reach", verified_after)
+    monkeypatch.setattr(made, "reach_answer", verified_after)
     now = [0.0]
     scope = Scope(TENANT, reach=HubTokens(lambda: made).reach, clock=lambda: now[0])
     scope.refresh_installed()

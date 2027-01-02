@@ -173,6 +173,15 @@ def test_an_unexpected_or_stale_installation_is_refused(
     assert (made.status()["code"], made.ready(), made.kept_keys()) == (code, False, frozenset())
 
 
+@pytest.mark.parametrize("level", [2, None, "", ["read"]])
+def test_a_level_out_of_its_form_of_a_permission_no_operation_asks_for_is_left_out(
+    made: DfxAppProvider, github: GitHub, level: object
+) -> None:
+    github.installation["permissions"] = {**FULL, "administration": level, "members": "read"}
+    assert made.verify().permissions == {**FULL, "members": "read"}
+    assert made.ready()
+
+
 def test_a_missing_installation_is_refused(made: DfxAppProvider, github: GitHub) -> None:
     github.installation_status = 404
     with pytest.raises(DfxAppError) as raised:

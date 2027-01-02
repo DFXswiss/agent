@@ -45,7 +45,7 @@ from typing import Any
 
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared, socket_key
-from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider, Reached
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import TokenUnavailable
 
@@ -109,11 +109,12 @@ class HubTokens:
         provider = self._source()
         return None if provider is None else provider.installed_repositories()
 
-    def reach(self) -> tuple[frozenset[str], bool] | None:
-        """`installed` and, in the same answer, whether it may lack a further installation's repositories
-        (`DfxAppProvider.reach`)."""
+    def reach(self) -> Reached | None:
+        """`installed` with all its answer says beside it (`DfxAppProvider.reach_answer`): whether it may lack a further
+        installation's repositories, and since when its part of these holds, which is the time of their last check and
+        not of this answer (`github_access.Scope.seen`)."""
         provider = self._source()
-        return None if provider is None else provider.reach()
+        return None if provider is None else provider.reach_answer()
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         return self.metered_token(repo, permissions, org=org)[0]
