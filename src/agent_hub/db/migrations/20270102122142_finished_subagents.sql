@@ -11,7 +11,8 @@
 --   moment ago reads those alone and never the other operations of that session;
 -- - `operation_session_finished`: the ended operations of a session by their end, so the question whether one ended a
 --   moment ago reads none of the older ones;
--- - `workvm_assignment_executing`: the work VMs of a session in which a job runs now, as its runner reports them;
+-- - `workvm_assignment_in_use`: the work VMs of a session in which a job runs now and its browsers, as the devices that
+--   hold them sample them;
 -- - `audit_terminal_connect` and `audit_terminal_close`: the two rows the hub writes for a person's terminal tunnel, by
 --   the session the tunnel attaches and by the request it belongs to, so the question whether a terminal is open at a
 --   subagent reads these rows alone and never the audit log.
@@ -31,9 +32,9 @@ CREATE INDEX CONCURRENTLY operation_instruct ON hub.operation (session_id)
 DROP INDEX CONCURRENTLY IF EXISTS hub.operation_session_finished;
 CREATE INDEX CONCURRENTLY operation_session_finished ON hub.operation (session_id, finished_at)
   WHERE finished_at IS NOT NULL;
-DROP INDEX CONCURRENTLY IF EXISTS hub.workvm_assignment_executing;
-CREATE INDEX CONCURRENTLY workvm_assignment_executing ON hub.workvm_assignment (session_id)
-  WHERE executing;
+DROP INDEX CONCURRENTLY IF EXISTS hub.workvm_assignment_in_use;
+CREATE INDEX CONCURRENTLY workvm_assignment_in_use ON hub.workvm_assignment (session_id)
+  WHERE executing OR role = 'browser';
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_terminal_connect;
 CREATE INDEX CONCURRENTLY audit_terminal_connect ON hub.audit ((detail ->> 'session_id'), at)
   WHERE action = 'terminal.connect';

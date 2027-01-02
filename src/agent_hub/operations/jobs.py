@@ -253,6 +253,7 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
                 session_id=ref.session_id,
                 task_id=ref.task_id,
                 org_id=ref.org_id,
+                type=ref.type,
                 state="expired",
             )
         # each task once: its state follows its running operations, then its record is refreshed (ADR-4581)

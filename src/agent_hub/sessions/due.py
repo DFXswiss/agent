@@ -2,13 +2,14 @@
 
 Every event that can be the last open thing of a subagent notes here which subagents may be finished now, and when they
 fall due: at once, or `DELIVERY_BOUND` after an event that keeps them for that time itself (the table in
-`agent_hub.sessions.finished`, "The events"). A note names a session, for itself and its own subagents (`SESSION`), or a
-device, for the subagents on it (`DEVICE`). It decides nothing: the pass that takes it judges each of them by the rows.
+`agent_hub.sessions.finished`, "The events"). A note names a subagent itself (`SESSION`), the subagents of a session
+(`CHILDREN`) or those on a device (`DEVICE`). It decides nothing: the pass that takes it judges each by the rows.
 
-A note made again keeps the later of its two times. That loses no subagent: an event with a bound keeps its subagents
-until that bound by a condition of its own, so none of them was finished before the later time. The one exception is an
-instruction that did not succeed: it keeps nobody, and the walk of the job may end a subagent before the note of it
-falls due.
+A note made again keeps the later of its two times. That loses no subagent, because every event noted with a bound under
+a key keeps each subagent of that key until the bound by a condition of its own, so none of them was finished before the
+later time. That is why a session and its subagents are two keys: an operation that ended keeps its own session alone,
+and only an instruction that succeeded keeps the subagents of its session. So however often the operations of a parent
+end, they never push on the note of its subagents.
 
 The notes live in the memory of this hub process only. One that a restart lost, that another process had while two of
 them overlap in a rollout, or that was dropped at `NOTES_MAX`, costs the time until the walk of the job reaches the
@@ -27,7 +28,7 @@ FREED_SIGNAL = "subagent.freed"
 """The signal (after the commit) that something that kept the subagent `session_id` is over; with `bound` 1 it keeps it
 for `DELIVERY_BOUND` more. Emitted where the hub stores that end, also for a session that is no subagent: nothing is
 read for it."""
-SESSION, DEVICE = "session", "device"
+SESSION, CHILDREN, DEVICE = "session", "children", "device"
 NOTES_MAX = 4096
 """The most notes kept (`tests/platform/fixed_limits.json`), the one that falls due first dropped first."""
 FIRST = UUID(int=0)

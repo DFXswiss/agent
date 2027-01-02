@@ -156,8 +156,10 @@ This amendment builds step 2 of [ADR-5806](5806-an-agent-ends-with-its-job-and-l
 3. **Nothing of it is open.**
    No operation of it goes on or ended less than 15 minutes ago, and no subagent of its own lives or ended less than 15 minutes ago: its runner wakes it with either end, and the turn for it may not have begun yet.
    Its device reported no running job in one of its work VMs, no instruction routed to it is open, and no person's terminal tunnel to it is open.
+   No browser of it is open, which a person may be using: none was sampled in the last 15 minutes, and none the hub placed on another device lives.
+   A sample of a work VM or a browser counts only from the device of the subagent or from one on which the hub placed a test run or a work VM of it, so no other device that may read the workgroup can keep the subagent.
    Its parent has no `subagent.instruct` that goes on or succeeded less than 15 minutes ago, because the hub cannot read which subagent it is for; one that was refused, failed or expired gives nobody work.
-   Its parent has neither ended nor is ending, and its device is online.
+   Its parent has neither ended nor is ending, and its device is online by the hub's own window (`device_online_seconds`).
 4. **The result reached the parent.**
    The runner tells the parent the end of a turn on the device, and the hub gets no receipt of that.
    What the hub knows is the ping it writes itself when that path failed ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)): while such a ping is undelivered, the subagent stays.
@@ -167,11 +169,19 @@ This amendment builds step 2 of [ADR-5806](5806-an-agent-ends-with-its-job-and-l
 6. **The texts of the sessions** say that a subagent is ended once its job is done and that a further job goes to a new one, which gets everything it needs in its instruction (the topic `subagents`, the entry of `subagent.instruct`, the review jobs, the refusal `not_found`).
    They tell a subagent that work it did not commit and push is gone with it (the rule core for a subagent, the topic `subagents`, the refusal `not_found`).
    The findings of a review go to a new subagent (the topic `orchestrator-session`): a review takes longer than the bound, so the one that wrote the change has ended by then as a rule.
+7. **An instruction that meets the end waits until the device knows of it.**
+   The runner hands an instruction over by the state its device knows, and it learns of an end a moment after the hub committed it, so the instruction could reach a guest that is stopped next and still be answered as succeeded.
+   The registration of an instruction and the end of a subagent both hold the global audit lock, so one comes first.
+   An instruction registered first keeps the subagent (point 3).
+   One that comes after the end is answered `503 unavailable` with `Retry-After` and not stored while a subagent of the same parent is `stopping` with `job_done` and entered that state less than 60 seconds ago, which covers the device's reconcile after a lost hint (`agent_hub.sessions.finished.refuse_instruct`).
+   Every runner sends such a registration again by itself, as it does for a task that moves ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md)); by then its device knows, and the runner answers `not_found` for the ended subagent and hands over an instruction for another one.
+   This needs no new message between hub and runner and no raise of the runner; a refusal in the runner alone could not close it, because the runner lacks the newer state at that moment.
 
 Consequences:
 
 - Unsaved work of a subagent ends with it.
   The agent itself saves its work, by committing and pushing it before its turn ends, because the hub stores no copies of code ([E-67](../KONZEPT.md#e-67)).
+  [E-112](../KONZEPT.md#e-112) changes this for a later step, which is not built.
 - Two flows instruct a subagent again, and the conditions above keep it for them:
   - The answer to a question a subagent ended its turn with: the end of that turn wakes its parent at once, and the instruction keeps the subagent when it comes within the 15 minutes.
   - The word that a branch moved after a merge ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)) goes to a subagent that still works on the branch, so its turn runs; the tests after a merge go to the subagent that has just pushed it, within the 15 minutes after its turn.
@@ -181,13 +191,15 @@ Consequences:
 - The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is step 3 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md).
 - A job in a work VM that no report names to the hub, and a background process in the subagent's own VM, end with the subagent, as they do for `subagent.stop`.
 - An event wakes the job, not an interval ([E-105](../KONZEPT.md#e-105)).
-  Whoever stores the end of something that keeps a subagent signals it after the commit: the end of a turn, of an operation, of a subagent of its own and of a reported job, the delivery of the hub's ping, the close of a terminal tunnel, and its device coming online.
+  Whoever stores the end of something that keeps a subagent signals it after the commit: the end of a turn, of an operation, of a subagent of its own and of a reported job, the delivery of the hub's ping, the close of a terminal tunnel, its device coming online, and the end of the interruption of a session whose device failed.
+  An instruction that succeeded keeps the subagents of its parent for the 15 minutes; one that failed or expired releases them at once, and its event says so.
+  The subagents of a parent are noted apart from the parent itself, so its other operations never push their time on.
   The hub notes the subagents it concerns with the time they fall due, at once or 15 minutes after an event that keeps them that long, and the job begins then (`agent_hub.sessions.due`, `agent_hub.sessions.signals`).
   The transition itself reaches the open pages with its commit.
 - A walk through the resting subagents every 30 seconds stays as the safety net.
-  It logs each subagent it ends that no event named as a defect of the event path.
+  It logs each subagent it ends that no event named as a defect of the event path, unless one of the four holds below released it.
   Its log names an end after an overflow of the notes as such, and not as a defect.
-  The notes live in the memory of one hub process: what a restart loses, and what another process heard while two run beside each other in a rollout, the walk finds, and it logs no defect before it went round once from 15 minutes after the start on.
+  The notes live in the memory of one hub process: what a restart loses, and what another process heard while two run beside each other in a rollout, the walk finds, and it logs no defect before it went round once, to the end, from 15 minutes after the start on.
 - Two gaps are known and stay:
   - A ping the hub wrote for the parent and gave up is still undelivered, so it keeps the subagent.
     That ends when the device delivers the ping after all or the parent reads the result; otherwise the subagent stays until its parent stops it or ends, its task closes, or the runtime limit of its unit ends it.
@@ -195,6 +207,6 @@ Consequences:
     A terminal that joins in the instant of the end meets a subagent that is ending.
 - Four holds end without an event and are left to the walk, recorded in [KONZEPT part D](../KONZEPT.md#d-offen):
   - A job in a work VM, which the hub knows from the samples of its device alone.
+  - An open browser, which the hub knows from the same samples, or from its placement on another device, whose end it signals nowhere.
   - A terminal tunnel whose hub process died without writing its closing row.
-  - The interruption of a session whose device failed: the pass `failover.sweep` ends it once the device is back (`agent_hub.failover.sweep`) and signals nothing for the subagent; the signal that the device came online comes before it.
-  - A device whose heartbeat is fresh again although its connection never counted as ended: only a device that counted as offline is announced as online.
+  - A heartbeat that comes after the online window but before the hub counted the connection as ended (a matter of seconds, `agent_hub.stream.presence.expire`): it is stored without a read of the time before it, so nothing says that the device is online again.

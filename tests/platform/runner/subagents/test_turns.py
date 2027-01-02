@@ -33,9 +33,9 @@ from agent_runner.vm.room import Room
 
 from ..operations.kit import OpGuest
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, deciding
+from ..sessions.kit import OWNER, deciding, desired
 from ..settle import until
-from .kit import TASK, SKit, knows_retry, run
+from .kit import TASK, Book, SKit, knows_retry, run
 from .kit import setup as kit_setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -1318,6 +1318,36 @@ def test_an_instruction_for_a_child_that_ended_while_it_waited_fails_not_found(r
         assert (await result(found, parent, child))["state"] == "failed"
         async with env.pool.connection() as conn:
             assert (await instructions.newest(conn, [child]))[child].operation_id == first
+
+    run(rig, body)
+
+
+def test_an_instruction_the_hub_held_back_reaches_no_child_that_ends(rig: Rig) -> None:
+    """ADR-4700 amendment PR-5811: the hub ended the child and holds the registration back until this device knows
+    (`agent_hub.sessions.finished.refuse_instruct`). The reconcile tells it while the runner waits to send it again, so
+    the instruction is refused and never typed into the guest."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        given = len(guest(found).registered())
+        found.ops.hub.refusals[:] = [(503, {"error": "unavailable"})]
+
+        async def learns(_seconds: float) -> None:
+            listed = [
+                desired(1, session_id=parent, state="working"),
+                desired(1, session_id=child, parent_session_id=parent, depth=1, state="stopping"),
+            ]
+            await found.controller.reconcile(listed, Book())
+            await found.service.idle()
+
+        found.ops.pipeline.registrar.sleep = learns
+        op = await instruct(found, parent, child)
+        assert len([sent for sent in found.ops.hub.requests if sent["operation_id"] == op.id]) == 2
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        assert controls(found) == [(child, "stop")]
+        assert len(guest(found).registered()) == given
 
     run(rig, body)
 

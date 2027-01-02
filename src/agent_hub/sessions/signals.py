@@ -12,11 +12,11 @@
 - `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.runplace.jobs`, `agent_hub.capacity.starts`): an
   attempt of a test of the task was placed, began the test or ended. The writers of an attempt never take the audit
   lock a task state needs, so the state follows here.
-- `subagent.freed` (`session_id`, `bound`; `agent_hub.sessions.due.FREED_SIGNAL`), `operation.finished` (`session_id`;
-  `agent_hub.operations.steps`) and `device.presence` with `online` 1: something that kept a subagent is over. It is
-  noted for the job `sessions.end_finished` (`agent_hub.sessions.finished`, "The events"), which is woken when the
-  subagent may be finished now; one that falls due after the bound needs no wake, because every pass plans the next one
-  by the notes. The note takes the hub's clock from the context of the worker and reads nothing.
+- `subagent.freed` (`session_id`, `bound`; `agent_hub.sessions.due.FREED_SIGNAL`), `operation.finished` (`session_id`,
+  `type`, `state`; `agent_hub.operations.steps`) and `device.presence` with `online` 1: something that kept a subagent
+  is over. It is noted for the job `sessions.end_finished` (`agent_hub.sessions.finished`, "The events"), which is woken
+  when the subagent may be finished now; one that falls due after the bound needs no wake, because every pass plans the
+  next one by the notes. The note takes the hub's clock from the context of the worker and reads nothing.
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are
@@ -25,9 +25,10 @@ operation's state takes it. A batch that fails is logged and leaves the batches 
 operations compares the stored states beside this path, logs what it still had to correct and derives it again
 (`agent_hub.operations.jobs.settle_lagging`).
 
-The worker's queue is bounded by the devices and tasks it names, not by how often they are named (as the entries of
-`agent_hub.scheduler.signals`): a signal adds its device or task to `_pending` under `_lock`, and only one that was not
-pending queues a piece of work. The work takes it off before it reads, so a signal that comes while it runs is pending
+The worker's queue is bounded by the devices, tasks and sessions it names, not by how often they are named (as the
+entries of `agent_hub.scheduler.signals`): a signal adds its device, its task or its note (the key and whether it has a
+bound) to `_pending` under `_lock`, and only one that was not pending queues a piece of work. The work takes it off
+before it reads the rows or the clock, so a signal that comes while it runs is pending
 again and gives one more pass, which reads the rows as they are then. A device that flaps while the worker waits for
 the audit lock therefore costs one pass, not one per signal. A signal without a bound context queues nothing and leaves
 nothing pending. Work the worker drops because the pool of its context is closed leaves its entry pending: that process
@@ -40,7 +41,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -49,6 +50,7 @@ from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.jobs import wake
 from agent_hub.notifications import signals as worker
+from agent_hub.operations.remote import INSTRUCT
 from agent_hub.operations.steps import FINISHED_SIGNAL
 from agent_hub.sessions import due, finished
 from agent_hub.sessions.effects import Effects
@@ -82,8 +84,9 @@ device (`session_device`), which grows with the device's history, and the lookup
 it from joining them with a scan of every session of the hub, which it took for a few hundred of them
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
 _lock = threading.Lock()
-_pending: set[UUID] = set()
-"""The devices and tasks whose states a queued piece of work has yet to read (module docstring)."""
+_pending: set[Hashable] = set()
+"""The devices and tasks whose states a queued piece of work has yet to read, and the notes one has yet to make
+(module docstring)."""
 
 
 def follow_tasks(context: Any, tasks: Sequence[UUID], failed: str) -> None:
@@ -110,8 +113,8 @@ def follow_device(context: Any, device_id: UUID) -> int:
     return len(tasks)
 
 
-def _queue(key: UUID, follow: Callable[[Any], object]) -> None:
-    """Queue `follow` as the one pending piece of work of the device or task `key` (module docstring)."""
+def _queue(key: Hashable, follow: Callable[[Any], object]) -> None:
+    """Queue `follow` as the one pending piece of work of the device, task or note `key` (module docstring)."""
 
     def work(context: Any) -> None:
         with _lock:
@@ -146,7 +149,8 @@ def on_placement(_name: str, ids: Mapping[str, Any]) -> None:
 
 
 def _look(key: due.Key, *, bound: bool) -> None:
-    """Note for the job `sessions.end_finished` whom to look at now, or after `DELIVERY_BOUND` (module docstring)."""
+    """Note for the job `sessions.end_finished` whom to look at now, or after `DELIVERY_BOUND`, as the one pending piece
+    of work of that note (module docstring)."""
 
     def work(context: Any) -> None:
         now = context.clock()
@@ -154,7 +158,7 @@ def _look(key: due.Key, *, bound: bool) -> None:
         if not bound:
             wake(finished.JOB)
 
-    worker.queue(work)
+    _queue((key, bound), work)
 
 
 def on_freed(_name: str, ids: Mapping[str, Any]) -> None:
@@ -164,8 +168,12 @@ def on_freed(_name: str, ids: Mapping[str, Any]) -> None:
 
 def on_operation_finished(_name: str, ids: Mapping[str, Any]) -> None:
     """`operation.finished`: the session of the operation may be finished after the bound and, when it was an
-    instruction, each of its subagents."""
-    _look((due.SESSION, UUID(str(ids["session_id"]))), bound=True)
+    instruction, each of its subagents: after the bound when it succeeded, at once otherwise, for then it keeps none
+    (`agent_hub.sessions.finished._INSTRUCTED`)."""
+    session = UUID(str(ids["session_id"]))
+    _look((due.SESSION, session), bound=True)
+    if ids.get("type") == INSTRUCT:
+        _look((due.CHILDREN, session), bound=ids["state"] == "succeeded")
 
 
 def on_online(_name: str, ids: Mapping[str, Any]) -> None:

@@ -27,7 +27,8 @@ from agent_hub.github import identities
 Connection = psycopg.Connection[Any]
 AUDIT_RESULTS = {"rejected": "rejected", "denied": "denied", "duplicate": "duplicate", "expired": "failed"}
 FINISHED_SIGNAL = "operation.finished"
-"""Signal after an operation reached `succeeded`, `failed` or `expired` (ids: operation, session, task, org, state)."""
+"""Signal after an operation reached `succeeded`, `failed` or `expired` (ids: operation, session, task, org, type,
+state)."""
 FINISHED_STATES = frozenset({"succeeded", "failed", "expired"})
 
 

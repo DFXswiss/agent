@@ -82,6 +82,7 @@ def test_operation_finished_once_per_final_state(ops: Ops, op_signals: SignalLog
         "session_id": session,
         "task_id": task,
         "org_id": ops.desk.org,
+        "type": "github.comment",
         "state": "failed",
     }
     assert op_signals == [("operation.finished", expected)]

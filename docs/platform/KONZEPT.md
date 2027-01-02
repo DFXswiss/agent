@@ -5525,7 +5525,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     Four holds of a finished subagent end without an event, so the walk of the job `sessions.end_finished` every 30 seconds finds their end ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811).
-    They are a job in a work VM the samples of its device no longer name, a terminal tunnel whose hub process died without its closing row, an interruption the pass `failover.sweep` ends once the device is back, and a device whose heartbeat is fresh again although its connection never counted as ended.
+    They are a job in a work VM the samples of its device no longer name, an open browser whose samples or placement end, a terminal tunnel whose hub process died without its closing row, and a heartbeat that comes after the online window but before the hub counted the connection as ended.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet

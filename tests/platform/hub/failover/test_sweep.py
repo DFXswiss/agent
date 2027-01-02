@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.config import DEFAULT_DEVICE_FAILOVER_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -168,13 +169,21 @@ def test_with_one_device_the_task_is_interrupted_and_waits(two: Desk, published:
     assert len(audit_rows(two, "session.interrupted")) == 1
 
 
-def test_a_device_back_in_time_goes_on(two: Desk) -> None:
+def test_a_device_back_in_time_goes_on(two: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     two.offline(two.scene.other_device)
     task, session = working(two)
     fail(two, two.scene.device)
     sweep(two)
     reconnect(two, two.scene.device)
+    freed: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(signals, "emit", lambda name, **ids: freed.append((name, ids)))
     assert sweep(two) == 0
+    # the interruption may have kept a finished subagent: its end is announced, once (KONZEPT E-105)
+    told = ("subagent.freed", {"session_id": UUID(session), "bound": 0})
+    assert [found for found in freed if found[0] == "subagent.freed"] == [told]
+    assert sweep(two) == 0
+    assert freed.count(told) == 1
+    monkeypatch.undo()
     assert two.session(session)["interrupted_at"] is None
     assert two.task(task)["state"] == "working"
     assert [item[2] for item in audit_rows(two, "session.interruption_ended")] == [session]

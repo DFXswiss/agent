@@ -25,8 +25,10 @@ registration runs in one transaction:
    `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
    refused with
    `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
-   again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
-   run in the order of 03-api.md section 8.3; the first that fails decides:
+   again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. A
+   `subagent.instruct` is refused the same way, without a `detail`, while the hub ended a subagent of the session whose
+   job is done and the subagent's device may not know of it yet (`agent_hub.sessions.finished.refuse_instruct`). Then
+   the checks run in the order of 03-api.md section 8.3; the first that fails decides:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
@@ -354,6 +356,7 @@ from agent_hub.profiles.device_state import device_json
 from agent_hub.records import contained, notes, outside, outside_hold, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
+from agent_hub.sessions import finished
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, lock_tasks, settle
@@ -2661,14 +2664,19 @@ def _one_read(connection: Connection) -> Iterator[None]:
         yield
 
 
-def _held_state(connection: Connection, request: RegistrationRequest, task: TaskRow, device: UUID) -> str:
+def _held_state(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, device: UUID, now: datetime
+) -> str:
     """The state of the registering session, read under AUDIT_LOCK and the task lock, once the task is not moving
     (ADR-631: the mark is read again under these locks, so no operation slips past a release request); for a
     `subagent.request` the row of the parent's device is read with it and kept for every check of that device
-    (`_one_read`). The reads go out before the first answer is read: one wait in the pipeline."""
+    (`_one_read`). The reads go out before the first answer is read: one wait in the pipeline. A `subagent.instruct`
+    its runner let through waits while the hub just ended a subagent of the session (`finished.refuse_instruct`)."""
     state_sent = connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,))
     device_sent = device_row.sent(connection, device) if request.type == SUBAGENT_REQUEST else None
     marks.refuse_operation(connection, task.id)
+    if request.type == remote.INSTRUCT and request.local_check == "passed":
+        finished.refuse_instruct(connection, UUID(request.session_id), now)
     state = cast(tuple[str], state_sent.fetchone())[0]
     if device_sent is not None:
         device_row.keep(device_sent())
@@ -2739,7 +2747,7 @@ def _register(
         raise chosen  # a new registration only: nothing of it is kept
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
-    session_state = _held_state(connection, request, task, device)
+    session_state = _held_state(connection, request, task, device, now)
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(

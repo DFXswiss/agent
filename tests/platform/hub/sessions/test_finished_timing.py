@@ -5,7 +5,8 @@ that grows with the hub's history.
 - `finished._RESTING`, the next resting subagents after the cursor, once per pass;
 - `finished._FINISHED`, the judgement of a batch, once per pass, and of one subagent, once more under the locks before
   each end;
-- `finished._NOTED`, the resting subagents an event names: those of a main session and those of a device.
+- `finished._NOTED`, the resting subagents an event names: one, those of a main session and those of a device;
+- `finished._ENDING`, the one statement an instruction's registration adds (`finished.refuse_instruct`).
 
 All are figures of the row `WORK sessions.end_finished`, and the rows of the response times alone judge them
 (ADR-3753). The volume: `MAINS` working main sessions with `CHILDREN` subagents each, one of them resting with its job
@@ -14,7 +15,9 @@ a subagent, and `RUNNING` that run; of each resting subagent `OWN_OPERATIONS` en
 subagents of its own, all older than the bound, so each question about them reads rows that keep nobody; `AUDITS` audit
 rows, one in `TUNNEL_EVERY` the beginning of a terminal tunnel to a resting subagent and the row after it the end of
 that tunnel, ten closed tunnels for each of them within the life of a request; `PINGS` delivered pings of ends of
-subagents; a work VM of every subagent that carries no job.
+subagents; a work VM of every subagent that carries no job, and of each resting one a job sampled by a device the hub
+placed nothing of it on, so the placements are read for it; `PLACEMENTS` ended work VMs and as many ended test runs of
+the main sessions on `TARGETS` devices.
 
 The rows are written by the database's superuser with `session_replication_role = replica`, as
 `tests/platform/hub/operations/test_step_wake_search_timing.py` seeds its rows."""
@@ -31,7 +34,9 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS
 from agent_hub.requests.store import TTL_BY_KIND
+from agent_hub.scheduler import load
 from agent_hub.sessions import due, finished
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub import statement_budget
@@ -54,6 +59,8 @@ AUDITS = 200_001
 """One more than a multiple of `TUNNEL_EVERY`, so the last tunnel has its end as well."""
 TUNNEL_EVERY = 100
 PINGS = 100_000
+PLACEMENTS = 50_000
+TARGETS = 50
 SEEDED = (
     "hub.audit",
     "hub.task",
@@ -62,6 +69,8 @@ SEEDED = (
     "hub.session_ping",
     "hub.operation",
     "hub.workvm_assignment",
+    "hub.work_placement",
+    "hub.run_placement",
 )
 SCANNED = (
     "Seq Scan on session_transition",
@@ -69,6 +78,8 @@ SCANNED = (
     "Seq Scan on audit",
     "Seq Scan on operation",
     "Seq Scan on workvm_assignment",
+    "Seq Scan on work_placement",
+    "Seq Scan on run_placement",
 )
 """What the plans never hold: a scan of a table that grows with the hub's history."""
 
@@ -150,6 +161,23 @@ _VMS = (
     " SELECT 'vm-' || lpad(to_hex(row_number() OVER ()), 8, '0'), c.id, c.device_id, %(now)s - interval '1 minute',"
     " 'session', false FROM hub.session c WHERE c.parent_session_id IS NOT NULL"
 )
+_FOREIGN_VMS = (
+    "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing)"
+    " SELECT 'foreign-' || n, md5('child-' || n || '-1')::uuid, md5('foreign')::uuid, %(now)s - interval '1 minute',"
+    " 'session', true FROM generate_series(1, %(mains)s) AS n"
+)
+"""A job in a work VM of each resting subagent, as a device says that holds none of it."""
+_PLACEMENTS = (
+    "INSERT INTO hub.{table} (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,"
+    " created_at, expires_at, started_at, ended_at{operation}) SELECT md5('{table}-' || n)::uuid, n,"
+    " md5('main-' || 1 + n %% %(mains)s)::uuid, md5('task-' || 1 + n %% %(mains)s)::uuid, %(device)s,"
+    " md5('target-' || n %% %(targets)s)::uuid, 1, 2048, 15360, 'ended', %(now)s, %(now)s, %(now)s, %(now)s{value}"
+    " FROM generate_series(1, %(placements)s) AS n"
+)
+_WORK_PLACEMENTS = _PLACEMENTS.format(table="work_placement", operation="", value="")
+_RUN_PLACEMENTS = _PLACEMENTS.format(
+    table="run_placement", operation=", operation_id", value=", md5('placed-' || n)::uuid"
+)
 _AUDITS = (
     "INSERT INTO hub.audit (seq, at, actor_kind, action, result, session_id, target_kind, target_id, detail,"
     " prev_hash, hash)"
@@ -194,6 +222,8 @@ def _seed(database: HubDatabase) -> None:
         "pings": PINGS,
         "audits": AUDITS,
         "tunnel_every": TUNNEL_EVERY,
+        "placements": PLACEMENTS,
+        "targets": TARGETS,
     }
     with database.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
@@ -210,7 +240,8 @@ def _seed(database: HubDatabase) -> None:
             (device, FIXED_NOW, FIXED_NOW),
         )
         sessions = (_TASKS, _MAINS, _MAIN_TURNS, _CHILDREN, _BELOW, _CHILD_TURNS)
-        for write in (*sessions, _OPERATIONS, _RUNNING, _OWN_OPERATIONS, _PINGS, _VMS, _AUDITS):
+        vms = (_VMS, _FOREIGN_VMS, _WORK_PLACEMENTS, _RUN_PLACEMENTS)
+        for write in (*sessions, _OPERATIONS, _RUNNING, _OWN_OPERATIONS, _PINGS, *vms, _AUDITS):
             admin.execute(write, values)
 
 
@@ -258,6 +289,7 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
         figure(WORK, _slowest(partial(_resting, connection, cursor)), "the next resting subagents")
         judged = {
             "ids": batch,
+            "online": load.online_after(now, DEFAULT_DEVICE_ONLINE_SECONDS),
             "rested": now - DELIVERY_BOUND,
             "attached": now - TTL_BY_KIND[finished.TERMINAL],
         }
@@ -268,23 +300,32 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
             "operation_session_finished",
             "operation_task_running",
             "session_parent",
+            "workvm_assignment_in_use",
+            "work_placement_session",
+            "run_placement_session_target",
             "audit_terminal_connect",
             "audit_terminal_close",
         ):
             assert index in plan, plan
-        assert [child.id for child in finished.finished(connection, batch, now)] == batch
-        figure(WORK, _slowest(partial(finished.finished, connection, batch, now)), "the judgement of a batch")
-        figure(WORK, _slowest(partial(finished.finished, connection, batch[:1], now)), "the judgement of one")
+        judge = partial(finished.finished, now=now, online_seconds=DEFAULT_DEVICE_ONLINE_SECONDS)
+        assert [child.id for child in judge(connection, batch)] == batch
+        figure(WORK, _slowest(partial(judge, connection, batch)), "the judgement of a batch")
+        figure(WORK, _slowest(partial(judge, connection, batch[:1])), "the judgement of one")
         [(parent, device)] = connection.execute(
             "SELECT parent_session_id, device_id FROM hub.session WHERE id = %s", (batch[0],)
         ).fetchall()
-        for kind, key, count in ((due.SESSION, parent, 1), (due.DEVICE, device, finished.BATCH)):
+        ending = {"parent": parent, "since": now}
+        plan = _plan(connection, finished._ENDING, ending)
+        assert "Seq Scan" not in plan, plan
+        figure(WORK, _slowest(partial(finished.refuse_instruct, connection, parent, now)), "the refusal of an instruction")
+        notes = ((due.SESSION, batch[0], 1), (due.CHILDREN, parent, 1), (due.DEVICE, device, finished.BATCH))
+        for kind, key, count in notes:
             named = {**cursor, "key": key}
             plan = _plan(connection, finished._NOTED[kind], named)
             assert "Seq Scan" not in plan, plan
             query = partial(connection.execute, finished._NOTED[kind], named)
             assert len(_read(query)) == count
-            figure(WORK, _slowest(partial(_read, query)), f"the subagents of a {kind}")
+            figure(WORK, _slowest(partial(_read, query)), f"the subagents a note names ({kind})")
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
             figure(WORK, _slowest(partial(_resting, connection, cursor, prepare=True)), "resting subagents, generic")

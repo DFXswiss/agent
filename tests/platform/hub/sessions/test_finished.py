@@ -14,6 +14,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -22,9 +23,10 @@ import psycopg
 import pytest
 
 from agent_hub import signals
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, brief_audit_lock
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditHeld, AuditRow, append_audit, brief_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.failover import sweep as failover
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications import steps
 from agent_hub.operations import remote
@@ -37,6 +39,7 @@ from agent_hub.sessions.transitions import record
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.terminal import routes as terminal
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 MINUTE = timedelta(minutes=1)
@@ -101,7 +104,8 @@ def events(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Iterator[Events]:
 
 
 def _pass(desk: Desk, now: datetime) -> int:
-    return finished.end_finished(SimpleNamespace(pool=desk.hub.pool, clock=lambda: now))
+    config = desk.hub.app.state.hub.config
+    return finished.end_finished(SimpleNamespace(pool=desk.hub.pool, clock=lambda: now, config=config))
 
 
 def _child(desk: Desk, parent: str, profile: Profile = REVIEW) -> str:
@@ -150,6 +154,38 @@ def _done(
 def _state(desk: Desk, session: str) -> tuple[str, str | None]:
     [(state, reason)] = desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session)
     return str(state), reason
+
+
+def _sampled(
+    desk: Desk, session: str, device: Actor, at: datetime, *, role: str = "session", executing: bool = False
+) -> None:
+    """The newest sample of a work VM of the session, as the device that holds the VM pushed it."""
+    desk.execute(
+        "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing)"
+        " VALUES ('work-1', %s, %s, %s, %s, %s)",
+        *(session, device.id, at, role, executing),
+    )
+
+
+def _placed(
+    desk: Desk, session: str, target: Actor, at: datetime, *, table: str = "work_placement", ended: bool, scope: str
+) -> None:
+    """A work VM (or a test run) of the session the hub placed on `target`, which runs or `ended`."""
+    ticket = uuid7().hex[-16:]
+    desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at,"
+        " retry_at, closed_at, disk_mib) SELECT id, device_id, %s, 1, 2048, 'work', %s, %s, %s, %s, 15360"
+        " FROM hub.session WHERE id = %s",
+        *(ticket, at, at, at, at, session),
+    )
+    own, value = ("scope", scope) if table == "work_placement" else ("operation_id", str(uuid7()))
+    desk.execute(
+        f"INSERT INTO hub.{table} (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib,"
+        f" state, created_at, expires_at, started_at, ended_at, {own}) SELECT %s, w.seq, s.id, s.task_id, s.device_id,"
+        " %s, 1, 2048, 15360, %s, %s, %s, %s, %s, %s FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
+        " WHERE w.ticket = %s",
+        *(str(uuid7()), target.id, "ended" if ended else "running", at, at, at, at if ended else None, value, ticket),
+    )
 
 
 def _operation(
@@ -267,11 +303,14 @@ def test_a_subagent_below_a_subagent_is_ended_and_a_main_session_never(desk: Des
         "operation",
         "reported job",
         "job in a work VM",
+        "open browser",
+        "open browser on another device",
         "undelivered ping",
         "terminal",
         "parent ended",
         "parent ending",
         "offline",
+        "silent beyond the online window",
         "no device",
     ],
 )
@@ -298,13 +337,11 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
             "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)", str(uuid7()), child, ended
         )
     elif case == "job in a work VM":
-        desk.execute(
-            "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing)"
-            " VALUES ('work-1', %s, %s, %s, 'session', true)",
-            child,
-            desk.scene.device.id,
-            ended + DELIVERY_BOUND,
-        )
+        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND, executing=True)
+    elif case == "open browser":
+        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND, role="browser")
+    elif case == "open browser on another device":
+        _placed(desk, child, desk.scene.other_device, ended, ended=False, scope="browser")
     elif case == "undelivered ping":
         desk.execute(
             "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, next_at)"
@@ -320,6 +357,9 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
     later = _later(desk, ended)
     if case == "offline":
         desk.offline(desk.scene.device)
+    elif case == "silent beyond the online window":
+        window = desk.hub.app.state.hub.config.device_online_seconds
+        desk.online(desk.scene.device, seen=later - timedelta(seconds=window))
     elif case == "no device":
         desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", child)
     assert _pass(desk, later) == 0
@@ -334,6 +374,9 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
         "ended job",
         "old sample of a work VM",
         "idle work VM",
+        "closed browser",
+        "closed browser on another device",
+        "idle work VM on another device",
         "delivered ping",
         "closed terminal",
         "terminal of an expired request",
@@ -355,15 +398,16 @@ def test_what_is_over_keeps_no_subagent(desk: Desk, case: str) -> None:
             "INSERT INTO hub.child_jobs (id, session_id, reported_at, ended_at) VALUES (%s, %s, %s, %s)",
             *(str(uuid7()), child, ended - MINUTE, ended),
         )
-    elif case in ("old sample of a work VM", "idle work VM"):
-        desk.execute(
-            "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing)"
-            " VALUES ('work-1', %s, %s, %s, 'session', %s)",
-            child,
-            desk.scene.device.id,
-            ended if case == "old sample of a work VM" else ended + DELIVERY_BOUND,
-            case == "old sample of a work VM",
-        )
+    elif case == "old sample of a work VM":
+        _sampled(desk, child, desk.scene.device, ended, executing=True)
+    elif case == "idle work VM":
+        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND)
+    elif case == "closed browser":
+        _sampled(desk, child, desk.scene.device, ended, role="browser")
+    elif case == "closed browser on another device":
+        _placed(desk, child, desk.scene.other_device, ended, ended=True, scope="browser")
+    elif case == "idle work VM on another device":
+        _placed(desk, child, desk.scene.other_device, ended, ended=False, scope="session")
     elif case == "delivered ping":
         desk.execute(
             "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, delivered_at)"
@@ -393,6 +437,20 @@ def test_what_is_over_keeps_no_subagent(desk: Desk, case: str) -> None:
         _moved(desk, child, "suspended", ended + 5 * MINUTE, "credit_exhausted")
     assert _pass(desk, _later(desk, ended, after)) == 1
     assert _state(desk, child) == ("stopping", "job_done")
+
+
+@pytest.mark.parametrize("role", ["session", "browser"])
+@pytest.mark.parametrize("holds", [None, "work_placement", "run_placement"])
+def test_only_a_device_that_holds_vms_of_a_subagent_keeps_it(desk: Desk, role: str, holds: str | None) -> None:
+    """A sample counts from the subagent's own device or from one the hub placed a VM of it on, also once that placement
+    ended. Red before: any device that may read the workgroup kept the subagent of another device alive for good."""
+    _parent, child, ended = _done(desk)
+    other = desk.scene.other_device
+    if holds is not None:
+        _placed(desk, child, other, ended, table=holds, ended=True, scope="session")
+    _sampled(desk, child, other, ended + DELIVERY_BOUND, role=role, executing=role == "session")
+    assert _pass(desk, _later(desk, ended)) == (1 if holds is None else 0)
+    assert _state(desk, child)[0] == ("stopping" if holds is None else "idle")
 
 
 @pytest.mark.parametrize("case", ["operation", "subagent of its own"])
@@ -555,11 +613,11 @@ def test_the_end_of_a_turn_brings_the_end_of_the_subagent(desk: Desk, events: Ev
     assert due.DUE.wait(desk.hub.clock()) is None
 
 
-def _emit_end(desk: Desk, session: str) -> None:
+def _emit_end(desk: Desk, session: str, kind: str, state: str = "succeeded") -> None:
     """The signal of an operation of the session that ended (`agent_hub.operations.outbox`)."""
     [(task, org)] = desk.rows("SELECT task_id, org_id FROM hub.session WHERE id = %s", session)
     ids = {"operation_id": uuid7(), "session_id": UUID(session), "task_id": task, "org_id": org}
-    assert signals.emit("operation.finished", state="succeeded", **ids) == 0
+    assert signals.emit("operation.finished", type=kind, state=state, **ids) == 0
 
 
 @pytest.mark.parametrize("case", ["operation", "instruction", "subagent of its own"])
@@ -575,11 +633,28 @@ def test_what_wakes_a_subagent_or_its_parent_looks_again_after_the_bound(desk: D
     else:
         session, kind = (child, "test.run") if case == "operation" else (parent, "subagent.instruct")
         _operation(desk, session, kind, "succeeded", now - MINUTE, ended=now)
-        _emit_end(desk, session)
+        _emit_end(desk, session, kind)
     assert events.heard() == []
     events.after(DELIVERY_BOUND.total_seconds() - 1)
     assert events.run(walk=True) == 0  # the walk judges it too: the condition keeps it, not the note alone
     events.after(1)
+    assert events.run() == 1
+    assert _state(desk, child) == ("stopping", "job_done")
+
+
+def test_the_other_operations_of_a_parent_never_push_on_the_note_of_its_subagents(desk: Desk, events: Events) -> None:
+    """The subagents of a session have a note of their own. Red before: each operation of the parent that ended pushed
+    it on by the bound, so it never fell due while the parent worked, and the walk ended them without a word."""
+    parent, child, _ended = _done(desk)
+    events.after(2 * DELIVERY_BOUND.total_seconds())
+    now = desk.hub.clock()
+    _operation(desk, parent, "subagent.instruct", "succeeded", now - MINUTE, ended=now)
+    _emit_end(desk, parent, "subagent.instruct")
+    events.after(DELIVERY_BOUND.total_seconds() - 60)
+    _operation(desk, parent, "test.run", "succeeded", now, ended=desk.hub.clock())
+    _emit_end(desk, parent, "test.run")
+    assert events.heard() == []
+    events.after(60)
     assert events.run() == 1
     assert _state(desk, child) == ("stopping", "job_done")
 
@@ -653,7 +728,42 @@ def _resuming(desk: Desk, _parent: str, child: str) -> Callable[[], None]:
     return over
 
 
-@pytest.mark.parametrize("keeps", [_told, _reported, _attached, _away, _resuming])
+def _instructed(desk: Desk, parent: str, _child: str, *, state: str) -> Callable[[], None]:
+    """An instruction of the parent that gives nobody work in the end."""
+    now = desk.hub.clock()
+    _operation(desk, parent, "subagent.instruct", "executing", now)
+
+    def over() -> None:
+        desk.execute("UPDATE hub.operation SET state = %s, finished_at = %s WHERE session_id = %s", state, now, parent)
+        _emit_end(desk, parent, "subagent.instruct", state)
+
+    return over
+
+
+def _interrupted(desk: Desk, _parent: str, child: str) -> Callable[[], None]:
+    """Its device failed within a turn and is back; the sweep has not ended the interruption yet."""
+    desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", desk.hub.clock(), child)
+
+    def over() -> None:
+        assert failover.sweep(desk.hub.app.state.hub) == 0
+
+    return over
+
+
+@pytest.mark.parametrize(
+    "keeps",
+    [
+        _told,
+        _reported,
+        _attached,
+        _away,
+        _resuming,
+        partial(_instructed, state="failed"),
+        partial(_instructed, state="expired"),
+        _interrupted,
+    ],
+    ids=["told", "reported", "attached", "away", "resuming", "failed", "expired", "interrupted"],
+)
 def test_the_end_of_what_kept_a_subagent_ends_it_at_once(
     desk: Desk, events: Events, keeps: Callable[[Desk, str, str], Callable[[], None]]
 ) -> None:
@@ -682,14 +792,37 @@ def _several(desk: Desk, count: int) -> tuple[str, list[str]]:
     return parent, sorted(children)
 
 
-@pytest.mark.parametrize("kind", [due.SESSION, due.DEVICE])
+def test_a_signal_that_is_pending_queues_no_second_note(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker's queue grows with the notes that are named, not with the signals. Red before: one piece of work for
+    each signal."""
+    queued: list[Callable[[Any], object]] = []
+
+    def queue(work: Callable[[Any], object]) -> bool:
+        queued.append(work)
+        return True
+
+    monkeypatch.setattr(worker, "queue", queue)
+    monkeypatch.setattr(session_signals, "wake", lambda _name: None)
+    session = uuid7()
+    for bound in (0, 1, 0, 1, 1):
+        session_signals.on_freed(due.FREED_SIGNAL, {"session_id": session, "bound": bound})
+    assert len(queued) == 2
+    for work in queued:
+        work(desk.hub.app.state.hub)
+    assert due.DUE.wait(desk.hub.clock()) == DELIVERY_BOUND.total_seconds()
+    session_signals.on_freed(due.FREED_SIGNAL, {"session_id": session, "bound": 1})  # the work ran: it is queued again
+    assert len(queued) == 3
+    queued[2](desk.hub.app.state.hub)
+
+
+@pytest.mark.parametrize("kind", [due.CHILDREN, due.DEVICE])
 def test_a_note_of_many_subagents_is_worked_off_in_batches(
     desk: Desk, events: Events, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     monkeypatch.setattr(finished, "BATCH", 2)
     parent, children = _several(desk, 5)
     events.after(2 * DELIVERY_BOUND.total_seconds())
-    key = UUID(parent if kind == due.SESSION else desk.scene.device.id)
+    key = UUID(parent if kind == due.CHILDREN else desk.scene.device.id)
     due.DUE.note((kind, key), desk.hub.clock())
     left = []
     for _ in range(3):
@@ -710,6 +843,31 @@ def test_a_held_lock_leaves_the_noted_subagent_to_a_pass_soon(desk: Desk, events
     assert events.waits == [finished.HELD_SECONDS]
     assert events.run() == 1
     assert _state(desk, child)[0] == "stopping"
+
+
+def test_a_lock_held_after_the_first_end_leaves_the_rest_to_a_pass_soon(
+    desk: Desk, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass ended one of two noted subagents before it met the lock: only the other one is noted again."""
+    parent, children = _several(desk, 2)
+    events.after(2 * DELIVERY_BOUND.total_seconds())
+    due.DUE.note((due.CHILDREN, UUID(parent)), desk.hub.clock())
+    taken = []
+
+    def once(connection: Any) -> None:
+        if taken:
+            raise AuditHeld
+        taken.append(True)
+        brief_audit_lock(connection)
+
+    monkeypatch.setattr(finished, "brief_audit_lock", once)
+    assert events.run(walk=True) == 1
+    assert [_state(desk, each)[0] for each in children] == ["stopping", "idle"]
+    assert [due.DUE.holds((due.SESSION, UUID(each))) for each in children] == [False, True]
+    assert events.waits == [finished.HELD_SECONDS]
+    monkeypatch.setattr(finished, "brief_audit_lock", brief_audit_lock)
+    assert events.run() == 1
+    assert _state(desk, children[1]) == ("stopping", "job_done")
 
 
 @pytest.mark.parametrize("case", ["lost event", "late event", "new process"])
@@ -772,6 +930,27 @@ def test_a_round_counts_once_the_notes_of_an_earlier_process_fell_due(desk: Desk
     assert rounds == [0, 0, 1, 2]
 
 
+def test_a_page_repeated_after_a_held_lock_is_no_round(
+    desk: Desk, events: Events, caplog: pytest.LogCaptureFixture
+) -> None:
+    """What the first complete round ends after a restart is no defect, however often a held lock stopped it. Red
+    before: each repetition of the first page counted as a round, so that end was logged as one."""
+    _parent, child, _ended = _done(desk)
+    events.after(2 * DELIVERY_BOUND.total_seconds())
+    finished._Walk.began = desk.hub.clock() - 2 * DELIVERY_BOUND
+    with transaction(desk.hub.pool) as other:
+        other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        for _ in range(2):
+            assert events.run(walk=True) == 0
+            assert finished._Walk.rounds == 0
+    with caplog.at_level(logging.INFO, logger="agent_hub.sessions"):
+        assert events.run(walk=True) == 1
+        assert finished._Walk.rounds == 1
+        events.run()
+    said = [(entry.levelname, entry.getMessage()) for entry in caplog.records if "end_finished." in entry.getMessage()]
+    assert [(level, text.split(":")[0]) for level, text in said] == [("INFO", f"end_finished.found session={child}")]
+
+
 def test_the_walk_waits_for_its_interval(desk: Desk, events: Events) -> None:
     """A woken pass judges the notes alone; the walk runs at its own distance."""
     _parent, child, _ended = _done(desk)
@@ -822,7 +1001,7 @@ INDEXES = {
     "session_child_rested": "state = ANY (ARRAY['idle'::text, 'suspended'::text])",
     "operation_session_finished": "finished_at IS NOT NULL",
     "operation_instruct": "type = 'subagent.instruct'::text",
-    "workvm_assignment_executing": "WHERE executing",
+    "workvm_assignment_in_use": "(executing OR (role = 'browser'::text))",
     "audit_terminal_connect": "action = 'terminal.connect'::text",
     "audit_terminal_close": "action = 'terminal.close'::text",
 }
