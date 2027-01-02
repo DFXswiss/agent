@@ -186,6 +186,10 @@
               }
             ],
             "description": "FLEET-ASSIGNMENT: a work, CI or test VM: what it is assigned to and does now; null for an agent or pool VM; absent from an older hub"
+          },
+          "stand": {
+            "$ref": "../common.json#/$defs/vm_stand",
+            "description": "VM-STAND: an agent or pool VM: what keeps it on the device and what it costs there; absent for a work, CI or test VM and from an older hub"
           }
         },
         "required": [
@@ -1361,6 +1365,17 @@
             }
           ],
           "description": "LISTS-ADMIN: the number of the device among the listed devices of the same name the hub knows (`host_name`, else `name_hint`, without regard to case), the oldest enrolment first; null while its name is its own; absent from an older hub"
+        },
+        "goldens": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/device_goldens"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "VM-STAND: the golden images on the device; null for a device that reported none yet; absent from an older hub"
         }
       },
       "required": [
@@ -1426,7 +1441,8 @@
             "work_starts": {},
             "vm_queue": {},
             "vms_total": {},
-            "name_number": {}
+            "name_number": {},
+            "goldens": {}
           },
           "additionalProperties": false
         },
@@ -1469,10 +1485,83 @@
             "work_starts": {},
             "vm_queue": {},
             "vms_total": {},
-            "name_number": {}
+            "name_number": {},
+            "goldens": {}
           },
           "additionalProperties": false
         }
+      ],
+      "additionalProperties": false
+    },
+    "device_goldens": {
+      "type": "object",
+      "description": "VM-STAND: the golden images on the device as it reported them last (outbox item goldens), each with the listed VMs cloned from it (agent_hub.vmswitch.goldens)",
+      "properties": {
+        "reported_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "$ref": "../common.json#/$defs/version_text"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/golden_state"
+              },
+              "built_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "allocated_bytes": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the written blocks of its disk; null when the device could not measure it"
+              },
+              "kept_by": {
+                "type": "array",
+                "description": "the VMs cloned from it that are still on the device, by ID, at most 20: a retired golden keeps its disk until the last of them is gone",
+                "items": {
+                  "$ref": "../common.json#/$defs/vm_id"
+                },
+                "minItems": 0,
+                "maxItems": 20
+              },
+              "kept_by_total": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "version",
+              "state",
+              "built_at",
+              "allocated_bytes",
+              "kept_by",
+              "kept_by_total"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "reported_at",
+        "items"
       ],
       "additionalProperties": false
     },

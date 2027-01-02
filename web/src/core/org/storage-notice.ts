@@ -54,12 +54,16 @@ const onePerCause = (reasons: readonly HeldReason[]): readonly HeldReason[] => {
   return [...found.values()];
 };
 
+/** The holds of the hub per cause (also `stand.holds` of a VM, `core/platform/vm-stand.ts`), one entry per cause. */
+export const heldReasonsOf = (reasons: readonly unknown[]): readonly HeldReason[] =>
+  onePerCause(reasons.map(reasonOf).filter((item) => item !== null));
+
 const heldOf = (value: unknown): StorageNotice['held_vms'] =>
   isRecord(value) && isCount(value.count) && value.count > 0 && Array.isArray(value.reasons)
     ? {
         count: value.count,
         bytes: isCount(value.bytes) ? value.bytes : null,
-        reasons: onePerCause(value.reasons.map(reasonOf).filter((item) => item !== null)),
+        reasons: heldReasonsOf(value.reasons),
       }
     : null;
 

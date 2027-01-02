@@ -58,6 +58,7 @@ ITEM_BOUNDS = {
     "relay_key": "one per session and boot key its guest named (a start or resume), again after a restart (ADR-538 3a)",
     "central_channel": "one per ARCHIVE_URL of a central executor and daemon start while it acts (ADR-538 4b point 3)",
     "run_usage": "one per placed run with model access, model and flush of the relay at most (ADR-2970)",
+    "goldens": "one per change of the device's golden images: the set, a state or a size in whole GiB (VM-STAND)",
     "operator_quota": "none: only runners of before 2026-12-27 sent it, and the hub drops it (ADR-538)",
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",

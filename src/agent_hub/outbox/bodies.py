@@ -59,6 +59,7 @@ ITEM_KINDS = (
     "relay_key",
     "central_channel",
     "run_usage",
+    "goldens",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -184,6 +185,7 @@ ItemKind = Literal[
     "relay_key",
     "central_channel",
     "run_usage",
+    "goldens",
 ]
 Time = Annotated[
     str,
@@ -426,6 +428,23 @@ class VmStateBody(Strict):
     def _optional(self) -> VmStateBody:
         _absent_not_null(self, ("replaced_by",))
         return self
+
+
+class DeviceGolden(Strict):
+    """One golden image on the device: `built_at` null while it is being built or when the device does not know it,
+    `allocated_bytes` the written blocks of its disk (null: it could not be measured)."""
+
+    version: VersionText
+    state: Literal["building", "ready", "retired"]
+    built_at: Time | None
+    allocated_bytes: Count | None
+
+
+class GoldensBody(Strict):
+    """`goldens`: every golden image on the device, the whole set each time (contracts/changes/VM-STAND.md)."""
+
+    at: Time
+    goldens: Annotated[list[DeviceGolden], Field(max_length=32)]
 
 
 class WrittenHead(Strict):
@@ -1889,6 +1908,7 @@ BODIES: dict[str, type[Strict]] = {
     "relay_key": RelayKeyBody,
     "central_channel": CentralChannelBody,
     "run_usage": RunUsageBody,
+    "goldens": GoldensBody,
 }
 
 

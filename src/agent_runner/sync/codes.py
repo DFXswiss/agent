@@ -142,6 +142,7 @@ ITEM_KINDS = (
     "relay_key",
     "central_channel",
     "run_usage",
+    "goldens",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""
 

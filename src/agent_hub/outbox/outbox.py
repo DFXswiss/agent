@@ -27,6 +27,7 @@ HANDLERS: Mapping[str, Handler] = {
     "event": handlers_event.handle,
     "session_transition": handlers_session.handle,
     "vm_state": handlers_vm.handle,
+    "goldens": handlers_vm.handle_goldens,
     "operation_transition": handlers_operation.handle,
     "metrics": handlers_metrics.handle,
     "job_memory": handlers_job_memory.handle,

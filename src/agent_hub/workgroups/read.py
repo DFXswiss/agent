@@ -9,7 +9,8 @@
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
   on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with
-  what the hub stored of it, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
+  what the hub stored of it, `agent_hub.vmswitch.service.shown`, ADR-093 section 3), and their `stand`: what keeps
+  each on the device and what it costs there, `agent_hub.vmswitch.stand`) and `name_hint` (the
   hardware name its runner proposed, `agent_hub.device.name_hint`; absent while none is known); `members` the users
   with access (active members, not revoked), newest grant first. With `outdated` (LISTS-ADMIN) the answer is what a
   row of the list of workgroups shows: `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first
@@ -27,7 +28,7 @@
   without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
-  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID), `name_hint` (as above) and
+  workgroups the user can read, with workgroup, occupying sessions and `stand` as above, ordered by VM ID), `name_hint` (as above) and
   `host_name` (the host name of a platform device, `agent_hub.device.host_name`, ADR-3033; absent while none is known
   and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule
   E-50): the number of organizations it serves (it joins every organization with platform access by itself; one
@@ -89,6 +90,7 @@ from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
+from agent_hub.vmswitch import stand
 from agent_hub.vmswitch.service import first, shown
 from agent_hub.workgroups import totals
 from agent_hub.workgroups.totals import KINDS, RETIRED
@@ -189,16 +191,29 @@ def host_name_json(stored: str | None) -> dict[str, str]:
 def _vm_rows(
     connection: Connection, where: str, params: tuple[Any, ...], *, prepare: bool | None = None
 ) -> list[tuple[Any, ...]]:
-    """`(device_id, vm_id, wg_id, state, occupying sessions, golden_version, upgrade, upgrade_shown)` of the live VMs
-    matching `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as the answers write them.
-    `prepare`: psycopg's (None: by its threshold)."""
+    """`(device_id, vm_id, wg_id, state, sessions per state, golden_version, upgrade, upgrade_shown, stopped_at, disk)`
+    of the live VMs matching `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as the answers
+    write them, the sessions and the disk as `agent_hub.vmswitch.stand` reads them. `prepare`: psycopg's (None: by its
+    threshold)."""
     return connection.execute(
-        "SELECT v.device_id::text, v.id, v.wg_id::text, v.state, (SELECT count(*) FROM hub.session s"
-        " WHERE s.vm_id = v.id AND s.state = ANY(%s)), v.golden_version, v.upgrade, v.upgrade_shown FROM hub.vm v"
+        f"SELECT v.device_id::text, v.id, v.wg_id::text, v.state, {stand.STATES_SQL.format(vm='v.id')},"
+        f" v.golden_version, v.upgrade, v.upgrade_shown, v.stopped_at, {stand.DISK_SQL.format(vm='v.id')} FROM hub.vm v"
         f" WHERE v.state <> 'deleted' AND v.wg_id IS NOT NULL AND {where} ORDER BY v.id",
-        (list(OCCUPYING), *params),
+        params,
         prepare=prepare,
     ).fetchall()
+
+
+def _vm_json(row: tuple[Any, ...]) -> dict[str, Any]:
+    """What both lists show of a VM of `_vm_rows`: its ID, its state, its occupying sessions and its `stand`."""
+    _device, vm_id, _wg, state, states, golden, upgrade, _derived, stopped_at, disk = row
+    holds = None if upgrade is None else upgrade.get("holds")
+    return {
+        "vm_id": vm_id,
+        "state": state,
+        "sessions": stand.occupying(states),
+        "stand": stand.stand_json(golden, states, stopped_at, holds, outdated=upgrade is not None, disk=disk),
+    }
 
 
 def _total(connection: Connection, listed: str, scope: UUID, name: str = totals.WHOLE) -> dict[str, int]:
@@ -239,15 +254,9 @@ def workgroup(
     assert row is not None
     vms: dict[str, list[dict[str, Any]]] = {}
     where = "v.wg_id = %s" if outdated is None else "v.wg_id = %s AND v.upgrade IS NOT NULL"
-    for device, vm_id, _wg, state, sessions, golden, upgrade, derived in _vm_rows(connection, where, (wg_id,)):
-        vms.setdefault(device, []).append(
-            {
-                "vm_id": vm_id,
-                "state": state,
-                "sessions": int(sessions),
-                "golden_version": golden,
-                "upgrade": shown(upgrade, derived),
-            }
+    for row_vm in _vm_rows(connection, where, (wg_id,)):
+        vms.setdefault(row_vm[0], []).append(
+            {**_vm_json(row_vm), "golden_version": row_vm[5], "upgrade": shown(row_vm[6], row_vm[7])}
         )
     devices = []
     for found in connection.execute(
@@ -460,10 +469,8 @@ def _readable_vms(
         " JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL)"
     )
     vms: dict[str, list[dict[str, Any]]] = {}
-    for device, vm_id, wg, state, sessions, *_switch in _vm_rows(
-        connection, readable, (devices, org_id, user), prepare=False
-    ):
-        vms.setdefault(device, []).append({"vm_id": vm_id, "wg_id": wg, "state": state, "sessions": int(sessions)})
+    for row in _vm_rows(connection, readable, (devices, org_id, user), prepare=False):
+        vms.setdefault(row[0], []).append({**_vm_json(row), "wg_id": row[2]})
     return vms
 
 

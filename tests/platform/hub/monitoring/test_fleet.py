@@ -222,7 +222,10 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         "group": "agent",
         "task_id": None,
         "assignment": None,
+        "stand": vms[agent]["stand"],  # tests/platform/hub/vmswitch/test_stand.py
     }
+    assert vms[agent]["stand"]["sessions"] == {"working": 1}
+    assert [name for name in (WVM, OTHER_WVM, STOPPED_WVM) if "stand" in vms[name]] == []
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
     assert vms[pool]["memory_share"] is None  # no sample: no share
     assert (vms[pool]["kind"], vms[pool]["org_id"], vms[pool]["wg_id"], vms[pool]["sessions"]) == (
@@ -1500,7 +1503,7 @@ def test_a_stop_during_a_step_ends_the_builder_without_its_next_wait(
     builder = fleet_store.Builds(None, datetime.now, lambda connection, now: ({}, []))
     entered, release = threading.Event(), threading.Event()
 
-    def step(kind: fleet_store.Sign) -> tuple[str, float]:
+    def step(kind: fleet_store.Sign, owes: bool) -> tuple[str, float]:
         entered.set()
         release.wait(5.0)
         return outcome, 30.0

@@ -956,6 +956,32 @@ The addendum PR-5608 left these gaps.
 - Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_placed_source.py`, `tests/platform/images/test_workvm_job_end.py`.
 - Like the earlier addenda on resting children it holds for the built state (addendum PR-5806).
 
+## Addendum VM-STAND (2027-01-02): the hub shows what keeps a VM and a golden on a device
+
+### Finding
+A stopped VM with suspended sessions read `sessions: 0` in every answer of the hub.
+That count is the one of the placement: it holds only the sessions that take a place on a VM (`agent_hub.scheduler.load.OCCUPYING`), and a suspended session takes none.
+So a VM that could not be deleted because of its sessions looked like one nobody needed.
+No answer named the golden images of a device either, so a retired one kept for a single VM was not visible outside the device.
+
+### Decision
+1. **`sessions` keeps its meaning, and a second count stands beside it** (`stand.sessions`, `agent_hub.vmswitch.stand`): every bound session that has not ended, per state.
+   Changing `sessions` itself would have changed what the placement and the active work mean.
+2. **One object `stand` in every answer that lists these VMs**: the golden, whether the VM is outdated, the sessions, the time of the stop, the written blocks of the disk and the holds per cause.
+   The holds name no session, since a reader of a device may not read every workgroup on it.
+3. **The hub derives the time of the stop** from the reports it gets (`hub.vm.stopped_at`).
+   A VM stopped before the column came has none, and the hub invents none.
+4. **The device reports its golden images** with the outbox item `goldens`, the whole set when it, a state or a size in GiB changes.
+   It measures and reports only; the hub finds the VMs that keep each (rule E-76).
+   A metric sample would have lost the set while the device is offline, and a heartbeat would have carried it unchanged every time.
+5. **A change reaches the open overview by an event**: the report wakes the build of the stored answer, and its commit sends the frame `platform_fleet` (rule E-105).
+   The poll of the page stays as the safety net.
+6. Nothing is deleted or placed by any of these values.
+
+### Consequences
+- Fields, compatibility and rollout: `contracts/changes/VM-STAND.md`.
+- Tests: `tests/platform/hub/vmswitch/test_stand.py`, `tests/platform/runner/vm/test_golden_report.py`, `web/tests/core/platform/vm-stand.test.ts`.
+
 ## Addendum PR-5806 (2027-01-02): once nothing rests, a switch carries nothing over
 
 ### Finding

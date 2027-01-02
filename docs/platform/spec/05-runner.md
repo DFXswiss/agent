@@ -95,7 +95,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   task exports it as `agent_runner_process_threads`.
   A task that fails because no thread could be started (also as a
   cause) logs `task_failed … reason=threads_exhausted` and `runner.alert threads_exhausted task= threads=`.
-- Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
+- Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `vm-goldens` (§3.6), `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
   their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
@@ -1721,6 +1721,10 @@ The requests taken over are kept in
 `runner.golden_switch_request`, so a request still listed after a restart is no new one.
 Without a request such a VM
 stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
+
+The task `vm-goldens` (`agent_runner.vm.golden_report`) reports the golden images on the device with the outbox item `goldens`: version, state, build time and the written blocks of each.
+Every write of `runner.golden` wakes it, also one of `agent-runner image build`; once a minute it looks for a size that changed by a GiB.
+It reports only while the device state carries `report_goldens`, and it decides nothing from what it measured (rule E-76; ADR-093 addendum VM-STAND).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 

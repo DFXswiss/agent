@@ -60,6 +60,14 @@ and no request counts it (KONZEPT E-101). The same is done after the commit of a
 `fleet.Marks` of the devices after it, in a statement of its own (`CHANGED_SQL`), so of a build and a change that meet
 the later one finds the other: none is lost.
 
+**A reported change at once.** When a device reported another state of a VM or another set of goldens
+(`agent_hub.outbox.handlers_vm.CHANGED`), the builder builds while a reader's span lasts as soon as the newest build began
+`CHANGE_TICK_SECONDS` before, not only with its next renewal (`changed`, `Builds.hurry`), and tells every platform admin
+with the empty frame `FRAME` once a build that began after the change is stored: an open page then reads the answer
+again (rule E-105). However many devices report at once, the builds stay that far apart, one frame each. Without a
+reader nothing is built and nobody is told. The hub that takes the report is the one that serves the readers (one hub
+process per database); beside it the page's own poll stays as the safety net.
+
 **Never a value known to be wrong.** `lay` runs after the commit, so it can fail while the change stands, and it lays
 nothing for the class a device gets with the first hardware name it ever reports (`agent_hub.device.name_hint`: once in
 the life of a device, inside its connection), for a replay of the platform log and for a hub of an earlier release. So
@@ -83,7 +91,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import threading
 import time
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -100,6 +110,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.platform import fleet, fleet_pages
+from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.platform")
 
@@ -111,6 +122,15 @@ OWNER = "platform.fleet_answer"
 """The owner of `LOCK_KEY` in the log line of a failed unlock."""
 TICK_SECONDS = 1.0
 """The builds begin at most once per second, by the database's clock (`CLAIM_SQL`)."""
+CHANGE_TICK_SECONDS = 0.25
+"""The same for a build a device's report asks for while somebody reads (`Builds.hurry`): short enough that the report,
+the build and the page's read end within a second."""
+FRAME = "platform_fleet"
+"""The empty frame that tells the platform admins to read the answer again (module docstring)."""
+READERS_SQL = (
+    "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id"
+)
+"""Everybody who may read the answer, as `READ_SQL` checks it."""
 OUTDATED_SECONDS = 5.0
 """An answer built for a time more than this before the request's is `outdated` in the answer, and logged."""
 KEEP_SECONDS = 20.0
@@ -119,7 +139,7 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
-FORM = 6
+FORM = 7
 """The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
 the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
 an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
@@ -131,7 +151,8 @@ of form 2 also fails on the summary's `usable` once a device changed (contracts/
 stores the numbers the pages show with the index (KONZEPT E-101, `fleet_pages.prepared`), its answer has the fields of
 3; 5 also stores the number of the list of one device and, in `moved`, what an operator changed since the build: a hub
 of form 4 writes no `moved`, so its answer beside an older one would show changes of another build; 6 adds the waiting
-operations of a device (`operations_waiting`, contracts/changes/DEVICE-OPERATIONS-WAITING.md)."""
+operations of a device (`operations_waiting`, contracts/changes/DEVICE-OPERATIONS-WAITING.md); 7 adds what keeps a VM on
+its device (`stand`) and the goldens of a device (contracts/changes/VM-STAND.md)."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
@@ -416,6 +437,9 @@ class Builds:
         self._stepping = False
         self._kept_until = 0.0
         self._woken = asyncio.Event()
+        self._hurried = asyncio.Event()
+        # the reported changes so far and how many of them a stored build holds and the readers were told of
+        self._changes = self._told = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         # one thread of its own, started with the first step: a build never waits for nor takes a thread of the
         # requests (`agent_hub.http.timing.TimedExecutor`), and its statements count under `task fleet_answer`
@@ -451,6 +475,22 @@ class Builds:
         """Whether the span of the last read lasts (`KEEP_SECONDS`)."""
         return time.monotonic() < self._kept_until
 
+    def hurry(self) -> None:
+        """A device reported a change, which is committed: while the span of the last read lasts, a build is due at once
+        and the readers are told of it (module docstring). Callable from any thread."""
+        loop = self._loop
+        if self.keeping() and loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self._changed)
+
+    def _changed(self) -> None:
+        self._changes += 1
+        self._hurried.set()
+        self._signed()
+
+    def _owes(self) -> bool:
+        """A reported change is in no stored build yet, and somebody reads."""
+        return self._changes > self._told and self.keeping()
+
     def _signed(self) -> None:
         self._asked = True
         self._woken.set()
@@ -483,11 +523,14 @@ class Builds:
             if delay > 0:
                 await asyncio.sleep(delay)
                 continue
-            signed, self._asked = self._asked, False
+            owes, changes = self._owes(), self._changes
+            signed, self._asked = self._asked or owes, False
             kind: Sign = "read" if signed else "renew" if self.keeping() else "none"
             self._stepping = True
             try:
-                outcome, wait = await loop.run_in_executor(self._worker, self._owned_step, kind)
+                outcome, wait = await loop.run_in_executor(self._worker, self._owned_step, kind, owes)
+                if outcome == "built":  # it began after these changes, so it holds them
+                    self._told = changes
             except Exception:
                 LOG.error("fleet: a build of the answer failed; readers get the answer stored before", exc_info=True)
                 outcome, wait = "failed", TICK_SECONDS
@@ -497,7 +540,7 @@ class Builds:
             if outcome in ("built", "again") or self._stopped:
                 continue
             if outcome == "wait":
-                await asyncio.sleep(wait)
+                await self._spaced(wait, owes)
                 continue
             if outcome == "fresh":
                 await self._pause(wait)
@@ -509,6 +552,18 @@ class Builds:
             if not self._asked and not self.keeping():  # nothing on the event loop between this check and the end
                 return
 
+    async def _spaced(self, seconds: float, owes: bool) -> None:
+        """Wait `seconds` until the next build may begin; a change reported meanwhile ends the wait, since its build may
+        begin earlier (`owes`: the wait is already the one of such a build)."""
+        if owes:
+            await asyncio.sleep(seconds)
+            return
+        if self._owes():  # reported while the step ran
+            return
+        self._hurried.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._hurried.wait(), seconds)
+
     async def _pause(self, seconds: float) -> None:
         """Wait `seconds` for the next renewal, at most until the span ends; a read (`ask`) or `idle` ends it early."""
         left = min(seconds, self._kept_until - time.monotonic())
@@ -518,9 +573,10 @@ class Builds:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._woken.wait(), left)
 
-    def _step(self, kind: Sign) -> tuple[str, float]:
+    def _step(self, kind: Sign, owes: bool = False) -> tuple[str, float]:
         """One step of the builder on a pooled connection (on its worker thread): the sign of a read or of the start,
-        or a renewal while the span lasts, then under the lock the claim and the build; `built`, `wait` (the seconds),
+        or a renewal while the span lasts, then under the lock the claim and the build, which comes sooner and tells the
+        readers when it `owes` them a reported change (`hurry`); `built`, `wait` (the seconds),
         `fresh` (a renewal found the newest build younger than `REFRESH_SECONDS`: the seconds until it is that old),
         `busy` (another process holds the lock), `failed` (the unlock failed after a claim that found no row:
         `advisory.unlock` closed the connection, so the lock ended with it, and the next step comes after
@@ -540,9 +596,12 @@ class Builds:
                 if locked is None or not locked[0]:
                     return "busy", TICK_SECONDS
                 try:
-                    found = connection.execute(CLAIM_SQL, {"tick": TICK_SECONDS}).fetchone()
+                    tick = CHANGE_TICK_SECONDS if owes else TICK_SECONDS
+                    found = connection.execute(CLAIM_SQL, {"tick": tick}).fetchone()
                     if found is not None and found[0]:
                         self._built(connection)
+                        if owes:
+                            _tell(connection)
                         return "built", 0.0
                     if found is not None:
                         return "wait", float(found[1])
@@ -578,12 +637,34 @@ class Builds:
         self.stored = began
 
 
+def _tell(connection: Any) -> None:
+    """Tell every platform admin to read the answer again (`FRAME`); the frame names nothing."""
+    for row in connection.execute(READERS_SQL, (list(fleet.ADMIN_ROLES),)).fetchall():
+        publish(Audience("user", row[0]), FRAME, {})
+
+
+_BUILDERS: weakref.WeakSet[Builds] = weakref.WeakSet()
+"""The builders of the apps of this process (one; several only in tests), for `changed`."""
+_BUILDERS_LOCK = threading.Lock()
+
+
 def builds_of(state: Any, pool: Any, clock: Callable[[], datetime], build: Build) -> Builds:
     """The builder of the app whose `state` this is (`app.state`), made on first use."""
     builds = getattr(state, "fleet_builds", None)
     if builds is None:
         builds = state.fleet_builds = Builds(pool, clock, build, copies_of(state))
+        with _BUILDERS_LOCK:
+            _BUILDERS.add(builds)
     return builds
+
+
+def changed() -> None:
+    """A device reported a change the answer shows, after its commit (`agent_hub.platform.signals`): `Builds.hurry` of
+    the builders of this process."""
+    with _BUILDERS_LOCK:
+        builders = list(_BUILDERS)
+    for builder in builders:
+        builder.hurry()
 
 
 def copies_of(state: Any) -> Copies:

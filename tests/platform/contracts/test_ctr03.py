@@ -51,6 +51,7 @@ SPEC_SSE_FRAMES = (
     " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
+    " platform_fleet"  # contracts/changes/VM-STAND.md: the stored overview holds a VM's or a golden's new state
     " attention_orgs"  # contracts/changes/LISTS-ELSEWHERE.md: the numbers of the person's organizations changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
     " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed

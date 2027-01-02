@@ -6998,6 +6998,8 @@ covers that.
   - Items: none - carries out the golden's own steps in a chroot of a build VM, in a fixed order, for a build the hub places (ML-05); called by nothing yet
 - Module: `src/agent_runner/vm/golden_cleanup.py`
   - Items: VM-36
+- Module: `src/agent_runner/vm/golden_report.py`
+  - Items: none - measures the golden images on the device and reports them to the hub, which finds what keeps each (rule E-76); decides nothing
 - Module: `src/agent_runner/vm/golden_switch.py`
   - Items: VM-32, VM-33, VM-34, VM-35
 - Module: `src/agent_runner/vm/guest_hub.py`

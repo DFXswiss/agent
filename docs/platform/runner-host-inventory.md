@@ -24,8 +24,9 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
-| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 46 asyncio tasks in the runner process: 38 of `execution.json`, 8 of P8 to P12 | by class, next rows |
-| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `mac`, `workvm` and `workvm_` with `guard`, `health`, `disk`, `placed`, `proof` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 47 asyncio tasks in the runner process: 39 of `execution.json`, 8 of P8 to P12 | by class, next rows |
+| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `vm-goldens` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Further tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `mac`, `workvm` and `workvm_` with `guard`, `health`, `disk`, `placed`, `proof` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 17 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |

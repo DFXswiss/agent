@@ -6483,6 +6483,95 @@
       ],
       "additionalProperties": false
     },
+    "vm_stand": {
+      "type": "object",
+      "description": "VM-STAND: what keeps a workgroup VM on its device and what it costs there (agent_hub.vmswitch.stand): the golden it was cloned from, whether the device reported it as outdated, every bound session that has not ended per state - also the suspended ones, which take no place on the VM and are left out of its `sessions` -, since when it is stopped, the written blocks of its disk and what holds it on its golden",
+      "properties": {
+        "golden_version": {
+          "$ref": "#/$defs/version_text"
+        },
+        "outdated": {
+          "type": "boolean",
+          "description": "the device has a newer golden and reported that the VM waits for or is at the switch to it (upgrade is set)"
+        },
+        "sessions": {
+          "type": "object",
+          "description": "the number of bound sessions per state, only states with at least one; empty without a session",
+          "propertyNames": {
+            "$ref": "#/$defs/session_state"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/positive"
+          }
+        },
+        "stopped_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the device time of the report that brought the VM to stopped; null in every other state and for a VM stopped before the hub kept it"
+        },
+        "disk_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the written blocks of the VM's disk by its newest sample; the VM shares blocks with its golden, so its deletion gives back at most that much; null while none is measured"
+        },
+        "holds": {
+          "type": "array",
+          "description": "per cause how many holds keep the VM and since when the oldest stands, the oldest cause first; no session is named",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/vm_upgrade_hold_reason"
+              },
+              "count": {
+                "$ref": "#/$defs/positive"
+              },
+              "since": {
+                "$ref": "#/$defs/time"
+              }
+            },
+            "required": [
+              "reason",
+              "count",
+              "since"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "golden_version",
+        "outdated",
+        "sessions",
+        "stopped_at",
+        "disk_used_bytes",
+        "holds"
+      ],
+      "additionalProperties": false
+    },
+    "golden_state": {
+      "type": "string",
+      "description": "building: being built, ready: new VMs are cloned from it, retired: replaced by a newer one and kept until the last VM cloned from it is gone (ADR-093 section 1)",
+      "enum": [
+        "building",
+        "ready",
+        "retired"
+      ]
+    },
     "agent_profile_name": {
       "type": "string",
       "description": "name of a rights profile: a built-in role or an own profile of an organization or a workgroup (ADR-094 section 2)",

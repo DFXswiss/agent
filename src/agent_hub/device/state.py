@@ -77,6 +77,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "vm_switch": list,
     "vm_switch_at": dict,  # HOT-24: the hub's time of each request of `vm_switch`
     "vm_upgrade_version": lambda: OMIT,  # HOT-24: always provided by `vmswitch` (2: `checkpoint_impossible` known)
+    "report_goldens": lambda: OMIT,  # VM-STAND: always provided by `vmswitch` (the outbox item `goldens` is accepted)
     "agent_profiles": lambda: OMIT,
     "task_modes": lambda: OMIT,
     "monitor": lambda: OMIT,  # ADR-940: always provided by the monitor area (`agent_hub.monitor`)

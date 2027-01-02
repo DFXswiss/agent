@@ -15,7 +15,8 @@
     ["switch_requested_at", "timestamp with time zone"],
     ["switch_requested_by", "uuid"],
     ["taken_at", "timestamp with time zone"],
-    ["upgrade_shown", "jsonb"]
+    ["upgrade_shown", "jsonb"],
+    ["stopped_at", "timestamp with time zone"]
   ],
   "closed": [
     ["state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]]
@@ -31,7 +32,8 @@
     "columns": [
       "0035 (KOR-70, ADR-093): the switch to the newest golden",
       "20261220024000_vm_taken_at (#1855): when the VM got its workgroup",
-      "20261229181000_vm_upgrade_shown (KONZEPT E-101): what the hub derives from the reported switch status"
+      "20261229181000_vm_upgrade_shown (KONZEPT E-101): what the hub derives from the reported switch status",
+      "20270102161000_vm_stopped_at (ADR-093): since when the VM is stopped"
     ],
     "triggers": [
       "what the pages show of the reported switch status, derived when it is written, for every writer (migration",

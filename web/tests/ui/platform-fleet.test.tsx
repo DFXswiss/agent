@@ -4613,6 +4613,122 @@ describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', 
   });
 });
 
+describe('platform overview: what keeps a VM and a golden image on a device (VM-STAND)', () => {
+  const STAND = {
+    golden_version: '2026.12.20-1',
+    outdated: true,
+    sessions: { suspended: 3 },
+    stopped_at: '2026-12-28T09:30:00.000Z',
+    disk_used_bytes: 40 * GIB,
+    holds: [{ reason: 'subagent', count: 2, since: '2026-12-28T10:00:00.000Z' }],
+  };
+  const KEPT = 'vm-00000001';
+  const GOLDENS = {
+    reported_at: '2027-01-02T15:58:00.000Z',
+    items: [
+      {
+        version: '2027.01.02-1',
+        state: 'ready',
+        built_at: '2027-01-02T04:00:00.000Z',
+        allocated_bytes: 12 * GIB,
+        kept_by: [],
+        kept_by_total: 0,
+      },
+      {
+        version: '2026.12.20-1',
+        state: 'retired',
+        built_at: '2026-12-20T04:00:00.000Z',
+        allocated_bytes: 11 * GIB,
+        kept_by: [KEPT],
+        kept_by_total: 1,
+      },
+    ],
+  };
+  const stopped = (stand: unknown) =>
+    vmJson(KEPT, { state: 'stopped', sessions: 0, group: 'stopped', latest: null, stand });
+  const answer = (w: OrgWorld, stand: unknown, goldens: unknown) =>
+    fleetBody(w, {
+      devices: [deviceJson({ goldens, group_counts: { ...NO_GROUPS, stopped: 1 } })],
+      vms: [stopped(stand)],
+    });
+
+  it('names the suspended sessions, the image, the disk and the holds of a stopped VM, and the images of the device', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w, STAND, GOLDENS));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    openGroup('stopped');
+    const vm = screen.getByTestId('platform-fleet.vm');
+    expect(within(vm).getByTestId('platform-fleet.vm.outdated')).toHaveTextContent('Older image');
+    openValues(vm);
+    expect(within(vm).getByTestId('platform-fleet.vm.sessions')).toHaveTextContent('Suspended: 3');
+    expect(within(vm).getByTestId('platform-fleet.vm.golden')).toHaveTextContent('2026.12.20-1');
+    expect(within(vm).getByTestId('platform-fleet.vm.disk-used')).toHaveTextContent('40 GiB');
+    expect(within(vm).getByTestId('platform-fleet.vm.stopped-at.time')).toBeVisible();
+    expect(within(vm).getByTestId('platform-fleet.vm.hold')).toHaveTextContent(/^Subagent not ended: 2 · oldest since ./);
+
+    openDeviceValues();
+    const images = screen.getAllByTestId('platform-fleet.golden');
+    expect(images.map((item) => item.dataset.state)).toEqual(['ready', 'retired']);
+    expect(images[0]).toHaveTextContent('0 VMs copied from it');
+    expect(images[1]).toHaveTextContent('Disk: 11 GiB');
+    expect(images[1]).toHaveTextContent('1 VM copied from it');
+    // the VM that keeps it is named with the copy control of its ID, never by the ID itself
+    expect(within(images[1]!).getAllByTestId(/^platform-fleet\.golden\.vm/).length).toBeGreaterThan(0);
+    expect(images[1]!.textContent).not.toContain(KEPT);
+  });
+
+  it('keeps the count of an older hub and shows no image section then', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w, undefined, undefined));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    openGroup('stopped');
+    const vm = screen.getByTestId('platform-fleet.vm');
+    openValues(vm);
+    expect(within(vm).getByTestId('platform-fleet.vm.sessions')).toHaveTextContent('0');
+    expect(within(vm).queryByTestId('platform-fleet.vm.golden')).toBeNull();
+    openDeviceValues();
+    expect(screen.queryByTestId('platform-fleet.device.goldens')).toBeNull();
+  });
+
+  it('reads again on the frame of a changed VM, without the poll, and not while the page is hidden', async () => {
+    const w = await adminWorld();
+    let stand = { ...STAND, sessions: { working: 1 } as Record<string, number> };
+    w.client.on(GET, () => answer(w, stand, GOLDENS));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    openGroup('stopped');
+    openValues(screen.getByTestId('platform-fleet.vm'));
+    const before = w.client.of(GET).length;
+    stand = STAND;
+    act(() => {
+      applyFrame(w.store, 'platform_fleet', {}, 0);
+    });
+    await waitFor(() => expect(screen.getByTestId('platform-fleet.vm.sessions')).toHaveTextContent('Suspended: 3'));
+    expect(w.client.of(GET)).toHaveLength(before + 1);
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      applyFrame(w.store, 'platform_fleet', {}, 0);
+    });
+    expect(w.client.of(GET)).toHaveLength(before + 1);
+    hidden.mockRestore();
+  });
+
+  it('speaks German', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w, STAND, GOLDENS));
+    mount(w, at, `/platform/fleet/${DEVICE}`, {}, 'de');
+    await screen.findByTestId('platform-fleet.device');
+    openGroup('stopped');
+    const vm = screen.getByTestId('platform-fleet.vm');
+    openValues(vm);
+    expect(within(vm).getByTestId('platform-fleet.vm.sessions')).toHaveTextContent('Pausiert: 3');
+    openDeviceValues();
+    expect(screen.getByTestId('platform-fleet.device.goldens')).toHaveTextContent('VM-Images auf diesem Gerät');
+  });
+});
+
 describe('platform overview: the installed hardware in the information of the device list', () => {
   /** The hub's sums of the listed devices: not every device reported its CPUs and its RAM, two of three a disk. */
   const TOTAL = {

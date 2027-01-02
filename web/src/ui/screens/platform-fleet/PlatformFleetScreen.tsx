@@ -22,7 +22,9 @@
 //   (`runner.vm_broken`) –, each group closed unless it needs attention, with a filter by state; it reads the device
 //   and the first VMs of each group alone (`deviceTarget`), and the search over the VMs is on their list page. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
-//   its sessions or, for a work VM, its session. A group shows its first `VM_FIRST` VMs with "Show all {n}";
+//   its sessions per state with what keeps it on the device and what it costs there (`VmStand.tsx`) or, for a work VM,
+//   its session. A group shows its first `VM_FIRST` VMs with "Show all {n}"; the device's further values also name
+//   its golden images with the VMs that keep each;
 // - `/platform/fleet/:device/orgs` (`PlatformFleetOrgsScreen`), the organizations one device serves (`?part=orgs`);
 // - `/platform/fleet/:device/vms` (`PlatformFleetVmsScreen`), the VMs of one device, read from the hub page by page
 //   (`?part=vms`) under the group and the state chosen, with the same search and the same row.
@@ -176,7 +178,8 @@ import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
 import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
-import { POLL_MS, useBuiltRead, useFleet } from './useFleet';
+import { POLL_MS, useBuiltRead, useFleet, useFleetPulse } from './useFleet';
+import { Goldens, VmStandValues } from './VmStand';
 
 /** The overview is read again this often while the page is visible (`useFleet.ts`). */
 export { POLL_MS };
@@ -1573,6 +1576,9 @@ function VmRow({ item }: RowProps<VmItem>) {
         code={vm.state}
         testId="platform-fleet.vm.state"
       />
+      {vm.stand?.outdated === true && (
+        <StateLabel label={t('platform-fleet.vm.outdated')} tone="warn" testId="platform-fleet.vm.outdated" />
+      )}
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
       <Assignment vm={vm} pull={pullOf(fleet, vm)} />
@@ -1617,7 +1623,11 @@ function VmRow({ item }: RowProps<VmItem>) {
               <NameWithId name={t('platform-fleet.wg.unnamed')} id={vm.wg_id} testId="platform-fleet.vm.wg.name" />
             )}
           </Metric>
-          {vm.session_id === null ? (
+          {/* every bound session per state, what the VM costs and what holds it; an older hub names only the number of
+              sessions that take a place on it */}
+          {vm.stand != null ? (
+            <VmStandValues stand={vm.stand} />
+          ) : vm.session_id === null ? (
             <Metric label={t('platform-fleet.vm.sessions')} testId="platform-fleet.vm.sessions">
               {orNone(vm.sessions, units.number)}
             </Metric>
@@ -2092,6 +2102,7 @@ function DeviceDetail(
             </Metric>
           </dl>
           <VmRoom device={device} />
+          <Goldens goldens={device.goldens} />
         </Disclosure>
       </section>
       {/* scheduling, apart from the host values above (08-monitoring.md sections 1.2 and 4.3) */}
@@ -2359,6 +2370,7 @@ export function PlatformFleetVmsScreen() {
   );
   const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
+  useFleetPulse(() => setTurn((value) => value + 1));
   const { rows, code } = list;
   const items = useMemo(
     () => (rows ?? []).map((row): VmItem => ({ vm: row.vm, fleet: row.source, names })),

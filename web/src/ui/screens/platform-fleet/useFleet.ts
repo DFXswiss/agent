@@ -20,6 +20,8 @@
 //   changes nothing and reads nothing.
 // - After each new round of the live channel (`connection.round`: a reconnect, a resync) it reads at once and, since
 //   that answer may have been built before what the page missed, once more after `REBUILT_MS`.
+// - On every frame `platform_fleet` it reads at once (`useFleetPulse`): a device reported another state of a VM or other
+//   golden images, and the hub's stored answer holds it (rule E-105); the poll is the safety net beside it.
 // One timer for such a read at a time, none while the page is hidden; the poll skips its read while such a read is
 // scheduled (it comes within `POLL_MS`) and while a younger read is still out, and a page shown again reads at once
 // in place of the scheduled one; an answer older than the one shown is dropped, and nothing changes after the page is
@@ -96,9 +98,28 @@ function notCurrent(fleet: Fleet | null): Fleet | null {
   return { ...fleet, outdated: true };
 }
 
+/** Calls `reload` on every frame `platform_fleet` (`core/store/slices/platformFleet.ts`) while the page is visible: the
+ *  hub's stored answer holds what a device reported. A hidden page reads when it is shown again. */
+export function useFleetPulse(reload: () => void): void {
+  const { app } = useAppEnv();
+  const pulses = useStore((state) => state.platformFleet.pulses, app.store);
+  const seen = useRef(pulses);
+  const latest = useRef(reload);
+  useEffect(() => {
+    latest.current = reload;
+  });
+  useEffect(() => {
+    if (seen.current === pulses) return;
+    seen.current = pulses;
+    if (document.visibilityState !== 'hidden') latest.current();
+  }, [pulses]);
+}
+
 /** The overview, read as the module comment says. */
 export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded {
   const { app } = useAppEnv();
+  const reread = useRef<(() => void) | null>(null);
+  useFleetPulse(() => reread.current?.());
   const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null, asked: null });
   const round = useStore((state) => state.connection.round, app.store);
   const opened = useRef(round);
@@ -195,10 +216,12 @@ export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded
       resumed = started;
     };
     read();
+    reread.current = read;
     const interval = setInterval(poll, POLL_MS);
     document.addEventListener('visibilitychange', shown);
     return () => {
       alive = false;
+      reread.current = null;
       cancel();
       clearInterval(interval);
       document.removeEventListener('visibilitychange', shown);

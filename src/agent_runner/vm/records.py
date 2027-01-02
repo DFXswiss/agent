@@ -291,6 +291,15 @@ async def golden_names(db: Any) -> dict[str, str]:
     return {str(row["version"]): str(row["lima_name"]) for row in rows}
 
 
+async def goldens(db: Any) -> list[dict[str, Any]]:
+    """Every golden with its state and build time, one that is being built first, then the newest
+    (`vm.golden_report`)."""
+    return await _rows(
+        db,
+        "SELECT version, lima_name, state, built_at FROM runner.golden ORDER BY built_at DESC NULLS FIRST, version",
+    )
+
+
 async def disk_of(db: Any, vm_id: str) -> int:
     """The disk of an existing VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); the caller read
     the row under the slot lock (`VmManager._restart_disk`), and the store deletes no row."""
