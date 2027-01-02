@@ -1582,6 +1582,17 @@ def test_a_file_of_a_topic_touches_its_runs(committed: Any, file: str, runs: set
     assert found.central == ([] if runs else [file])
 
 
+def test_a_change_of_the_hand_off_touches_the_run_that_counts_its_statements(committed: Any) -> None:
+    """These tests reach the hand-off through the webhook route and import nothing of it, so no entry of `code` can name
+    them: they lie in the run of its topic (#4884 added a statement, and no run it touched held them)."""
+    file = "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py"
+    source = (ROOT / file).read_text(encoding="utf-8")
+    counting = {test.name for test in heavy.pytest_tests(source, file) if "::test_the_relay_" in test.name}
+    assert len(counting) == 2
+    [touched] = heavy.touched(committed, ["src/agent_hub/pulls/handoff.py"]).runs
+    assert {committed.run_of(name) for name in counting} == {touched}
+
+
 def marked(source: str, marker: str) -> Callable[[str], bool]:
     """Whether a test of this pytest source, by its name without the file, has the marker."""
     body = ast.parse(source).body
