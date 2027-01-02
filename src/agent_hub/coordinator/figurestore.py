@@ -733,8 +733,8 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[_Kept])
     may have been running at it (`_EARLIER_RUNS`), so it is unknown how the check stood. So it is when the newest
     one stood then but its workflow or the row's is not known: it may be the run of another workflow. Neither matters
     where that one failed and so did every newer run of the name (`_failed`): whichever counted then, it was red.
-    Without one that stood then the check did not exist yet if the row is younger than the merge, else that is unknown
-    too."""
+    Without one that stood then the check did not exist yet only if the row is younger than the merge and no run came
+    before the row's: an earlier one last seen after the merge may have been running at it. Else that is unknown too."""
     late = [one for one in kept if one.began is not None and one.began > merged and one.source != figures.SINGLE]
     if not late:
         return []
@@ -754,7 +754,7 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[_Kept])
         stood = next((past for past in same if past.seen <= merged), None)
         unknown = _unknown(row, name, one.workflow, one.number, kind, source=one.source)
         if stood is None:
-            checks += [unknown] if one.since <= merged else []
+            checks += [unknown] if same or one.since <= merged else []
             continue
         sure = stood is same[0] and nobody not in (of, stood.of)
         if sure or all(_failed(past, merged) for past in before[: before.index(stood) + 1]):

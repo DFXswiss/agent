@@ -286,6 +286,39 @@ def test_a_run_of_which_the_hub_knows_more_than_its_end(
         assert _verdict([ended, ended._replace(**later, since=END)]) == judged, who
 
 
+@pytest.mark.parametrize("state", ["success", "failure"])
+@pytest.mark.parametrize("last", ["the end", "the queued one"])
+@pytest.mark.parametrize("who", ["other", "own"])
+@pytest.mark.parametrize("queued", ["mirror", "own row"])
+def test_a_later_time_of_a_queued_run_alone_does_not_prove_that_it_was_opened_again(
+    queued: str, who: str, last: str, state: str
+) -> None:
+    """One source keeps the end of the run, the other one the run queued with the later time of its check suite, and the
+    hub read either of the two last, both before the merge. So both ways are judged, and a red end fails in each. Red
+    before: the queued row counted as proof, so a green run failed."""
+    app, slug = Entry("check_run", state, END, who).app
+    first, second = NEXT + timedelta(minutes=1), NEXT + timedelta(minutes=2)
+    read, seen = (second, first) if last == "the end" else (first, second)
+    ended = _run(8, state, END, received=read, app=app, slug=slug)
+    waits = _run(8, None, NEXT, received=seen, app=app, slug=slug)
+    if queued == "mirror":
+        ended = ended._replace(since=END)
+    else:
+        waits = waits._replace(since=END)
+    assert _verdict([ended, waits]) == (None if state == "success" else atmerge.FAILURE)
+
+
+@pytest.mark.parametrize("who", ["other", "own"])
+@pytest.mark.parametrize("proof", [{"at": OPENED, "since": END}, {"at": NEXT, "started": NEXT, "since": END}])
+def test_a_run_opened_again_is_unfinished_whichever_row_the_hub_read_last(proof: dict[str, Any], who: str) -> None:
+    """The hub's own time of a run opened again, or a start after the end, is the proof the time of a suite is not."""
+    app, slug = Entry("check_run", "success", END, who).app
+    for read, seen in ((1, 2), (2, 1)):
+        ended = _run(8, "success", END, received=NEXT + timedelta(minutes=read), app=app, slug=slug)
+        again = _run(8, None, NEXT, received=NEXT + timedelta(minutes=seen), app=app, slug=slug)
+        assert _verdict([ended, again._replace(**proof)]) == atmerge.FAILURE, (read, seen)
+
+
 @pytest.mark.parametrize(("entries", "judged"), [(True, None), (False, atmerge.FAILURE)])
 def test_without_the_identity_of_the_app_only_a_missing_aggregate_is_known(
     monkeypatch: pytest.MonkeyPatch, entries: bool, judged: str | None

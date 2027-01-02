@@ -24,6 +24,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.ghmirror import projector
 from agent_hub.pulls import result_rows
+from agent_hub.pulls.sync import TICK
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator import test_atmerge
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -541,6 +542,35 @@ def test_a_run_between_that_ended_after_the_merge_leaves_the_check_unknown(
     _check(ops, repo, SECOND, at(113), at(115), kept=at(81), kind=kind, id=9)
     for number, seen in ((7, 95), (8, between), (9, 115)):
         _mirrored(ops, kind, number, "success", at(seen))
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+@pytest.mark.parametrize(
+    ("workflow", "judged"),
+    [
+        ("ci", "not_stored"),
+        (None, "not_stored"),  # it may be of the same workflow
+        ("other", []),  # no run of this one came before, so the check did not exist yet
+    ],
+)
+def test_a_younger_row_does_not_hide_an_earlier_run_last_seen_after_the_merge(
+    ops: Ops, workflow: str | None, conclusion: str, judged: Any
+) -> None:
+    """The merge is of 110 minutes. The hub has its row since 114, of a run begun at 113; the run before it was last
+    seen at 112, so it may have been running at the merge. Another check was green. Red before: the check counted as
+    one that did not exist yet, and the merge was judged."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+
+    def at(minutes: int) -> datetime:
+        return since + timedelta(minutes=minutes)
+
+    _mirrored(ops, "check_run", 7, conclusion, at(112), workflow=workflow)
+    _check(ops, repo, SECOND, at(113), at(115), kept=at(114), id=9)
+    _check(ops, repo, SECOND, at(90), at(95), id=3, name="lint")
     assert _judged(ops, task) == judged
 
 
@@ -1777,22 +1807,25 @@ def test_a_light_run_of_another_pull_request_is_none_of_this_one(
 @pytest.mark.parametrize(
     ("updated", "read", "judged"),
     [
-        (96, 100, [["checks"]]),  # the hub knew it open again before the merge
+        (None, 100, [["checks"]]),  # the hub knew it open again before the merge
+        (96, 100, "not_stored"),  # a later time without the hub's mark may be the one of its check suite
         (96, 115, "not_stored"),  # read only after it: nobody knows when it was opened
         (90, 92, []),  # the hub's own row is the older state
     ],
 )
 def test_a_foreign_run_opened_again_before_the_merge_was_unfinished_at_it(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, updated: int, read: int, judged: Any
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, updated: int | None, read: int, judged: Any
 ) -> None:
     """A run `agent/ci` of another App beside the proven green aggregate: the mirror keeps its green end of 95 minutes,
-    the hub's own row names it unfinished, `updated` just after that end. Red before: each passed."""
+    the hub's own row names it unfinished, `updated` at that minute, or None with the time the hub gives a run opened
+    again (`TICK` after that end). Red before: each passed."""
     task, repo, since = _platform(ops, monkeypatch)
     _facts(ops, repo, since + timedelta(minutes=105))
     _reported(ops, "status", 5, "success", since + timedelta(minutes=100), account=CONTROLLER)
     end, began = since + timedelta(minutes=95), since + timedelta(minutes=90)
     _reported(ops, "check_run", 20, "success", end, account="invented-app", app=APP_ID + 1)
-    times = {"updated": since + timedelta(minutes=updated), "read": since + timedelta(minutes=read)}
+    known = end + TICK if updated is None else since + timedelta(minutes=updated)
+    times = {"updated": known, "read": since + timedelta(minutes=read)}
     _check(ops, repo, SECOND, began, None, id=20, name="agent/ci", workflow="", **times)
     assert _judged(ops, task) == judged
 

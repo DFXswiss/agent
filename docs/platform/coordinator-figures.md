@@ -42,7 +42,10 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`, unless the other task wrote a further step within the 2 hours.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
-  A delivery without them belongs to the last job the task ordered without a number, because that job names its head.
+  A delivery without them belongs to a job no session had got yet: to the last one the task ordered without a number, because that job names its head, else to the newest one ordered with its number.
+  A job whose pull request is in the step the delivery names goes before every other one, and the end of a pull request ends its job.
+  Where no job waits, such a delivery belongs to the last job ordered without a number.
+  Where jobs of several pull requests wait in the same step, nothing in the row tells them apart, so it still counts for the one ordered without a number.
   Any other such row of a task that handed the pull request with its highest number over still counts for that one, because nothing in the row tells them apart.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
   A head none of the pull requests in the period had is of the one that is older than the period, if there is one.
@@ -89,6 +92,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
   The hub keeps no time a check run of an earlier attempt began: one that ended after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
+  That holds also where the hub first kept the check only after the merge.
   Where every run before it was red too, the check was red or unfinished either way; a run of another App proves that only when it ended before the merge, because an App may end its run a second time.
   A run replaces only one of its own workflow: while the hub does not know the workflow of one of two runs of a name, and the verdict depends on it, it is unknown how that check stood.
   The same holds while each light workflow without a green run may be the one of a green run whose workflow the hub does not know; each such run stands for one workflow alone.
@@ -108,6 +112,8 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Of the same second, a status of each may be the newer one, so both orders are judged.
   A run the hub knew as unfinished before the merge was unfinished at it.
   So was a run that had ended and was opened again under its ID before the merge; while nothing says when it was opened again, both ways are judged.
+  Only a start after the end, or the time the hub itself gives such a run, proves that it was opened again.
+  A later time of an unfinished run alone may be that of its check suite, whichever of the two the hub read last, so both ways are judged then too.
   One the hub learned of later, that began before the merge and ended after it, may not have been there yet, because the controller may create a run later than the start it names.
   When a run was read or its check suite last changed is no start of it: one without a known start may have begun at any time.
   A run of the controller that a clearly newer green status of its own left behind is no check of the head, as in the live decision.

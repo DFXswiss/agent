@@ -927,6 +927,49 @@ def test_a_delivery_without_a_number_belongs_to_the_job_before_and_no_other_row_
     assert not [item for item in items if item["kind"] == "doubled"]
 
 
+THIRD = "c" * 40
+"""The head of number 50 in the test below."""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lost"),
+    [
+        # the task handed 50 over, without a job or with one a session had got, so the delivery names no number
+        ((), (), []),
+        ((Step(at(5), "review_1", "review_1", THIRD), Step(at(6), "review_1", delivery=True)), (), []),
+        # with a job nobody had got: the step of the delivery, or the end of 50, tells that it is of 41
+        ((Step(at(5), "checks", "rerun", THIRD),), (), [50]),
+        ((Step(at(5), "review_1", "review_1", THIRD), Step(at(11), machine.CLOSED)), (), []),
+        # both jobs reach the session in one prompt: the row without a number is of 50, the newest one
+        ((Step(at(5), "review_1", "review_1", THIRD),), (Step(at(12), "review_1", delivery=True, number=41),), []),
+    ],
+    ids=["no job", "a delivered one", "one of another step", "one that ended", "one in the same prompt"],
+)
+def test_a_delivery_without_a_number_may_be_of_a_job_ordered_with_one(
+    before: tuple[Step, ...], after: tuple[Step, ...], lost: list[int]
+) -> None:
+    """Number 41 gets its job while 50 is the newest one, and the same job again 18 minutes after the delivery. Red
+    before: the delivery counted for 50, so the second job was doubled and not repeated."""
+    known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
+    low = _led_pull(**known)
+    high = _led_pull(**known, name="invented-org/invented-core#50", number=50, created=at(1), head=THIRD)
+    steps = (
+        *before,
+        Step(at(10), "review_1", "review_1", SECOND, number=41),
+        Step(at(12), "review_1", delivery=True),
+        *after,
+        Step(at(30), "review_1", "review_1", SECOND, number=41),
+        Step(at(31), "review_1", delivery=True, number=41),
+    )
+    items = _compute(Task("old", mode=True, pulls=(low, high), steps=steps))["items"]
+    found = {
+        kind: [item["pull"] for item in items if item["kind"] == kind and str(item["what"]).startswith("job_")]
+        for kind in ("repeated", "doubled", "lost")
+    }
+    name = "invented-org/invented-core#{}".format
+    assert found == {"repeated": [name(41)], "doubled": [], "lost": [name(number) for number in lost]}
+
+
 def test_a_shared_pull_request_counts_once_in_a_group() -> None:
     shared = Task("other", mode=False, pulls=(_led_pull(),))
     found = _compute(shared, _led())
