@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import timedelta
 from itertools import combinations, pairwise, product
 from types import SimpleNamespace
@@ -1982,6 +1982,227 @@ def test_no_order_of_finds_and_an_error_loses_one(monkeypatch: pytest.MonkeyPatc
         count += 1
     print(f"found before an error: longest of {count} cases {longest * 1000:.0f} ms until the decision")
     assert longest <= 10 * LONGEST
+
+
+class Telling(Simulated):
+    """The simulated job whose every decision stores a change and whose looks find a pull request beside newer facts
+    for each time that passed. It keeps what begins while a frame is due, and how long each change waited."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(monkeypatch)
+        monkeypatch.setattr("agent_hub.pulls.frames.send", self.send)
+        self.changes, self.framed_at, self.begun_late = list[float](), 0.0, list[float]()
+        self.longest, self.overdue = 0.0, 0.0
+        """The longest wait of a change, and the longest after the frame may go: `TELL_SECONDS` after the last one, or
+        the change itself when that is later."""
+        self.views, self.decided, self.breaks, self.brings = list[float](), 0, "", ""
+
+    def send(self, _orgs: Any) -> None:
+        for stored_at in self.changes:
+            self.longest = max(self.longest, self.at - stored_at)
+            self.overdue = max(self.overdue, self.at - max(stored_at, self.framed_at + decide.TELL_SECONDS))
+        self.changes, self.framed_at = [], self.at
+
+    def spend(self, seconds: float) -> None:
+        """Whatever takes time begins here: a look, a decision, a statement and a pause."""
+        if seconds > 0 and self.changes and self.at - self.framed_at >= decide.TELL_SECONDS:
+            self.begun_late.append(self.at)
+        super().spend(seconds)
+
+    def broken(self, what: str) -> None:
+        if self.breaks == what:
+            self.breaks = ""
+            raise RuntimeError(f"{what} failed")
+
+    def batch(self) -> None:
+        self.spend(self.statements)
+        self.broken("the open ones")
+
+    def end(self, _connection: Any, _now: Any, _orgs: Any) -> int:
+        self.spend(self.statements)
+        self.broken("the end")
+        return 0
+
+    def wake(self, _name: str, after: float = 0.0) -> bool:
+        return super().wake(_name, after) if _name == decide.JOB else True
+
+    def age(self, _pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        begun, aged = self.at, [ages_at for ages_at in self.views if ages_at < self.at]
+        self.spend(self.looks[0])
+        self.looks = self.looks[1:] or self.looks
+        self.broken("a look")
+        self.views = [ages_at for ages_at in self.views if ages_at >= begun]
+        return len(aged), [(REPO_ID, 200 + len(self.views))] if aged else []
+
+    def one(self, _connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        self.spend(self.takes[self.decided % len(self.takes)])
+        self.decided += 1
+        if self.decided == 2 and self.brings:
+            decide.again(REPO_ID, 50)
+            if self.brings == "outdated":
+                decide.outdated()
+        self.changes.append(self.at)
+        _told["told"](decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID))
+        return "wait"
+
+    def order(self, owed: str, breaks: str, brings: str, views: tuple[float, ...], takes: tuple[float, ...]) -> None:
+        """Up to three passes from 0 on, two names first; `owed` names the walks that are due and whether the process
+        begins, `breaks` what fails once, `brings` what an event says during the second decision."""
+        forget()
+        decide._ASKED.clear()
+        decide._after[0], decide._BEGAN[0], decide._OUTDATED[0] = decide.FIRST, float("-inf"), False
+        decide._KNOWN[0], decide._AGES[:] = "begins" not in owed, sorted(views)
+        decide._EVERY[0], decide._LOOKED[0] = "every" in owed, (0.0, NOW)
+        decide._BATCH_AT[0] = 0.0 if "batch" in owed else decide.INTERVAL_SECONDS
+        self.at, self.woken, self.decided, self.views = 0.0, float("inf"), 0, list(views)
+        self.takes, self.breaks, self.brings = takes, breaks, brings
+        self.pool.next_built = [NOW + timedelta(seconds=ages_at - hubfacts.MAX_AGE_S) for ages_at in views]
+        ended = [(REPO_ID, number) for number in (11, 12, 13)]
+        self.pool.ended_views = None if breaks == "the ended ones" else ended
+        for number in (1, 2):
+            decide.again(REPO_ID, number)
+        for _pass in range(3):
+            self.framed_at = self.at
+            with suppress(RuntimeError, AttributeError) if breaks else nullcontext():
+                decide.run(self.context)
+            assert not self.changes, "a pass ends with nothing to tell"
+            self.pool.ended_views = ended
+            if self.waits > 1.0:
+                break
+            self.wait()
+
+
+def test_no_order_keeps_a_change_from_its_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758, KONZEPT E-105: the one bound of ADR-1869. Whatever is owed, fails, ages or is said meanwhile,
+    nothing that takes time begins while a frame is due, so a change is told `TELL_SECONDS` after the last frame, or
+    after the begin of the pass, and at the end of the one step that runs then, with the look beside it. Red before: a
+    quick last decision ended before the look beside it, an error ended the sweep, and the further one began with a look
+    of its own: 1,020 ms."""
+    job, reached = Telling(monkeypatch), set[tuple[decide._At, decide._Next]]()
+    original, count, slowest = decide._next, 0, 0.0
+
+    def answered(seen: decide._Snapshot) -> decide._Next:
+        found = original(seen)
+        reached.add((seen.at, found))
+        return found
+
+    monkeypatch.setattr(decide, "_next", answered)
+    job.pool.opened, job.pool.paged = [(REPO_ID, number) for number in range(1, 5)], True
+    quick, middle = 0.01, 0.22
+    said = product(
+        ("names", "the batch", "every one", "every one and the batch", "the batch as the process begins"),
+        ("", "the open ones", "the ended ones", "the end", "a look"),
+        ("", "a name", "outdated"),
+    )
+    views = ((), (0.02,), (0.3, 0.31), tuple(0.02 + 0.11 * number for number in range(15)))
+    each = ((quick, quick), (quick, LONGEST), (LONGEST, quick), (middle, quick), (middle, middle), (LONGEST, LONGEST))
+    times = product(views, each, (quick, 0.04, LONGEST), (quick, LONGEST))
+    for (owed, breaks, brings), (ages_at, takes, look, statements) in product(said, times):
+        case = (owed, breaks, brings, ages_at, takes, look, statements)
+        job.looks, job.statements, job.read, job.overdue = (look,), statements, statements, 0.0
+        job.order(owed, breaks, brings, ages_at, takes)
+        assert not job.begun_late, case
+        assert job.overdue <= max(*takes, look, statements, decide.EXPIRY_SECONDS) + 1e-9, case
+        count, slowest = count + 1, max(slowest, job.overdue)
+    print(f"frames in {count} orders: longest wait {job.longest * 1000:.0f} ms, {slowest * 1000:.0f} ms once due")
+    assert job.longest <= decide.TELL_SECONDS + LONGEST + 1e-9
+    assert ({at for at, _found in reached}, {found for _at, found in reached}) == (set(decide._At), set(decide._Next))
+
+
+def test_a_due_frame_goes_before_the_pause_of_a_further_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one order the grid above does not meet. The open ones fail, and the last of the ended ones, at 370 ms, runs
+    beside a look of 40 ms while a third view ages. The frame is due at 400 ms, the pause runs from 410 to 420 ms."""
+    job = Telling(monkeypatch)
+    job.looks, job.statements, job.read = (0.06, 0.04), 0.01, 0.0
+    pauses = list[float]()
+
+    def sleep(seconds: float) -> None:
+        pauses.append(job.at)
+        job.spend(seconds)
+
+    monkeypatch.setattr(decide, "_sleep", sleep)
+    job.order("every one", "the open ones", "", (0.3, 0.34, 0.39), (0.075, 0.075, 0.075, 0.075, 0.01))
+    assert pauses[0] == pytest.approx(0.41)
+    assert not job.begun_late
+
+
+@pytest.mark.parametrize(
+    ("answers", "times"),
+    [("wait", 1), (decide.SUPERSEDED, 2), ("aged", 2)],
+    ids=["it read the newer facts", "its write stored nothing", "it stored a view of facts too old"],
+)
+def test_a_find_of_the_look_beside_its_own_decision_is_decided_once(
+    monkeypatch: pytest.MonkeyPatch, answers: str, times: int
+) -> None:
+    """Review 2 of #5758. A look beside the decision of 1 marks its view and finds it beside newer facts; then the
+    decision reads these and commits, while the look still runs. Red before: what the look found was kept, so the tail
+    decided 1 again. It stays a find when that decision did not store a view of facts that can decide."""
+    job, looks, decided = Simulated(monkeypatch), list[float](), list[float]()
+
+    def look(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        looks.append(job.at)
+        job.spend(0.1)
+        return (1, [(REPO_ID, 1)]) if len(looks) == 2 else (0, [])
+
+    def one(*_args: Any, told: Any) -> str:
+        decided.append(job.at)
+        job.spend(0.05)
+        if len(decided) > 1 or answers != decide.SUPERSEDED:
+            ages = None if answers == "aged" else NOW
+            told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID, ages=ages))
+            return "wait"
+        return decide.SUPERSEDED
+
+    monkeypatch.setattr(decide, "age", look)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    job.at, decide._KNOWN[0], decide._AGES[:] = 0.1, True, [0.05, 0.15]
+    decide._BATCH_AT[0], decide._LOOKED[0] = decide.INTERVAL_SECONDS, (0.0, NOW)
+    decide.again(REPO_ID, 1)
+    decide.sweep(job.context, batch=False)
+    assert looks[1] == decided[0], "the second look runs beside the decision"
+    assert len(decided) == times
+
+
+@pytest.mark.parametrize("owed", ["the batch", "every pull request"])
+@pytest.mark.parametrize("first", ["a find", "a name"])
+@pytest.mark.parametrize("answers", [decide.SUPERSEDED, "wait"])
+def test_a_decision_that_stored_nothing_leaves_the_turn(
+    monkeypatch: pytest.MonkeyPatch, answers: str, first: str, owed: str
+) -> None:
+    """Review 2 of #5758. 42 is decided as a find or by its name, and its write stores nothing because its inputs moved
+    on. Red before: it counted as decided, so neither the batch nor the walk decided it again."""
+    decided, pool = list[int](), FakePool([(REPO_ID, number) for number in (41, 42, 43)], {})
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        return answers if len(decided) == 1 else "wait"
+
+    found = [[(REPO_ID, 42)]] if first == "a find" else []
+    monkeypatch.setattr(decide, "age", lambda _pool, _now: (1, found.pop()) if found else (0, []))
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool.paged, decide._EVERY[0] = True, owed == "every pull request"
+    if first == "a name":
+        decide.again(REPO_ID, 42)
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=owed == "the batch")
+    assert decided == ([42, 41, 42, 43] if answers == decide.SUPERSEDED else [42, 41, 43])
+
+
+def test_a_named_find_that_stored_nothing_keeps_its_own_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758. An event names a find, and that decision is superseded. Its own turn decides it once more,
+    and no more often when that one stores nothing either. Red before: it was no find any more."""
+    decided = list[int]()
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        return decide.SUPERSEDED
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    work = decide._Pass(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY))
+    work.find([(REPO_ID, 42)])
+    work.decide((REPO_ID, 42))
+    for _call in range(2):
+        work.late()
+    assert (decided, work.undecided, work.decided) == ([42, 42], {}, set())
 
 
 def test_a_find_left_by_an_error_waits_for_what_outdated_facts(monkeypatch: pytest.MonkeyPatch) -> None:

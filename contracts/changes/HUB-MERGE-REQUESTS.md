@@ -58,7 +58,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The entry `fresh_facts` is `running` while the flag is set.
   Every event that changes what the view would say names its pull request to the job after its commit, and the job decides it at once: a build of its facts that was kept or failed, a change of it or its checks, a review record, its end and its reopening.
   When what is shown changed, the hub sends the live frame `pulls` of the organization after the commit, so an open page reads the change in under one second after the event (KONZEPT E-105); a decision that says the same sends nothing.
-  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, each told within 0.25 s of its own.
+  An event that concerns every pull request of a repository turns the flags of all its views in batches of 100, each told at once; the decisions follow one after the other, each told at most 0.25 s and one step of the job after it was stored.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
   For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
   The view names every excused check, without a bound.

@@ -38,6 +38,9 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Amended on 2026-12-31 (#4848, [E-105](../KONZEPT.md#e-105)): so does every other event that changes what the view would say: a build of the facts that was kept or failed, a change of the pull request or its checks, its end and its reopening.
    A pass that runs already takes such an event before its next pull request.
    When the stored view or decision then shows something else, the hub sends the live frame `pulls` of the organization after the commit, also for a decision the merge executor stored and for the views the ageing step marked; the same again sends nothing.
+   While a pass decides many, one frame names the changes of many pull requests, and one bound holds in every order, also after an error (#5758).
+   A stored change is told at the latest when the one step ends, with the look beside it, that runs 0.25 s after the last frame, or after the begin of the pass without one; one stored later than that is told at the end of its own step.
+   That is at most 0.7 s after it was stored while a step and a look take at most 0.45 s each, and never the sum of two steps: no look, step or pause begins while a frame is due (`decide._Pass._tell_due`), which `test_no_order_keeps_a_change_from_its_pages` holds over their orders.
    The cycle of 60 s stays as the safety net alone: what it finds changed in a view that called its facts current is logged as a defect of the event path.
    `rules` names the base it judged, so the card counts neither the rules nor the stage of a decision for another base; the merge itself reads none of this.
    Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
@@ -69,9 +72,12 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The finds have no end either, so the end of a sweep leaves them after the one during which the batch became due or more were named than are kept (`decide._At.TAIL`).
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
    A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
+   Three keep their turn: one whose decision failed, one whose write stored nothing because its inputs moved on (`superseded`), and one the batch found ended, since the batch does not write its reviews into the view.
+   What a look finds while it runs beside the decision of the same pull request is no find when that decision stored a view of facts that can decide (`decide._Pass.seen`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
    One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).
    Of what was decided by its name, as a find or in the batch since the walk began it keeps an open pull request until the walk over the open ones passed it and an ended one until the walk over the ended ones did, and at most 4,096 of both; one more is decided again at its turn.
+   An ended one of the batch is not kept, so its turn among the ended ones comes.
    What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
    When a page of it fails, the ended pull requests have their turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.

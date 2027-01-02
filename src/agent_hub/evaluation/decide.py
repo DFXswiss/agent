@@ -168,8 +168,10 @@ view that called its facts current is logged.
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
 the merge executor), a view the ageing step marked or restored, an ended decision and the reviews of an ended pull
 request. A decision that says the same again sends nothing. While a pass decides many, one frame names the changes of
-at most `TELL_SECONDS`, besides the look, the step back or the decision that runs then, and none waits for another
-statement or is lost with an error that ends the pass.
+many pull requests. One bound holds in every order: a stored change is told at the latest when the one step ends, with
+the look beside it, that runs `TELL_SECONDS` after the last frame, or after the begin of the pass without one, and with
+the end of the pass, also after an error; one stored later than that is told at the end of its own step. No look, step
+or pause begins while a frame is due (`_Pass._tell_due`).
 
 Every statement stays within the maximum on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
@@ -257,8 +259,8 @@ EXPIRY_SECONDS = 0.05
 does not wait for it (`_Snapshot.walks`)."""
 TELL_SECONDS = 0.25
 """The longest a pass keeps a stored change from its pages while it decides on, besides the step that runs then
-(`_Pass.tell`): one frame then names the changes of many pull requests of an organization, and a frame per pull request
-never floods its pages. It counts from the last frame that was sent."""
+(`_Pass._tell_due`): one frame then names the changes of many pull requests of an organization, and a frame per pull
+request never floods its pages. It counts from the last frame that was sent, or from the begin of the pass."""
 ASKED_MAX = 4096
 """The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`): a process without the
 job's loop never takes them. One more stands for all of them (`_EVERY`), so none is lost."""
@@ -1639,25 +1641,31 @@ class _Pass:
         """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
         error would lose."""
         self.decided: set[tuple[UUID, int]] = set()
-        """Those decided since the sweep began, for the turns of its batch."""
+        """Those decided since the sweep began, for the turns of its batch; not one whose write stored nothing."""
         self.looked = False
         """Whether a look alone, or what events named, went ahead of the next step already, so it runs beside any
         further look (`_next`)."""
+        self.settled: set[tuple[UUID, int]] = set()
+        """Those whose decision in the step that runs stored a view of facts that can decide, for the look beside it
+        (`seen`)."""
 
     def look(self) -> None:
-        """One look at every view, alone."""
+        """One look at every view, alone, after a frame that is due."""
+        self._tell_due()
         look = _Look(self.context)
         look.run()
         self.seen(look)
         self.looked = True
 
-    def seen(self, look: _Look) -> None:
+    def seen(self, look: _Look, settled: Container[tuple[UUID, int]] = ()) -> None:
         """What a look that ended found, also before it failed; one that failed took nothing out and is owed
-        (`_first_age`)."""
+        (`_first_age`). It found a view beside newer facts; when the decision beside this look stored a view of facts
+        that can decide (`settled`), it read those, whichever of the two committed first, and facts built since name
+        their pull request themselves. So that one is no find."""
         if look.aged:
             self.counted[AGED] = self.counted.get(AGED, 0) + look.aged
             self._late(look)
-        self.find(look.renewed)
+        self.find([key for key in look.renewed if key not in settled])
         if look.failed:
             with _ASKED_LOCK:
                 _FAILED[0] += 1
@@ -1695,27 +1703,28 @@ class _Pass:
     def step[T](self, work: Callable[[], T], at: _At = _At.STATEMENT) -> T:
         """`work`, a step of the pass that is no look, after what goes before it (`_next`): one look at most, and what
         events named, once, also during that look. After either a further look runs beside it. What the pages still have
-        to hear goes before a statement that is no decision, and what waited `TELL_SECONDS` before any step and after a
-        look alone: so nothing waits longer than that and one step, and a look before each decision brings no frame
-        each."""
-        self._tell_due(at_once=at is _At.STATEMENT)
+        to hear goes before a statement that is no decision, and what waited `TELL_SECONDS` before each look and each
+        step begins (`_tell_due`): so a look before each decision brings no frame each."""
+        if at is _At.STATEMENT:
+            self.tell()
         found, seen = self.next(at)
         if found is _Next.LOOK:
             self.look()
-            self._tell_due()
             found, seen = self.next(at)
         if found is _Next.EVENTS:
             self.events(seen)
             self.looked = True
             found, seen = self.next(_At.DECISION)
         self.looked = False
+        self._tell_due()
         if found is not _Next.BESIDE:
             return work()
         look = _Look(self.context)
+        self.settled.clear()
         try:
             return _beside(look.run, work)
         finally:
-            self.seen(look)
+            self.seen(look, self.settled)
 
     def rests(self, at: _At) -> bool:
         """At the end of a sweep: read the ages, then hand the worker back and ask for the next pass, or answer False
@@ -1725,6 +1734,7 @@ class _Pass:
             _read_ages(self.context, seen)
             found, seen = self.next(_At.READ)
         if found is _Next.AGAIN:
+            self._tell_due()  # an error leaves what its sweep stored to this one
             _sleep(max(0.0, seen.looked_at + EXPIRY_SECONDS - _monotonic()))
             return False
         next_pass(JOB, max(0.0, seen.rests_until - _monotonic()))
@@ -1767,7 +1777,8 @@ class _Pass:
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
         """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
-        since, also when that happened right before this step. When that decision failed, this one repeats it once."""
+        since, also when that happened right before this step. When that decision stored nothing, this one repeats it
+        once."""
 
         def work() -> None:
             if key in self.undecided:
@@ -1777,8 +1788,10 @@ class _Pass:
             self.step(work, at)
 
     def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
-        """One decision, whose failure is logged and counted. A find whose decision failed stays `undecided` for its
-        `own` turn; when that fails, it waits for the next event or the cycle, so a failure is no loop."""
+        """One decision, whose failure is logged and counted. One that failed or was `SUPERSEDED`, so that its write
+        stored nothing, leaves the turns of its pull request: a find stays `undecided` for its `own` one, and the batch
+        and the walk keep theirs. When the own turn stores nothing either, the next event or the cycle follows, so it is
+        no loop."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
@@ -1795,9 +1808,12 @@ class _Pass:
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome, changed, reviewed = "failed", [], None
-        if own or outcome != "failed":
+        done = outcome not in ("failed", SUPERSEDED)
+        if own or done:
             self.undecided.pop(key, None)
-        if outcome != "failed":
+        if any(decision.ages is not None for decision in changed):
+            self.settled.add(key)
+        if done:
             self.decided.add(key)
             walk, lists = _WALK[0], _ENDED_VIEWS if outcome == "not_open" else _OPEN
             written = named or lists is _OPEN  # the batch writes no reviews of an ended one, which keeps its turn
@@ -1899,9 +1915,13 @@ class _Pass:
         if ended:
             self.counted[ENDED] = self.counted.get(ENDED, 0) + ended
 
-    def _tell_due(self, *, at_once: bool = False) -> None:
-        """Tell the pages when the last frame is `TELL_SECONDS` ago, or `at_once`."""
-        if at_once or _monotonic() - self.told_at >= TELL_SECONDS:
+    def _tell_due(self) -> None:
+        """Tell the pages when the last frame is `TELL_SECONDS` ago. Whatever of the pass takes time - a look, a step,
+        the pause before a further sweep - begins only after this (`look`, `step`, `rests`) or `tell`, and a decision
+        ends with it. So no order of them keeps a stored change longer than `TELL_SECONDS` after the last frame, or
+        after the begin of the pass, and the one step that runs then, with the look beside it
+        (`test_no_order_keeps_a_change_from_its_pages`)."""
+        if _monotonic() - self.told_at >= TELL_SECONDS:
             self.tell()
 
     def tell(self) -> None:
@@ -1934,16 +1954,14 @@ class _Pass:
         for key in named:
             self.decide(key)
         self.tell()
-        found_old = frozenset(rest)
+        turns: list[tuple[UUID, int]] = []
         if batch:
-            found = self.page(_OPEN, _after[0])
-            _after[0] = found[-1] if len(found) == BATCH else FIRST
-            rest += found
+            turns = self.page(_OPEN, _after[0])
+            _after[0] = turns[-1] if len(turns) == BATCH else FIRST
         for key in dict.fromkeys(rest):
-            if key in found_old:
-                self.found(key, _At.TURN)
-            elif key not in named:
-                self.turn(key, self.decided, named=False)
+            self.found(key, _At.TURN)
+        for key in turns:
+            self.turn(key, self.decided, named=False)
         self.everything()
         if batch:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
