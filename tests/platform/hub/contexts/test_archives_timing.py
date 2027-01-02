@@ -3,7 +3,8 @@ maximum at the volume of a year with about 2,000 ended subagents per day in one 
 
 The volume: `OTHERS` ended subagents of `TASKS` other tasks and `OWN` ended subagents of the read task, more than the
 list answers (`LISTED`), each with its state and one complete archive of 256 KiB in `hub.context_object` - the rows the
-quota of the archives counts, and so small that a year of them stays below it. The stored pieces are left out: no measured statement reads the pieces of another object.
+quota of the archives counts, and so small that a year of them stays below it. The stored pieces are left out: no
+measured statement reads the pieces of another object.
 
 Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each after
 `WARM` unmeasured ones:
