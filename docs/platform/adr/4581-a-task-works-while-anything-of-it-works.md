@@ -182,7 +182,8 @@ What the platform does after a refusal (unchanged by this decision):
 
 - The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
 - No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or the next pass of the job of the operations, each logged once.
-- The first passes after the release therefore change stored states: every task stored `idle` that has an operation in `accepted` or `executing` of a live session on an online device turns `working`, ten per pass of 30 seconds, each with a line `agent_task_state_lagging_total`.
+- The first pass after the release therefore changes stored states: every task stored `idle` that has an operation in `accepted` or `executing` of a live session on an online device turns `working`, each named once in a line `agent_task_state_lagging_total`.
+  A pass corrects them in parts of one to ten tasks and goes on until nothing it found is left; only when the audit lock stays held for one second in a row does it leave the rest to the next pass, 30 seconds later ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
   That includes an operation that never ended and stays `executing` (Bounds): its task stays `working` until its session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685).
   As under Bounds, that expiry leaves out a task whose working mode has a driver of its own: the hub ends no `executing` operation of such a task by these bounds.
 - How many tasks that are is not known: the pull requests of this decision were written without access to the production database of the hub, so nobody counted them.

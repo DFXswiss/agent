@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and once on 2027-01-02 (the last five sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and twice on 2027-01-02 (the last six sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -364,3 +364,14 @@ Three ways were left in which a check run was written without the hub's word, or
    So an older red run of a device's controller could stand for a lost red one while a newer green one stayed the newest at GitHub.
    Where the newest one does not fit, none is taken, and the creation is sent again once it is proven missing.
    Its run is then the newest of the name.
+
+## Amendment 6 (2027-01-02, #5625)
+
+**A commit whose record was not read whole yet is kept apart from the names** (`check-runs.json`, `unread`; it adds to point 1 of amendment 5).
+
+- After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
+- With a full file the first run it took up could push that name out, also one that had ended.
+  Once the run was ended nobody asked any more, and the next unfinished run stayed for good.
+- Now each followed commit is noted until its record was read whole, and every poll asks for it, whatever became of its names.
+- The note goes with the commit, so there are never more of them than followed commits.
+  The hub's answer serves both for ten seconds, so a commit with a name in the file costs no further question.

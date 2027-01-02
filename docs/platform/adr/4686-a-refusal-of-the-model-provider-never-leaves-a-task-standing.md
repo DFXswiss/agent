@@ -60,6 +60,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 ### 2. The hub continues what no runner continues
 
 - The job `models.refusal_wake` (`agent_hub.sessions.model_wake`, every 15 seconds) reads the `idle` tasks whose reason is a rate limit, an overload or a server error.
+  It also reads the `pending` tasks with the reason `model_retry`, the form of such a task while a continuation is due ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 5).
   With no such task and none due, a pass is two reads of partial indexes and no write.
 - It continues the newest main session once 30 seconds passed after the stop and after the time the runner named.
 - It leaves out a session that waits for an access, that the urgency rule holds, or that a person stopped or interrupted.
@@ -194,7 +195,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 
 ## Bounds
 
-- The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
+- The job reads at most 100 tasks per pass, the `idle` ones from the partial index `task_model_stopped` and the `pending` ones from `task_active`, and decides each stop in a transaction of its own.
 - A look at the tasks that wait for a login takes 25 tasks per pass, each in transactions of its own, and goes on after a second or behind the decisions queued meanwhile until it saw all of them.
   A change of an access during that adds one more circle, however many changes come.
   A pass that fails or is stopped moves neither the position nor the note of a change.

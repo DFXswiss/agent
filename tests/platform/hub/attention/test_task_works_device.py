@@ -477,6 +477,28 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     assert _logged(caplog) == [[tasks[2]], [tasks[3]]]  # the first part has one task, the second what is left
 
 
+def test_a_retired_device_ends_its_resting_sessions_at_once(
+    situation: Situation, world: World, fleet: Fleet, *, bound: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A session that merely rests on the device, without a running operation or a wake, has ended for the hub with the
+    retirement: the signal alone stores that, and the comparison has nothing left to correct."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    device = situation.scene.device
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    assert situation.desk.rows(meaning, session) == [("rest",)]
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # a device in use: nothing of it depends on it
+    unbound()  # as above: the sweep of the scheduler's subscriber would end the session
+    situation.desk.offline(device)
+    assert retire(operator(world, fleet, situation.desk), device)["changed"] is True
+    notification_signals.wait()
+    assert situation.desk.rows(meaning, session) == [("end",)]
+    assert _state(situation, task) == IDLE
+    _finds_nothing(context, caplog)
+    assert session_signals.follow_device(context, UUID(device.id)) == 0  # stored as ended: read no more
+
+
 # --- one piece of work per device (agent_hub.sessions.signals) ---
 
 

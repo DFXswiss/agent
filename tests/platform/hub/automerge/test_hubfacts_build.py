@@ -1004,6 +1004,27 @@ def test_a_stopped_check_without_a_suite_stops_no_running_workflow_without_one(
     assert (details.get("running"), details.get("first_loss")) == ([".github/workflows/b.yml"], first)
 
 
+@pytest.mark.parametrize("runs", [1, 2])
+def test_a_workflow_whose_second_run_was_lost_without_a_suite_is_named_as_retried(rules: Rules, runs: int) -> None:
+    """Red before: nothing tied the stopped check to the second run of `a.yml`, so beside the first loss of `b.yml` the
+    facts said only that no lost workflow was started once more, and the further start gave `a.yml` a third run."""
+    read = world()
+    again = {**_ended("a.yml", "cancelled", 3, hour=11), "check_suite_id": None}
+    read.answers[f"/repos/{REPO}/actions/runs"] = {
+        "workflow_runs": [*[_ended("a.yml", "cancelled", 1)][: runs - 1], again, _ended("b.yml", "cancelled", 2)]
+    }
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=None, ident=21), run_("extra", "cancelled", suite=2, ident=22)]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert sorted(details["runner"]) == [21, 22]
+    assert details["first_loss"] is True
+    assert details.get("retried") == ([".github/workflows/a.yml"] if runs == 2 else None)
+
+
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
     facts = build(world()).facts
     kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, facts, True)

@@ -2910,9 +2910,8 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
   checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
-  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, pieces of 256 KiB,
-  or of 1 MiB over a link that proved fast (`archive.PIECE_BYTES`, `archive.LARGE_PIECE_BYTES`, `contexts.pace`; the
-  limit of a chunk is 2 MiB)
+  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, pieces of 256 KiB
+  (`archive.PIECE_BYTES`; 2 MiB, the limit of a chunk, before #2766)
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480).
   No step blocks
@@ -5362,8 +5361,9 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s from the start of the request, the resume included, so the answer comes
-while the window still waits; a resume that takes longer goes on): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume and every lookup of the right and
+of the pane included, so the answer comes while the window still waits; a pane found only later is not granted; a resume
+that takes longer goes on, and the log names its error): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed

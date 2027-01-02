@@ -50,9 +50,8 @@ takes the turn's end:
    is `git` when git holds the whole workspace and `git_unsaved` otherwise (`archive.git_state`; a paused session
    with unsaved work holds a switch of its VM to a new golden, `store.checkpoint_holds`). The log line
    `checkpoint_taken` carries the measurement (`workspace_bytes`, `history_bytes`, `unsaved`, ...);
-5. gzip, pieces of 256 KiB, or of 1 MiB over a fast link (`pace.Pace`), each sealed with `k_ctx` of a new object
-   (UUIDv7, random salt) under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache;
-   the manifest is signed
+5. gzip, pieces of `archive.PIECE_BYTES` (256 KiB), each sealed with `k_ctx` of a new object (UUIDv7, random salt)
+   under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed
    with the device key and the object recorded `sealed` together with the content hash (one transaction); the upload
    task is woken. That transaction first asks again whether the session may have a checkpoint (`store.storable`): one
    that became the main orchestrator during the export gets none, and the sealed pieces leave the cache (`_record`).
@@ -682,7 +681,7 @@ class Checkpointer:
 
         try:
             with sealfile.open_read(tar) as source:
-                chunks = archive.compress_chunks(source, emit, env.pace.piece_bytes())
+                chunks = archive.compress_chunks(source, emit)
         except BaseException:
             env.cache.remove(object_id)
             raise
@@ -825,9 +824,7 @@ class Checkpointer:
                 body: dict[str, object] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
                 if declared:
                     body["size"] = int(obj.manifest["size"])
-                begun = env.pace.clock()
                 await env.hub.request("PUT", f"/v1/device/contexts/{oid}/chunks/{index}", body)
-                env.pace.answered(len(data), env.pace.clock() - begun)
                 async with env.sessions.transaction() as conn:
                     await store.uploaded(conn, oid, index + 1)
             commit = True

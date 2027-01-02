@@ -5,8 +5,8 @@ deliveries, pull requests, comments and reviews of a large organization.
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
 ledger has open gaps, refused deliveries and a long past, and the kept facts of a renewal lie among those of many. The
 statements are timed by the hub's own figures (`agent_hub.http.timing`), which name the slowest single execution. A
-module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run, but for the plan of
-`mirrored.OLDEST`, which every test run looks at."""
+module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run, but for the plans of
+`mirrored.OLDEST` and `mirrored.ARRIVING`, which every test run looks at."""
 
 from __future__ import annotations
 
@@ -78,6 +78,13 @@ INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_
 """
 """The workflow runs of the repository in the order of their creation: 300 rows per commit, 50 attempts of each run, and
 the head as the newest commit, so whoever walks them from the oldest on meets every other commit's first."""
+DELIVERIES = 5_000
+DELIVERED = f"""
+INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
+  digest, received_at) SELECT 1000000 + n, 'past-' || n, gen_random_uuid(), 'check_run', 'completed', '{OWNER}',
+  '{STORED}', '{{}}', 'x', 1, sha256(n::text::bytea), now() FROM generate_series(1, {DELIVERIES}) n
+"""
+"""Stored deliveries the projector has taken."""
 LEDGER = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
   closed_at, closed_by) SELECT '{HOOK}', 'stored-' || n, 'pull_request_review', 500, 'failed', now(), now(),
@@ -154,6 +161,23 @@ def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
         connection.execute("SET enable_seqscan = off")
         _uses(connection, mirrored.OLDEST, values, "gh_workflow_run_head", "gh_check_run_head", "gh_status_sha")
         assert "gh_workflow_run_newest" not in _plan(connection, mirrored.OLDEST, values)
+
+
+def test_the_waiting_deliveries_are_read_from_the_position_on(
+    stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a clock, so in every test run. Red before: the position was joined, and the primary key was walked from
+    the oldest stored delivery on."""
+    scene = Scene(stored, monkeypatch, State())  # type: ignore[arg-type]
+    with migrated_db.admin() as admin:
+        admin.execute(DELIVERED.encode())
+        admin.execute(b"UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (1_000_000 + DELIVERIES,))
+        admin.execute(b"ANALYZE hub.github_delivery_raw")
+        admin.execute(b"ANALYZE hub.gh_position")
+    values = {"hooks": [HOOK], "repository": 7, "ahead": mirrored.AHEAD}
+    with scene.stored.desk.hub.pool.connection() as connection:
+        connection.execute("SET enable_seqscan = off")
+        _uses(connection, mirrored.ARRIVING, values, "github_delivery_raw_pkey")
 
 
 @pytest.mark.timing
