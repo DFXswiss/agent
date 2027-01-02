@@ -329,7 +329,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `rules_release`
   - Meaning: the pull request changes rules documents alone, and nobody whose release counts released exactly this head: neither an admin of the organization the repository belongs to nor an admin of the repository on GitHub
   - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every new head needs a new release.
-    Only an admin of the repository on GitHub can merge it with their own GitHub account instead; the role in the organization gives no right for that
+    A person whom GitHub lets merge can also merge it with their own GitHub account, past this condition; only the merge of an admin of the repository on GitHub counts as the release.
+    The role in the organization gives no right on GitHub
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it
