@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { errorOf, HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -246,6 +247,50 @@ describe('the field "Agent" of a new task', () => {
     expect(body).toMatchObject({ ...CLAUDE, model_id: 'claude-fable-5-2' });
     // a task of Claude Code opens on its terminal
     await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
+  });
+
+  it("keeps the workgroup default's model while the hub has stored no model list, and sends it", async () => {
+    // the hub stores the list before it is asked for (ADR-5092): without one yet it names no model and no time
+    const none = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+    const { t } = await composer({ models: none });
+    await screen.findByTestId('composer.agent');
+    const model = await screen.findByTestId('composer.model');
+    // the model of the default agent stays the shown value, by the name of its ID: never the default entry
+    await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));
+    expect(texts(model)).toEqual(['Default (settings)', 'Fable 5.2']);
+    expect(screen.getByTestId('composer.model.preparing')).toBeInTheDocument();
+    expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+    // it goes with the task as it is: the hub decides from the data itself
+    expect(await send(t)).toMatchObject({ ...CLAUDE, model_id: 'claude-fable-5-2' });
+    cleanup();
+    // the default entry is the person's own choice then, and no model is sent
+    const plain = await composer({ models: none });
+    await screen.findByTestId('composer.agent');
+    const again = await screen.findByTestId('composer.model');
+    await waitFor(() => expect(again).toHaveValue('claude-fable-5-2'));
+    fireEvent.change(again, { target: { value: '' } });
+    expect(again).toHaveValue('');
+    expect(await send(plain.t)).not.toHaveProperty('model_id');
+  });
+
+  it('keeps a model the person picked when the shown list turns to none stored, and calls it not lost', async () => {
+    const shown: { models?: unknown } = {};
+    const { t } = await composer(shown);
+    await screen.findByTestId('composer.agent');
+    const model = await screen.findByTestId('composer.model');
+    await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));
+    const other = options(model).filter((item) => item.value !== '' && item.value !== 'claude-fable-5-2');
+    const picked = (other.find((item) => !item.disabled) ?? other[0]!).value;
+    fireEvent.change(model, { target: { value: picked } });
+    expect(model).toHaveValue(picked);
+    // the row of the person became too old to be answered: the hub names no model and no time (ADR-5092)
+    shown.models = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: '2027-01-01T12:00:00.000Z' }, 0));
+    await screen.findByTestId('composer.model.preparing');
+    // the picked model stays the value, and the form says that the list is being prepared, not that the model is lost
+    expect(screen.getByTestId('composer.model')).toHaveValue(picked);
+    expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+    expect(await send(t)).toMatchObject({ ...CLAUDE, model_id: picked });
   });
 
   it('sends another combination with a model of its family only, and opens its terminal tab', async () => {
@@ -991,6 +1036,22 @@ describe('the section "Default agent" of the workgroup settings', () => {
     expect(model).toHaveValue('gpt-old');
     expect(texts(model)).toEqual(['Default model of the provider', 'gpt-old', 'gpt-5.2-codex']);
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent('Model: gpt-old');
+  });
+
+  it('keeps the stored model while the hub has stored no model list, and saves it unchanged', async () => {
+    // the hub stores the list before it is asked for (ADR-5092): without one yet it names no model and no time
+    const t = await section({
+      models: () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null }),
+    });
+    const model = await screen.findByTestId('wg-settings.agent-default.model');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/models`)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(model).toHaveValue('claude-opus-5-5');
+    expect(texts(model)).toEqual(['Default model of the provider', 'claude-opus-5-5']);
+    expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent('Model: claude-opus-5-5');
+    fireEvent.click(screen.getByTestId('wg-settings.agent-default.save'));
+    await screen.findByTestId('wg-settings.agent-default.saved');
+    expect(t.client.of(PUT(t)).map((call) => call.body)).toEqual([{ ...CLAUDE, model_id: 'claude-opus-5-5' }]);
   });
 
   it('says a refusal of the hub in the words of the error catalog', async () => {
