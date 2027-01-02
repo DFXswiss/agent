@@ -187,8 +187,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Never let code that runs on the operating system of a device choose the VM of a session, judge whether a VM has room for a session, or admit, refuse, defer, queue, move, pass over or repeat a session.
   The hub names the VM in every order that starts or continues a session, and the software inside the VM starts, runs, ends and reports its sessions and speaks to the hub itself.
   An order that names no VM is refused as incomplete, never completed by a choice of the device.
-  The one refusal left to a device is the order to create or start a VM its hardware cannot hold at that moment; it names the measured figures and the figure the VM needs, and nothing in it names, weighs or ranks a session.
-  The hub's own check before it orders a VM counts what that refusal counts, so that the refusal is reached only when the device changed after its last report.
+  For want of room a device refuses only the order to create or start a VM for which memory or disk is short at that moment; it names the measured figures and the figure the VM needs, and nothing in it names, weighs or ranks a session.
+  Beside it stay the refusal of an incomplete or malformed order and the refusal of an order that fails the checks which protect the device against a dishonest hub (ADR-820 sections 3 and 4); neither weighs anything.
+  The hub's own check before it orders a VM counts what the refusal for want of room counts, so that it is reached only when the device changed after its last report.
   What still chooses or judges on a device today is an open deviation listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen): fixes of it are allowed, extending it is not, and it is no permission for new code.
   No part of this rule and no step towards it is built behind a feature switch.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a VM is always self-contained; it makes no difference whether two VMs run on the same device or on two separate devices, and no element makes such a difference.
