@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.inbox.message.json",
+  "title": "plaintext of a telegram.inbox envelope",
+  "description": "Plaintext inside the HPKE ciphertext of a telegram.inbox envelope (common.json telegram_inbox_envelope, ADR-5556): one message a linked Telegram account sent to the person's bot in its private chat, as the serving device took it. An entry is written for every message the device hands over, whatever its kind, so the agent learns that something came: text carries the text of a written message (with the messages forwarded with it), the caption of a picture or file when it has one, and the transcript of a voice message when the device holds one; it is null otherwise. truncated is true when the device cut a longer text to the bound. The content of a picture, a file or a voice message is not part of the entry.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "text",
+        "voice",
+        "file"
+      ]
+    },
+    "text": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "maxLength": 32000
+        }
+      ]
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "chat_id": {
+      "type": "integer",
+      "description": "the private chat the message came from (a reply of the agent goes to the linked chats of the person)"
+    },
+    "user_id": {
+      "type": "integer",
+      "description": "the linked Telegram account that sent it"
+    },
+    "date": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "the date Telegram names for the message, in Unix seconds (0 when it names none)"
+    }
+  },
+  "required": [
+    "kind",
+    "text",
+    "truncated",
+    "chat_id",
+    "user_id",
+    "date"
+  ],
+  "additionalProperties": false
+}

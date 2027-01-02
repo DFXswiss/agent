@@ -29,6 +29,7 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache
+from agent_runner.crypto import request as request_format
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.orchestrator import store as orchestrator_store
@@ -526,18 +527,31 @@ class TelegramHub(CredHub):
     """Answers of that route before the stored one, in order; a status 0 is an answer that does not verify (a transport
     error for the runner), as `CredHub.get_refusals`."""
 
+    inbox_local: set[str] | None
+    """The agents the hub holds as active local agents with full access (ADR-5556): a message for any other is
+    dropped; None: every agent is one."""
+    inbox: list[tuple[str, str, Json]]
+    """Every message the hub took with `POST /v1/device/telegram/{owner}/inbox`: `(owner, agent, envelope)`."""
+    inbox_sessions: list[str]
+    """The `session_id` of every such hand-over, also a refused one."""
+    inbox_refusals: list[tuple[int, Json]]
+    """Answers of that route before the normal one, in order; a status 0 is an answer that does not verify."""
+
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
         self.confirmed, self.routed, self.checked_records = [], [], []
         self.forwarded_group = None
         self.orchestrator_views, self.view_refusals = {}, []
+        self.inbox_local, self.inbox, self.inbox_sessions, self.inbox_refusals = None, [], [], []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         self.routed.append((method, urlsplit(target).path))
         parts = urlsplit(target).path.strip("/").split("/")
         if parts[:3] == ["v1", "device", "telegram"] and len(parts) == 4 and method == "PUT":
             return self._telegram_status(parts[3], body)
+        if parts[:3] == ["v1", "device", "telegram"] and parts[4:] == ["inbox"] and method == "POST":
+            return self._telegram_inbox(parts[3], body)
         if parts[:3] == ["v1", "device", "sessions"] and parts[4:] == ["orchestrator"] and method == "GET":
             return self._orchestrator_view(parts[3])
         return super().route(method, target, body)
@@ -550,6 +564,37 @@ class TelegramHub(CredHub):
         answer: Json = {"forwarded_group": self.forwarded_group}
         self.check("api/device-telegram-put.response.json", answer)
         return answer
+
+    def _telegram_inbox(self, owner: str, body: Any) -> tuple[int, dict[str, Any]]:
+        """`POST /v1/device/telegram/{owner}/inbox` (ADR-5556) as the hub answers it: the request checked against its
+        contract, every envelope's signature and header against the caller and its named agent (`400 request_invalid`
+        with the pointer of the message), a message stored before under the same agent and ID counted `known`, one of
+        an agent the hub does not hold as a local agent with full access (`inbox_local`) counted `dropped`."""
+        self.check("api/device-telegram-inbox-post.request.json", body)
+        self.inbox_sessions.append(body["session_id"])
+        if self.inbox_refusals:
+            refused = self.inbox_refusals.pop(0)
+            if refused[0] == 0:
+                self.tamper.insert(0, "bad_signature")
+                return 200, {}
+            return refused
+        if self.serving is not None and body["session_id"] != self.serving:
+            return 403, {"error": "device_not_assigned"}
+        counts = {"stored": 0, "known": 0, "dropped": 0}
+        for index, item in enumerate(body["messages"]):
+            header = request_format.verify_response(item["envelope"], self.device_public)
+            named = (header["device"], header["user"]) == (self.device_id, item["agent_id"])
+            if not named or header["id"] != header["in_reply_to"] or header["kind"] != "telegram.inbox":
+                return 400, {"error": "request_invalid", "detail": {"pointers": [f"/messages/{index}/envelope"]}}
+            if self.inbox_local is not None and item["agent_id"] not in self.inbox_local:
+                counts["dropped"] += 1
+            elif any((o, a, e["header"]["id"]) == (owner, item["agent_id"], header["id"]) for o, a, e in self.inbox):
+                counts["known"] += 1
+            else:
+                self.inbox.append((owner, item["agent_id"], item["envelope"]))
+                counts["stored"] += 1
+        self.check("api/device-telegram-inbox-post.response.json", counts)
+        return 200, counts
 
     def _telegram_status(self, owner: str, body: Any) -> tuple[int, dict[str, Any]]:
         """`PUT /v1/device/telegram/{owner}` (the class docstring)."""

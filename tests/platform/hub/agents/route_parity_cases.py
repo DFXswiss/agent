@@ -247,6 +247,20 @@ def lead(stage: Stage, task: str) -> None:
     assert led.status_code == 200, led.text
 
 
+@case("writer", apart=frozenset({"notification"}))
+def led_task(stage: Stage) -> None:
+    """A task another orchestrator of the person leads, changed by the person beside it: no lead holds the person
+    back, so none holds back the person's agent with full access (ADR-4749 D13, ADR-5431). The hosted orchestrator is
+    an orchestrator of its own, so the person is told of each of its writes on the led task: the one table that
+    differs by design (`tests/platform/hub/orchestration/test_gate.py` reads the notices)."""
+    tasks, actor, ident = Tasks(stage.scene), stage.actor, new_id()
+    assert tasks.create(stage.person, ident).status_code == 200
+    lead(stage, ident)
+    actor.browser.put(f"/v1/tasks/{ident}/fields", json={"urgency": "high"})
+    tasks.prompt(actor, ident)
+    actor.browser.post(f"/v1/tasks/{ident}/close", json={})
+
+
 @case("writer")
 def orchestration(stage: Stage) -> None:
     """What the person tells the own orchestrators: tasks to watch, and the end of a lead one of them holds."""

@@ -82,9 +82,9 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import AGENT, USER, Principal
-from agent_runner.crypto.log.wraps import cred_readers, revoked_agents
+from agent_runner.crypto.log.wraps import cred_readers, require_full_agent, revoked_agents
 from agent_runner.orgs import audit
-from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.book import OrgBook, book_for, private_refusal
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
@@ -127,6 +127,7 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "github.release_review": "text",
     "github.person_act": "",
     "browser.operate": "",
+    "telegram.message": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
@@ -134,7 +135,8 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
 releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
 one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726); so is a
-`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285)."""
+`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285); a
+`telegram.message` (no field) is a slot of its own as well, so one message never replaces another (ADR-5556)."""
 
 
 def expiry(kind: str) -> float:
@@ -207,9 +209,20 @@ class RequestClosed(Exception):
         self.code = code
         self.expected_seq = expected_seq
 
+    @property
+    def unanswered(self) -> bool:
+        """The hub gave no answer about the request - it could not be reached, or answered that it cannot serve
+        anybody right now (`UNANSWERED`) -, so nothing says that the requester may not: a handler answers this as
+        unreachable, never as a refusal for want of a right."""
+        return self.code in UNANSWERED
+
 
 UNREACHABLE = "hub_unreachable"
 """The code of `RequestClosed` when the hub gave no answer that says anything about the request: nobody refused it."""
+UNANSWERED = frozenset({UNREACHABLE, "unavailable", "rate_limited", "backup_unhealthy"})
+"""The codes of `RequestClosed` that are no decision of the hub about the request: `UNREACHABLE`, which
+`RequestService.confirm` raises for every answer that says nothing about the right, and the hub's own `503` and `429`
+codes (`agent_hub.errors`) where another caller raises them."""
 
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
@@ -248,7 +261,11 @@ class Incoming:
     person: bool = False
     """The requester is a person with its own identity acting for the owner, never an agent (ADR-100 section 4, E-39):
     the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
-    organization - the only senders whose click into a check for humans and whose consents count."""
+    organization - the only senders whose click into a check for humans counts. The consents of a new account and a
+    process profile also count from the person's agent with full access (`RequestService.full_agent`, ADR-5431)."""
+    agent_of: str | None = None
+    """The user whose agent signed the request (the agent's parent in the verified log), None for a request a user
+    signed."""
 
     @property
     def slot(self) -> object:
@@ -309,6 +326,11 @@ class Flow:
         """The requester is a person acting for the owner with its own identity, never an agent (`Incoming.person`)."""
         return self.request.person
 
+    def full_agent(self) -> bool:
+        """The requester is an agent with full access of the person the request acts for, by this device's own
+        verified log (`RequestService.full_agent`, ADR-5431)."""
+        return self.service.full_agent(self.request)
+
     @property
     def body(self) -> dict[str, Any]:
         return self.request.body
@@ -365,6 +387,34 @@ class Flow:
             return await asyncio.wait_for(self.follow_ups.get(), timeout=max(seconds, 0.0))
         except TimeoutError:
             return None
+
+
+def own_org(book: OrgBook, person: str) -> str | None:
+    """The private organization of `person` among the organizations this device acts in (`private_refusal`): the one
+    log that counts for an act on the person's own account. None without exactly one."""
+    found = [org for org in book.acting_orgs() if private_refusal(book, org, person) is None]
+    return found[0] if len(found) == 1 else None
+
+
+def full_agent_of(book: OrgBook, agent: str, person: str, org: str | None = None) -> bool:
+    """Whether `agent` is an agent with full access of `person` for an act this device carries out itself (ADR-4880
+    section 7, ADR-5431), by the device's own verified logs and never by a word of the hub or of the sender.
+
+    The one organization whose log counts is named here: `org` for an act that belongs to an organization, else the
+    person's private organization (`own_org`). Its verified log names the agent as an active agent of this active
+    person with the kind of access `full`, and no verified log this device acts in shows the agent revoked
+    (`require_full_agent`). A log that proves no kind, the limits of a session, an agent of another person, a revoked
+    agent and a device without that log all give False."""
+    place = org if org is not None else own_org(book, person)
+    log = None if place is None else book.log(place)
+    if place is None or log is None:
+        return False
+    others = [found.state for name in book.acting_orgs() if name != place and (found := book.log(name)) is not None]
+    try:
+        require_full_agent(log.state, place, person, agent, others)
+    except CryptoError:
+        return False
+    return True
 
 
 def parse_ms_time(text: str) -> float:
@@ -643,6 +693,16 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return str(org)
 
+    def full_agent(self, request: Incoming) -> bool:
+        """The requester of `request` is an agent with full access of the person it acts for (`full_agent_of`), read
+        from the verified logs as they are now: for a request about an organization (`Incoming.owner` is the
+        organization) by the log of that organization, else by the log of the person's private organization."""
+        person = request.agent_of
+        if person is None:
+            return False
+        org = None if request.owner == person else request.owner
+        return full_agent_of(book_for(self.context), request.user, person, org)
+
     async def verify(self, request_id: str, envelope: object, *, known: bool = False) -> Incoming:
         """The checks of the module docstring, point 2. A request this device already took (`known`) is not refused for
         its age: a login that waited for its place (`login.slots`) may be older than the expiry of its kind, and after a
@@ -705,6 +765,7 @@ class RequestService:
             user_kem=b64u_decode(principal.kem),
             owner=owner,
             person=person,
+            agent_of=principal.parent if principal.kind == AGENT else None,
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------

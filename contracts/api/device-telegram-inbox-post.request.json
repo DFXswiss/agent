@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-inbox-post.request.json",
+  "title": "POST /v1/device/telegram/{owner}/inbox request",
+  "description": "ADR-5556: the device that serves the owner's Telegram channel (the device and session of PUT /v1/device/telegram/{owner}, 403 device_not_assigned for any other) hands over incoming messages of the linked account for the owner's local agents with full access, one envelope per message and agent. Each envelope is sealed to the key of its agent and signed by the device (common.json telegram_inbox_envelope); the hub checks the signature, that header.device is the caller, header.user the named agent and header.id equal to header.in_reply_to (400 request_invalid with the pointer of the message otherwise, nothing stored), and stores what it cannot open. A message whose agent is not an active local agent with full access of the owner at that moment is dropped and counted; a message stored before under the same agent and ID is counted as known and written once. Audited as telegram.inbox per agent, with counts only.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the main session the device serves the channel in"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/message"
+      },
+      "minItems": 1,
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "session_id",
+    "messages"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "message": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the agent the envelope is sealed to (header.user)"
+        },
+        "envelope": {
+          "$ref": "../common.json#/$defs/telegram_inbox_envelope"
+        }
+      },
+      "required": [
+        "agent_id",
+        "envelope"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

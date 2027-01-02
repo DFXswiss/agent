@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/telegram.inbox.json",
+  "title": "audit detail telegram.inbox",
+  "description": "detail of audit rows with action telegram.inbox: the hub stored or removed sealed messages of the linked Telegram account for one agent with full access (ADR-5556); target the agent. stored: the serving device handed them over (POST /v1/device/telegram/{owner}/inbox; actor the device). expired: the hub removed them seven days after it stored them (the job telegram.inbox_expire; actor the hub). revoked: the hub removed them in the transaction that revoked the agent (actor the agent's person). Counts only: no text, no Telegram ID, no envelope (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "stored",
+        "expired",
+        "revoked"
+      ]
+    },
+    "messages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "event",
+    "messages"
+  ],
+  "additionalProperties": false
+}

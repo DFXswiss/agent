@@ -10,7 +10,8 @@ Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an org
 Sections 6b and 6c amend [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): it is superseded where a device takes the consents and the screen of an admin only from the person and never from their agent with full access.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D2 and D10).
+Until the pull request that opens it lands, the code still behaves as described here for the screen, which is a known defect listed there (section 4, D2).
+The consents are opened by [ADR-5431](5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md): the device takes them from an admin's agent that the organization's verified log proves to have full access.
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

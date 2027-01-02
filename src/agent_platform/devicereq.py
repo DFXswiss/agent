@@ -50,7 +50,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
-from agent_runner.telegram.forms import LINK_KIND
+from agent_runner.telegram.forms import LINK_KIND, MESSAGE_KIND
 
 KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open", "mac.restore")
 ENDED = frozenset({"answered", "failed", "expired"})
@@ -357,6 +357,23 @@ def _telegram_link(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and set(body) == {"step"}
 
 
+MAX_TELEGRAM_CHATS = 64
+"""The bound of the counts of a sent `telegram.message` (`contracts/requests/telegram.message.response.json`)."""
+
+
+def _telegram_message(body: dict[str, Any]) -> bool:
+    """`contracts/requests/telegram.message.response.json` (`sent` with the chats that took the text and those that
+    did not, ADR-5556; `failed` is checked for every kind)."""
+    failed = body.get("failed")
+    return (
+        body.get("step") == "sent"
+        and _keys(body, {"step", "chats", "failed"})
+        and _count(body.get("chats"), MAX_TELEGRAM_CHATS)
+        and (failed == 0 or _count(failed, MAX_TELEGRAM_CHATS))
+        and not isinstance(failed, bool)
+    )
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -370,6 +387,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     TERMINAL_KIND: _terminal,
     OPERATE_KIND: _operate,
     LINK_KIND: _telegram_link,
+    MESSAGE_KIND: _telegram_message,
 }
 
 

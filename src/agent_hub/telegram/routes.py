@@ -5,6 +5,11 @@
 | `PUT /v1/device/telegram/{owner}` | `device:session`: newest main session with a device of the hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
 | `POST /v1/me/telegram/test` | `user`: one test message to the caller's own chats (ADR-1495 section 4, `post_test`) |
+| `POST /v1/device/telegram/{owner}/inbox` | `device:session`: the serving device hands over sealed messages |
+| `GET /v1/me/telegram/inbox` | `user`: the calling agent with full access reads its sealed messages |
+
+The two inbox routes carry the incoming messages of the linked account to the owner's local agents with full access
+(ADR-5556, `agent_hub.telegram.inbox`): the hub stores and answers envelopes it cannot open.
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
 also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
@@ -70,14 +75,19 @@ from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops import messages, notices, orchestrator
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.platform.routes import in_transaction
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_tasks
-from agent_hub.telegram import store
+from agent_hub.telegram import inbox, store
 
 router = HubRouter()
+SEQ_MAX = 2**53 - 1
+"""The largest `seq` a client names (`contracts/api/me-telegram-inbox-get.response.json`)."""
+SEQ_DIGITS = 18
+"""The most digits of a number of the query (`contracts/api/me-telegram-inbox-get.request.json`)."""
 Counter = Annotated[int, Field(strict=True, ge=0, le=store.COUNTER_MAX)]
 NOT_SERVING = "device_not_assigned"
 """The refusal of a device or session that does not serve the owner's Telegram channel (also of `telegram.link`)."""
@@ -119,6 +129,9 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         serving = None if owner_id is None else hosted.channel(connection, owner_id)
         if owner_id is None or serving != (session, device):
             raise HubError(NOT_SERVING)
+        return report(connection, owner_id)
+
+    def report(connection: Any, owner_id: UUID) -> bool:
         # an ended newest main session still serves the chat ("not running"), but its device takes no claim
         ended = connection.execute("SELECT state FROM hub.session WHERE id = %s", (session,)).fetchone()
         may_claim = ended is None or ended[0] not in FINAL
@@ -150,6 +163,70 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
     if not await in_transaction(context, work):
         raise HubError("request_invalid", detail=BOT_POINTER)
     return {"forwarded_group": dict(FORWARDED_GROUP)}
+
+
+class InboxMessage(BaseModel):
+    """One message of `POST /v1/device/telegram/{owner}/inbox` (the envelope's form is checked by `inbox.store`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    agent_id: Uuid7
+    envelope: dict[str, Any]
+
+
+class InboxBody(BaseModel):
+    """Body of `POST /v1/device/telegram/{owner}/inbox`."""
+
+    model_config = ConfigDict(extra="forbid")
+    session_id: Uuid7
+    messages: Annotated[list[InboxMessage], Field(min_length=1, max_length=inbox.MAX_MESSAGES)]
+
+
+@router.post("/v1/device/telegram/{owner}/inbox", auth="device", right="device:session")
+async def post_inbox(context: Context, principal: ActiveDevice, owner: str, body: InboxBody) -> dict[str, Any]:
+    """`{stored, known, dropped}`: the serving device hands over incoming messages of the owner's linked Telegram
+    account, each sealed to one of the owner's local agents with full access (ADR-5556, `agent_hub.telegram.inbox`).
+    Only the device and session that serve the owner's channel (`403 device_not_assigned`, as the status). The hub
+    stores what it cannot open; a hand-over that stores nothing declares itself unchanged."""
+    device, owner_id, now = device_id(principal), parse_id(owner), context.clock()
+    session = UUID(body.session_id)
+    messages = [inbox.Message(UUID(item.agent_id), item.envelope) for item in body.messages]
+
+    def work(connection: Any) -> inbox.Stored:
+        if owner_id is None or hosted.channel(connection, owner_id) != (session, device):
+            raise HubError(NOT_SERVING)
+        outcome = inbox.store(connection, owner_id, device, messages, now)
+        if not outcome.stored:
+            unchanged()
+        return outcome
+
+    outcome = await in_transaction(context, work)
+    await publish_rows_async(context, outcome.notices)
+    return outcome.answer()
+
+
+def _number(value: str | None, name: str, least: int, most: int, default: int) -> int:
+    """A whole number of the query within its bounds (`400 request_invalid` with its pointer otherwise)."""
+    if value is None:
+        return default
+    if not value.isascii() or not value.isdigit() or (len(value) > 1 and value[0] == "0"):
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    found = int(value) if len(value) <= SEQ_DIGITS else most + 1
+    if not least <= found <= most:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return found
+
+
+@router.get("/v1/me/telegram/inbox", auth="browser", right="user", read_resource="me.telegram_inbox")
+async def get_inbox(
+    context: Context, principal: CurrentPrincipal, *, after: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    """`{messages, next, channel}`: the sealed messages the hub holds for the calling agent, oldest first (ADR-5556,
+    `inbox.page`). Only the person's active agent with full access, decided in the read's transaction: `401
+    key_revoked` for a revoked agent, `403 forbidden` for every other caller. `channel` says whether a device takes
+    the person's messages at all."""
+    start = _number(after, "after", 0, SEQ_MAX, 0)
+    size = _number(limit, "limit", 1, inbox.PAGE_MAX, inbox.PAGE)
+    return await in_transaction(context, lambda connection: inbox.page(connection, principal, start, size))
 
 
 @router.get("/v1/me/telegram", auth="browser", right="user", read_resource="me.telegram")

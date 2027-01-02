@@ -1809,6 +1809,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/telegram/inbox",
+      "name": "me-telegram-inbox-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-telegram-inbox-get.request.json",
+      "response": "api/me-telegram-inbox-get.response.json",
+      "read_resource": "me.telegram_inbox",
+      "streaming": false,
+      "owner": "ADR-5556"
+    },
+    {
+      "method": "GET",
       "path": "/v1/whiteboards",
       "name": "whiteboards-list",
       "section": "4.9",
@@ -2420,6 +2437,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-706"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/telegram/{owner}/inbox",
+      "name": "device-telegram-inbox-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "owner": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-telegram-inbox-post.request.json",
+      "response": "api/device-telegram-inbox-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-5556"
     },
     {
       "method": "GET",

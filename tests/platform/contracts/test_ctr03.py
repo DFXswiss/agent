@@ -77,6 +77,7 @@ SPEC_CREDENTIAL_KINDS = (
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
+    " telegram.message"  # one text through the person's bot, for the person and its agent with full access (ADR-5556)
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
     " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
@@ -199,6 +200,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "HOT-33",  # point 16: a device asks which account writes a core repository
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
         "PR-5741",  # rule E-76: a device reports its automatic sign-ins, the hub decides which of them run
+        "ADR-5556",  # the serving device hands the sealed Telegram messages for an agent with full access to the hub
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -522,6 +524,8 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
         # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
         "requests/claude.login.picture.json",
         "requests/program.login.picture.json",
+        # the plaintext of a sealed message for an agent with full access, no response to a request (ADR-5556)
+        "requests/telegram.inbox.message.json",
     }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)

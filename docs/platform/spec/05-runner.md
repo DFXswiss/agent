@@ -2507,9 +2507,11 @@ A platform operator takes a profile of a platform process without a shell in the
 `agent-platform device profile` sends the device request `process.profile` (E2E sealed like every device request).
 
 - **Who.**
-  The runner serves only a request the user signed itself (not one of the user's agents, so no session and
-  no hosted orchestrator) of a user with the platform role `operator` in the verified platform log; anyone else gets
-  `failed` `forbidden`.
+  The runner serves only a request of a user with the platform role `operator` in the verified platform log, signed
+  by the user itself or by the user's agent with full access (ADR-5431): the device's own verified log of the user's
+  private organization names the agent with the kind of access `full`, no verified log shows it revoked, and the hub
+  still serves the request right before the capture.
+  An agent of a session and every other agent get `failed` `forbidden`, like anyone else.
   The guest serves the capture only on the control socket (root:`agent-ctl` 0660, control
   token, `POST /v1/profile`); `api.sock` and the API port have no such route or op, nftables and the peer checks
   are unchanged.
@@ -5366,6 +5368,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
+  The consents count from the person and from the person's agent with full access (ADR-5431: proven by the device's own
+  verified log, and the hub still serves the request; journal `consents_by_agent`); those of every other agent are
+  dropped (`consents_ignored`).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
   its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
   and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
@@ -7751,6 +7756,21 @@ memory per owner and bot, forgotten at a restart): a `429` to any of them holds 
 every call raises `rate_limited` with the remaining wait before any request.
 Hermetic tests use a double of the Bot API
 with every answer form.
+
+**Local agents with full access** (ADR-5556, `agent_runner.telegram.agentinbox` and `outbox`): the bridge is the one place that takes a message, and it serves the person's locally connected agents with full access by the rule it serves the hosted orchestrator by.
+
+- Receiving: after the bridge took a message of a linked account, it writes one entry (`kind` `text`, `voice` or `file`; `text` the text, the transcript the device has at the hand-over, or the caption, else null; cut at 32 000 characters and marked `truncated`; `chat_id`, `user_id`, `date`) and seals it once per agent to that agent's X25519 key, signed with the device key.
+  The recipients are the agents the device's own verified log of the owner's private organization proves to be active agents of the owner with the kind of access `full` (`requests.service.full_agent_of`), at most 16, oldest first; no word of the hub names one.
+  An entry is written for every message, so the agent learns that a voice message, a picture or a file came; carrying that content to a local agent is open work.
+- Hand-over: `POST /v1/device/telegram/{owner}/inbox` with at most 50 envelopes; each event is offered once (the newest 2000 event IDs per owner are remembered in the daemon's memory).
+  A hub that gave no answer, or answered `429` or `5xx`, keeps the envelopes waiting (at most 200 per owner, the oldest dropped and counted) and the same envelopes go out with the next status; the journal says `inbox_unreachable`.
+  A decision of the hub (`4xx`) drops the batch and says `inbox_refused` with the code.
+  The hand-over never holds back or fails the bridge (`inbox_failed`).
+- Sending: the device request `telegram.message {text}`.
+  The device serves the owner's own request and that of an agent its verified log proves (`Flow.full_agent`); every other sender ends `failed` `forbidden`, with the record not opened.
+  Right before the first `sendMessage` it asks the hub whether it still serves the request (`Flow.confirm`): no longer served is `forbidden`, no answer is `upstream_unreachable`.
+  It sends the text to every linked chat as the mirror sends an answer and answers `sent` with `chats` and `failed`; Telegram's `unreachable`, `rate_limited` and `server` for every chat are `upstream_unreachable`.
+- No text of a message stands in a journal line, a state file or an error.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, and since ADR-993

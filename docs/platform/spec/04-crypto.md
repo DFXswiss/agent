@@ -562,15 +562,15 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
-The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
-Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
-For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
-Once it took a record as stored again, it refuses every version of the ID signed before that login, however high its number, also after a restart.
-Of two logins at the same version it keeps the one signed later, whichever the hub served first; refusing the earlier one alone sets no such limit for other versions.
-A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
-The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.
-Where the hub hides from the device that a record was stored again, the device keeps the former login.
-In each case it is a record a permitted author of the owner signed.
+  The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
+  Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
+  For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
+  Once it took a record as stored again, it refuses every version of the ID signed before that login, however high its number, also after a restart.
+  Of two logins at the same version it keeps the one signed later, whichever the hub served first; refusing the earlier one alone sets no such limit for other versions.
+  A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
+  The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.
+  Where the hub hides from the device that a record was stored again, the device keeps the former login.
+  In each case it is a record a permitted author of the owner signed.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -2552,6 +2552,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the row stays, unclaimed, a choice of this design) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;
   a bot ID alone claims nothing, so naming another person's bot without its token blocks nobody - the remaining window is the time until a device confirmed a claim, and a device that reports `ok` without a check, ADR-706 "Security"); the record ID and version every report of a device names; the `telegram.status` audit detail (the state, the counters, the claim;
   when a report replaces the counters or the reporting device, the former device and the counters it replaced; for a stored mismatch, the counters it reported (`reported_*`)); the device request kind `telegram.link` (which user asked which device, when).
+  For a locally connected agent with full access (ADR-5556) also the rows of `hub.telegram_inbox`: which agent, person and device, the event ID, when, and the size of the sealed envelope; the `telegram.inbox` audit detail (the event and the count); the device request kind `telegram.message` (which agent or user asked which device, when).
+  An inbox envelope is sealed by the serving device to the agent's own X25519 key and signed with the device key (the form of a device response, kind `telegram.inbox`), so the hub carries it without a key that opens it, and the agent verifies the device's signature against its own verified log before it opens one.
   Never the token, the bot's name, a linked account or chat, the link code or its hash (HPKE inside the request) or a text: Telegram texts are sealed `prompt` and session events like every other
   - Purpose: one bot per user, the status in the settings
 - Data: Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`)

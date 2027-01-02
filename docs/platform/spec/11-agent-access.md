@@ -514,12 +514,12 @@ Where this specification still keeps a step from one side (§11a, ADR-1528 secti
 **Several orchestrators of one user** (ADR-2807, `agent_hub.orchestration`, `contracts/changes/ORCHESTRATOR-CLAIM.md`).
 A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
 A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
-While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+While one of them leads a task or a pull request, the request pipeline refuses every write on it of another orchestrator whose agent has no full access (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+An agent with full access is held back by no lead, as its person is not: its write goes through, and the person is told of it at once (`agent.account_change`, `agent_act`, `led_write:<target>`; ADR-4749 D13, ADR-5431 section 6).
 The write's own transaction judges the lead once more under the audit lock, so a lead handed over in between refuses the write as well.
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
-That a named agent is held back where its user is not is a defect to be opened (ADR-4749 D13).
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
@@ -965,6 +965,13 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: ADR-706: the user's own Telegram bot of the hosted orchestrator, the settings section "Telegram" of 06-web.md §8.4 (a new `link` answers the code at once, `--wait` only with `--request`, else `invalid_argument` `wait_needs_request`;
     `telegram_bot` record, token from stdin only, never as an argument, never printed or logged - the user's agent runs all five, `connect` too, on a command line or through the connector's `run` with the token as its `stdin`, however the user gave it (owner rule of 2026-12-10), and passes `--confirm-notice` only after the user agreed -, `GET /v1/me/telegram`,
     the device request `telegram.link` - `hub_error` `peer_outdated` with the `devices` whose runner has no Telegram bridge yet; another user's bot `bot_in_use`) – commands of the user's agent, which the hosted orchestrator runs for its user as well (ADR-1528)
+- Command: `telegram inbox [--after N] [--limit N]` and `telegram send [--request <id> [--wait N]]` **(ADR-5556)**
+  - Effect: the messages of the person's linked Telegram account for the person's locally connected agent with full access.
+    `inbox` reads `GET /v1/me/telegram/inbox`, verifies every envelope against the key of the serving device in the agent's verified log, opens it with the agent's own key and lists the entries (`kind` `text`, `voice` or `file`, `text`, `truncated`, `date`, `seq`); an envelope that does not verify is listed as `unverifiable` and never as a message, and the chat is not shown.
+    The content of a voice message, a picture or a file is not carried yet; its entry names the kind and the transcript or caption when there is one.
+    `channel` is `served`, `no_bot` or `no_device`; the last two come with a `next_step` and the exit code 0, because nothing was refused.
+    `send` takes one text of 1 to 16 000 characters from stdin only, never as an argument, and sends the device request `telegram.message`; it answers `sent` with `chats` and `failed`, or the device's failure code; without a bot `not_found` (`no_telegram_bot`), without a serving device `no_device` with the next step.
+    The agent of a session, a subagent and a revoked agent have neither command; no text of a message is part of an error or a log line
 - Command: `api <METHOD> <path> [--body …]`
   - Effect: the generic signed call
 - Command: `org list|create|show|leave|rotate|catch-up`, `org rename --org --name`, `org invite --org [--role admin|member] [--wg …] [--expires-hours] [--message <text>|-] [--name]`, `org invite-revoke --org --invite`, `org join`, `org admit --org --user <id|account code> --name [--role admin|member] [--wg …]`, `org member-name --org --user <id|account code|invite id> --name`,

@@ -253,29 +253,29 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: the tool never gives out a value of an item.
   Set by: [ADR-101](101-agent-vault.md) decision 5.
 - **D8, the terminal of a session.**
-  Place: the row `session-terminal`.
-  Blocks: the row offers no action, although the commands of the group `window` reach a terminal.
+  Place: the row `session-terminal`, and `src/agent_platform/windowscreen.py`, opened by ADR-5431 section 7.
+  Blocks today: nothing; `window screen` reads the pane and types into it without a terminal, over the connection of `window open`; before, the row offered no action, and the commands of the group `window` needed a terminal an agent does not have.
   Set by: [E-46](../KONZEPT.md#e-46).
 - **D9, acting as support.**
   Place: the rows `support-area` and `support-read-write`.
   Blocks: the agent of a support person reaches no workgroup released to support.
   Set by: [ADR-096](096-support-release.md) section 6, which left the case open.
 - **D10, the consents of a new provider account.**
-  Place: `src/agent_runner/login/requests.py:594`.
-  Blocks: the consents in an agent's request are dropped, and only the runner's log says so.
+  Place: `src/agent_runner/login/requests.py`, `_plan`, opened by [ADR-5431](5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md).
+  Blocks today: nothing for an agent with full access that the device's own verified log proves; before, the consents in an agent's request were dropped, and only the runner's log said so.
   Set by: [ADR-100](100-parallel-subscription-logins.md) section 5, [ADR-1892](1892-subscriptions-owned-by-an-organization.md).
 - **D11, a process profile.**
-  Place: `src/agent_runner/profiling/requests.py:73`.
-  Blocks: the device request `process.profile` of an operator's agent.
+  Place: `src/agent_runner/profiling/requests.py`, `is_operator`, opened by ADR-5431.
+  Blocks today: nothing for an operator's agent with full access that the device's own verified log proves; before, the device request `process.profile` of every agent ended `forbidden`.
   Set by: [ADR-465](465-operator-profiles.md) decision 2.
 - **D12, the messages of the linked Telegram account.**
-  Place: `src/agent_runner/telegram/bridge.py:160`.
-  Blocks: they reach the hosted orchestrator and no locally connected agent.
+  Place: `src/agent_runner/telegram/agentinbox.py` and `outbox.py`, `src/agent_hub/telegram/inbox.py`, opened by [ADR-5556](5556-an-agent-with-full-access-receives-and-sends-the-messages-of-the-linked-telegram-account.md).
+  Blocks today: nothing for a locally connected agent with full access that the device's own verified log proves: it receives every message of the linked account, sealed to its own key, and writes to the linked chats, as the hosted orchestrator does.
+  Open work: an entry names that a voice message, a picture or a file came, with its caption; carrying the content itself to the agent is not built yet (ADR-5556, "Open work").
   Set by: [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
 - **D13, a task or pull request another orchestrator of the person leads.**
-  Place: `orchestration/gate.py:252`.
-  Blocks: the writes of the hosted orchestrator, or of an agent that declared a name, with `led_by_other`, while the person in the web is not held back.
-  The agent takes the lead over itself, without the person.
+  Place: `orchestration/gate.py`, `Recheck.passed`, opened by ADR-5431 section 6.
+  Blocks today: nothing for an agent with full access, whose person is told of each such write; before, the writes of the hosted orchestrator, or of an agent that declared a name, were refused `led_by_other`, while the person in the web was not held back.
   Set by: [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 1.
 - **D14, the actor of an automation rule.**
   Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.

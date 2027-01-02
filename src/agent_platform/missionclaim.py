@@ -54,7 +54,8 @@ def declare(account: Account, args: Any, context: Context) -> None:
 def lead_of_pull(account: Account, repo: str, number: int) -> dict[str, Any] | None:
     """The lead of another orchestrator that decides for this pull request, for a step whose request does not name the
     pull request to the hub (`pr ready`, whose order is sealed); None for a caller no lead holds back: one without a
-    name, and in a session every agent but the hosted orchestrator, which alone the hub lets read the leads there."""
+    name, an agent with full access as the hub's answer names it (`full_access`, ADR-5431), and in a session every
+    agent but the hosted orchestrator, which alone the hub lets read the leads there."""
     if relay.relay_path() is None and account.client.lead is None:
         return None
     try:
@@ -67,6 +68,8 @@ def lead_of_pull(account: Account, repo: str, number: int) -> dict[str, Any] | N
     leads = answer.get("leads")
     if not isinstance(leads, list) or not all(isinstance(lead, dict) for lead in leads):
         raise unverified("response_invalid")
+    if answer.get("full_access") is True:
+        return None  # no lead holds back a write of an agent with full access at the hub (ADR-5431), so none here
     return next((lead for lead in leads if lead.get("own") is not True and answer.get("caller") is not None), None)
 
 

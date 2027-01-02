@@ -170,7 +170,7 @@ Named by an older decision (the entries at the end give each its verdict):
 - E13: `src/agent_runner/profiling/requests.py:73`.
 - E14: `src/agent_guest/profiles.py:94` and `src/agent_guest/control_routes/hooks.py:171`.
 - E15: `src/agent_runner/catchup/plan.py:107` and `src/agent_runner/requests/service.py:581`.
-- E16: `src/agent_runner/telegram/bridge.py:160`.
+- E16: `src/agent_runner/telegram/agentinbox.py` (`recipients`) and `src/agent_runner/telegram/outbox.py`.
 - E17: `src/agent_core/app.py:779` and `:1169`.
 
 Limits of a session, verdict `not full access`:
@@ -327,19 +327,19 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 
 ### E12: only a person declares the consents of a new provider account
 
-- Verdict: `kept for the person today, to be opened`, group D (D10).
-- Blocks: the consents in an agent's request; they are dropped and only the runner's log says so (`consents_ignored`).
-- Decision: [ADR-100](../adr/100-parallel-subscription-logins.md) section 5 and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md).
-- Protects: the person from a declaration they did not make.
-- Without it: an agent could accept a provider's terms for the person.
+- Verdict: `equal` for an agent with full access since [ADR-5431](../adr/5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md) (group D, D10); `not full access` for every other agent.
+- Blocks: the consents in a request of an agent whose full access the device's own verified log does not prove; they are dropped and the runner's log says so (`consents_ignored`).
+- Decision: [ADR-100](../adr/100-parallel-subscription-logins.md) section 5 and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), as amended by ADR-5431.
+- Protects: the person from a declaration that neither they nor their agent with full access made.
+- Without it: a session could accept a provider's terms for the person.
 
 ### E13: only a person takes a profile of a platform process
 
-- Verdict: `kept for the person today, to be opened`, group D (D11).
-- Blocks: the request `process.profile` of an operator's agent; it ends `forbidden`.
-- Decision: [ADR-465](../adr/465-operator-profiles.md) decision 2.
+- Verdict: `equal` for an operator's agent with full access since [ADR-5431](../adr/5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md) (group D, D11); `not full access` for every other agent.
+- Blocks: the request `process.profile` of an agent whose full access the device's own verified log does not prove; it ends `forbidden`.
+- Decision: [ADR-465](../adr/465-operator-profiles.md) decision 2, as amended by ADR-5431.
 - Protects: the processes of the platform from a capture started by a session.
-- Without it: an operator's agent, the hosted orchestrator included, could sample these processes.
+- Without it: a session of an operator could sample these processes.
 
 ### E14: the hosted orchestrator's own session writes no files
 
@@ -359,13 +359,14 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 - Protects: the person from an agent they disconnected.
 - Without it: a revocation would not end the access.
 
-### E16: Telegram messages reach only the hosted orchestrator
+### E16: Telegram messages reach the hosted orchestrator and the local agent with full access
 
-- Verdict: `kept for the person today, to be opened`, group D (D12).
-- Blocks: a local agent from receiving the messages of the linked Telegram account.
-- Decision: [ADR-706](../adr/706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
-- Protects: the one conversation that Telegram and the web share.
-- Without it: Telegram messages could end in a conversation the web does not show.
+- Verdict: `equal`, group D (D12), opened by [ADR-5556](../adr/5556-an-agent-with-full-access-receives-and-sends-the-messages-of-the-linked-telegram-account.md).
+- Blocks: nothing for a local agent with full access that the device's own verified log proves; an agent of a session, a subagent, another person's agent and a revoked agent receive and send nothing.
+- What stays possible: `telegram inbox` and `telegram send` of the tool; the hosted orchestrator's hand-over and mirror are as they were.
+- Open work: the content of a voice message, a picture or a file is not carried to the local agent yet; its entry names the kind and the caption.
+- Decision: [ADR-706](../adr/706-telegram-channel-of-the-hosted-orchestrator.md) section 1, as amended by ADR-4749 and ADR-5556.
+- Protects: the messages from everybody but the person's own agents: they are sealed to the agent's key, and the hub carries what it cannot open.
 
 ### E17: an agent's own device gives no assignment in the older core
 

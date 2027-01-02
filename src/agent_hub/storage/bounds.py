@@ -1222,6 +1222,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
         "agent_proof": ("record", "one per act an agent proves with its own key, kept by decision (ADR-4880, E-66)"),
+        "telegram_inbox": (
+            "retention",
+            "one sealed message per incoming Telegram message and agent with full access, removed 7 days after it was"
+            " stored (telegram.inbox_expire) and with the revocation of its agent (ADR-5556); removed rows are kept in"
+            " row_history without the envelope",
+        ),
         "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
         "orchestrator_lead": (
             "entity",

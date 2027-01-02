@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-telegram-inbox-get.request.json",
+  "title": "GET /v1/me/telegram/inbox request",
+  "description": "query parameters (ADR-5556): after is the seq of the last message the caller read (the messages with a higher seq follow, oldest first), limit the size of the page (1 to 100, 50 without it); a value of another form is 400 request_invalid with its pointer",
+  "type": "object",
+  "properties": {
+    "after": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})$"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]?|100)$"
+    }
+  },
+  "additionalProperties": false
+}

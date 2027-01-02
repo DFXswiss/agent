@@ -251,15 +251,6 @@ KEPT: tuple[Kept, ...] = (
         ("hosted",),
         (),
     ),
-    Kept(
-        "D13",
-        "led_task",
-        ("PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
-        "`led_by_other`, also at the other routes of `orchestration.gate.GUARDED`",
-        CONFLICT,
-        ("hosted",),
-        (),
-    ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
@@ -280,11 +271,13 @@ ELSEWHERE: Mapping[str, str] = {
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
     "D7": "the tool alone",
-    "D8": "the tool alone",
+    "D8": "opened in the tool (ADR-5431): tests/platform/tool/test_windowscreen.py",
     "D9": "the reach of a support person's agent, no single writing route",
-    "D10": "the runner alone",
-    "D11": "the runner alone",
-    "D12": "the runner alone",
+    "D10": "opened at the runner (ADR-5431): tests/platform/runner/login/test_sandbox_units.py",
+    "D11": "opened at the runner (ADR-5431): tests/platform/runner/profiling/test_requests.py",
+    "D12": "opened (ADR-5556): tests/platform/hub/telegram/test_agent_inbox.py and"
+    " tests/platform/runner/telegram/test_agent_messages.py",
+    "D13": "opened (ADR-5431): the case `led_task`, and tests/platform/hub/orchestration/test_gate.py",
     "D14": "repaired with this guard: the case `automation_actor`",
     "D15": "the tool alone",
 }

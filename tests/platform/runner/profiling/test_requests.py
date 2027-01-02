@@ -28,12 +28,14 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.orgs.book import book_for
 from agent_runner.profiling import requests
+from agent_runner.requests.service import RequestClosed, full_agent_of
 from agent_runner.sync import http
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.records import VmRow
 
-from ..reconcile.rig import Env, Rig, pid, standard_world
+from ..reconcile.rig import Env, Rig, org_log, pid, standard_world, wrap_for
 from ..sessions.kit import ORG, WG, FakeGuest, Kit, kit
 
 OPERATOR = pid("olga")
@@ -60,13 +62,33 @@ class Flow:
     """The handler's view of one root request (`requests.service.Flow`: `id`, `user`, `requester`, `body`,
     `context`, `respond`); every answer is checked against `requests/process.profile.response.json`."""
 
-    def __init__(self, env: Env, body: dict[str, Any], user: str = OPERATOR, requester: str | None = None) -> None:
+    def __init__(
+        self,
+        env: Env,
+        body: dict[str, Any],
+        user: str = OPERATOR,
+        requester: str | None = None,
+        closed: str | None = None,
+    ) -> None:
         self.id = "0192f3a4-0000-7000-8000-0000000000f1"
         self.user = user
         self.requester = requester or user
         self.body = body
         self.context = env.context
         self.answers: list[tuple[dict[str, Any], bool]] = []
+        self.closed = closed
+        self.asked = 0
+
+    def full_agent(self) -> bool:
+        """As `requests.service.Flow.full_agent` decides it: from the logs this device verified."""
+        return full_agent_of(book_for(self.context), self.requester, self.user)
+
+    async def confirm(self) -> None:
+        """The hub's answer whether it still serves the request (`closed`: the code it ended it with, or the code of
+        a hub that gave no answer)."""
+        self.asked += 1
+        if self.closed is not None:
+            raise RequestClosed(self.closed)
 
     async def respond(self, body: dict[str, Any], *, final: bool = False) -> None:
         assert SCHEMAS.errors("requests/process.profile.response.json", body) == [], body
@@ -78,6 +100,17 @@ def operator_world() -> Any:
     world = standard_world()
     world.platform.add("user_certify", user=OPERATOR, pub=v.pub("olga"))
     world.platform.add("role_grant", subject=OPERATOR, role="operator")
+    return world
+
+
+def home_world(access: str | None = "full", owner: str = "olga", agent: str = "olga/agent") -> Any:
+    """`operator_world` and the private organization of `owner` on this device, whose log names `agent` as an agent
+    of `owner` with the kind of access `access` (None: the log proves no kind)."""
+    world = operator_world()
+    home = world.add_org(org_log(f"{owner}-home", founder=owner, extra_wg=False))
+    home.log.agent_add(owner, agent, owner, 1, alongside=True, access=access)
+    world.wraps.append(wrap_for(owner, "wg", home.default_wg, 1))
+    world.wraps.append(wrap_for(owner, "org", home.org, 1))
     return world
 
 
@@ -234,23 +267,116 @@ def test_a_cancelled_capture_is_journaled(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_an_operators_agent_with_full_access_profiles_the_runner(rig: Rig) -> None:
+    """ADR-5431 (D11): the agent to which an operator gave full access captures from the request to the checked
+    `done`, as the operator does; the device asks the hub once more right before the capture, and the journal names
+    the agent and the person it acted for."""
+    capture = runner_returning(b'{"profiles": []}')
+
+    async def body(env: Env, _kit: Kit) -> None:
+        flow = Flow(env, {"target": "runner", "mode": "record", "seconds": 5}, requester=AGENT)
+        await requests.capture(flow, runner=capture)
+        assert flow.asked == 1
+        assert flow.answers[-1] == (
+            {
+                "step": "done",
+                "target": "runner",
+                "vm": None,
+                "mode": "record",
+                "format": "speedscope",
+                "bytes": 16,
+                "sha256": hashlib.sha256(b'{"profiles": []}').hexdigest(),
+                "chunks": 1,
+            },
+            True,
+        )
+        assert joined(flow) == b'{"profiles": []}'
+        assert (
+            f"runner.profile capture user={AGENT} person={OPERATOR} target=runner vm=- mode=record seconds=5 rate=100 "
+            f"flags=- result=ok bytes=16 request_id={flow.id}"
+        ) in log_of(env)
+
+    run(rig, body, world=home_world())
+    assert capture.calls == [profiler.Options("record", 5, 100, ())]
+
+
+def test_an_agent_the_hub_no_longer_serves_starts_no_capture(rig: Rig) -> None:
+    """An agent revoked after the device fetched the request: the hub ended the request, the device learns it right
+    before the capture and starts none."""
+    capture = runner_returning(b"x")
+
+    async def body(env: Env, _kit: Kit) -> None:
+        flow = Flow(env, {"target": "runner", "mode": "dump"}, requester=AGENT, closed="key_revoked")
+        await requests.capture(flow, runner=capture)
+        assert flow.asked == 1
+        assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
+        assert f"capture user={AGENT} person={OPERATOR} target=runner vm=- mode=dump flags=- result=closed" in log_of(
+            env
+        )
+
+    run(rig, body, world=home_world())
+    assert capture.calls == []
+
+
+@pytest.mark.parametrize("code", ["hub_unreachable", "unavailable", "rate_limited"])
+def test_a_hub_that_gives_no_answer_is_unreachable_and_no_refusal_for_want_of_a_right(rig: Rig, code: str) -> None:
+    """Without an answer of the hub there is no capture, but nobody was refused: the answer is
+    `upstream_unreachable`, never `forbidden`."""
+    capture = runner_returning(b"x")
+
+    async def body(env: Env, _kit: Kit) -> None:
+        flow = Flow(env, {"target": "runner", "mode": "dump"}, requester=AGENT, closed=code)
+        await requests.capture(flow, runner=capture)
+        assert flow.asked == 1
+        assert flow.answers == [({"step": "failed", "code": "upstream_unreachable"}, True)]
+        assert "mode=dump flags=- result=hub_unanswered" in log_of(env)
+
+    run(rig, body, world=home_world())
+    assert capture.calls == []
+
+
+def revoked_world() -> Any:
+    """`home_world`, and the operator then removed the agent in the log."""
+    world = home_world()
+    world.orgs[pid("olga-home/org")].log.add("remove", "olga", subject=AGENT)
+    return world
+
+
+def strangers_world() -> Any:
+    """The operator has no agent; `zoe`, who holds no role, has one with full access in a private organization."""
+    return home_world(owner="zoe", agent="zoe/agent")
+
+
 @pytest.mark.parametrize(
-    ("user", "requester"),
+    ("world", "user", "requester", "line"),
     [
-        (STRANGER, STRANGER),  # a user without the role
-        (OPERATOR, AGENT),  # the operator's own agent: no session, also no hosted orchestrator, starts a capture
+        # a user without the role
+        (operator_world, STRANGER, STRANGER, f"user={STRANGER} result=refused"),
+        # the operator's agent where no log of a private organization of the operator names it
+        (operator_world, OPERATOR, AGENT, f"user={AGENT} person={OPERATOR} result=refused"),
+        # the agent of a session, and an agent whose log proves no kind of access
+        (lambda: home_world("session"), OPERATOR, AGENT, f"user={AGENT} person={OPERATOR} result=refused"),
+        (lambda: home_world(None), OPERATOR, AGENT, f"user={AGENT} person={OPERATOR} result=refused"),
+        # an agent the operator revoked
+        (revoked_world, OPERATOR, AGENT, f"user={AGENT} person={OPERATOR} result=refused"),
+        # another person's agent with full access: not for the operator, and its own person holds no role
+        (strangers_world, OPERATOR, pid("zoe/agent"), f"user={pid('zoe/agent')} person={OPERATOR} result=refused"),
+        (strangers_world, pid("zoe"), pid("zoe/agent"), f"user={pid('zoe/agent')} person={pid('zoe')} result=refused"),
     ],
 )
-def test_anyone_but_an_operator_signing_for_themselves_is_refused(rig: Rig, user: str, requester: str) -> None:
+def test_anyone_but_an_operator_or_the_operators_agent_with_full_access_is_refused(
+    rig: Rig, world: Callable[[], Any], user: str, requester: str, line: str
+) -> None:
     capture = runner_returning(b"x")
 
     async def body(env: Env, _kit: Kit) -> None:
         flow = Flow(env, {"target": "runner", "mode": "dump"}, user=user, requester=requester)
         await requests.capture(flow, runner=capture)
+        assert flow.asked == 0
         assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
-        assert f"runner.profile capture user={requester} result=refused" in log_of(env)
+        assert f"runner.profile capture {line}" in log_of(env)
 
-    run(rig, body)
+    run(rig, body, world=world())
     assert capture.calls == []
 
 

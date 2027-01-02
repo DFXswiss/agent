@@ -361,7 +361,8 @@ The hub is operated as exactly one process
   - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}`, one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b) or one step confirmation (below)
 - Endpoint: `GET /v1/me/orchestration`
   - Right: user, never the agent of an ordinary session (`403 mode_needs_instruction`)
-  - Request → Response: optional `repo` and `number` → `{caller,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
+  - Request → Response: optional `repo` and `number` → `{caller,full_access,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
+    `full_access` says whether the caller is an agent with full access, which no lead holds back (ADR-5431).
 - Endpoint: `POST /v1/me/orchestration/claim`
   - Right: as above, a caller with a name (`Agent-Lead` of a local agent, or the hosted orchestrator)
   - Request → Response: `{action,seconds,to}` → `{claim}`; `409 conflict` `claim_held` or `claim_not_held`
@@ -1530,8 +1531,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
       A `task.link` or `task.unlink` row whose other task the caller does not read, or which is gone, is neither listed nor counted, as in `GET /v1/tasks/{task}/links`.
     - A sealed event is `{id:"e<scope_seq>",at,source:"event",event,previous}` of the kinds `task.meta` and `task.fields`, `at` its `received_at` and `previous` the stored event of the same kind and task before it, null for the first.
       The hub opens neither: the client compares the two.
-    `total` counts entries up to 10001 (that many or more).
-    A page holds at most 1 MiB of stored events beyond its first entry, so it may be shorter than `limit` while `next_before` goes on; read log `read.task.history`
+      `total` counts entries up to 10001 (that many or more).
+      A page holds at most 1 MiB of stored events beyond its first entry, so it may be shorter than `limit` while `next_before` goes on; read log `read.task.history`
 - Endpoint: `GET /v1/tasks/{task}/people` **(new, LISTS-HUB-PARTS)**
   - Right: task:read
   - Request → Response: `?before=&limit=` → `{people:[{user_id,roles}],next_before,total}`: the people of the task, each once, `roles` of `owner` (created it), `person` (`assignee_id`) and `starter` (started at least one of its sessions); the owner first, then the person, then the other starters by their ID; read log `read.task.people`
@@ -3998,6 +3999,12 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
   - Right: user
   - Request → Response: → `{telegram: null | {bot_id, state, state_at, refused, blocked}}`: the status of the user's Telegram bot of the hosted orchestrator as the device reports it (`state` `unchecked` until a device reports and again after a new record version of the same bot written through `PUT /v1/me/credentials/telegram_bot` or the device write of a link - a `CK` rotation (`records.rotate`)
     keeps the token and the state -, then `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`; `refused` and `blocked` counters), metadata only; `null` without a `telegram_bot` record; read audit `read.me.telegram`
+- Endpoint: `GET /v1/me/telegram/inbox` **(ADR-5556)**
+  - Right: user; only the person's active agent with full access that signed the request, decided inside the read (`agents.fullaccess.require_active_full`): `401 key_revoked` for a revoked agent, `403 forbidden` for every other caller (a browser session, the agent of a session, a subagent)
+  - Request → Response: `?after=&limit=` (`after` 0 by default, `limit` 1 to 100, 50 by default) → `{messages:[{seq,id,device_id,created_at,envelope}], next, channel:{state,device_id}}`: the caller's own rows of `hub.telegram_inbox` with a `seq` above `after`, oldest first; `next` is the last `seq` while more follow, else null.
+    `envelope` is a `telegram_inbox_envelope` (`contracts/common.json`), sealed to the agent's own X25519 key and signed by the serving device; the hub cannot open it.
+    `channel.state` is `served` with the device, `no_bot` without a `telegram_bot` record or `no_device` while no device runs a main session of the person's hosted orchestrator: an agent whose person has nothing that takes messages reads that, never a refusal.
+    Read audit `read.me.telegram_inbox`
 - Endpoint: `POST /v1/me/telegram/test` **(ADR-1495)**
   - Right: user
   - Request → Response: `{}` → `{message_id, ordered}`: orders one message `Testnachricht: Monitor-Meldungen kommen an.` that the caller's hosted orchestrator passes on to the caller's linked chats, through the path of the monitors' dead-man alert (ADR-1495 §4).
@@ -4736,6 +4743,13 @@ failure codes has no closer one); any other follow-up body is ignored.
 The hub stores the request only for a device
 whose runner announced the feature `telegram` (`Agent-Features`, §6.2); for any other it answers `409 peer_outdated`
 with `detail.devices` naming that device (an older runner answers the kind `failed` `upstream_error` at once).
+
+A `telegram.message {text}` (ADR-5556; 1 to 16 000 characters) asks the same device to send one text through the user's bot to every linked chat.
+The hub stores it for the person and for the person's agent with full access, decided in the transaction that stores it by the principal that signed the HTTP request (`agents.fullaccess.require_active_full`), and only for the serving device (`403 device_not_assigned`).
+While no device serves the user's channel the answer is `409 conflict` with `detail.reason` `no_orchestrator`: nothing can carry the message, which is no refusal of the sender.
+The device answers `{status:"sent", chats, failed}` with `final`, or `failed` with a code of the closed list: `forbidden` for a sender its own verified log does not prove and for a request the hub no longer serves, `upstream_unreachable` when the hub or Telegram gave no answer, `credential_missing` without a bot or a linked account on the device, `upstream_error` for a body of another form.
+The request has no follow-up (`400 request_invalid`) and never ends another open request.
+The person is told of a request its agent sent (`agent.account_change`, `device_request:<agent>:<device>`); the text is sealed for the device and stands in no audit row or notification.
 
 A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
 ChatGPT subscription login, routed like `claude.login`: to the device the client chose for the
@@ -7146,6 +7160,12 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     and the device sends higher counters alone at most once per 300 s (`agent_runner.telegram.forms.COUNTER_WINDOW_S`); an unchanged report - also the same mismatch again - writes nothing and gets no `telegram.status` row, only the request pipeline's windowed `request.write` of an unchanged repeat (ADR-063 §1;
     the route is no generic write), so the bridge sends one before every poll and polls only after a `200` (05-runner.md §17.8); `ok` claims the bot for the owner (`claimed`) - only while that newest main session has not ended (`stopped`, `failed`):
     the device of an ended one still reports and takes no new claim, a held claim stays -, `token_revoked` and `mismatch` release the claim, and `ok` while another user's claim holds the bot is `409 id_conflict` with `detail.reason` `bot_in_use` (nothing written)
+- Endpoint: `POST /v1/device/telegram/{owner}/inbox` **(ADR-5556)**
+  - Right: device: the device and session that serve the owner's Telegram channel, as for `PUT /v1/device/telegram/{owner}` (`403 device_not_assigned` otherwise)
+  - Request → Response: `{session_id, messages:[{agent_id, envelope}]}` (1 to 50 messages) → `{stored, known, dropped}`: each `envelope` is a `telegram_inbox_envelope` the device sealed to the X25519 key of the agent `agent_id` and signed with its device key - the form of a device response with the kind `telegram.inbox`, `user` the agent, `id` and `in_reply_to` the event, `seq` 1, `final` true.
+    An envelope whose signature or header does not fit is `400 request_invalid` with the pointer `/messages/<n>/envelope`, and nothing of the request is stored.
+    The hub stores a message only for an agent that is an active local agent with full access of the owner inside the transaction (`agents.fullaccess.still_full`); one for any other agent is counted as `dropped`, one stored before under the same agent and event as `known`.
+    The hub holds no key that opens an envelope; audited `telegram.inbox` (`event` `stored`, the count) per agent, and the first message stored for an agent while the hub holds none for it tells the person (`agent.account_change`, `agent_act:<agent>:telegram_inbox:<device>`)
 - Endpoint: `GET /v1/device/github-identities`
   - Right: as below
   - Request → Response: `?owner_id=` → `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}]}` (`app` as in `GET /v1/me/github-identities`, ADR-681): every `github` record of the owner for an eligible device (so a device learns the records of an organization, e.g. the operator's account); `404` otherwise (KOR-47)

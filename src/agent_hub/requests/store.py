@@ -136,6 +136,15 @@ PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answere
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
+TELEGRAM_MESSAGE = "telegram.message"
+"""One text through the person's Telegram bot to the linked chats (ADR-5556). Stored only for the device that serves the
+person's Telegram channel (`_telegram_device`, as a `telegram.link`; `409 conflict` with the reason `no_orchestrator`
+while no device serves it: a state of the account, not a refusal of the sender), and from an agent only while that
+agent is active and has full access, decided in the transaction that stores it (`FULL_ACCESS_KINDS`). Each request is
+a root of its own (its slot is the request), so one message never replaces another, and it has no follow-up."""
+FULL_ACCESS_KINDS = frozenset({TELEGRAM_MESSAGE})
+"""The kinds an agent sends only with full access (`create_request`, `full`): what the person does through them is the
+person's own act, which no agent of a session may take (KONZEPT E-107, ADR-4880)."""
 MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
 PROGRAM_LOGIN = "program.login"
 """The subscription login of the second agent program (`openai_subscription`; the owner decision of 2026-12-14, which
@@ -196,6 +205,7 @@ REQUEST_KINDS = frozenset(
         "process.profile",
         "terminal.attach",
         TELEGRAM_LINK,
+        TELEGRAM_MESSAGE,
         MODEL_CHECK,
         MODEL_LOGIN,
         PROGRAM_LOGIN,
@@ -712,12 +722,18 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
     runner would answer the link `upstream_error` at once and never read the bot (production 2026-12-10, devices left
     on an older runner after the hub's release)."""
+    _telegram_device(connection, user_id, device_id)
+    return user_id
+
+
+def _telegram_device(connection: Connection, user_id: UUID, device_id: UUID) -> None:
+    """The rule of a request to the user's Telegram channel (`telegram.link`, `telegram.message`): only to the device
+    that serves it and that announced the bridge (`_telegram_slot`)."""
     if hosted.newest_main_device(connection, user_id) != device_id:
         raise HubError("device_not_assigned")
     outdated = outdated_devices(connection, [str(device_id)], TELEGRAM)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
-    return user_id
 
 
 def _program_login_device(connection: Connection, device_id: UUID) -> None:
@@ -766,6 +782,12 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
     the address of its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
+    if kind == TELEGRAM_MESSAGE:  # its slot is the request itself (`create_request`)
+        if hosted.newest_main_device(connection, user_id) is None:
+            # no device serves the person's channel: a state of the account, said as that and not as a refusal of the
+            # sender (as `POST /v1/me/telegram/test` without a hosted orchestrator)
+            raise HubError("conflict", detail={"reason": "no_orchestrator"})
+        _telegram_device(connection, user_id, device_id)
     if kind in ANNOUNCED:
         outdated = outdated_devices(connection, [str(device_id)], ANNOUNCED[kind])
         if outdated:
@@ -836,8 +858,14 @@ def create_request(
     kinds: frozenset[str] = REQUEST_KINDS,
     org_subscriptions: bool = False,
     org_program_subscriptions: bool = False,
+    full: Callable[[Connection], object] | None = None,
 ) -> Created:
-    """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
+    """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `full` is the
+    check of an agent with full access (`agent_hub.agents.fullaccess.require_active_full` with the request's
+    principal), given for every request an agent sends, whichever key signs its envelope: a request of
+    `FULL_ACCESS_KINDS` is then stored only when it passes, called after the rows of the requests this one ends and
+    directly before the new row is written, so its locks follow theirs (`fullaccess`, **Locks**); without it such a
+    request is stored only with the person's own signature (`403 forbidden` otherwise). `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
@@ -871,6 +899,10 @@ def create_request(
         kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
+    if header["kind"] == TELEGRAM_MESSAGE:
+        if header["follows"]:
+            raise HubError("request_invalid", detail={"pointers": [FOLLOWS_POINTER]})
+        slot = request_id
     if header["kind"] == PROGRAM_LOGIN and slot is not None and not header["follows"]:
         _program_slot(
             connection,
@@ -906,6 +938,12 @@ def create_request(
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
+    if header["kind"] in FULL_ACCESS_KINDS:
+        # the person's own act: from an agent only with full access, decided here and held until the commit
+        if full is not None:
+            full(connection)
+        elif sender not in (None, user_id):
+            raise HubError("forbidden")
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
         with connection.transaction():

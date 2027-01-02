@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.message.request.json",
+  "title": "device request body telegram.message",
+  "description": "Plaintext body of the device request kind telegram.message inside the HPKE ciphertext (04-crypto.md section 4.5, 05-runner.md section 11, ADR-5556): the person, or the person's agent with full access, asks the device that serves the person's Telegram channel to send one text through the person's bot to every linked chat. The hub takes the request of an agent only while that agent is active and has full access, decided in the transaction that stores it (401 key_revoked, 403 forbidden otherwise), and only for the serving device (403 device_not_assigned). The device proves the sender from its own verified log and asks the hub once more directly before it sends. Every request is a root of its own (its slot is the request), so messages never replace each other; it has no follow-up.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16000
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "additionalProperties": false
+}

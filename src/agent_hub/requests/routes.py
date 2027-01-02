@@ -42,6 +42,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import fullaccess
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
@@ -236,6 +237,9 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             kinds=store.request_kinds(context.config.features),
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
             org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
+            # a kind that is the person's own act is stored for an agent only with full access (ADR-4880, ADR-5556),
+            # whichever key signed the envelope: the request's principal decides, not the envelope's sender
+            full=(lambda held: fullaccess.require_active_full(held, principal)) if principal.kind == "agent" else None,
         )
         require_computer(principal, created.row)
         if created.replayed:

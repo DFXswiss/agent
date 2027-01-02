@@ -318,6 +318,10 @@
       "group": "credential"
     },
     {
+      "action": "telegram.inbox",
+      "group": "credential"
+    },
+    {
       "action": "device_request.pending",
       "group": "device_request"
     },
@@ -987,6 +991,10 @@
     },
     {
       "action": "read.me.telegram",
+      "group": "read"
+    },
+    {
+      "action": "read.me.telegram_inbox",
       "group": "read"
     },
     {

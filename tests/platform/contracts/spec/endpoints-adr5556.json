@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints added by ADR-5556 (the messages of the linked Telegram account for the person's agent with full access): the device that serves the owner's Telegram channel hands over incoming messages sealed to the agent, and the agent reads them (03-api.md sections 4.8 and 6.1). The hub stores and answers only envelopes it cannot open: never a text, a token or a person's Telegram ID.",
+  "rights": [
+    "user",
+    "device:session"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/telegram/inbox",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/telegram/{owner}/inbox",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

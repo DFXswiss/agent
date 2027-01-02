@@ -3583,10 +3583,19 @@ The backup exports none of them: a restored hub projects its audit again.
     in `storage/bounds.py` the table is of the kind `entity` (a row for each record and bot a user stored, never removed; not `record`, as the row not removed is updated by the status reports); the hub never deletes a row and never overwrites a row's bot (a choice of this design, not a demand of E-66): deleting the record sets `removed_at` and clears `claimed` (`credentials.records.delete_record`;
     also when a released orphaned registration takes the user's records, `auth.jobs`, `telegram.store.remove_owner`; the credential row itself goes by the existing delete), another `bot_id` or a removed record's ID written again marks the old row `removed_at` and unclaimed with the state it had and inserts a new row, every read and write sees the rows without `removed_at` only;
     never the token, an account, a chat or a text
+- Table: `telegram_inbox` (ADR-5556, hub migration `20270102014348_telegram_inbox`)
+  - Columns: `seq` bigint identity PK (the order the hub stored the rows in, which the agent pages by), `agent_id`, `id` (the event ID the device derives from the bot and the update), `user_id` (the agent's person), `device_id` (the serving device that handed it over), `envelope` text (2 to 131072 bytes), `created_at`
+  - Keys: UNIQUE (`agent_id`, `id`), index (`agent_id`, `seq`), index (`created_at`)
+  - Notes: one incoming message of a person's linked Telegram account for one locally connected agent with full access of that person (`agent_hub.telegram.inbox`).
+    `envelope` is the canonical text of a `telegram_inbox_envelope` of `contracts/common.json`, sealed by the serving device to the X25519 key of the agent and signed with the device key; the hub holds no key that opens it and stores no plaintext of a message.
+    The hub inserts a row only from the device and session that serve the person's channel and only for an agent that is an active local agent with full access of the person inside that transaction (`fullaccess.still_full`); a message handed over twice is stored once per agent.
+    A row is deleted seven days after `created_at` (job `telegram.inbox_expire`, at most 500 rows a pass) and with the revocation of its agent, in the transaction of the revocation (`agent_hub.agents.inboxend`); the trigger `telegram_inbox_history` keeps a deleted row in `row_history` without `envelope`.
+    Audited as `telegram.inbox` (`event` `stored`, `expired` or `revoked`, and the count); in `storage/bounds.py` the table is bounded by the seven days, and a backup leaves it out (`backup/tables.py`: messages in transit).
 - Table: `device_request`
   - Columns: `id` PK, `user_id`, `device_id`, `kind` CHECK in (`github.connect`,`claude.login`,`credential.check`,`mailbox.check`,`github.pull_status`, later `vnc.open`, `mac.restore`, `process.profile` and `terminal.attach` of migration `0077_terminal_attach`, ADR-544, `telegram.link` of migration `0099_telegram_bot`, ADR-706,
     `model.check` and `model.login` of migration `20261212104023_central_credential`, ADR-1027, `program.login` of migration `20261214065326_second_program_credentials`, `github.release_review` of migration `20261224102037_release_review`, ADR-1821 section 7, `github.person_act` of migration `20261228123000_person_acts`, ADR-3726,
-    and `browser.operate` of migration `20270101185200_browser_operate`, ADR-5285),
+    `browser.operate` of migration `20270101185200_browser_operate`, ADR-5285,
+    and `telegram.message` of migration `20270102014348_telegram_inbox`, ADR-5556),
     `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `slot` NULL (the root's subject, KOR-73, migration `0041_request_slot`: replacement only within one slot), `created_at`, `expires_at` (+15 min; +12 hours for `terminal.attach`; +10 min for `telegram.link`)
   - Notes: `credential_id` NULL (migration `20261223200001_transfer_login_replay_order`, ADR-1882 amendment): the record the first stored write of a `program.login` request named, written by the hub of #2325 and the previous hub code.
     Since migration `20261224005232_request_binding` the hub binds in `request_binding` and still honours this column, which stays for the roll-out and a rollback (`requests.store.bind_record`); it is legacy: still read, written only by the previous hub code.
@@ -5045,13 +5054,13 @@ wipe never changes the identity (legacy rule).
     - a `403` of a version that no `401` refused ends both as well;
     - a record of the second program that opens but holds no token or no account is not read, and ends both as well;
     - a `401` that settled, and a `403` of the refused version, end `renewed_version` and set `refused_version` to the version that was read.
-    A document without windows, a `429` and a failed reading end nothing.
-    The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
-    `failed_version`, `failed_blocker` and `retry_at` keep the platform's last failed own login (`human_check`, `login_failed`, `mailbox_missing`) and its next try through a restart (§11.7 of [05-runner.md](05-runner.md)).
-    They end with an own login that worked, and with windows or such a `403` of a newer version, not with those of the same version.
-    The row goes once it holds none of the three.
-    So the comment in `20261227214605_login_refusal` that a row goes with the next reading with windows is too short; an applied migration file is never edited.
-    The row of a deleted record stays, it holds only an ID, versions and a time.
+      A document without windows, a `429` and a failed reading end nothing.
+      The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
+      `failed_version`, `failed_blocker` and `retry_at` keep the platform's last failed own login (`human_check`, `login_failed`, `mailbox_missing`) and its next try through a restart (§11.7 of [05-runner.md](05-runner.md)).
+      They end with an own login that worked, and with windows or such a `403` of a newer version, not with those of the same version.
+      The row goes once it holds none of the three.
+      So the comment in `20261227214605_login_refusal` that a row goes with the next reading with windows is too short; an applied migration file is never edited.
+      The row of a deleted record stays, it holds only an ID, versions and a time.
 - Table: `github_identity_cache`, `github_selection`, `github_default` (KOR-47)
   - Columns: identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to
   - Notes: the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3)

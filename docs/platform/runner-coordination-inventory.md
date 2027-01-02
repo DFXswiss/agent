@@ -81,6 +81,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 | Kind | Module | Class |
 |---|---|---|
 | `telegram.link` | `telegram/requests.py` | P12 |
+| `telegram.message` | `telegram/requests.py` | credential |
 | `github.connect` | `github/requests.py` | credential |
 | `github.release_review` | `github/requests.py` | credential |
 | `github.person_act` | `github/requests.py` | credential |
@@ -251,6 +252,8 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - The event feed `github/events.py` (`GET /v1/device/github-events`, the hint `github_events`) and its wake-ups of the watch's tick and the gate.
   - The mode drivers `modes/drivers.py` (`PUT /v1/device/tasks/{}/modes/{}/driver`, the step `mode_drivers`, WP-12 of ADR-820).
   - The Telegram bridge `telegram/` (`PUT /v1/device/telegram/{}`, the request `telegram.link`, the step `telegram`, WP-34).
+    Not part of it: the request `telegram.message` and `POST /v1/device/telegram/{}/inbox` (ADR-5556, class `credential`).
+    The device sends a text with the bot token only it opens, and seals an incoming message to the key of the person's agent so that the hub cannot read it.
   - Moves to: the hub.
 
 ## Hub routes that serve only coordination

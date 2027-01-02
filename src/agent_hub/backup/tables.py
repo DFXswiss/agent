@@ -954,6 +954,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"
     ),
+    "telegram_inbox": (
+        "messages in transit: sealed to the key of one agent and kept seven days (ADR-5556); an agent is restored"
+        " revoked, so no restored row could be read, and the serving device hands over what comes after the restore"
+    ),
     "sign_in_place": (
         "runtime state: the automatic sign-ins a device holds and the free memory decides about (05-runner.md section"
         " 11.3); the device's next report writes the rows again"

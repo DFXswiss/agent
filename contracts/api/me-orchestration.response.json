@@ -15,6 +15,10 @@
         }
       ]
     },
+    "full_access": {
+      "type": "boolean",
+      "description": "true when the caller is the user's active agent with full access: no lead of another orchestrator holds its writes back (ADR-5431). false for every other caller; absent from a hub of before."
+    },
     "claim": {
       "anyOf": [
         {

@@ -683,10 +683,12 @@ def test_pr_ready_leaves_a_pull_request_another_orchestrator_leads(
     scene.keep(row(draft=True, task={"id": uuid7()}))
     asked: list[dict[str, str]] = []
     leads: list[dict[str, Any]] = [{"own": False}]
+    full = [False]
 
     def read(body: Any, req: Any) -> tuple[int, Any]:
         asked.append(req.query)
-        return 200, {"caller": {"agent_id": uuid7(), "name": "orchestrator"}, "leads": leads}
+        caller = {"agent_id": uuid7(), "name": "orchestrator"}
+        return 200, {"caller": caller, "leads": leads, "full_access": full[0]}
 
     scene.hub.hooks[("GET", "/v1/me/orchestration")] = read
     found = tool.run("pr", "ready", f"{REPO}#42", "--as", "orchestrator")[1]
@@ -697,6 +699,9 @@ def test_pr_ready_leaves_a_pull_request_another_orchestrator_leads(
     assert tool.run("pr", "ready", f"{REPO}#42", "--as", "orchestrator")[1]["outcome"] == "handed"
     leads[0] = {"own": False}
     assert tool.run("pr", "ready", f"{REPO}#42")[1]["outcome"] == "handed"
+    # an agent with full access is held back by no lead, as its person is not (ADR-4749 D13, ADR-5431)
+    full[0] = True
+    assert (tool.run("pr", "ready", f"{REPO}#42", "--as", "orchestrator")[1]["outcome"], len(sent)) == ("handed", 3)
 
 
 def test_pr_ready_of_an_ordinary_session_is_held_by_no_lead(

@@ -10,7 +10,9 @@
   kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side) - a `telegram.link` ends the
   user's open one on any device, and goes only to the device of the newest main session of the user's hosted
   orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`) whose announced
-  features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a follow-up is
+  features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a
+  `telegram.message` (ADR-5556) goes to that device as well, is `409 conflict` (`no_orchestrator`) while there is
+  none, takes no follow-up and never ends another one; a follow-up is
   accepted only while its root is active and is itself no follow-up (`400 params_invalid`,
   `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (also of the hosted
   orchestrator's agent, which runs it for its user, ADR-1528);
@@ -53,15 +55,19 @@ KINDS = (
     "terminal.attach",
     "browser.operate",
     "telegram.link",
+    "telegram.message",
     "model.check",
 )
 ACTIVE = ("pending", "delivered")
 LINK = "telegram.link"
+MESSAGE = "telegram.message"
 LIFETIME: Mapping[str, timedelta] = hub_requests.TTL_BY_KIND
 """The kinds that live another time than `TTL` (03-api.md section 4.10): the hub's own table (`terminal.attach` 12 h,
 `telegram.link` the pairing window), the runner keeps the same (`agent_runner.requests.service.EXPIRY_BY_KIND`)."""
 DEFAULT_LIFETIME = hub_requests.TTL
 """Every other kind: the hub's 15 minutes."""
+NO_ORCHESTRATOR = {"reason": "no_orchestrator"}
+"""`detail` of the hub's `409 conflict` for a `telegram.message` while no device serves the user's channel."""
 
 
 @dataclass
@@ -236,15 +242,19 @@ def install(hub: HubFake) -> None:
                 return 400, {"error": "params_invalid"}
         if header["device"] not in {row["device_id"] for row in eligible(hub, user.id)}:
             return 403, {"error": "device_not_assigned"}
-        link = header["kind"] == LINK
-        if link and header["device"] != newest_main_device(hub, user.id):
+        link, message = header["kind"] == LINK, header["kind"] == MESSAGE
+        if message and (follows or newest_main_device(hub, user.id) is None):
+            # a `telegram.message` (ADR-5556) is one request; without a serving device nothing can carry it
+            wrong = {"error": "request_invalid"} if follows else {"error": "conflict", "detail": NO_ORCHESTRATOR}
+            return (400 if follows else 409), wrong
+        if (link or message) and header["device"] != newest_main_device(hub, user.id):
             return 403, {"error": "device_not_assigned"}  # only the device of the hub's newest main session
         announced = found.features.get(cast(str, header["device"]))
         if link and announced is not None and "telegram" not in announced:
             # a runner without the Telegram bridge (`features.TELEGRAM`); a device without an entry stands for a
             # current runner, as for the tests before the gate
             return 409, {"error": "peer_outdated", "detail": {"devices": [header["device"]]}}
-        if not follows:
+        if not follows and not message:  # every `telegram.message` is a slot of its own: none replaces another
             for other in found.requests.values():
                 # one open root per device, kind and slot; a `telegram.link` is one per user on any device
                 mine = (other["user"], other["kind"]) == (user.id, header["kind"])

@@ -231,7 +231,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import forwarded, linking, media, questions, receipts, store, texts
+from agent_runner.telegram import agentinbox, forwarded, linking, media, questions, receipts, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import (
     TEXT_MAX_UNITS,
@@ -1923,6 +1923,7 @@ def forget(context: Any, owner: str) -> None:
     for album in [album for album in albums if album[0] == owner]:
         del albums[album]
     receipts.forget(context, owner)
+    agentinbox.forget(context, owner)
 
 
 def _albums(context: Any) -> dict[tuple[str, int, str, str], None]:
@@ -2102,6 +2103,10 @@ async def _answered(context: Any, poll: Poll, bot: Bot, update: Mapping[str, Any
     return await questions.answer_of(context, poll.owner_id, bot, storage_key, update)
 
 
+_INBOX_KINDS = {PROMPT: agentinbox.TEXT, VOICE: agentinbox.VOICE, FILES: agentinbox.FILE}
+"""The kind of the inbox entry of each handed-over verdict (`agentinbox.entry`, ADR-5556)."""
+
+
 def _verdict(answer: questions.Answer) -> Verdict:
     """The verdict of a vote or a press: an answer is a prompt with its text (it has no message to mark)."""
     return Verdict(_ANSWER_ACTIONS[answer.action], answer.user_id, answer.chat_id, answer.text)
@@ -2156,6 +2161,17 @@ async def _handle(
         return SETTLED
     if item.verdict.action == START:
         return await _start(item, bot)
+    if item.verdict.action in HANDED and event_id:
+        # the same message for the owner's local agents with full access (ADR-5556): an entry with its kind for every
+        # handed-over update, once per event ID; it raises nothing and decides nothing about the hand-over below
+        body = agentinbox.entry(
+            _INBOX_KINDS[item.verdict.action],
+            None if item.verdict.action == VOICE else item.verdict.text,
+            item.verdict.chat_id,
+            item.verdict.user_id,
+            item.date,
+        )
+        await agentinbox.offer(context, owner, poll.session_id, event_id, body)
     if behind is not None and _for_orchestrator(item.verdict):
         return SETTLED if await _keep_behind(item, behind) else WAIT
     # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same

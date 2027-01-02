@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-telegram-inbox-get.response.json",
+  "title": "GET /v1/me/telegram/inbox response",
+  "description": "ADR-5556: the incoming messages of the linked Telegram account the hub holds for the calling agent, oldest first. Only the person's active agent with full access reads them, decided inside the read (401 key_revoked for a revoked agent, 403 forbidden for every other caller, a browser session included: the envelopes are sealed to the agent's key and no other key opens them). Each envelope is sealed to the caller's X25519 key and signed by the device that took the message (common.json telegram_inbox_envelope); the hub cannot open it and answers no text. A message stays seven days after the hub stored it and goes with the revocation of its agent. next is the seq to pass as after while more messages follow, else null. channel says whether a device takes the messages at all, so an empty page is never mistaken for a refusal: served (device_id names the device), no_bot (the person has no telegram_bot record: the person's bot has to be stored first) or no_device (no device runs a main session of the person's hosted orchestrator, so nothing reads the bot: the hosted orchestrator has to run on a device).",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/message"
+      },
+      "maxItems": 100
+    },
+    "next": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/seq"
+        }
+      ]
+    },
+    "channel": {
+      "$ref": "#/$defs/channel"
+    }
+  },
+  "required": [
+    "messages",
+    "next",
+    "channel"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "message": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "#/$defs/seq",
+          "description": "the order the hub stored the messages in"
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the event ID of the message (header.id of the envelope)"
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the device that took the message and signed the envelope"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "envelope": {
+          "$ref": "../common.json#/$defs/telegram_inbox_envelope"
+        }
+      },
+      "required": [
+        "seq",
+        "id",
+        "device_id",
+        "created_at",
+        "envelope"
+      ],
+      "additionalProperties": false
+    },
+    "channel": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "served",
+            "no_bot",
+            "no_device"
+          ]
+        },
+        "device_id": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "device_id"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

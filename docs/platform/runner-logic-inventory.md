@@ -4452,7 +4452,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check, admit
   - Where: `src/agent_runner/profiling/requests.py` `is_operator` (70), `_capture` (136)
-  - Decides: Whether a `process.profile` request is served: only the user's own request (no agent) of a user with the platform role `operator` in the verified platform log, and only one capture per target at a time.
+  - Decides: Whether a `process.profile` request is served: only the request of a user with the platform role `operator` in the verified platform log, signed by the user or by the user's agent that the verified log proves to have full access (ADR-5431, ADR-4880 section 7: a verifier that reads the log itself), and only one capture per target at a time.
   - Package: -
 - ID: MI-19
   - Risk: low
@@ -4633,8 +4633,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: policy-check, threshold
-  - Where: `src/agent_runner/reconcile/logs.py` `sync_logs`, `refresh_org`, `_divergence`; `src/agent_runner/reconcile/wraps.py` `check`, `sync_wraps`; `src/agent_runner/requests/service.py` `RequestService.verify`, `judge` (383-548)
-  - Decides: that an org stops acting on a log rollback or fork, that a wrap or request is refused unless the verified log entitles its author and this device, and that a request older than its life (15 minutes; 12 hours for a terminal) or more than 120 s in the future is refused.
+  - Where: `src/agent_runner/reconcile/logs.py` `sync_logs`, `refresh_org`, `_divergence`; `src/agent_runner/reconcile/wraps.py` `check`, `sync_wraps`; `src/agent_runner/requests/service.py` `RequestService.verify`, `judge` (383-548), `full_agent_of`, `own_org`
+  - Decides: that an org stops acting on a log rollback or fork, that a wrap or request is refused unless the verified log entitles its author and this device, that a request older than its life (15 minutes; 12 hours for a terminal) or more than 120 s in the future is refused, and that an agent has full access only by the verified log (ADR-5431).
   - Package: -
 - ID: SE-63
   - Risk: low
@@ -6909,6 +6909,8 @@ covers that.
   - Items: EA-05, EA-06
 - Module: `src/agent_runner/telegram/__init__.py`
   - Items: none - package marker
+- Module: `src/agent_runner/telegram/agentinbox.py`
+  - Items: none - seals each handed-over message to the agents the device's verified log proves to have full access, and the hub decides again before it stores one (ADR-5556; crypto, bound), no rule of its own
 - Module: `src/agent_runner/telegram/bot.py`
   - Items: TG-10
 - Module: `src/agent_runner/telegram/bridge.py`
@@ -6929,6 +6931,8 @@ covers that.
   - Items: EC-01, TG-06
 - Module: `src/agent_runner/telegram/mirror.py`
   - Items: TG-02, TG-13, TG-14
+- Module: `src/agent_runner/telegram/outbox.py`
+  - Items: none - carries out the device request `telegram.message` with the bot token only the device opens (ADR-5556); who may send it the hub decides, the device verifies it in its own log
 - Module: `src/agent_runner/telegram/questionform.py`
   - Items: none - a format: the question block the agent tool writes and its check (ADR-993), no rule of its own
 - Module: `src/agent_runner/telegram/questions.py`
@@ -6938,7 +6942,7 @@ covers that.
 - Module: `src/agent_runner/telegram/reconcile.py`
   - Items: TG-01
 - Module: `src/agent_runner/telegram/requests.py`
-  - Items: none - handler table of the device request `telegram.link`, no rule of its own
+  - Items: none - handler table of the device requests `telegram.link` and `telegram.message`, no rule of its own
 - Module: `src/agent_runner/telegram/store.py`
   - Items: TG-01, TG-03, TG-07, TG-14, TG-15
 - Module: `src/agent_runner/telegram/tasks.py`

@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
+from agent_hub.agents import fullaccess, hosted, inboxend, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -910,8 +910,9 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted.
 
     What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
-    are void (`proofend.void`), and from the commit on no device is served a request the agent signed
-    (`agent_hub.requests.store.serves`). The audit lock comes before the row (`fullaccess`, **Locks**)."""
+    are void (`proofend.void`), the Telegram messages the hub holds for it are removed (`inboxend.remove`, ADR-5556),
+    and from the commit on no device is served a request the agent signed (`agent_hub.requests.store.serves`). The
+    audit lock comes before the row (`fullaccess`, **Locks**)."""
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
@@ -940,6 +941,7 @@ def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], n
         (now, reason, uuid_array(agent_id for _user, agent_id in agents)),
     )
     proofend.void(connection, [agent_id for _user, agent_id in agents], now)
+    inboxend.remove(connection, agents, now)  # the sealed Telegram messages of the agents (ADR-5556)
     append_audits(connection, [_audit_row("agent.revoke", user, each, now, remote=False) for user, each in agents])
 
 

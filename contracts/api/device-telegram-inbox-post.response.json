@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-inbox-post.response.json",
+  "title": "POST /v1/device/telegram/{owner}/inbox response",
+  "description": "Body of a successful response to POST /v1/device/telegram/{owner}/inbox (ADR-5556): how many of the messages the hub stored now, how many it held already under the same agent and ID, and how many it dropped because their agent is not an active local agent with full access of the owner. The three add up to the number of messages sent; the device sends none of them again.",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "known": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    }
+  },
+  "required": [
+    "stored",
+    "known",
+    "dropped"
+  ],
+  "additionalProperties": false
+}

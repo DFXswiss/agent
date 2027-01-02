@@ -24,7 +24,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.release import gate, text
 from tests.platform.hub.agents import own
 from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
-from tests.platform.hub.agents.route_parity_cases import case, lead
+from tests.platform.hub.agents.route_parity_cases import case
 from tests.platform.hub.agents.route_parity_stage import Stage
 from tests.platform.hub.agents.support import (
     Handover,
@@ -41,7 +41,7 @@ from tests.platform.hub.deploy.support import Bench
 from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.mailboxes import test_writing as mailbox_suite
 from tests.platform.hub.merging.support import VERSION, grant
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.personacts.support import Acts
 from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
@@ -49,7 +49,6 @@ from tests.platform.hub.stepconfirm.test_step_confirmation import Appointment, P
 from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
-from tests.platform.hub.tasks.support import Desk as Tasks
 from tests.platform.hub.vault import test_telegram as telegram_suite
 from tests.platform.hub.vault import test_vault as vault_suite
 
@@ -385,14 +384,3 @@ def organization_key_with_login(stage: Stage) -> None:
     record = suite._stored(studio)
     again = suite._org_record(studio, record, 2, actor, epoch=2, body=suite.STORED_BODY)
     suite._rotate_as(studio, actor, 2, [scene.device, scene.other_device, stage.person, stage.agent], [again])
-
-
-@case("writer")
-def led_task(stage: Stage) -> None:
-    """A task another orchestrator of the person leads, changed by the person beside it."""
-    tasks, actor, ident = Tasks(stage.scene), stage.actor, new_id()
-    assert tasks.create(stage.person, ident).status_code == 200
-    lead(stage, ident)
-    actor.browser.put(f"/v1/tasks/{ident}/fields", json={"urgency": "high"})
-    tasks.prompt(actor, ident)
-    actor.browser.post(f"/v1/tasks/{ident}/close", json={})

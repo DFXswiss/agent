@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.message.response.json",
+  "title": "device response body telegram.message",
+  "description": "Plaintext body of a device response to telegram.message (one final response; 05-runner.md section 11, ADR-5556). sent: Telegram took the text for chats of the person's linked chats, and failed counts the linked chats it did not reach (a chat that blocked the bot, a refusal of Telegram). failed: forbidden when the sender is neither the person nor an agent the device's own verified log proves to have full access, or when the hub no longer serves the request (the agent was revoked since); upstream_unreachable when the hub gave no answer to the device's question before the send or Telegram could not be reached, which says nothing about the sender's right; credential_missing without a telegram_bot record, without a linked chat or while the bot is not confirmed on this device; upstream_error for a body of another form or when Telegram took the text for no chat; timeout when the request expired. Never contains a text, a token or a Telegram ID.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "sent"
+        },
+        "chats": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        }
+      },
+      "required": [
+        "step",
+        "chats",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

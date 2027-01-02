@@ -1240,6 +1240,8 @@ step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:c
   envelope:json
 agent_proof: auth | id:uuid agent_id:uuid user_id:uuid act:code target:clear content_sha256:bytes challenge:bytes
   created_at:time expires_at:time signed_at:time signature:code acted_at:time voided_at:time
+telegram_inbox: credentials | seq:number agent_id:uuid id:uuid user_id:uuid device_id:uuid envelope:json@ciphertext
+  created_at:time
 subscription_address: credentials | id:number record_id:uuid org_id:uuid epoch:number sealed:code@ciphertext
   reason:code author_id:uuid written_at:time record_version:number
 subscription_address_head: credentials | record_id:uuid org_id:uuid history_id:number epoch:number

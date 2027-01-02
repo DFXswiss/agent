@@ -1548,6 +1548,7 @@
         "process.profile",
         "terminal.attach",
         "telegram.link",
+        "telegram.message",
         "model.check",
         "model.login",
         "program.login",
@@ -1596,6 +1597,7 @@
         "process.profile",
         "terminal.attach",
         "telegram.link",
+        "telegram.message",
         "model.check",
         "model.login",
         "program.login",
@@ -5094,6 +5096,80 @@
           "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
           "minLength": 64,
           "maxLength": 349526
+        },
+        "sig": {
+          "$ref": "#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "telegram_inbox_envelope": {
+      "type": "object",
+      "description": "one incoming message of the linked Telegram account for one agent with full access of the person (ADR-5556): the form of a device response (04-crypto.md section 4.5) with the kind telegram.inbox, sealed by the serving device to the X25519 key of that agent and signed with the device key. header.id and header.in_reply_to are the event ID the device derives from the bot and the update, header.user is the agent, seq is 1 and final is true. The hub holds no key that opens ct; the plaintext is requests/telegram.inbox.message.json.",
+      "properties": {
+        "header": {
+          "type": "object",
+          "properties": {
+            "v": {
+              "type": "integer",
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "user": {
+              "$ref": "#/$defs/uuid"
+            },
+            "device": {
+              "$ref": "#/$defs/uuid"
+            },
+            "kind": {
+              "type": "string",
+              "const": "telegram.inbox"
+            },
+            "in_reply_to": {
+              "$ref": "#/$defs/uuid"
+            },
+            "seq": {
+              "type": "integer",
+              "const": 1
+            },
+            "final": {
+              "type": "boolean",
+              "const": true
+            },
+            "ts": {
+              "$ref": "#/$defs/time"
+            },
+            "enc_alg": {
+              "type": "string",
+              "const": "HPKE-X25519-A256GCM"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "user",
+            "device",
+            "kind",
+            "in_reply_to",
+            "seq",
+            "final",
+            "ts",
+            "enc_alg"
+          ],
+          "additionalProperties": false
+        },
+        "ct": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 64,
+          "maxLength": 87382
         },
         "sig": {
           "$ref": "#/$defs/b64u_64"
