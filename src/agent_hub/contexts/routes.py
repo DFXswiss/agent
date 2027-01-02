@@ -1444,7 +1444,7 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
         )
     if created:
         linkstates.ASKED.add(wg, [(body.epoch, body.tag)])  # also a link that ended and owes an obligation
-        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+        linkstates.wake_named()  # after the commit: the asked task may watch the link of a closed task from now on
         outside_hold.wake()  # and it works on the pull request, so an `off` of its unnamed links holds it
     return created, row
 

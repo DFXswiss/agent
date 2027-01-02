@@ -29,7 +29,7 @@ def on_task_links(_name: str, ids: Mapping[str, Any]) -> None:
     linkstates.TASKS.add([UUID(str(ids["task_id"]))])
     if "tag" in ids:
         linkstates.ASKED.add(ids["wg_id"], [(ids["epoch"], ids["tag"])])
-    linkstates.wake()
+    linkstates.wake_named()
 
 
 def on_involved(_name: str, ids: Mapping[str, Any]) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -59,6 +60,7 @@ __all__ = ["core_org"]
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "UNNAMED", Event())
 
 
 @pytest.fixture
@@ -587,6 +589,51 @@ def test_a_task_that_takes_part_reaches_an_ended_link_with_an_obligation(
         assert involved.involve(ops, main, read, "read", tag=TAG) == (200, {"replayed": False})
     assert looked(0) == [(1, TAG)]
     assert looked(0) == []
+
+
+def test_a_merge_order_shows_on_an_ended_link_with_an_obligation_at_once(
+    checkpoints: Checkpoints,
+    published: publish.MemoryPublisher,
+    owing: tuple[str, Callable[[float], list[Any]]],
+) -> None:
+    """The order names no link, so the pass it begins works out every ended one that owes an obligation: the row shows
+    the order from then on and no more once it ended, and the readers are told of both."""
+    _session, looked = owing
+    tied(checkpoints, TAG, repo=merge_orders.REPO, state="merged")
+    looked(linkstates.WALK_SECONDS)
+
+    def shown() -> Any:
+        [row] = page(checkpoints, state="obligation")["items"]
+        return row["auto_merge"].get("merge_order")
+
+    person = page(checkpoints, state="obligation")["items"][0]["person_id"]
+    assert (shown(), looked(0)) == (None, [])
+    told(published)
+    status, order = merge_orders.order(checkpoints, person_id=person, repo=merge_orders.REPO)
+    assert (status, looked(0)) == (200, [(1, TAG)])
+    assert (shown(), told(published)) == (order["id"], one(checkpoints))
+    assert merge_orders.end(checkpoints, order["id"])[0] == 200
+    assert looked(0) == [(1, TAG)]
+    assert (shown(), told(published)) == (None, one(checkpoints))
+    assert looked(0) == []
+
+
+def test_a_wake_that_names_its_links_leaves_the_other_ended_ones_out(
+    checkpoints: Checkpoints, owing: tuple[str, Callable[[float], list[Any]]]
+) -> None:
+    """Only a caller that names what its change shows on saves the pass the rest: a bare wake works out all of them,
+    also after a run that got no lock."""
+    _session, looked = owing
+    linkstates.wake_named()
+    assert looked(0) == []
+    org, wg = UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg))
+    linkstates.wake_to_tell([(org, wg)], [])
+    assert looked(0) == []
+    linkstates.wake_to_tell([(org, wg)], [(wg, (1, TAG))])
+    assert looked(0) == [(1, TAG)]
+    for wake in (linkstates.wake, linkstates.wake_moved, lambda: linkstates.wake_to_tell([(org, wg)])):
+        wake()
+        assert (looked(0), looked(0)) == ([(1, TAG)], [])
 
 
 def test_a_change_nothing_names_reaches_an_ended_link_with_an_obligation_within_a_minute(

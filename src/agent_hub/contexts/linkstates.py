@@ -68,10 +68,10 @@ class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is ope
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
 **A pass** works out, workgroup by workgroup, every link that has not ended, every ended one whose obligation opened,
-moved on or was met since this process worked it out (`_OWED`), once in `WALK_SECONDS` every one that owes an
-obligation, whoever changed what it shows, every link stored as closed whose pull request the hub
-holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
-left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
+moved on or was met since this process worked it out (`_OWED`), every one that owes an obligation once in
+`WALK_SECONDS` and after a change whose caller names no link (`wake`, `UNNAMED`), every link stored as closed whose
+pull request the hub holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for
+(`ASKED`, "What is left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
 most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which brings what an ended
 link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links a statement, each
 batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of
@@ -1752,6 +1752,9 @@ def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
     if moved:
         MOVED.set()
 
+UNNAMED = threading.Event()
+"""Something changed that names no link (`wake`): the next pass works out every link that owes an obligation."""
+
 
 class LinkStates:
     """The job `contexts.link_states` (module docstring); it remembers where its walk stopped, and the obligations it
@@ -1762,16 +1765,18 @@ class LinkStates:
         self._walked: datetime | None = None
         """When a pass last went on with the walk (`WALK_SECONDS`)."""
         self._owed: dict[UUID, dict[Key, str]] = {}
-        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out; forgotten at each walk,
-        so a change that names no link shows after about `WALK_SECONDS`."""
+        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out; forgotten by the
+        pass a change begins that names no link (`UNNAMED`) and at each walk, so a change that begins no pass shows
+        after about `WALK_SECONDS`."""
         self._missed = 0
         """The runs in a row another process kept the lock from, with work of this process waiting."""
 
     def _again(self) -> None:
         """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
-        `MARKED`, `TELL`, `MOVED`, `TASKS`), and no event comes when the lock is free, so the next run comes soon
+        `MARKED`, `TELL`, `MOVED`, `UNNAMED`, `TASKS`), and no event comes when the lock is free, so the next run comes
+        soon
         (`MISSED`). The other process may have read the links before that change."""
-        if MOVED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL, TASKS)):
+        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL, TASKS)):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
@@ -1789,6 +1794,9 @@ class LinkStates:
             UNANNOUNCED.begin(context.clock)
             # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
             tell, moved = TELL.take(), _moved()
+            if UNNAMED.is_set():
+                UNNAMED.clear()  # before the reads as well; a pass that fails has forgotten them too
+                self._owed.clear()
             decided: dict[UUID, int] = {}
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
@@ -2064,7 +2072,15 @@ def fill(context: Any) -> int:
 
 
 def wake() -> None:
-    """Begin the next pass now, after the commit of a change of a link or of its pull request."""
+    """Begin the next pass now, after the commit of a change of a link or of its pull request. The caller names no link,
+    so that pass also works out every ended one that owes an obligation (`UNNAMED`)."""
+    UNNAMED.set()
+    wake_job(JOB)
+
+
+def wake_named() -> None:
+    """`wake` for a caller that named each ended link its change shows on (`ASKED`, `TASKS`), or whose change is a new
+    step of an obligation, which the pass finds itself (`_OWED`): the other ended links stay out of that pass."""
     wake_job(JOB)
 
 
@@ -2076,10 +2092,16 @@ def wake_moved() -> None:
     wake()
 
 
-def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
+def wake_to_tell(told: Iterable[tuple[UUID, UUID]], links: Iterable[tuple[UUID, Key]] | None = None) -> None:
     """`wake` after a change the hub made without a request: the pass sends the frame `pulls` of the organizations of
-    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told")."""
+    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told").
+    `links`: every link the change shows on, each with its workgroup, when the caller knows them (`wake_named`)."""
     pages = set(told)
     TELL.add(pages)
     UNANNOUNCED.hear(wg for _org, wg in pages)
-    wake()
+    if links is None:
+        wake()
+        return
+    for wg, key in links:
+        ASKED.leave(wg, [key])
+    wake_named()
