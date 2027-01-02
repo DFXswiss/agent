@@ -884,8 +884,8 @@ def _unchecked(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
 class Finished(NamedTuple):
     """What one `finished_later`, `appeared` or `own_branches` did."""
 
-    written: list[UUID]
-    """The rows written that changed after their last read."""
+    later: list[UUID]
+    """The rows that changed after their last read, those written and those of `locked` and `failed`."""
     locked: frozenset[UUID]
     """The rows another transaction still holds."""
     failed: frozenset[UUID]
@@ -897,7 +897,7 @@ def finished_later(context: Any, org: UUID) -> Finished:
     that hold where a merge blocker or a start of the light checks came since (`FINISHED_LATER`), so the page says so
     with that event and not with the next read (KONZEPT E-105). It goes on past a row another transaction holds or whose
     write failed, so neither keeps the rows behind it waiting."""
-    written: list[UUID] = []
+    changed: list[UUID] = []
     outcomes: dict[UUID, str | None] = {}
     after = UUID(int=0)
     while True:
@@ -906,18 +906,18 @@ def finished_later(context: Any, org: UUID) -> Finished:
         for row_id, later in rows:
             outcome = _unchecked(context, row_id, follow=False)
             outcomes[row_id] = outcome
-            if later and outcome in ("hold", "end"):
-                written.append(row_id)
+            if later and outcome is not None:
+                changed.append(row_id)
         if len(rows) < LIMIT:
-            return _finished(written, outcomes)
+            return _finished(changed, outcomes)
         after = rows[-1][0]
 
 
-def _finished(written: list[UUID], outcomes: Mapping[UUID, str | None]) -> Finished:
+def _finished(later: list[UUID], outcomes: Mapping[UUID, str | None]) -> Finished:
     locked, failed = (
         frozenset(row_id for row_id, outcome in outcomes.items() if outcome == name) for name in ("locked", "failed")
     )
-    return Finished(written, locked, failed)
+    return Finished(later, locked, failed)
 
 
 def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
@@ -1112,29 +1112,28 @@ class _Watch:
     owed: bool = False
     """Whether the pass before failed as a whole and was no timed one: what began it counts for the next one too."""
     excused: frozenset[UUID] = frozenset()
-    """The rows a pass that was no timed one could not write, because the write failed or another transaction held the
-    row, and which each pass since found so as well: what began that pass counts for them until they are written, and
-    for no other row."""
+    """The rows no pass could write so far, because the write failed or another transaction held the row, and whose
+    change is accounted for: what began the pass that found them counts for them, or that pass was a timed one and named
+    them in `late`. Each until it is written, and no other row."""
     tries: int = 0
     """The passes in a row that left a row another transaction held."""
     broken: dict[UUID, int] = dataclasses.field(default_factory=dict)
     """How often the write of each row failed since it was written last. A pass that found the row locked neither counts
     nor forgets it, and no other row uses up its tries."""
-    late: list[UUID] = dataclasses.field(default_factory=list)
-    """The rows a pass corrected that the timer alone began, judged when the next one begins (`_lost`)."""
-    ended: float = 0.0
-    """When that pass ended (`monotonic`)."""
+    late: dict[UUID, float] = dataclasses.field(default_factory=dict)
+    """The rows no wake announced that a pass found, written or not, each with the end of that pass (`monotonic`): a
+    wake of theirs may still come, so a later pass judges them (`_lost`)."""
 
 
 WATCH = _Watch()
 LOST = (
-    "records.outside_follow row=%s corrected by the timed pass: no wake announced the change of a link, a role or a"
+    "records.outside_follow row=%s found by the timed pass: no wake announced the change of a link, a role or a"
     " review record (a defect of the event path)"
 )
-"""The log line of a hold only the timed pass let follow (KONZEPT E-105, CONTRIBUTING.md, the hard rule of events,
+"""The log line of a hold only a timed pass found behind (KONZEPT E-105, CONTRIBUTING.md, the hard rule of events,
 point 6)."""
 IN_DOUBT = (
-    "records.outside_follow row=%s corrected by the timed pass: a wake came right after it, of this change or of"
+    "records.outside_follow row=%s found by the timed pass: a wake came right after it, of this change or of"
     " another one (a defect of the event path, if of another one)"
 )
 """The log line of such a hold when a wake followed within `WAKE_SECONDS`: a wake does not say what changed, so it may
@@ -1142,19 +1141,27 @@ be the one of this hold, whose change had just committed, or hide that there was
 
 
 def _lost(told: bool) -> None:
-    """Log each row the timed pass before corrected (`WATCH.late`). `told`: a wake came since that pass began. One that
-    came at once (`WAKE_SECONDS`) may be of the change that corrected the row, or of another one (`IN_DOUBT`); a later
-    one is of another change, and the event of these rows was lost (`LOST`). So no wake hides a lost event."""
-    late, WATCH.late = WATCH.late, []
-    line = IN_DOUBT if told and monotonic() - WATCH.ended <= WAKE_SECONDS else LOST
-    for row in late:
-        LOG.warning(line, row)
+    """Log each row a timed pass found behind (`WATCH.late`), once it can be judged. `told`: a wake came since the pass
+    before this one began. One that came at once (`WAKE_SECONDS`) may be of the change of the row, or of another one
+    (`IN_DOUBT`); a later one is of another change, and the event of the row was lost (`LOST`). So no wake hides a lost
+    event. While the wake may still be on its way, a pass that only looks again for another row (`_retry`) judges
+    nothing."""
+    now = monotonic()
+    waiting: dict[UUID, float] = {}
+    for row, found in WATCH.late.items():
+        recent = now - found <= WAKE_SECONDS
+        if recent and not told:
+            waiting[row] = found
+        else:
+            LOG.warning(IN_DOUBT if recent else LOST, row)
+    WATCH.late = waiting
 
 
 def _retry(locked: frozenset[UUID], failed: frozenset[UUID]) -> None:
     """Ask for the next pass after the shortest wait a row needs: while another transaction holds one, and for each of
-    the first `len(RETRIES)` failures of a row (`WATCH.broken`). A write that fails for good waits for the timer
-    then."""
+    the first `len(RETRIES)` failures of a row (`WATCH.broken`). After these a row that fails asks for no early pass any
+    more and waits for the timer. That bounds what it asks for, not how often it is tried: every pass tries every row,
+    also one that a locked row or a wake began."""
     WATCH.tries = WATCH.tries + 1 if locked else 0
     WATCH.broken = {row: WATCH.broken.get(row, 0) + (row in failed) for row in failed | (locked & WATCH.broken.keys())}
     steps = [min(WATCH.tries, len(RETRIES))] if locked else []
@@ -1187,11 +1194,13 @@ def follow(context: Any) -> int:
     done = outside_follow.settle(context.pool, org)
     locked = finished.locked | checks.locked | own.locked | done.left
     failed = finished.failed | checks.failed | own.failed
-    if timed:
-        late = [*finished.written, *done.ended, *done.followed]
-        WATCH.late, WATCH.ended = [row for row in late if row not in WATCH.excused], monotonic()
     unwritten = failed | locked
-    WATCH.excused = unwritten & WATCH.excused if timed else unwritten
+    if timed:
+        found = {*finished.later, *done.ended, *done.followed, *done.left} - WATCH.excused
+        WATCH.late = dict.fromkeys(found, monotonic()) | WATCH.late  # one in it already keeps its time
+        WATCH.excused = unwritten & (WATCH.excused | found)
+    else:
+        WATCH.excused = unwritten
     WATCH.owed = False
     _retry(locked, failed)
     if done.ended or again:
