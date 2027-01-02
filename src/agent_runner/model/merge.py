@@ -27,6 +27,12 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   the device state says that the hub does not, for example after a way back of the hub: it judges the item by its `at`.
   An item that was already written then is refused as a whole; the pusher reports it once more without them
   (`sync.resync.as_before`).
+  The prompt cache measurement of the requests (`cache`, `model.usage.cache_row`) merges with them: the rows of both
+  sides, those of equal `CACHE_KEY` added up (capped as the deltas), in the order they first occurred; a side without
+  rows adds none. It is no part of the billing key, and it never holds a row back: the most rows are the combinations
+  of the key's values. A row that was merged for a hub that took them is written without them once the device state
+  says that the hub does not; an item that was already written then is refused as a whole and goes once more without
+  them, as for `parts`.
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
   at that moment (below). The daemon task `usage_merge`
@@ -67,6 +73,10 @@ MAX_PARTS = 100
 KEY = ("model", "access_origin", "triggered_by", "subscription_id", "subscription_unknown")
 
 
+CACHE_KEY = ("gap", "subscription_changed", "cache_ttl")
+"""What names a row of `cache`: every other field of it is a counter."""
+
+
 def _key(item: Mapping[str, Any]) -> tuple[Any, ...]:
     """The billing key besides the session and the day: deltas merge only within one `KEY`."""
     return tuple(item.get(name) for name in KEY)
@@ -87,20 +97,40 @@ def mergeable(row: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
     return _key(row) == _key(item) and (None in days or days[0] == days[1])
 
 
+def _measured(*sides: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The rows of `cache` of the items `sides`, those of equal `CACHE_KEY` added up (module docstring)."""
+    rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in (row for side in sides for row in side.get("cache", ())):
+        key = tuple(row[name] for name in CACHE_KEY)
+        kept = rows.get(key)
+        if kept is None:
+            rows[key] = dict(row)
+            continue
+        for name, value in row.items():
+            if name not in CACHE_KEY:
+                kept[name] = min(int(kept.get(name, 0)) + int(value), MAX_COUNT)
+    return list(rows.values())
+
+
 def merged(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     """`new` with the deltas of `old` added (module docstring)."""
     delta = {name: min(int(old["delta"].get(name, 0)) + int(value), MAX_COUNT) for name, value in new["delta"].items()}
     kept = {"at": old["at"]} if "at" in old and "at" not in new else {}  # a request without a valid time keeps the last
     parts = {"parts": [*old["parts"], *new["parts"]]} if "parts" in old and "parts" in new else {}
-    return {**new, **kept, **parts, "delta": delta}
+    cache = {"cache": _measured(old, new)} if "cache" in old or "cache" in new else {}
+    return {**new, **kept, **parts, **cache, "delta": delta}
 
 
 def _written(env: Any, item: Mapping[str, Any]) -> dict[str, Any]:
     """The outbox body of a pending `item`: one request needs no `parts`, and a hub that says it does not take them
-    gets none. Before the first device state of this process nobody knows: they stay."""
+    gets none; likewise a hub that says it does not take `cache` gets none. Before the first device state of this
+    process nobody knows: they stay."""
     desired = getattr(env, "desired", None)
     keeps = len(item.get("parts", ())) > 1 and (desired is None or served.takes_parts(desired))
-    return {name: value for name, value in item.items() if name != "parts" or keeps}
+    left = {"parts"} - ({"parts"} if keeps else set())
+    if desired is not None and not served.takes_cache(desired):
+        left.add("cache")
+    return {name: value for name, value in item.items() if name not in left}
 
 
 async def _lock(conn: AsyncConnection[Any]) -> None:

@@ -171,6 +171,13 @@ def test_the_hub_says_that_it_takes_an_unknown_subscription() -> None:
     assert not served.takes_unknown(None)
 
 
+def test_the_hub_says_that_it_takes_the_cache_measurement() -> None:
+    assert served.takes_cache({"subscriptions": {"usage_cache": True}})
+    assert not served.takes_cache({"subscriptions": {"usage_cache": 1}})
+    assert not served.takes_cache(USAGE_API)
+    assert not served.takes_cache(None)
+
+
 def test_api_needs_version_two() -> None:
     assert served.api(USAGE_API)
     assert not served.api({"subscriptions": {"api": 1}})

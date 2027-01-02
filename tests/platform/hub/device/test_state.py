@@ -123,6 +123,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "admin_private": True,
         "usage_unknown": True,
         "usage_parts": True,
+        "usage_cache": True,  # the hub takes the prompt cache measurement of a `usage` item (`usage.cache`)
         "run_usage_records": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)

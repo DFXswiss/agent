@@ -193,6 +193,79 @@ def test_malformed_records_are_refused(body: dict[str, Any]) -> None:
             usage.usage_item(session, body, catalog, None)  # type: ignore[arg-type]
 
 
+MEASURED = {"gap": "5m_60m", "cache_ttl": "5m", "subscription_changed": True}
+SPLIT = {"cache_write_5m_tokens": 90, "cache_write_1h_tokens": 10}
+ROW = {
+    "gap": "5m_60m",
+    "subscription_changed": True,
+    "cache_ttl": "5m",
+    "requests": 1,
+    "cache_read_tokens": 5000,
+    "cache_write_tokens": 100,
+    **SPLIT,
+}
+
+
+def test_the_cache_row_of_a_record_holds_what_the_guest_measured() -> None:
+    """Guest change CACHE-LIFETIME: a record with the measurement becomes one row; what the guest does not say stays
+    unsaid (no change of the subscription named: null) or zero (an answer that does not split its cache writes), and a
+    record without the measurement - another program's, a refused request, an older guest - becomes none."""
+    assert usage.cache_row(record(OPUS, **TOKENS)) is None
+    assert usage.cache_row(record(OPUS, **TOKENS, **MEASURED, **SPLIT)) == ROW
+    first = usage.cache_row(record(OPUS, **TOKENS, gap="first", cache_ttl="none"))
+    assert first == {
+        "gap": "first",
+        "subscription_changed": None,
+        "cache_ttl": "none",
+        "requests": 1,
+        "cache_read_tokens": 5000,
+        "cache_write_tokens": 100,
+        "cache_write_5m_tokens": 0,
+        "cache_write_1h_tokens": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"gap": "lt5m"},
+        {"cache_ttl": "1h"},
+        {"gap": "10m", "cache_ttl": "5m"},
+        {"gap": ["lt5m"], "cache_ttl": "5m"},
+        {"gap": "lt5m", "cache_ttl": "2h"},
+        {**MEASURED, "subscription_changed": "yes"},
+        {**MEASURED, "subscription_changed": 1},
+        {**MEASURED, "cache_write_5m_tokens": -1},
+        {**MEASURED, "cache_write_1h_tokens": True},
+    ],
+)
+def test_a_record_with_a_malformed_cache_measurement_is_refused(values: dict[str, Any]) -> None:
+    with pytest.raises(JournalRecordInvalid):
+        usage.cache_row(record(OPUS, **TOKENS, **values))
+
+
+@pytest.mark.parametrize("takes", [True, False], ids=["hub-takes-cache", "older-hub"])
+def test_the_cache_measurement_goes_only_to_a_hub_that_takes_it(store_dsn: str, takes: bool) -> None:
+    """From the journal into the outbox: the row of a measured request beside its unchanged delta, towards a hub that
+    announces `subscriptions.usage_cache`; a request without the measurement adds no row, and an older hub gets
+    none."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "platform")
+        sid = session_id()
+        found.session_env.desired = {"subscriptions": {"usage_cache": True} if takes else {}}
+        found.guest.emit(sid, "usage", record(FLASH, **TOKENS, **MEASURED, **SPLIT))
+        found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
+        await consume(found, reader)
+        measured, plain = await found.of_kind("usage")
+        assert measured.get("cache") == ([ROW] if takes else None)
+        assert "cache" not in plain
+        assert measured["delta"] == plain["delta"]
+        await env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
+
+    run(store_dsn, body)
+
+
 def test_a_session_without_recorded_access_counts_as_provider_cost() -> None:
     session = SimpleNamespace(id="s", model_access=None)
     item = usage.usage_item(session, record(FLASH, cost_usd=0.5), load_catalog(None), None)  # type: ignore[arg-type]

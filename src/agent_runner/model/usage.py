@@ -35,6 +35,14 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   only towards a hub with `subscriptions.usage_unknown`.
 - `parts`, only towards a hub with `subscriptions.usage_parts`: the requests a merged item adds up, each with its time
   and delta (`model.merge`), where the hub charges by the use of the subscription (`_judged_each`).
+- `cache`, only towards a hub with `subscriptions.usage_cache`: the prompt cache measurement of the requests (guest
+  change `CACHE-LIFETIME`, `cache_row`). A record that carries `gap` and `cache_ttl` - a request the provider accepted,
+  of a guest with the change - becomes one row `{gap, subscription_changed, cache_ttl, requests: 1, cache_read_tokens,
+  cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens}`: `subscription_changed` null where the guest does
+  not say it, the writes of a lifetime 0 where the provider's answer did not split them (they are then only part of
+  `cache_write_tokens`). Every other record adds no row, so nothing is said of a request that was not measured. The
+  runner only carries these facts: it computes and judges nothing of them, and `delta`, the cost and the charge are
+  untouched.
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
@@ -88,6 +96,13 @@ from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInva
 from agent_runner.sessions.records import LocalSession
 
 USAGE_COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+GAPS = ("first", "lt5m", "5m_60m", "gt60m")
+"""The classes of `gap` of a `usage` record (`contracts/guest/journal/record.json`)."""
+LIFETIMES = ("none", "5m", "1h", "mixed")
+"""The values of `cache_ttl` of a `usage` record."""
+CACHE_COUNTS = ("cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
+"""The token counters of a row of `cache` (`cache_row`); the last two are absent from a record whose answer did not split
+its cache writes."""
 COST_BASIS = {"platform": "provider", "api_key": "list_price", "subscription": "subscription_equivalent"}
 OUTSIDE_COUNTER = "provider_outside_allowlist"
 ATTRIBUTE = "model_context_memory"
@@ -184,6 +199,18 @@ def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, las
     }
 
 
+def cache_row(body: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The row of `cache` of one `usage` record (module docstring); None for a record without the measurement. A record
+    that names only one of `gap` and `cache_ttl`, or a value outside the contract, is refused as a whole."""
+    gap, lifetime, changed = body.get("gap"), body.get("cache_ttl"), body.get("subscription_changed")
+    if gap is None and lifetime is None:
+        return None
+    if gap not in GAPS or lifetime not in LIFETIMES or (changed is not None and not isinstance(changed, bool)):
+        raise JournalRecordInvalid("usage")
+    counts = {name: _count(body.get(name, 0)) for name in CACHE_COUNTS}
+    return {"gap": gap, "subscription_changed": changed, "cache_ttl": lifetime, "requests": 1, **counts}
+
+
 REFUSED_MODEL = 400
 """The status of the gateway's refusal `model_not_allowed` (the model is not on the provisioned allow-list)."""
 
@@ -215,6 +242,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     remembered = memory(journal)
     body = record.body
     item = usage_item(session, body, journal.env.catalog, remembered.last.get(session.id))
+    measured = cache_row(body)
     if billing.api(journal.env.desired):
         item.update(model=body["model"], access_origin=await billing.origin(conn, session))
         if _TIME_RE.fullmatch(record.ts):
@@ -226,6 +254,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         item.update(served_by)
     if _judged_each(journal.env.desired, item):
         item["parts"] = [{"at": item["at"], "delta": item["delta"]}]
+    if measured is not None and served.takes_cache(journal.env.desired):
+        item["cache"] = [measured]
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))

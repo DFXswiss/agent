@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner carries no prompt cache measurement of the model requests to the hub, so the hub measures nothing of its sessions"}

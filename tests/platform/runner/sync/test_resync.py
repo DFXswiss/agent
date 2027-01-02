@@ -323,6 +323,18 @@ def test_only_a_refusal_for_its_form_sends_usage_again() -> None:
         assert resync.as_before("usage", used, other) == []
 
 
+def test_a_refused_usage_goes_once_more_without_its_cache_measurement() -> None:
+    """The answer does not say which newer field the hub refused, so the item goes once more without any of them: the
+    requests it adds up and their prompt cache measurement."""
+    used = usage_with_parts()
+    plain = {name: value for name, value in used.items() if name != "parts"}
+    counts = {"cache_read_tokens": 2, "cache_write_tokens": 2, "cache_write_5m_tokens": 2, "cache_write_1h_tokens": 0}
+    row = {"gap": "lt5m", "subscription_changed": None, "cache_ttl": "5m", "requests": 2, **counts}
+    assert resync.as_before("usage", {**plain, "cache": [row]}, REFUSED) == [plain]
+    assert resync.as_before("usage", {**used, "cache": [row]}, REFUSED) == [plain]
+    assert resync.as_before("usage", {**plain, "cache": [row]}, {"status": "ok"}) == []
+
+
 def combined_runtime(**bearer: Any) -> dict[str, Any]:
     """Three measurements of unequal length and share, across a full second."""
     return {
