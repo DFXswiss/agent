@@ -118,6 +118,9 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): th
    When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it stands for a newer run than the entry.
    The time of the run comes from the clock of the test VM, so the hub writes the end of the measuring run by its own clock instead when that is earlier: a row never counts as ignored because of the time its own run names.
    It writes none while the row has an ignore in force on develop, and the next good run empties the column.
+   An ignore of an overrun the row has left by the maximum it has now is not in force, so there the hub writes the time as well, whichever entry still says that ignore.
+   A line whose script left out such a time that has come is taken, also when somebody changed the maximum of the row meanwhile.
+   Where develop's files are others than those the hub read last, it writes the time too: the failure then counts until somebody ignores it again.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.

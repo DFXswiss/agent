@@ -2089,6 +2089,53 @@ def test_an_overrun_enters_once_its_row_has_left_the_one_before(scene: Scene) ->
         )
 
 
+@pytest.mark.parametrize(
+    ("said", "held", "until", "maxima", "brings"),
+    [
+        # an entry of an older run says the time, and the file repeats it
+        (("2026-12-19T01:00:00Z", "80.0"), "700.0", LATER, (500, 900), ""),
+        (("2026-12-19T01:00:00Z", "80.0"), "700.0", LATER, (500, 900), LATER),
+        (("2026-12-19T01:00:00Z", "920.0"), "700.0", LATER, (500, 900), ""),
+        (("2026-12-19T01:00:00Z", "920.0"), "700.0", LATER, (500, 900), LATER),
+        # only an entry says it
+        ((OLD, "630.0"), "630.0", "", (500, 900), ""),
+        ((OLD, "630.0"), "630.0", "", (500, 900), LATER),
+        # the file has the time of its own run, which ended that of the entry
+        (("2026-12-19T01:00:00Z", "920.0"), "700.0", OLD, (900, 500), ""),
+    ],
+)
+def test_a_line_enters_and_counts_whatever_maximum_its_row_got_during_the_run(
+    scene: Scene, *, said: tuple[str, str], held: str, until: str, maxima: tuple[int, int], brings: str
+) -> None:
+    """The VM measured with the maximum from before, and its script carried the time of the row or left it out."""
+    before, now = maxima
+    was = took("GET /a", OLD, held) + until
+    entry = f"{TIMES.removesuffix('.csv')}/20261220T020000Z-e6d06af0.csv"
+    develop = {
+        **files(),
+        TIMES: f"{MAXIMA}\n{was},{now},It waits.\n",
+        entry: f"e6d06af0,{said[0]},{said[1]},{LATER},GET /a\n",
+    }
+    row = readers(TIMES, develop)
+    assert (row.duration, row.ignored_until) == (float(held), datetime.fromisoformat(until or LATER))
+    scene.github.develop(develop)
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, ignored_until,"
+        " maximum) VALUES (%s, %s, 'develop', %s, 'GET /a', 'run', %s, %s, %s, %s)",
+        (ORG, scene.repo, TIME, row.at, row.duration, row.ignored_until, now),
+    )
+    scene.reads()
+    becomes = took("GET /a", AT, "950.0") + f"{brings},{before},It waits."
+    report = store.Report(TIME, "GET /a", "a line", "fail", 950.0)
+    scene.run((report, f"{was},{before},It waits.", becomes))
+    assert scene.publish() == 1
+    assert "- Not finished: 0" in scene.body()
+    found = scene.github.branch().files
+    assert found[TIMES] == f"{MAXIMA}\n{took('GET /a', AT, '950.0')}{AT},{now},It waits.\n"
+    row = readers(TIMES, found)
+    assert (row.duration, rules.good(row), rules.ignored(row, scene.now)) == (950.0, False, False)
+
+
 @pytest.mark.parametrize("beside", [True, False], ids=["entries", "the file alone"])
 @pytest.mark.parametrize("name", [TEST, TIME])
 def test_a_bad_run_counts_for_every_reader_whatever_time_it_names(

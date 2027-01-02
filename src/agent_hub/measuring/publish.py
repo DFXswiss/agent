@@ -256,10 +256,13 @@ def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> b
 
 
 def _dropped(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> bool:
-    """Whether the line has no ignore because the row had left the overrun its one was given for (`rules.has_left`). The
-    row is develop's while that is the one from before this run, else the line as it was."""
+    """Whether the line has no ignore because the one of its row holds nothing any more: the row had left the overrun it
+    was given for (`rules.has_left`), or it is a time that is not after the row's own run, which ends an older ignore
+    (`rows.carry`). The row is develop's while that is the one from before this run, else the line as it was."""
     newer = develop is not None and develop.at is not None and not _before(develop, after)
-    return _ignored(after) == (None, False) and rules.has_left(before if develop is None or newer else develop)
+    row = before if develop is None or newer else develop
+    came = row.at is not None and row.ignored_until is not None and row.ignored_until <= row.at
+    return _ignored(after) == (None, False) and (came or rules.has_left(row))
 
 
 def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> bool:
@@ -492,7 +495,8 @@ def changes(connection: Connection, run: Run, number: int | None) -> Changes:
         marks[name] = mark
         if gone:
             left.setdefault(name, set()).add(entry)
-        if develop is not None and develop.ignored_until is not None:
+        # one of an overrun the row has left holds no later one, so the line that replaces it may end it (`rows.carry`)
+        if develop is not None and develop.ignored_until is not None and not rules.has_left(develop):
             until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)

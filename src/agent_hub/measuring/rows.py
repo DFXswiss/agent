@@ -51,8 +51,8 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Ignored:
     """The ends of the ignores the rows of a list of develop have with its entries, by the row's name, as the hub read
-    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it. `left` are
-    the rows that are no longer in the list by these files."""
+    the files with this mark (`lists.mark`). A row without one, with one nobody can read, or with one of an overrun it
+    has left (`rules.has_left`) is not in it. `left` are the rows that are no longer in the list by these files."""
 
     mark: str | None
     until: Mapping[str, datetime]
