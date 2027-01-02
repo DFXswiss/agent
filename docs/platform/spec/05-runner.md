@@ -694,10 +694,11 @@ Steps (each idempotent):
   They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` counts them, so their order stays).
-  With an event move the later events of its scope in the range and the `operation_transition` items that name one of them as `result_event_id`, in their order (`item_moved … others=…`), as into a scope's queue: the hub takes the end of an operation only after its result event.
-  They carry no running time, and the hub knows one it has already again by its content.
+  With it move all later items of the range, in their order (`item_moved … others=…`), because a later one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
+  Only the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) keep their numbers, because the hub may have one of them already; each names all it is charged by, so it needs no item before it, and one of them that is foreign itself moves alone.
+  Any other item the hub has already it takes again without counting anything.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
-  The steps of a start that go ahead of the outbox after its `vm_ready` (ADR-048) are the exception: they carry no running time and keep their numbers.
+  The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
   So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
   All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
 
@@ -707,7 +708,7 @@ Steps (each idempotent):
   | Of the range | yes or no | `replayed` | gone or not known | stored | acknowledged, named (`item_unproven`), no other number |
   | Of the range | yes or no | `replayed`, the hub's position is the item | there | stored | acknowledged |
   | Of the range | no, or lost by a restored hub | `ok` | there now | stored | charged under its number |
-  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | only this item moves behind the range, an event with what has to come after it |
+  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | this item moves behind the range; one the hub does not add up takes the later ones of that sort along |
   | Of the range, an event that cannot be sealed | no | not asked | – | stored | waits in its scope's queue, no other number changes |
   | None left, the hub is at the stored position | – | – | – | stored | range closed: the stored position counts as pushed |
   | None left, the hub is before the stored position | – | – | – | stored | the numbers from there on are filled, as below |

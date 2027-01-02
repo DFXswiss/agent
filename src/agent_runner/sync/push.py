@@ -1166,7 +1166,7 @@ class Pusher:
         """Send the steps of a start that waits for the hub before the items in front of them (module docstring), on a
         request of its own beside the push that is on the way. The outbox stays as it is and nothing is stored here:
         without a usable answer the start waits for the outbox, or for the next call."""
-        if not self.starts_ahead or self.fatal is not None or self._open:
+        if not self.starts_ahead or self.fatal is not None:
             return
         try:
             async with self.pool.connection() as conn:

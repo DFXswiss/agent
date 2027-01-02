@@ -22,15 +22,17 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.sync import outbox, resync
+from agent_runner.sync.codes import ITEM_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import PushOutcome, SyncFatal, awake_or_not
 
 from .conftest import Env, Harness, run, uuid
-from .test_outbox import recording
+from .test_outbox import fixture_body, recording
 from .test_push import METRICS, Scope, adopt
 from .test_push_conflict import power_cut, restart, state
 from .test_resync import combined_runtime
 from .test_scope_queue import operation_result
+from .test_start_ahead import step
 
 LOST = "unsigned"
 """An answer that does not verify: the hub worked on the push, the runner learns nothing (`FakeHub.tamper`)."""
@@ -1428,14 +1430,48 @@ def test_a_single_tick_in_conflict_is_charged_once_when_the_hub_is_restored_befo
     run(body)
 
 
-@pytest.mark.parametrize("hub", [3, 6], ids=["restored-to-the-event", "at-the-end"])
-def test_what_has_to_come_after_a_foreign_event_moves_with_it(harness: Harness, hub: int) -> None:
-    """The finding of Review 2 of #5531: only the result event moved behind the range, so the hub refused the end of the
-    operation, which names it, for good. Both move, and a later event of the scope, in their order; runtime stays."""
+def test_a_foreign_item_takes_along_every_later_one_the_hub_does_not_add_up(harness: Harness) -> None:
+    """One item of each kind: those the hub adds up stay, the others follow the first one in their order, in front of
+    what was written behind the range. A foreign one of those that stay moves alone, behind them."""
 
     async def body() -> None:
         async with harness.env() as env:
-            scope, operation = Scope(), uuid()
+            await adopt(env)
+            kinds = ["metrics", *sorted(set(ITEM_KINDS) - {"metrics"})]
+            for kind in kinds:
+                await env.enqueue(kind, recording() if kind == "event" else fixture_body(kind))
+            end, key = len(kinds), env.sync.storage_key
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, end)
+            await env.enqueue("quota", fixture_body("quota"))
+
+            async def stored(conn: Any) -> list[tuple[int, str]]:
+                return [(item.origin_seq, item.item_kind) for item in await outbox.load_batch(conn, key, 0, 99)]
+
+            stay = [(seq, kind) for seq, kind in enumerate(kinds, start=1) if kind in ("run_usage", "runtime", "usage")]
+            move = [kind for kind in kinds if kind not in ("run_usage", "runtime", "usage")]
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.step_range(conn, key, end, foreign=True) == (False, end + 1)
+                assert await stored(conn) == stay + list(enumerate([*move, "quota"], start=end + 1))
+                await outbox.acknowledge(conn, stay[0][0] - 1)
+                place = end + 1 + len(move)
+                assert await outbox.step_range(conn, key, end, foreign=True) == (False, place)
+                behind = [*move, stay[0][1], "quota"]
+                assert await stored(conn) == stay[1:] + list(enumerate(behind, start=end + 1))
+
+    run(body)
+
+
+@pytest.mark.parametrize("first", ["event", "session_transition"])
+@pytest.mark.parametrize("hub", [3, 9], ids=["restored-to-the-item", "at-the-end"])
+def test_the_order_of_what_moves_with_a_foreign_item_stays(harness: Harness, hub: int, first: str) -> None:
+    """The findings of Review 2 of #5531: what an item behind the foreign one needs, or what it replaces, moved behind
+    it or stayed in front of it. So the hub refused the end of an operation, or its `executing`, and a session whose
+    turn was over stood at work. Runtime stays."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, operation, session = Scope(), uuid(), uuid()
             await scope.install(env)
             await adopt(env)
             for _ in range(hub):
@@ -1444,35 +1480,45 @@ def test_what_has_to_come_after_a_foreign_event_moves_with_it(harness: Harness, 
             await power_cut(env, keep=2)
             restart(env)
             result = operation_result(scope, operation)
-            end = {
-                "operation_id": operation,
-                "state": "succeeded",
-                "result_event_id": result["header"]["id"],
-                "at": "2026-11-21T12:00:01.000Z",
-            }
+            at = {"operation_id": operation, "at": "2026-11-21T12:00:01.000Z"}
             sent = combined_runtime(session_id=uuid())
-            kinds = ("event", "runtime", "operation_transition", "event")
-            for kind, item in zip(kinds, (result, sent, end, scope.draft()), strict=True):
+            items: list[tuple[str, dict[str, Any]]] = [
+                ("event", result),
+                ("session_transition", step(session, "working")),
+                ("runtime", sent),
+                ("operation_transition", at | {"state": "executing"}),
+                ("operation_transition", at | {"state": "succeeded", "result_event_id": result["header"]["id"]}),
+                ("event", scope.draft()),
+                ("session_transition", step(session, "idle", 2)),
+            ]
+            if first != "event":
+                items[:2] = reversed(items[:2])
+            for kind, item in items:
                 await env.enqueue(kind, item)
             async with env.pool.connection() as conn, conn.transaction():
-                await outbox.set_unproven(conn, 6)
+                await outbox.set_unproven(conn, 9)
             charged, seen = book(env), set[str]()
 
             def refusing(item: dict[str, Any]) -> str | None:
                 if item["item_kind"] == "event":
                     seen.add(item["body"]["event"]["header"]["id"])
-                named = item["body"].get("result_event_id")
-                return None if named is None or named in seen else "request_invalid"
+                if item["item_kind"] != "operation_transition":
+                    return None
+                if item["body"]["state"] == "executing":
+                    return "request_invalid" if "ended" in seen else None
+                seen.add("ended")
+                return None if item["body"]["result_event_id"] in seen else "request_invalid"
 
             env.hub.reject = refusing
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
-            assert "runner.sync item_moved origin_seq=3 to=7 others=2\n" in env.log()
+            assert "runner.sync item_moved origin_seq=3 to=10 others=5\n" in env.log()
             later = await clear_and_drain(env)
-            moved = ["event", "operation_transition", "event"]
-            behind = ["runtime", "audit", "audit", *moved] if hub == 3 else [*moved, "runtime"]
-            stored = [item["item_kind"] for item in env.hub.items()]
-            assert stored == ["metrics"] * hub + behind + ["runtime"] * 2
+            moved = [(kind, item.get("state")) for kind, item in items if kind != "runtime"]
+            runtime, filled = ("runtime", None), ("audit", None)
+            behind = [filled, runtime, *[filled] * 4, *moved] if hub == 3 else [*moved, runtime]
+            stored = [(item["item_kind"], item["body"].get("state")) for item in env.hub.items()]
+            assert stored == [("metrics", None)] * hub + behind + [runtime] * 2
             assert env.sync.pusher.rejected == 0
             assert charged() == sorted(expected(sent) + later)
 

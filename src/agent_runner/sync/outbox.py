@@ -110,6 +110,9 @@ whether the hub has the items up to it, the open range. An item written later ge
 it is none of them. `step_range` removes the key with the stop that follows."""
 ASIDE = "outbox_aside"
 """The `sync_state` key with how many items of the open range were moved behind it (`_set_aside`); gone with it."""
+COUNTED = ("runtime", "usage", "run_usage")
+"""The kinds the hub adds up: taken under two numbers, one of them counts twice. Each names all it is charged by, so it
+needs no item before it. Any other item says what is true from its time on, or is known to the hub by its content."""
 FLOOR = [PUSHED, UNPROVEN]
 """The keys whose numbers no new item gets."""
 NUMBERING = "outbox_numbering"
@@ -564,7 +567,7 @@ async def step_range(
     - the hub is beyond the end of the range: nothing behind the range was sent yet, so the store lost what it knew
       later, also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another
       number. The range is closed.
-    - else with `foreign`: that item gets a number behind the range, an event together with what has to come after it
+    - else with `foreign`: that item gets a number behind the range, together with the later ones whose order counts
       (`_set_aside`). The range stays open.
     - the hub is before the end: it was restored. The items go again from there, each under its own number, and a number
       without an item gets one that says so, a bounded part of them at a time (`_refill`). The range stays open.
@@ -589,24 +592,22 @@ async def step_range(
 
 async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> int:
     """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`: after the ones moved
-    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. What has to come after
-    an event goes with it, as into a scope's queue (`_goes_with`): the hub takes the end of an operation only after the
-    result event it names. None of that carries running time, and the hub knows each again by its content. Returns the
-    number of the first one."""
+    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. Unless it is one of
+    `COUNTED`, every later item of the range that is none of these goes with it, all in their order: a later one may need
+    it or replace what it says, as the result event of an operation's end, a later state of a session, an operation or
+    a VM. The hub may have one of them already; it takes it again without counting anything. Returns the number of the
+    first one."""
     first = (await pushed_origin_seq(conn) or 0) + 1
     before = await aside(conn)
     cur = await conn.execute(
         "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq = %s OR origin_seq > %s"
-        " OR (origin_seq > %s AND item_kind = ANY(%s)) ORDER BY origin_seq",
-        (first, hub, first, [EVENT, OPERATION_TRANSITION]),
+        " OR (origin_seq > %s AND item_kind <> ALL(%s)) ORDER BY origin_seq",
+        (first, hub, first, list(COUNTED)),
     )
     rows = [(int(seq), str(kind), bytes(blob)) for seq, kind, blob in await cur.fetchall()]
     assert rows[0][0] == first
-    moving, behind = rows[:1], [row for row in rows if row[0] > hub]
-    if rows[0][1] == EVENT:
-        scope, events = event_scope(open_item(storage_key, *rows[0])), set[str]()
-        within = [row for row in rows if row[0] <= hub]
-        moving = [row for row in within if _goes_with(row[1], open_item(storage_key, *row), scope, events) is not None]
+    behind = [row for row in rows if row[0] > hub]
+    moving = rows[:1] if rows[0][1] in COUNTED else [row for row in rows if row[0] <= hub]
     place = hub + 1 + min(before, len(behind))  # fewer are left when a scope's queue took some (`hold`)
     later = [(row, row[0] + len(moving)) for row in behind if row[0] >= place]
     for (seq, kind, blob), new_seq in [*reversed(later), *zip(moving, count(place), strict=False)]:
