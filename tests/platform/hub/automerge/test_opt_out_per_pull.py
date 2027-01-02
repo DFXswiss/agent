@@ -299,16 +299,33 @@ def test_an_off_of_a_watched_link_holds_no_other_pull_request(checkpoints: Check
         assert setting_of(checkpoints, key) == "off"
 
 
-def named(checkpoints: Checkpoints, key: tuple[str, int, str]) -> None:
-    """The link `key` is named as the scene's core pull request."""
+def named(checkpoints: Checkpoints, key: tuple[str, int, str], number: int = NUMBER) -> None:
+    """The link `key` is named as the core pull request `number` of the scene's repository."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
         " SELECT %s, %s, %s, org_id, full_name, %s, 'device', now() FROM hub.core_repo WHERE id = %s",
         *key,
-        NUMBER,
+        number,
         _mapped(checkpoints, TAG),
     )
+
+
+def test_a_link_with_many_newer_rows_stays_the_pull_request_its_setting_keeps(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5367: `NEWEST_ROWS` newer involvement rows without a task link push the link's task link out of what
+    its newest rows say, and a name says another pull request. Its setting row still keeps the first, so a person's
+    `inherit` takes back the `off` of that one's other link and leaves the `off` of the one it is only named as."""
+    task = covered(checkpoints)
+    own, wg = other_link(checkpoints, task, epoch=2, value="off"), str(checkpoints.outbox.desk.wg)
+    foreign = other_link(checkpoints, task, epoch=3, value="off", mapped=False)
+    named(checkpoints, foreign, NUMBER + 1)
+    for _ in range(merge_requests.NEWEST_ROWS):
+        asked(checkpoints, (wg, 1, TAG), task)
+    named(checkpoints, (wg, 1, TAG), NUMBER + 1)
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert (setting_of(checkpoints, own), setting_of(checkpoints, foreign)) == ("inherit", "off")
 
 
 def test_an_off_of_a_link_known_by_its_name_alone_holds_a_listed_pull_request(checkpoints: Checkpoints) -> None:

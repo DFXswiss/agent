@@ -77,13 +77,15 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], row)
 
 
-def task_close(account: Account, task: str) -> dict[str, Any]:
+def task_close(account: Account, task: str, *, unprompted: bool = False) -> dict[str, Any]:
     """`task close`: the hub's row of the closed task with its link (`url`). The task's row is read and its
     organization resolved before the close is sent, so a refused read or lookup closes nothing; the answer's row must
-    name the task and the same workgroup."""
+    name the task and the same workgroup. With `unprompted` the hub closes it only for its owner and only while it holds
+    no prompt (`409 conflict` `owner` or `started` otherwise)."""
     found = task_row(account, task)
     wg, org = str(found["wg_id"]), weblinks.org_of(account, found)
-    answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
+    body = {"unprompted": True} if unprompted else {}
+    answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", body)
     row = answer.get("task")
     if not isinstance(row, dict) or row.get("task_id") != task or row.get("wg_id") != wg:
         raise unverified("response_invalid")

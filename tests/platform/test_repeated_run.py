@@ -154,7 +154,7 @@ def test_a_repeat_of_the_failed_jobs_alone_takes_the_result_off(tmp_path: Path) 
     """It starts in a job that waits for others, which are not repeated: there the step asks for a second attempt."""
     # the parts of the light checks hold no token that writes, since they run code of the branch: until the job `check`
     # begins, which every repeat of a failed part runs again, the earlier result stays, a red one of the same run
-    for part in ("platform", "web"):
+    for part in ("platform", "tests1", "tests2", "web"):
         assert replacing("platform-pr-check.yml", part) == []
     # the job `check`, after a failed part or alone, for example after its last step could not post the result
     dispatched, develop = replacing("platform-pr-check.yml", "check")

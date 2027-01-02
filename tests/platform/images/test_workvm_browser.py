@@ -21,11 +21,14 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from agent_platform.operate import Secret, seal_secret
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HELPER = REPO_ROOT / "images" / "workvm" / "files" / "usr" / "local" / "bin" / "workvm-browser"
@@ -45,6 +48,7 @@ ANSWER_KEYS = {
     "masked",
     "result",
     "file",
+    "human_check",
 }
 """The answer is text: no picture of the page (ADR-085 amendment of 2026-12-12); `Helper.call` checks the exact keys."""
 DOWNLOAD = b"report bytes \x00\x01\x02 end\n"
@@ -76,6 +80,98 @@ PAGES: dict[str, tuple[str, bytes]] = {
     ),
     "/second": ("text/html", b"<!doctype html><title>Second</title><p>Second page</p>"),
     "/report.bin": ("application/octet-stream", DOWNLOAD),
+    "/signup": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Sign up</title></head><body>
+<form action="/welcome" method="get">
+<label for="user">User</label><input id="user" name="user">
+<label for="pw">Password</label><input id="pw" name="pw" type="password">
+<label for="again">Repeat</label><input id="again" type="password">
+<button type="submit">Join</button>
+</form>
+<button onclick="document.getElementById('said').textContent =
+  pw.value === again.value ? 'same ' + pw.value.length : 'different'">Compare</button>
+<button onclick="pw.type = 'text'">Reveal</button>
+<button onclick="document.getElementById('said').textContent = 'It is ' + pw.value">Tell</button>
+<button onclick="alert('x'.repeat(292) + pw.value)">Alert</button>
+<label id="empty"><b>Empty</b></label>
+<label>Note<textarea id="note"></textarea></label>
+<div contenteditable="true"><p id="inner">edit</p></div>
+<p id="said">nothing</p>
+</body></html>""",
+    ),
+    "/shows": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Shows</title></head><body>
+<input id="pw" type="password"><div id="host"></div><div id="out"></div>
+<button id="open">open</button><button id="closed">closed</button><button id="field">field</button>
+<button id="upper">upper</button><button id="parts">parts</button><button id="frame">frame</button>
+<button id="option">option</button><button id="hint">hint</button>
+<script>
+const shadow = (mode) => (v) => { host.attachShadow({ mode }).innerHTML = `<p>Signed in as ${v}</p>`; };
+const shows = {
+  open: shadow('open'),
+  closed: shadow('closed'),
+  field: (v) => { host.attachShadow({ mode: 'closed' }).innerHTML = `<input value="${v}">`; },
+  upper: (v) => { out.innerHTML = `<p style="text-transform: uppercase">${v}</p>`; },
+  parts: (v) => { out.innerHTML = Array.from(v, (c) => `<span>${c}</span>`).join(' '); },
+  frame: (v) => { out.innerHTML = `<iframe srcdoc="<p>${v}</p>"></iframe>`; },
+  option: (v) => { out.innerHTML = `<select><option>${v}</option></select>`; },
+  hint: (v) => { out.innerHTML = `<input placeholder="${v}">`; },
+};
+for (const name of Object.keys(shows)) {
+  document.getElementById(name).addEventListener('click', () => shows[name](document.getElementById('pw').value));
+}
+</script></body></html>""",
+    ),
+    "/fields": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Fields</title></head><body>
+<label>Short<input id="short" maxlength="8"></label>
+<label>Code<input id="code"></label>
+<div id="edit" contenteditable="true" aria-label="Edit"></div>
+<button id="cut">cut</button><button id="squeeze">squeeze</button>
+<button id="turn">turn</button><button id="plain">plain</button>
+<button id="label" aria-labelledby="edit">label</button>
+<p id="said"></p><div id="links"></div>
+<script>
+const said = document.getElementById('said'), code = document.getElementById('code');
+const edit = document.getElementById('edit');
+document.getElementById('cut').onclick = () => {
+  for (const type of ['input', 'change']) code.addEventListener(type, () => { code.value = code.value.slice(0, 5); });
+};
+document.getElementById('squeeze').onclick = () => {
+  code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
+};
+document.getElementById('turn').onclick = () => {
+  code.value = [...code.value].reverse().join('');
+  code.style.removeProperty('-webkit-text-security');
+  edit.textContent = [...edit.textContent].reverse().join('');
+};
+document.getElementById('plain').onclick = () => { code.type = 'button'; edit.removeAttribute('contenteditable'); };
+code.addEventListener('input', () => {
+  const link = document.createElement('a');
+  link.href = '/named'; link.download = code.value + '.txt'; link.textContent = 'Save';
+  document.getElementById('links').replaceChildren(link);
+});
+</script></body></html>""",
+    ),
+    "/named": ("application/octet-stream", DOWNLOAD),
+    "/outer": (
+        "text/html",
+        b'<!doctype html><title>Outer</title><iframe src="/checked" width="400"></iframe>',
+    ),
+    "/hidden": (
+        "text/html",
+        b'<!doctype html><title>Outer</title><iframe src="/checked" style="display:none"></iframe>',
+    ),
+    "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
+    "/checked": (
+        "text/html",
+        b"""<!doctype html><title>Form</title><form><div class="g-recaptcha" style="width:300px;height:80px">
+<textarea name="g-recaptcha-response" style="display:none"></textarea></div></form>
+<button onclick="document.querySelector('textarea').value = 'passed'">Pass</button>""",
+    ),
 }
 
 
@@ -185,6 +281,7 @@ class Helper:
             WORKVM_BROWSER_DIR=str(state),
             WORKVM_BROWSER_SOCKET=str(socket),
             WORKVM_BROWSER_START="direct",
+            WORKVM_BROWSER_LOOPBACK="1",  # the site of these tests is http on 127.0.0.1
         )
 
     def run(self, *args: str, stdin: bytes = b"", timeout: float = 60) -> subprocess.CompletedProcess[bytes]:
@@ -202,6 +299,19 @@ class Helper:
         assert set(answer) == (ANSWER_KEYS | {"image"} if picture else ANSWER_KEYS)
         return answer
 
+    def restart(self) -> None:
+        """The daemon ends, and the next call starts another one in the same state directory."""
+        pid = int((self.state / "serve.pid").read_text(encoding="utf-8"))
+        self.stop()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        raise AssertionError("the daemon still runs")
+
     def stop(self) -> None:
         pid_file = self.state / "serve.pid"
         if pid_file.is_file():
@@ -211,6 +321,16 @@ class Helper:
 
 @pytest.fixture(scope="module")
 def helper(node_env: dict[str, str]) -> Iterator[Helper]:
+    yield from a_browser(node_env)
+
+
+@pytest.fixture
+def fresh(node_env: dict[str, str]) -> Iterator[Helper]:
+    """A browser of its own: one that took a vault secret runs no expression any more, and the other way round."""
+    yield from a_browser(node_env)
+
+
+def a_browser(node_env: dict[str, str]) -> Iterator[Helper]:
     # A short socket path: macOS limits Unix socket paths to 104 bytes.
     base = Path(tempfile.mkdtemp(prefix="wb-", dir="/tmp"))
     instance = Helper(node_env, base / "state", base / "b.sock")
@@ -473,3 +593,270 @@ def test_stream_prints_header_lines_and_jpeg_frames(helper: Helper, site: str) -
             process.kill()
             process.wait()
     assert helper.run("stream", "0", "60", "640").returncode == 2
+
+
+CANARY = 'Pw"1 <&+\u00fc/CANARY-42'
+"""A value whose forms in HTML, JSON, a URL and base64 all differ."""
+
+
+def sealed(helper: Helper, url: str, value: str = CANARY) -> str:
+    """The value as the person's tool seals it, with the tool's own code: one implementation against the other."""
+    return seal_secret(helper.call("browser_key", snapshot=False)["result"], Secret(url, value))
+
+
+def unseen(answer: dict[str, Any]) -> bool:
+    return "CANARY" not in json.dumps(answer) and "Pw" not in json.dumps(answer)
+
+
+def test_a_vault_secret_is_typed_twice_and_never_answered(fresh: Helper, site: str) -> None:
+    """ADR-5285: password and confirmation from one sealed value; no answer holds it, whatever the page does."""
+    page = fresh.call("browser_navigate", url=f"{site}/signup")
+    for name in ("Password", "Repeat"):
+        typed = fresh.call("browser_type", target=ref(page["snapshot"], "textbox", name), secret=sealed(fresh, site))
+        assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
+        assert unseen(typed)
+        page = fresh.call("browser_snapshot")
+    compared = fresh.call("browser_click", target="text=Compare")
+    assert f"same {len(CANARY)}" in compared["snapshot"]
+    refused = fresh.call("browser_evaluate", expression="document.getElementById('pw').value")
+    assert refused["ok"] is False
+    assert "A secret of the vault was typed in this browser" in refused["error"]
+    # the page shows the field as text: the answer masks it and the picture shows dots
+    revealed = fresh.call("browser_click", target="text=Reveal")
+    assert re.search(r'textbox "Password" \[ref=e[0-9]+\] value="\u2022{4}"', revealed["snapshot"])
+    assert unseen(revealed)
+    assert fresh.call("browser_screenshot")["ok"] is True
+    # the page writes it into its text: masked there, and no picture is taken
+    told = fresh.call("browser_click", target="text=Tell")
+    assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]
+    assert unseen(told)
+    shot = fresh.call("browser_screenshot")
+    assert (shot["ok"], shot["file"]) == (False, None)
+    assert "no screenshot is taken" in shot["error"]
+    # the form carries it in its address
+    sent = fresh.call("browser_click", target="text=Join")
+    assert (sent["ok"], sent["title"]) == (True, "Welcome")
+    assert "pw=\u2022\u2022\u2022\u2022" in sent["url"]
+    assert unseen(sent)
+
+
+def test_a_vault_secret_goes_only_to_its_own_site_and_browser(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    other = fresh.call("browser_type", target="#pw", secret=sealed(fresh, "https://shop.example"))
+    assert other["ok"] is False
+    assert other["error"] == f"The field belongs to {site}, not to the vault item's https://shop.example."
+    for broken in ("AAAA", sealed(fresh, "http://shop.example"), sealed(fresh, site)[:-4] + "AAAA"):
+        refused = fresh.call("browser_type", target="#pw", secret=broken)
+        assert refused["ok"] is False
+        assert refused["error"].startswith("The secret was not sealed for this browser")
+    sent = fresh.call("browser_type", target="#pw", secret=sealed(fresh, site), submit=True)
+    assert (sent["ok"], sent["title"]) == (True, "Welcome"), sent["error"]
+    assert unseen(sent)
+
+
+def test_a_vault_secret_typed_through_a_label_is_guarded_in_its_field(fresh: Helper, site: str) -> None:
+    """A label stands for its field."""
+    backwards = "[...document.querySelectorAll('input, textarea')].map((el) => [...el.value].reverse().join(''))"
+    for target in ("text=Password", "text=Note", "#inner", "#note"):
+        fresh.call("browser_navigate", url=f"{site}/signup")
+        typed = fresh.call("browser_type", target=target, secret=sealed(fresh, f"{site}/login?x=1"))
+        assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
+        assert unseen(typed)
+        assert fresh.call("browser_evaluate", expression=backwards)["ok"] is False
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    for target in ("text=Empty", "#said", "text=Compare"):
+        refused = fresh.call("browser_type", target=target, secret=sealed(fresh, site))
+        assert refused["ok"] is False
+        assert "no field a vault secret can be typed into" in refused["error"]
+    fresh.call("browser_type", target="text=Password", secret=sealed(fresh, site))
+    told = fresh.call("browser_click", target="text=Alert")  # the limit of a notice cuts the value
+    assert "was accepted" in told["notice"]
+    assert unseen(told)
+
+
+def test_a_covered_field_stands_as_a_mask_whatever_the_page_makes_of_it(fresh: Helper, site: str) -> None:
+    """ADR-5285: the field is covered by where it is, not by what it holds."""
+    value = "Canary-Value-42"
+    parts = ("Canary", "Value", "yranaC", "eulaV", "24-")
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    for target in ("#code", "#edit"):
+        typed = fresh.call("browser_type", target=target, secret=sealed(fresh, site, value))
+        assert typed["ok"] is True, typed["error"]
+    for button in ("#turn", "#plain"):
+        told = fresh.call("browser_click", target=button)
+        assert told["ok"] is True, told["error"]
+        assert not [part for part in parts if part in json.dumps(told)], button
+        assert len(re.findall(r'- textbox "[^"]*" \[ref=e[0-9]+\] value="\u2022{4}"', told["snapshot"])) == 2
+
+
+@pytest.mark.parametrize(("target", "before"), [("#short", None), ("#code", "#cut"), ("#code", "#squeeze")])
+def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
+    fresh: Helper, site: str, target: str, before: str | None
+) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    if before is not None:
+        fresh.call("browser_click", target=before)
+    typed = fresh.call("browser_type", target=target, secret=sealed(fresh, site, "Canary-Value-42"))
+    assert typed["ok"] is False
+    assert "takes fewer characters" in typed["error"]
+    assert not [part for part in ("Canar", "ranaC") if part in json.dumps(typed)]
+    assert 'value="' not in typed["snapshot"]
+
+
+def test_the_name_of_a_download_is_masked_and_in_no_path(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_type", target="#code", secret=sealed(fresh, site, "Canary-Value-42"))
+    saved = fresh.call("browser_download", target="text=Save")
+    assert saved["ok"] is True, saved["error"]
+    assert "Canary" not in json.dumps(saved)
+    assert saved["file"]["name"] == "\u2022\u2022\u2022\u2022.txt"
+    assert Path(saved["file"]["path"]).read_bytes() == DOWNLOAD
+
+
+@pytest.mark.parametrize("target", ["#user", "#pw"])
+def test_a_browser_that_took_a_vault_secret_runs_no_expression(fresh: Helper, site: str, target: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    refused = fresh.call("browser_type", target=target, secret=sealed(fresh, "https://shop.example"))
+    assert refused["ok"] is False
+    assert fresh.call("browser_navigate", url=f"{site}/signup")["ok"] is True
+    assert fresh.call("browser_type", target=target, secret=sealed(fresh, site))["ok"] is True
+
+    def refuses() -> bool:
+        answer = fresh.call("browser_evaluate", expression="1")
+        return answer["ok"] is False and "close the browser and open it again" in answer["error"]
+
+    assert refuses()
+    fresh.call("browser_navigate", url=f"{site}/second")
+    assert refuses()
+    back = fresh.call("browser_navigate", history="back")
+    assert unseen(back)
+    assert refuses()
+    fresh.call("browser_tabs", action="new", url=f"{site}/second")
+    fresh.call("browser_tabs", action="close", index=0)
+    assert refuses()
+
+
+def test_a_browser_that_ran_an_expression_takes_no_vault_secret(fresh: Helper, site: str) -> None:
+    def refuses() -> bool:
+        answer = fresh.call("browser_type", target="#pw", secret=sealed(fresh, site))
+        return answer["ok"] is False and "close the browser and open it again" in answer["error"]
+
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert fresh.call("browser_evaluate", expression="(() => { throw new Error('boom') })()")["ok"] is False
+    assert refuses(), "an expression that fails ran as well"
+    fresh.call("browser_navigate", history="reload")
+    assert refuses()
+    fresh.call("browser_tabs", action="new", url=f"{site}/signup")
+    fresh.call("browser_tabs", action="close", index=0)
+    assert refuses()
+    fresh.restart()
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert refuses(), "the profile outlives the helper"
+
+
+def test_a_helper_that_starts_again_after_a_vault_secret_begins_with_an_empty_profile(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    kept = fresh.state / "profile" / "kept"
+    kept.touch()
+    fresh.restart()
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert kept.exists()
+    assert fresh.call("browser_type", target="#pw", secret=sealed(fresh, site))["ok"] is True
+    fresh.restart()
+    assert fresh.call("browser_navigate", url=f"{site}/signup")["ok"] is True
+    assert not kept.exists()
+    assert fresh.call("browser_evaluate", expression="1")["ok"] is True
+
+
+@pytest.mark.parametrize("where", ["open", "closed", "field", "upper", "parts", "frame", "option", "hint"])
+def test_no_picture_shows_a_vault_secret_wherever_the_page_writes_it(fresh: Helper, site: str, where: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/shows")
+    assert fresh.call("browser_type", target="#pw", secret=sealed(fresh, site, "Canary-Value-42"))["ok"] is True
+    assert fresh.call("browser_screenshot")["ok"] is True, "the field itself is covered"
+    shown = fresh.call("browser_click", target=f"#{where}")
+    assert shown["ok"] is True, shown["error"]
+    assert "Canary" not in json.dumps(shown)
+    shot = fresh.call("browser_screenshot")
+    assert (shot["ok"], shot["file"]) == (False, None)
+    assert "no screenshot is taken" in shot["error"]
+    assert fresh.call("browser_snapshot", picture=True)["image"] is None
+
+
+def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: str) -> None:
+    """ADR-100, ADR-5285: nothing here answers a check; every answer names one that is open."""
+    assert helper.call("browser_navigate", url=f"{site}/")["human_check"] is None
+    assert helper.call("browser_navigate", url=f"{site}/moment")["human_check"] == "page"
+    assert helper.call("browser_navigate", url=f"{site}/checked", snapshot=False)["human_check"] == "widget"
+    assert helper.call("browser_click", target="text=Pass")["human_check"] is None
+    assert helper.call("browser_navigate", url=f"{site}/outer")["human_check"] == "widget"
+    assert helper.call("browser_navigate", url=f"{site}/hidden")["human_check"] is None
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://a.test/login?x=1", "https://a.test"),
+        ("https://A.test:443", "https://a.test"),
+        ("https://a.test:8443/", "https://a.test:8443"),
+        ("https://[::1]/", "https://[::1]"),
+        ("https://b\u00fccher.test/", "https://xn--bcher-kva.test"),
+        ("https://stra\u00dfe.test/", "https://xn--strae-oqa.test"),
+        ("https://a.test\\@b.test/", "https://a.test"),
+        ("http://a.test/", None),
+        ("https:///", None),
+        ("a.test", None),
+    ],
+)
+def test_the_origin_of_a_secret_is_the_browsers_own_reading(
+    node_env: dict[str, str], url: str, origin: str | None
+) -> None:
+    script = """
+const { newKeyPair, openSecret } = require(process.argv[1]);
+const pair = newKeyPair();
+process.stdout.write(pair.raw.toString('base64url') + '\\n');
+process.stdin.once('data', (sealed) => {
+  let found = null;
+  try { found = openSecret(pair, sealed.toString().trim()).origin; } catch (error) { found = null; }
+  process.stdout.write(JSON.stringify(found) + '\\n');
+  process.exit(0);
+});
+"""
+    with subprocess.Popen(
+        ["node", "-e", script, str(HELPER)], env=node_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as ran:
+        assert ran.stdin is not None
+        assert ran.stdout is not None
+        key = ran.stdout.readline().decode().strip()
+        ran.stdin.write(seal_secret(key, Secret(url, "x")).encode() + b"\n")
+        ran.stdin.flush()
+        assert json.loads(ran.stdout.readline()) == origin
+
+
+def test_every_form_of_a_secret_is_masked_also_one_that_a_limit_cut(node_env: dict[str, str]) -> None:
+    script = """
+const { maskSecrets, secretForms } = require(process.argv[1]);
+const value = process.argv[2];
+const forms = secretForms(value);
+const seen = [value, JSON.stringify(value), JSON.stringify(JSON.stringify(value)), encodeURIComponent(value),
+  new URLSearchParams({ v: value }).toString(), Buffer.from(value).toString('base64'),
+  Buffer.from(value).toString('base64url')].map((form) => maskSecrets('a ' + form + ' b', forms));
+const legacy = (text) => maskSecrets(text, forms);
+const cut = [value.slice(0, 12) + '\u2026', 'x ' + value.slice(0, 9)].map((form) => maskSecrets(form, forms));
+const charsets = [legacy('pw=Pw%221+%3C%26%2B%FC%2FCANARY-42'), legacy('pw=Pw%221+%3C%26%2B%A8%B9%2FCANARY-42')];
+console.log(JSON.stringify({ charsets, seen, cut, kept: maskSecrets('a page without it\u2026', forms) }));
+"""
+    ran = subprocess.run(
+        ["node", "-e", script, str(HELPER), CANARY], env=node_env, capture_output=True, timeout=60, check=False
+    )
+    assert ran.returncode == 0, ran.stderr.decode()
+    found = json.loads(ran.stdout)
+    encoded = base64.b64encode(CANARY.encode()).decode()
+    for text in (*found["seen"], *found["cut"]):
+        assert "\u2022\u2022\u2022\u2022" in text
+        assert not any(part in text for part in ("Pw", "CANARY", encoded[:8])), text
+    # the address of a form in windows-1252, and in a character set the helper does not know
+    assert found["charsets"] == [
+        "pw=\u2022\u2022\u2022\u2022",
+        "pw=\u2022\u2022\u2022\u2022%A8%B9\u2022\u2022\u2022\u2022",
+    ]
+    assert found["kept"] == "a page without it\u2026"

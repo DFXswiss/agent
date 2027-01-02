@@ -14,7 +14,8 @@ ends it: two writes in this order, never the end alone. Until the budget has roo
 
 **Nothing is made twice.** `hub.ci_report` holds a row for each check run, stored before the request goes out
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
-GitHub's deliveries (`_FIND`), where only one that shows what was sent counts: the same phase and the same conclusion.
+GitHub's deliveries (`_FIND`), where the newest one counts, and only if it shows what was sent: the same phase and the
+same conclusion.
 It is sent again only once the mirror proves that it made none, by the one rule that also
 holds for a device's controller (`cireports.missing`): two minutes passed since it was sent (`_SENT`), no stored
 delivery of the repository waits for the projector, and none sent since that creation is lost. Without a proof nothing
@@ -94,12 +95,13 @@ _KEEP = (
     " failure = %(failure)s WHERE id = %(id)s"
 )
 _FIND = (
-    "SELECT (SELECT c.id FROM hub.gh_check_run c WHERE c.repository_id = g.id AND c.head_sha = %(sha)s"
+    "SELECT (SELECT u.id FROM (SELECT c.id, c.status, c.conclusion FROM hub.gh_check_run c"
+    "   WHERE c.repository_id = g.id AND c.head_sha = %(sha)s"
     "   AND c.owner = g.owner AND c.app_id = %(app)s AND c.name = %(name)s AND c.as_of >= %(since)s"
-    "   AND c.status = %(phase)s AND c.conclusion IS NOT DISTINCT FROM %(conclusion)s::text"
     "   AND c.id > COALESCE((SELECT max(o.check_run_id) FROM hub.ci_report o WHERE o.head_id = h.id"
     "     AND o.name = c.name), 0)"
-    "   AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1),"
+    "   AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1) u"
+    "   WHERE u.status = %(phase)s AND u.conclusion IS NOT DISTINCT FROM %(conclusion)s::text),"
     f" r.coordinated AND r.unlisted_at IS NULL AND NOT g.deleted AND {cireports.WHOLE}, {cireports.LOST_AT}"
     " FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
     " JOIN hub.gh_repo g ON g.full_name = r.full_name AND g.owner = split_part(r.full_name, '/', 1)"
@@ -107,10 +109,12 @@ _FIND = (
     " ORDER BY g.deleted, g.as_of DESC LIMIT 1"
 )
 """What the mirror says of an unanswered creation, in one snapshot. The check run it made: the App's newest one of the
-name on the commit that no row names, younger than every one the hub knows there and than the request, and only one in
-the phase and with the conclusion that creation asked for: one a device's controller made right before the hub took
-over would stand for a result it does not show, and the hub would never correct it. Whether the mirror is whole for the
-commit (`cireports.WHOLE`), and when the newest lost delivery was sent (`cireports.LOST_AT`)."""
+name on the commit that no row names, younger than every one the hub knows there and than the request, and only while
+that newest one has the phase and the conclusion that creation asked for. One a device's controller made right before
+the hub took over would else stand for a result it does not show, and the hub would never correct it; an older one that
+fits is not taken either, since GitHub shows the newer one. Then the creation is sent again once it is proven missing,
+and its check run is the newest. Whether the mirror is whole for the commit (`cireports.WHOLE`), and when the newest
+lost delivery was sent (`cireports.LOST_AT`)."""
 _LEFT = (
     "SELECT c.id, r.org_id::text, r.full_name, c.head_sha, c.name FROM hub.gh_check_run c"
     " JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"

@@ -2993,6 +2993,7 @@ covers that.
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.session_ended` (2967), `WorkVms.pause` (2429), `WorkVms._release_unneeded` (2843), `WorkVms._needed` (2887), `WorkVms.slot_pass` (2780); `session_state.py` `observe` (34)
   - Decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
+    After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66).
   - Package: WP-03
 - ID: WV-26
   - Risk: medium
@@ -3896,7 +3897,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
-  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
     Whether the terminal is granted is the hub's answer: the device grants it only after the header `Agent-Terminal-Held` and refuses it at a hub of an older release (ADR-4681 section 8).
     The release brings the hub before the runners, so that refusal is short-lived.
   - Package: WP-07
@@ -4651,8 +4652,9 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: local-state, threshold
-  - Where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, `JOBS_S`, asked in `rests` and again in `_release`
-  - Decides: that a resting child is not ended for the move of its VM while a job runs for it on this device: a job of this daemon the child started, or any job in a work VM the child's end would delete.
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
+    Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -
@@ -6870,6 +6872,8 @@ covers that.
   - Items: CT-10
 - Module: `src/agent_runner/sync/shutdown.py`
   - Items: none - flush on stop
+- Module: `src/agent_runner/sync/starts.py`
+  - Items: none - sends the steps of a start before the older items, the hub decides what they change (ADR-048)
 - Module: `src/agent_runner/sync/tasks.py`
   - Items: CT-28
 - Module: `src/agent_runner/sync/ws.py`
@@ -7021,6 +7025,8 @@ covers that.
   - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/vnc/messages.py`
+  - Items: none - message framing inside the tunnel
 - Module: `src/agent_runner/vnc/requests.py`
   - Items: VM-54, VM-56
 - Module: `src/agent_runner/vnc/screen.py`
@@ -7105,6 +7111,8 @@ covers that.
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)
+- Module: `src/agent_runner/workvm/requests.py`
+  - Items: VM-54
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`

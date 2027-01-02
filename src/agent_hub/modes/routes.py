@@ -17,7 +17,16 @@ ADR-1528).
 fails safe), reason `person` (`session` for a session agent, `modes.choice.session_agent`; the user's hosted
 orchestrator acts for its user, reason `person`, ADR-1528). One exception (`stays_on`, ADR-1417 addendum "A session
 leaves the mode on"): a session - by its agent or by the operation `task.mode` - never switches `coordinator` off while
-the task has an open pull request (`403 mode_stays_on`); a person still does.
+the task has an open pull request (`403 mode_stays_on`); a person still does. The task is noted for the job
+`coordinator.step` after the commit then (`agent_hub.coordinator.noted`): it tells the session that it leads the task's
+pull requests itself (`agent_hub.openpulls.store`, "Left by the hub").
+
+**A held mode.** Every route that writes a mode takes the global audit lock, then the task, then the mode's row, and
+never waits for that row, which a decision of the coordinator holds while it waits for the audit lock (`modes.store`).
+While the row is held the whole transaction is rolled back, so that decision can end, and done again every
+`HELD_RETRY_SECONDS`. After `HELD_SECONDS` the answer is `503 unavailable` with `Retry-After: 1`
+(`agent_hub.errors.busy`): nothing changed, and the request is to be sent again. Both stay within the maximum time of
+each of these endpoints.
 
 **The device route** accepts the outcome only for an operation `task.mode` of this task that the calling device
 registered and that is `accepted` or `executing` (the `executing` transition travels through the outbox and may
@@ -34,18 +43,21 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 from pydantic import StrictBool
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Empty, Strict, Uuid7
+from agent_hub.coordinator import noted
 from agent_hub.coordinator import store as coordinator
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes import catalog, store
@@ -62,6 +74,11 @@ router = HubRouter()
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 MODE_TYPE = "task.mode"
 OPEN_OPERATION = ("accepted", "executing")
+HELD_SECONDS = 0.25
+"""How long a route tries again while another transaction holds the mode's row (module docstring, "A held mode"): half
+of the 500 ms each of these endpoints has, so the last try and the answer stay within them."""
+HELD_RETRY_SECONDS = 0.03
+"""The wait between two of these tries, in which no lock is held."""
 
 
 class DeviceModeBody(Strict):
@@ -104,11 +121,21 @@ def stays_on(connection: Any, task_id: UUID, name: str, reason: str) -> None:
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    """`work` in one transaction in a worker thread, done again as a whole while another transaction holds the mode's
+    row (module docstring, "A held mode")."""
+
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
             return work(connection)
 
-    return await asyncio.to_thread(run)
+    until = time.monotonic() + HELD_SECONDS
+    while True:
+        try:
+            return await asyncio.to_thread(run)
+        except psycopg.errors.LockNotAvailable:
+            if time.monotonic() >= until:
+                raise busy() from None
+        await asyncio.sleep(HELD_RETRY_SECONDS)
 
 
 @router.get("/v1/modes", auth="browser", right="user", read_resource="modes")
@@ -138,7 +165,10 @@ async def put_task_mode(
 async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: str, mode: str) -> dict[str, Any]:
     user, task_id, name = cast(UUID, principal.principal_id), path_id(task), mode_name(mode)
 
+    changed = False
+
     def work(connection: Any) -> Effects:
+        nonlocal changed
         writable(connection, user, task_id)
         if not store.is_on(connection, task_id, name):
             # a mode that is off already changes nothing: answered without the global audit lock and the task's row,
@@ -149,11 +179,14 @@ async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: 
         reason = store.SESSION if session_agent(connection, principal) else store.PERSON
         stays_on(connection, task_id, name, reason)
         effects = Effects()
-        if store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason):
+        changed = store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason)
+        if changed:
             announce(connection, effects, row)
         return effects
 
     (await _in_transaction(context, work)).flush()
+    if changed and name == coordinator.MODE:
+        noted.note_task(task_id)  # the guard answers for the task's pull requests from now on (ADR-1517)
     return {}
 
 

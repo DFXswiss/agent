@@ -1525,6 +1525,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "next_after": after,
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(found) else {}),
         "next_action": record_field(row, found.get("attention"), "next_action"),
         **standstill(row, found.get("attention")),
         "waits": waits_of(row),

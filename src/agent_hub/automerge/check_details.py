@@ -18,7 +18,8 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
 - `running`: the workflows that still run on the head, by their path, under the same condition: that newest run, or
   one that may be it, has not completed, and none of its own check runs is such an ended one, whatever became of
   another run that may be the newest. That start leaves them out as well; a run that lost a job cannot pass any more, so
-  a workflow without any other that runs is started again at once.
+  a workflow without any other that runs is started again at once. Only a known check suite ties an ended check run to
+  a workflow run, here, above and below: one that names none stops no workflow.
 - `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way, but those of
   `running`, has no other run of the head that was not skipped: none of them was started once more yet
   (`agent_hub.prflow.plan._restarted`).
@@ -109,7 +110,8 @@ def with_workflows(
     ended = {*details.get("time_limit", ()), *details.get("runner", ())}
     if not ended or workflow_runs is None:
         return details
-    stopped = {run["suite"] for run in runs if run["id"] in ended}
+    # without a suite nothing ties a check run to a workflow: two missing IDs are no match
+    stopped = {run["suite"] for run in runs if run["id"] in ended and run["suite"] is not None}
     worked = [run for run in workflow_runs if not checks.skipped(run)]
     passed: list[str] = []
     running: list[str] = []

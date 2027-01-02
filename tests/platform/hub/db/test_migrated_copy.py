@@ -7,7 +7,6 @@ does not carry over fails here."""
 from __future__ import annotations
 
 import re
-import secrets
 from typing import Any
 
 import psycopg
@@ -72,6 +71,7 @@ def test_every_copy_is_a_database_of_its_own_with_the_templates_roles() -> None:
         assert len({template.name, one.name, other.name}) == 3
         for copy in (one, other):
             assert (copy.owner_role, copy.writer_role) == (template.owner_role, template.writer_role)
+            assert copy.name.startswith(f"{template.name}_")  # no other process gives such a name
 
 
 def test_a_copy_for_other_roles_leaves_a_living_copy_as_it_is() -> None:
@@ -118,27 +118,51 @@ def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch, s
     assert owned() == before
 
 
-@pytest.mark.parametrize("lost", [False, True], ids=["connection kept", "connection lost"])
-def test_a_copy_that_meets_the_name_of_a_living_one_leaves_it(monkeypatch: pytest.MonkeyPatch, lost: bool) -> None:
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("connection kept", psycopg.errors.DuplicateDatabase),
+        ("connection lost", psycopg.errors.DuplicateDatabase),
+        ("refusal lost", psycopg.OperationalError),
+        ("login fails", psycopg.OperationalError),
+    ],
+)
+def test_a_copy_that_meets_the_name_of_a_living_one_leaves_it(
+    monkeypatch: pytest.MonkeyPatch, case: str, error: type[psycopg.Error]
+) -> None:
     """CREATE DATABASE refuses a name that is taken: the living database stays, also when the connection breaks with
-    the refusal."""
-    execute = psycopg.Connection.execute
+    the refusal, when the refusal never arrives, and when the first login fails, so nothing was tried."""
+    execute, connect = psycopg.Connection.execute, psycopg.connect
+    refused: list[str] = []
 
     def loses(self: psycopg.Connection[Any], *args: Any, **options: Any) -> Any:
         try:
             return execute(self, *args, **options)
         except psycopg.errors.DuplicateDatabase:
+            refused.append(case)
             self.close()
+            if case == "refusal lost":
+                raise psycopg.OperationalError("the connection is lost") from None
             raise
+
+    def first_fails(*args: Any, **options: Any) -> Any:
+        if not refused:
+            refused.append(case)
+            raise psycopg.OperationalError("no login")
+        return connect(*args, **options)
 
     with template_copy() as living:
         before = fingerprint(living)
+        number = int(living.name.rpartition("_")[2])
         with monkeypatch.context() as patched:
-            patched.setattr(secrets, "token_hex", lambda _size: living.name.removeprefix("t_hub_"))
-            if lost:
+            patched.setattr(f"{template_copy.__module__}._COPY_NUMBERS", iter([number]))
+            if case == "login fails":
+                patched.setattr(psycopg, "connect", first_fails)
+            elif case != "connection kept":
                 patched.setattr(psycopg.Connection, "execute", loses)
-            with pytest.raises(psycopg.errors.DuplicateDatabase), template_copy():
+            with pytest.raises(error), template_copy():
                 pytest.fail("two copies got one name")
+        assert refused == ([] if case == "connection kept" else [case])
         assert fingerprint(living) == before
 
 

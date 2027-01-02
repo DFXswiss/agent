@@ -1450,11 +1450,16 @@
    "DUE_PAGE_LIMIT": "page"
   },
   "src/agent_hub/notices/repair.py": {
+   "ESCAPED_MAX": "size",
    "LIST_MAX": "answer",
    "NAME_MAX": "size"
   },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
+  },
+  "src/agent_hub/notices/row_repair.py": {
+   "ESCAPED_MAX": "size",
+   "LIST_MAX": "answer"
   },
   "src/agent_hub/notifications/pings.py": {
    "STATE_LIMIT": "page"
@@ -1479,6 +1484,9 @@
   "src/agent_hub/openpulls/jobs.py": {
    "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/openpulls/store.py": {
+   "FORMER_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
    "LIMIT": "retry",
@@ -2972,6 +2980,9 @@
    "MAX_FEED": "size",
    "MAX_PACKAGE": "time"
   },
+  "src/agent_runner/jsontext.py": {
+   "MAX_DEPTH": "structure"
+  },
   "src/agent_runner/login/automation.py": {
    "MAX_EMAIL": "size",
    "MAX_STEPS": "retry"
@@ -3172,9 +3183,6 @@
   },
   "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
-  },
-  "src/agent_runner/operations/journal.py": {
-   "MAX_DEPTH": "structure"
   },
   "src/agent_runner/operations/local_ci_record.py": {
    "MAX_JOBS": "answer",
@@ -3601,6 +3609,9 @@
    "MAX_CPUS": "integer",
    "_REASON_LIMIT": "size"
   },
+  "src/agent_runner/vnc/messages.py": {
+   "MESSAGE_MAX": "size"
+  },
   "src/agent_runner/vnc/screen.py": {
    "ANSWER_LIMIT": "size"
   },
@@ -4009,9 +4020,6 @@
   },
   "src/agent_hub/redrepair/reruns.py": {
    "LIMIT 10": "answer"
-  },
-  "src/agent_hub/redrepair/store.py": {
-   "LIMIT 500": "page"
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
@@ -4552,6 +4560,8 @@
    "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
    "/oneOf/1/properties/mac_bookings/maxItems": "answer",
    "/oneOf/1/properties/measuring/maxItems": "answer",
+   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/items/maximum": "time",
+   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/maxItems": "retry",
    "/oneOf/1/properties/model_fallback/properties/retry/properties/waits/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
    "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
@@ -4560,8 +4570,6 @@
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
-   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/items/maximum": "time",
-   "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/maxItems": "retry",
    "/oneOf/1/properties/moved_target_rule_version/maximum": "integer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/org_names/items/properties/former_names/maxItems": "answer",

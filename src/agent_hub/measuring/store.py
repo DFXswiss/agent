@@ -92,13 +92,16 @@ class Report:
 @dataclass(frozen=True)
 class Change:
     """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`).
+    `measured` is whether its duration is the one the VM that measured the row reported
+    (`agent_hub.measuring.publish.marked`).
     `good` is what the line the list gets has to be by the maximum it has there, None where the VM reported the value
-    itself (`agent_hub.measuring.publish.changes`); the hub does not store it."""
+    itself (`agent_hub.measuring.publish.changes`); the hub stores neither."""
 
     list: str
     entry: str
     was: str
     becomes: str
+    measured: bool = False
     good: bool | None = None
 
 
