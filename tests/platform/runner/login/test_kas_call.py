@@ -8,29 +8,24 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any, cast
 
 import httpx
-import jsonschema
 import pytest
 
 from agent_platform import kas
 from agent_runner.login import kas_call, requests
 from agent_runner.requests.service import ORG_KINDS, Flow, RequestClosed
+from tests.platform.contracts.harness import Contracts
 from tests.platform.tool.fakes.kas import LOGIN, PASSWORD, TOKEN, KasFake, account
 
-CONTRACTS = Path(__file__).resolve().parents[4] / "contracts" / "requests"
 NEW_PASSWORD = "MAILCANARY0123456789"
 SECRETS = (PASSWORD, TOKEN, NEW_PASSWORD, "KASCANARY-listed-password")
-
-
-def schema(name: str) -> dict[str, Any]:
-    return cast(dict[str, Any], json.loads((CONTRACTS / f"kas.call.{name}.json").read_text(encoding="utf-8")))
+CONTRACTS = Contracts.load()
 
 
 def valid(name: str, body: object) -> bool:
-    return not list(jsonschema.Draft202012Validator(schema(name)).iter_errors(body))
+    return not list(CONTRACTS.validator(f"requests/kas.call.{name}.json").iter_errors(body))
 
 
 @pytest.fixture

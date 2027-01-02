@@ -5,8 +5,8 @@ request `kas.call`).
 The hub double relays the sealed requests as the hub does; the device of these tests is the runner's own handler code
 (`agent_runner.login.kas_call.call`) behind a mocked KAS API, so the tool, the sealed request, the device's call and the
 provider's answer are the real ones end to end. Who may send a `kas.call` the hub decides
-(`tests/platform/hub/subscriptions/test_kas_call.py`); here its refusal is what the hub double answers. No test reaches the
-provider."""
+(`tests/platform/hub/subscriptions/test_kas_call.py`); here its refusal is what the hub double answers. No test reaches
+the provider."""
 
 from __future__ import annotations
 
