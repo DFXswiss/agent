@@ -500,6 +500,9 @@ Notes:
     Since #5492 a read of a head without any check brings at most H-130, H-131 and H-132 with it, and one that waits for an earlier pull request no row names at most five of H-133.
     So they follow the 360 an hour: at most 360 each of H-130 to H-132, and in practice one each per 5 minutes, head, branch and base.
     A build of note 16 of such a head asks the three once more, never from memory: at most 30 each an hour beside them.
+    GitHub's delivery that a pull request was closed or reopened makes its row and those that wait for it due at once (`outside_ended`), within `PER_PASS` and the 360 an hour; it adds no other request.
+    The Actions setting of H-132 is a source without an event: none of GitHub's webhook events names a change of it.
+    The fastest way that remains is the read: with each H-97 of such a head, at most 5 minutes old, and anew with each build, so no merge rests on an older answer.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green (or without a check where GitHub can show none, #5492) and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
     A row never built goes first, then the oldest build; a build held for good (`held:release_base`, `held:person`, since #2687 `held:stage`, and since #3178 `held:asked`), or one whose merge request waits, runs or merged, is built again only once the row changed, and a row out of scope spends no build (#2598).

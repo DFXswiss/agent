@@ -12,7 +12,8 @@ request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or c
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
 the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a
 repository no organization lists names the rows outside the core repositories whose head got its first check, which a
-job brings up to date after the commit (`agent_hub.records.outside_checks`).
+job brings up to date after the commit (`agent_hub.records.outside_checks`), and a `pull_request` delivery that closes
+or reopens one names the rows there that wait for it, which the reader reads at once (`outside_ended`).
 
 **Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
 row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
@@ -124,7 +125,7 @@ from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.sync import TICK, branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
-from agent_hub.records import contained, outside_checks, outside_hold
+from agent_hub.records import contained, outside_checks, outside_ended, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
@@ -1269,6 +1270,7 @@ def hand_off(
     branches: list[UUID] | None = None,
     titled: list[int] | None = None,
     checked: list[outside_checks.Row] | None = None,
+    ended: list[UUID] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
@@ -1277,7 +1279,8 @@ def hand_off(
     cleared (`linked.cause_frames`) and the frame of the rows of measuring runs that need a person (`write_pull`), sent
     after the commit; `unread` the pull requests of `Reads.unread`, `branches` the repositories of `Reads.branches`,
     `titled` the pull requests the delivery's title tied to a task, whatever its action (`write_pull`), and `checked`
-    the rows of `Reads.checked`, looked for only where no organization lists the repository."""
+    the rows of `Reads.checked`, looked for only where no organization lists the repository, and `ended` those of
+    `Reads.ended`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
@@ -1300,6 +1303,9 @@ def hand_off(
         # so the naming rows come after its claim lock, as in an involvement report (`linked`, "Locks")
         cleared: list[linked.Link] = []
         orgs = linked.delivery_orgs(connection, full_name)
+        number = _int(_obj(payload.get("pull_request")).get("number"), NUMBER_MAX)
+        if ended is not None and number is not None and payload.get("action") in outside_ended.ACTIONS:
+            ended.extend(outside_ended.named(connection, orgs, full_name, number))
         linked.from_delivery(connection, orgs, full_name, payload, now, causes=cleared)
         if effects is not None and cleared:
             linked.cause_frames(connection, effects, cleared, now)
@@ -1315,7 +1321,8 @@ class Reads(list[Read]):
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
     (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
     of its links are worked out again at once. `checked`: the rows of pull requests outside the core repositories for
-    whose head it names the first check (`outside_checks`)."""
+    whose head it names the first check (`outside_checks`). `ended`: the rows there the reader reads at once, since the
+    delivery closed or reopened their pull request or one they wait for (`outside_ended`)."""
 
     def __init__(
         self,
@@ -1327,6 +1334,7 @@ class Reads(list[Read]):
         *,
         moved: bool = False,
         checked: Sequence[outside_checks.Row] = (),
+        ended: Sequence[UUID] = (),
     ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
@@ -1335,6 +1343,7 @@ class Reads(list[Read]):
         self.doubted = tuple(doubted)
         self.moved = moved
         self.checked = tuple(checked)
+        self.ended = tuple(ended)
 
 
 def hand_off_safely(
@@ -1361,6 +1370,7 @@ def hand_off_safely(
             branches: list[UUID] = []
             titled: list[int] = []
             checked: list[outside_checks.Row] = []
+            ended: list[UUID] = []
             reads = hand_off(
                 connection,
                 event,
@@ -1373,10 +1383,11 @@ def hand_off_safely(
                 branches=branches,
                 titled=titled,
                 checked=checked,
+                ended=ended,
             )
         named = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload))
         moved = named or bool(titled)
-        return Reads(reads, frames, unread, branches, doubted, moved=moved, checked=checked)
+        return Reads(reads, frames, unread, branches, doubted, moved=moved, checked=checked, ended=ended)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -1441,7 +1452,8 @@ def enqueue(
     `contexts.linkstates.wake_moved`), and the holds outside the core repositories (`outside_hold.wake`). By which
     level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
     repository the delivery is a sign against (`agent_hub.automerge.asked`). A pull request outside the core
-    repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`)."""
+    repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`), and
+    those that wait for a closed one are read at once (`Reads.ended`, `outside_ended.tell`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -1455,6 +1467,7 @@ def enqueue(
         red_told.announce(reads.branches)
         asked.repos(reads.doubted)
         outside_checks.tell(reads.checked)
+        outside_ended.tell(reads.ended)
     asked.pulls((read.key.repo_id, read.key.number) for read in reads if read.reason == "pull_request")
     for read in reads:
         if read.readied is not None:  # before the announcement: the build it begins finds the note

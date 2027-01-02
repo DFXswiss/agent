@@ -14,23 +14,30 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
   one no read changes leaves it; a quiet row with pending checks is read every `PENDING_SECONDS`; a closed row is read
   again every `QUIET_SECONDS`, never sooner, and never once it settled for `RECHECK_SECONDS`, until it changes; an
   error the writer does not name is compared with the next read; the writer waits while the process's scope is not
-  built; and a claim a stopped hub left is settled after `outside_write.STUCK`."""
+  built; and a claim a stopped hub left is settled after `outside_write.STUCK`;
+- a delivery that closes or reopens a pull request begins the reader's next pass, which reads its row and the rows that
+  wait for it at once, also one that comes during their read, and no delivery that changes neither (`outside_ended`)."""
 
 from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.jobs import wakes
 from agent_hub.prflow import live
-from agent_hub.records import outside_read, outside_ready, outside_write
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.records import outside_checks, outside_ended, outside_read, outside_ready, outside_write
+from tests.platform.hub.contexts.test_outside_follow import delivered, reached
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
+    NUMBER,
     OWN,
     TYPE,
     Installation,
@@ -56,8 +63,8 @@ from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
 from tests.platform.hub.operations.support import Ops
 
 ON = features.Switches("local", frozenset(features.FEATURES))
-__all__ = ["fresh_budget", "installation", "ops", "writer"]
-"""The fixtures of `test_ready_outside_hub`, which this module takes as its own."""
+__all__ = ["fresh_budget", "installation", "ops", "reached", "writer"]
+"""The fixtures of `test_ready_outside_hub` and `test_outside_follow`, which this module takes as its own."""
 
 
 def _pass(ops: Ops, reader: Reader, budget: outside_read.Budget | None = None) -> int:
@@ -352,3 +359,115 @@ def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops, left: str
     assert lifecycle.written == []
     assert marks(ops) == [(HEAD, OWN, settled, True)]
     assert carried(ops, lifecycle, seconds=stuck) == {}
+
+
+OTHER = "example-org/other"
+
+
+class Waiting(Reader):
+    """The reader's client for a pull request whose text names number 3, in `state` at GitHub and without a row of
+    the hub; `during` runs once while GitHub is asked for it."""
+
+    def __init__(self, line: str, state: str = "OPEN") -> None:
+        answer = deepcopy(ANSWER)
+        answer["repository"]["pullRequest"]["body"] = f"EN: x\n\n## Depends on\n\n- Merge order: {line}\n"
+        super().__init__(answer)
+        self.state, self.during = state, lambda: None
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
+        if query == outside_read.QUERY:
+            return await super().graphql(query, variables)
+        found = SimpleNamespace(data={"repository": {"p3": {"state": self.state}}}, issues=())
+        self.during()
+        return found
+
+
+def _pull_event(action: str, number: int, repo: str = REPO) -> dict[str, Any]:
+    return {"action": action, "pull_request": {"number": number}, "repository": {"full_name": repo.lower(), "id": 78}}
+
+
+def _reaches(ops: Ops, *repos: str) -> None:
+    ops.desk.execute("UPDATE hub.installation_reach SET repos = %s", [repo.lower() for repo in repos])
+
+
+def _waits(ops: Ops) -> bool:
+    [(waits,)] = ops.desk.rows("SELECT COALESCE(facts ->> 'after_unmerged' = 'true', false) FROM hub.pull_record_pull")
+    return bool(waits)
+
+
+@pytest.fixture
+def told_anew(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(outside_ended, "TOLD", outside_checks.Told())
+
+
+@pytest.mark.usefixtures("reached", "told_anew")
+@pytest.mark.parametrize(("line", "repo"), [("after #3", REPO), (f"after {OTHER}#3", OTHER)])
+def test_the_end_of_an_earlier_pull_request_without_a_row_ends_the_hold_at_once(ops: Ops, line: str, repo: str) -> None:
+    """Review 1 of #5492 (KONZEPT E-105): only the next read of the schedule ended it, up to five minutes later."""
+    kept(ops)
+    _reaches(ops, REPO, OTHER)
+    reader = Waiting(line)
+    assert (_pass(ops, reader), _waits(ops)) == (1, True)
+    assert _pass(ops, reader) == 0  # nothing is due
+    for other in (_pull_event("edited", 3, repo), _pull_event("closed", 4, repo)):
+        assert delivered(ops, "pull_request", other).ended == ()
+    woken, reader.state = wakes(outside_ended.READ_JOB), "MERGED"
+    assert len(delivered(ops, "pull_request", _pull_event("closed", 3, repo)).ended) == 1
+    assert wakes(outside_ended.READ_JOB) > woken
+    assert (_pass(ops, reader), _waits(ops)) == (1, False)
+    assert _pass(ops, reader) == 0  # once
+    assert delivered(ops, "pull_request", _pull_event("closed", 3, repo)).ended == ()
+
+
+@pytest.mark.usefixtures("reached", "told_anew")
+def test_an_end_during_the_read_is_answered_by_the_pass_after_it(ops: Ops) -> None:
+    """The read asked GitHub before the end and writes the hold after it, so its answer alone would lose the event."""
+    kept(ops)
+    reader = Waiting("after #3")
+    assert (_pass(ops, reader), _waits(ops)) == (1, True)
+
+    def ends() -> None:
+        reader.during, reader.state = lambda: None, "CLOSED"
+        assert len(delivered(ops, "pull_request", _pull_event("closed", 3)).ended) == 1
+
+    reader.during = ends
+    ops.hub.clock.advance(outside_read.PENDING_SECONDS + 1)
+    assert (_pass(ops, reader), _waits(ops)) == (1, True)
+    assert (_pass(ops, reader), _waits(ops)) == (1, False)
+
+
+@pytest.mark.usefixtures("reached", "told_anew")
+@pytest.mark.parametrize("action", ["closed", "reopened"])
+def test_the_row_of_a_closed_or_reopened_pull_request_is_read_at_once(ops: Ops, action: str) -> None:
+    kept(ops)
+    assert _pass(ops, Reader(ANSWER)) == 1
+    answer = deepcopy(ANSWER)
+    answer["repository"]["pullRequest"]["state"] = "CLOSED" if action == "closed" else "OPEN"
+    assert len(delivered(ops, "pull_request", _pull_event(action, NUMBER)).ended) == 1
+    assert _pass(ops, Reader(answer)) == 1
+    expected = "closed" if action == "closed" else "open"
+    assert ops.desk.rows("SELECT state FROM hub.pull_record_pull") == [(expected,)]
+
+
+@pytest.mark.usefixtures("reached", "told_anew")
+def test_a_told_row_waits_for_the_budget_and_for_a_rate_limit(ops: Ops) -> None:
+    kept(ops)
+    assert _pass(ops, Reader(ANSWER)) == 1
+    delivered(ops, "pull_request", _pull_event("closed", NUMBER))
+    assert _pass(ops, Reader(ANSWER), outside_read.Budget(0)) == 0
+
+    class Limited(Reader):
+        async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
+            raise GitHubAppError("throttled")
+
+    with pytest.raises(GitHubAppError):
+        _pass(ops, Limited(ANSWER))
+    assert _pass(ops, Reader(ANSWER)) == 1
+    assert _pass(ops, Reader(ANSWER)) == 0
+
+
+@pytest.mark.usefixtures("reached", "told_anew")
+def test_a_repository_no_organization_reaches_tells_nothing(ops: Ops) -> None:
+    kept(ops)
+    _reaches(ops)
+    assert delivered(ops, "pull_request", _pull_event("closed", NUMBER)).ended == ()

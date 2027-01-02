@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from time import process_time
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -112,6 +113,25 @@ def repository(**trees: Any) -> dict[str, Any]:
 def test_a_trigger_of_the_head_runs_or_not(trigger: str, runs: bool) -> None:
     found = outside_ci.applying(repository(head=tree(ci=trigger)), base="develop", head_ref="feature/x")
     assert bool(found) is runs
+
+
+MERGE_KEYS = "a0: &a0 {x: 1}\n" + "".join(f"a{n}: &a{n} {{<<: [*a{n - 1}, *a{n - 1}]}}\n" for n in range(1, 41))
+"""Forty small lines of which each doubles the one before."""
+
+
+@pytest.mark.parametrize(
+    ("text", "readable"),
+    [(f"{MERGE_KEYS}on: pull_request\n", True), ("on: " + "[" * 100_000 + "]" * 100_000 + "\n", False)],
+    ids=["merge-keys", "deep-nesting"],
+)
+def test_a_file_that_unfolds_far_is_read_or_refused_in_bounded_time(text: str, readable: bool) -> None:
+    began = process_time()
+    if readable:
+        assert outside_ci.applying(repository(head=tree(ci=text)), base="develop", head_ref="feature/x")
+    else:
+        with pytest.raises(outside_ci.Unread):
+            outside_ci.applying(repository(head=tree(ci=text)), base="develop", head_ref="feature/x")
+    assert process_time() - began < 5
 
 
 def test_a_push_to_a_branch_without_a_known_name_runs() -> None:
@@ -386,6 +406,10 @@ class Pool:
 
 
 def first(client: Any, line: str, *known: int) -> bool:
+    return bool(asked_for(client, line, *known))
+
+
+def asked_for(client: Any, line: str, *known: int) -> list[str]:
     body = f"EN: x\n\n## Depends on\n\n- Merge order: {line}\n"
     org = UUID(int=1)
     return asyncio.run(outside_order.unmerged(cast(Any, Pool(*known)), client, org, (REPO, 7), body))
@@ -419,6 +443,11 @@ def test_the_rows_of_the_hub_answer_without_a_read() -> None:
         Client({"p3": {"state": "MERGED"}}, issues=(GraphQLIssue("FORBIDDEN", ()),)),
     ],
 )
+def test_the_hold_names_every_pull_request_it_asked_for() -> None:
+    client = Client({"p3": {"state": "OPEN"}, "p4": {"state": "MERGED"}, "p5": {"state": "OPEN"}})
+    assert asked_for(client, "after #3, #4 and Someone/Else#5", 4) == ["example-org/outside#3", "someone/else#5"]
+
+
 def test_an_earlier_one_that_does_not_read_holds(client: Client) -> None:
     assert first(client, "after #3") is True
 

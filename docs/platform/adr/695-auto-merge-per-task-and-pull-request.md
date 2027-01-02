@@ -1435,13 +1435,15 @@ Where GitHub can show no check for a head, the two clean review records of exact
 - **The guard.**
   Where Actions is off, a trusted `.github/pr-guard.json` is not waited for, since the guard is a workflow and cannot run.
 - **Ready.**
-  The hub marks such a draft ready itself, once per head, and only where it would merge it as well.
+  The hub marks such a draft ready itself, once per head, and only where its newest read and its records name nothing that holds the merge.
+  What only the build of the merge reads can still hold it afterwards, for example a condition of the repository's guard file; the page then names that hold.
 - **Everything else stays**: both reviews without a merge blocker at the head, no conflict, no wait for a person, no earlier open pull request, no `off` of a link, an admin's or a merge owner's pull request, and never a merge into `main`, `master`, `staging` or another release base.
   Where a workflow runs for the pull request, the hub still waits for green checks.
 - **The order of merges.**
   The line `Merge order` of the text (addendum of 2026-12-25) is what holds a pull request until another one is merged.
   Outside the core repositories it held only while the hub kept an open row of the earlier one.
   Now the hub asks GitHub for one without a row, and for one of another repository (`after owner/name#12`), and holds `earlier_open` while it is open or does not read.
+  Once GitHub delivers that the earlier one was closed, the hub reads the waiting ones again at once.
   In the core repositories a pull request of another repository still holds nothing.
 - **Visible holds.**
   A draft the hub does not lift is held with its reason on its page and in the audit (`pr.merge_held`), as a ready one is.

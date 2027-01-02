@@ -60,6 +60,10 @@ two REST reads, kept for five minutes per head, branch and base), and where its 
 no row of the hub answers for, whether that one is open (`holds.AFTER_UNMERGED`, `outside_order`: one query per
 repository named). While such a one is open the next read is `PENDING_SECONDS` away.
 
+**At once.** GitHub's delivery that a pull request was closed or reopened begins a pass that reads its own row and those
+that wait for it before every other due row, whenever their next read is due (`outside_ended`, `TOLD`, KONZEPT E-105).
+Each such read counts in the hour's budget and in `PER_PASS`; one they have no room for stays told.
+
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
 that read, and the writer decides it from them, as `prflow.ready` does with the reader's head.
@@ -103,7 +107,7 @@ from agent_hub.merging.policy import OUTSIDE
 from agent_hub.pulls import told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside, outside_ci, outside_hold, outside_order
+from agent_hub.records import outside, outside_ci, outside_ended, outside_hold, outside_order
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -214,6 +218,13 @@ registration of the platform stays behind no longer than the next read. A Ready 
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. A start of the light checks sent
 after this read began counts as sent at its end: the read cannot tell the checks it brings
 (`outside_merge._STARTED`)."""
+
+
+TOLD: LiteralString = (
+    "SELECT id, repo, number, ready_operation, ready_outcome FROM hub.pull_record_pull WHERE id = ANY(%(ids)s::uuid[])"
+    " AND org_id = %(org)s AND state IS DISTINCT FROM 'merged' ORDER BY id"
+)
+"""The rows a delivery told (`outside_ended.TOLD`) as `DUE` names its own, by the primary key."""
 
 
 class Budget:
@@ -436,8 +447,9 @@ async def _beside(
     if facts["checks"] == "none":
         found[outside_ci.KEY] = await outside_ci.verdict(client, repo, facts, context.clock())
     body = _get(_get(_get(data, "repository"), "pullRequest"), "body")
-    if await outside_order.unmerged(context.pool, client, org, (repo, number), body):
-        found[holds.AFTER_UNMERGED] = True
+    waits = await outside_order.unmerged(context.pool, client, org, (repo, number), body)
+    if waits:
+        found |= {holds.AFTER_UNMERGED: True, holds.AFTER_ASKED: waits}
     return found
 
 
@@ -469,13 +481,17 @@ async def _read(
     return state, facts
 
 
-def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
-    """The rows `DUE` names, at most `limit`."""
+def _due(context: Any, scope: Any, now: datetime, limit: int, told_rows: list[UUID]) -> tuple[list[Any], set[UUID]]:
+    """The rows to read, at most `limit`: those of `told_rows` (`TOLD`) first, then those `DUE` names; and every told
+    row there is to read."""
     busy = now - timedelta(seconds=READ_SECONDS)
     recent = now - timedelta(seconds=RECENT_SECONDS)
     params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "recent": recent, "limit": limit}
     with transaction(context.pool) as connection:
-        return list(connection.execute(DUE, params).fetchall())
+        first = connection.execute(TOLD, {"ids": told_rows, "org": params["org"]}).fetchall() if told_rows else []
+        found = connection.execute(DUE, params).fetchall() if len(first) < limit else []
+    ids = {row[0] for row in first}
+    return [*first, *(row for row in found if row[0] not in ids)][:limit], ids
 
 
 def readable(pull: outside.Held, now: datetime) -> bool:
@@ -520,24 +536,31 @@ async def read_due(
     switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
     the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
     it. `after` gets the context and the ID of each row once its read is committed
-    (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
+    (`agent_hub.records.outside_merge.unchecked`, which imports this module). A row a delivery told (`outside_ended`)
+    stays told until its read is committed, also when the pass ends before."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
     limit = min(PER_PASS, budget.room(now))
     if limit == 0:
         return 0
-    rows = _due(context, scope, now, limit)
-    for row in rows:
-        budget.spend(now)
-        began = context.clock()
-        state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
-        with outside_hold.announced(context.pool) as connection:
-            connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
-        if state == "merged":
-            told.announce(())
-        if state in ("merged", "closed"):
-            outside_hold.wake()  # it may be the earlier pull request another one waits for
-        if after is not None:
-            after(context, row[0])
+    ended = outside_ended.TOLD.take()
+    left = set(ended)
+    try:
+        rows, left = _due(context, scope, now, limit, ended)
+        for row in rows:
+            budget.spend(now)
+            began = context.clock()
+            state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
+            with outside_hold.announced(context.pool) as connection:
+                connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
+            if state == "merged":
+                told.announce(())
+            if state in ("merged", "closed") or row[0] in left:
+                outside_hold.wake()  # it may be the one another waits for, or wait no more
+            left.discard(row[0])
+            if after is not None:
+                after(context, row[0])
+    finally:
+        outside_ended.TOLD.add(left)
     return len(rows)

@@ -48,6 +48,9 @@ AFTER_PULLS = "after_pulls"
 AFTER_UNMERGED = "after_unmerged"
 """The fact of a read outside the core repositories that an earlier pull request without a row of the hub, or of another
 repository, is open at GitHub or does not read (`agent_hub.records.outside_order`); absent otherwise."""
+AFTER_ASKED = "after_asked"
+"""The fact beside `AFTER_UNMERGED` with the pull requests that read asked GitHub for, each `owner/name#number` in lower
+case: whose end makes the row due at once (`agent_hub.records.outside_ended`)."""
 WAITS_FOR, EARLIER_OPEN = "waits_for", "earlier_open"
 NO_CHANGE_YET = unchanged.NO_CHANGE_YET
 NAMES = (WAITS_FOR, EARLIER_OPEN, NO_CHANGE_YET)

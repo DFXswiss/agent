@@ -1044,6 +1044,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It names a head that changes no file against its base (`no_change_yet`), only where it does and GitHub has computed the merge state (addendum of 2026-12-29); such a head is neither marked ready nor merged.
   A wait for a person the hub keeps and such an earlier pull request hold Ready and the merge as in the core repositories; an earlier pull request holds while the hub keeps a row of it that is open.
   Since 2027-01-02 one without a row, or of another repository (`after owner/name#12`), holds as well: the read asks GitHub whether it is open and keeps `after_unmerged` while it is, or while that does not read (`agent_hub.records.outside_order`, at most five repositories).
+  GitHub's delivery that the earlier one was closed or reopened makes the hub read its row and those that wait for it at once, whenever their next read is due (`agent_hub.records.outside_ended`, `after_asked`).
   Only the line `Merge order` names an order; a sentence elsewhere in the text holds nothing.
   For a head without any check it also keeps whether GitHub can show one at all (`no_ci`, `agent_hub.records.outside_ci`; [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2027-01-02).
   That fact is `actions_off`, `no_workflow`, `applies` or `unread:<code>`, read from the workflow files, GitHub's list of the workflows and the setting of the repository, never concluded from a check that has not appeared.

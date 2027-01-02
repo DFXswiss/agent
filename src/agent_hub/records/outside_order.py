@@ -7,7 +7,7 @@ platform task opened it - and one of another repository held nothing, so a pull 
 the read `agent_hub.records.outside_read` asks GitHub for the state of exactly these, one query per repository named,
 and keeps `holds.AFTER_UNMERGED` while one of them is open or its state does not read: who cannot tell whether the
 earlier one is merged waits. A number that is no pull request of the repository, and one closed without a merge, hold
-nothing, as in the hub's rows."""
+nothing, as in the hub's rows. The end of one of them makes the row due at once (`outside_ended`)."""
 
 from __future__ import annotations
 
@@ -69,16 +69,17 @@ def _unknown(pool: Any, org: UUID, repo: str, numbers: list[int]) -> list[int]:
     return [number for number in numbers if number not in known]
 
 
-async def unmerged(pool: Any, client: Any, org: UUID, pull: tuple[str, int], body: object) -> bool:
-    """Whether the text `body` of `pull` (repository and number) names an earlier pull request that GitHub shows open
-    and no row of the hub answers for (module docstring)."""
+async def unmerged(pool: Any, client: Any, org: UUID, pull: tuple[str, int], body: object) -> list[str]:
+    """Every pull request no row of the hub answers for that the text `body` of `pull` (repository and number) names as
+    an earlier one (`holds.AFTER_ASKED`), while GitHub shows one of them open (module docstring); none otherwise."""
     repo, number = pull
     named = holds.named_first(body, repo, number)
     own = _unknown(pool, org, repo, named.pop(repo, []))
     asked = {**({repo: own} if own else {}), **named}
+    names = [f"{other}#{number}".lower() for other, numbers in asked.items() for number in numbers]
     if len(asked) > REPOS_MAX:
-        return True
+        return names
     for other, numbers in asked.items():
         if await _open(client, other, numbers):
-            return True
-    return False
+            return names
+    return []
