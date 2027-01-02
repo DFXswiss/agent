@@ -15,6 +15,8 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   signs of the default branch's ancestry are kept, as for an event of `deliveries.EVENTS` (`_signs`, `handoff.signs`:
   a `repository` delivery of a repository created again names another GitHub ID), except for an `app` hook while
   `APP_HOOK_HANDOFF` is off (ADR-695 addendum of 2026-12-30, follow-up of #4526, point S3);
+- a `repository` delivery first says which name the repository has (`_renamed`, `agent_hub.pulls.renames`, ADR-1137):
+  after the action `renamed` every stored name follows in the step's transaction, under the condition of the signs;
 - a `repository` delivery of the actions `archived` and `unarchived` also changes the covered repository at once
   (`_told`, `agent_hub.pulls.covered.delivery.repository_told`, ADR-4518), under the same condition as the signs: its
   state, and the stored row of the repositories outside the figures, in the step's transaction; at the end of the
@@ -84,7 +86,7 @@ from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.gitmirror import signal
 from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs import wakes as job_wakes
-from agent_hub.pulls import frames, handoff, linked, page_link
+from agent_hub.pulls import frames, handoff, linked, page_link, renames
 from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
@@ -126,6 +128,9 @@ class Step:
     told: list[UUID] = field(default_factory=list)
     """The organizations of which a covered repository changed its state with this delivery (`_told`): their browsers
     are told after the commit (`_tell`)."""
+    renamed: list[UUID] = field(default_factory=list)
+    """The organizations of which a repository changed its name with this delivery (`renames.from_delivery`): what they
+    show is worked out again after the commit (`renames.after`)."""
     named: tuple[str, str | None, str | None] | None = None
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
@@ -177,15 +182,20 @@ def _hand_on(
     *,
     count_contained: bool = False,
     told: list[UUID] | None = None,
+    renamed: list[UUID] | None = None,
 ) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
     not. `count_contained`: the switch `task_todos` (`handoff.write_pull`). `told` takes the organizations of which a
-    covered repository changed its state (`_told`)."""
+    covered repository changed its state (`_told`), `renamed` those of which a repository changed its name."""
     standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
         doubted: tuple[UUID, ...] = ()
         if trusted(stored):  # its signs all the same (`_signs`)
+            # first: the signs compare the ID of the repository that has the name now
+            names = _renamed(connection, stored, now)
+            if renamed is not None:
+                renamed += names
             doubted = _signs(connection, stored, now)
             if told is not None:
                 told += _told(connection, stored, now)
@@ -222,6 +232,15 @@ def _signs(connection: Any, stored: store.Stored, now: datetime) -> tuple[UUID, 
         return ()
     with connection.transaction():
         return handoff.signs(connection, stored.event, payload, now, received=stored.received_at)
+
+
+def _renamed(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
+    """What a `repository` delivery of an owner webhook says of a repository's name (`agent_hub.pulls.renames`): every
+    stored name follows in this step's transaction, in a savepoint of its own; the organizations it changed."""
+    payload = _payload(stored.body) if stored.event == "repository" else None
+    if payload is None:
+        return []
+    return renames.from_delivery_safely(connection, stored.hook_id, payload, at=stored.received_at, now=now)
 
 
 def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
@@ -293,6 +312,15 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
         LOG.warning("webhooks.relay frame of a repository delivery failed (%s)", type(error).__name__)
 
 
+def _follow(context: Any, orgs: list[UUID]) -> None:
+    """After the commit of a rename (`renames.after`), before the next delivery, which names the repository by its new
+    name. Guarded: a failure is logged, and the next load of the names follows within a minute."""
+    try:
+        renames.after(context, orgs)
+    except Exception as error:
+        LOG.warning("webhooks.relay follow of a renamed repository failed (%s)", type(error).__name__)
+
+
 def _page_switch(context: Any) -> None:
     """The page line's switch of this pass (`pull_page_link`); off - also for a context without the switches - notes
     nothing."""
@@ -336,8 +364,11 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     if stored is None:
         return Idle(position)
     told: list[UUID] = []
+    renamed: list[UUID] = []
     try:
-        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained, told=told)
+        fed, reads, arrival = _hand_on(
+            connection, stored, now, count_contained=count_contained, told=told, renamed=renamed
+        )
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
@@ -346,7 +377,7 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     installation = None
     if stored.event in deliveries.INSTALLATION_EVENTS:
         installation = deliveries.installation_tells(stored.event, _payload(stored.body) or {})
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation)
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, renamed, named, installation)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -394,6 +425,7 @@ def drain(
             relayed += 1
             if handed is not None:
                 handed.append(step.seq)
+            _follow(context, step.renamed)
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)

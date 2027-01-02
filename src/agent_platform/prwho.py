@@ -149,6 +149,7 @@ def pr_who(account: Account, ref: str, environ: Mapping[str, str]) -> dict[str, 
     """Who made the pull request (module docstring)."""
     repo, number = pulls.parse_ref(ref)
     places = pulls.readable_places(account)
+    repo = account.present_repo(repo)  # as the places' read named it
     found = involvement.read(account, places, (repo, number), ref, pulls.open_row, commits=False)
     tasks = {task["task_id"]: task for task in found["tasks"]}
     keys = Keys(account)
@@ -230,9 +231,11 @@ def pr_responsible(account: Account, ref: str) -> dict[str, Any]:
     # one cache of the organizations' verified member names for the read and the persons below: each organization's
     # profile events are read once (`GET /v1/scopes/{org}/events` went out twice with two caches)
     names: dict[str, dict[str, str]] = {}
+    places = pulls.readable_places(account)
+    repo = account.present_repo(repo)  # as the places' read named it
     found = involvement.read(
         account,
-        pulls.readable_places(account),
+        places,
         (repo, number),
         ref,
         pulls.open_row,

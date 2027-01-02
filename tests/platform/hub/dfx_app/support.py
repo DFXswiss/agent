@@ -41,7 +41,7 @@ REPOS = (
     "DFXswiss/agent",
     "DFXswiss/app",
     "DFXswiss/wallet-api",
-    "DFXswiss/front-api",
+    "DFXswiss/api",
     "DFXswiss/fixture-api",
     "DFXswiss/packages",
     "DFXswiss/docs",

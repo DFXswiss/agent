@@ -24,6 +24,7 @@ from uuid import UUID
 
 from fastapi import Query
 
+from agent_hub import repo_names
 from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
@@ -60,7 +61,7 @@ def refs(pulls: list[str] | None) -> list[tuple[str, int]]:
         matched = REF.fullmatch(value)
         if matched is None or int(matched.group(2)) > NUMBER_MAX:
             raise HubError("request_invalid", detail={"pointers": ["/pull"]})
-        found.append((matched.group(1).lower(), int(matched.group(2))))
+        found.append((repo_names.present(matched.group(1)), int(matched.group(2))))
     return found
 
 
@@ -111,7 +112,7 @@ async def put_pull_auto_fix(
 ) -> dict[str, Any]:
     if not OWNER_RE.fullmatch(owner) or not NAME_RE.fullmatch(name):
         raise HubError("not_found")
-    ref = (f"{owner}/{name}".lower(), _number(number))
+    ref = (repo_names.present(f"{owner}/{name}"), _number(number))
     return await asyncio.to_thread(_set, context, principal, path_id(org), ref, body.setting)
 
 

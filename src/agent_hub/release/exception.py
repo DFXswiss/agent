@@ -75,7 +75,7 @@ from agent_hub.pulls.derive import APART, FAILURE
 from agent_hub.release import gate as release_gate
 from agent_hub.release import merge_word
 from agent_hub.release import rules as github
-from agent_hub.release.text import BRANCH, ORIGIN, REPO, governs
+from agent_hub.release.text import BRANCH, ORIGIN, governs, repo_now
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.release_exception"
@@ -402,7 +402,7 @@ def needed(items: Iterable[Check], known: github.Rules | None) -> tuple[str, ...
 def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID | None = None) -> Found | None:
     """What the hub holds of the current head (module docstring): four indexed statements, and with `wg` at most two
     more for that workgroup's own constraints; None for a pull request that is not open or not kept."""
-    repo = connection.execute(_REPO, (org, REPO)).fetchone()
+    repo = connection.execute(_REPO, (org, repo_now())).fetchone()
     row = (
         None
         if repo is None
@@ -414,7 +414,7 @@ def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID
     rows = connection.execute(CHECKS, {"repo": repo[0], "head": head, "number": number}).fetchall()
     known = github.kept(connection, org, number, now)
     required = () if known is None else known.required
-    pinned = Pinned("", REPO, number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True, org=str(org))
+    pinned = Pinned("", repo_now(), number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True, org=str(org))
     inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), pinned, now)
     if inputs.facts is None or row[5] is not True:
         return Found(head, UNREAD, checks=listed(rows, required), fresh=False)

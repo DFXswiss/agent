@@ -31,12 +31,10 @@ from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy.inputs import RULE_PAGES, required_contexts
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.release import facts
-from agent_hub.release.text import BRANCH, REPO
+from agent_hub.release.text import BRANCH, repo_now
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
-RULES_PATH = f"/repos/{REPO}/rules/branches/{BRANCH}"
-BRANCH_PATH = f"/repos/{REPO}/branches/{BRANCH}"
 OFF = "off"
 """The enforcement level of a classic protection that requires no check; every other one requires its contexts of the
 App, also `non_admins`, since the App is no administrator."""
@@ -53,6 +51,16 @@ _FAILED = (
 )
 KEPT = "SELECT required, rules_read_at FROM hub.release_overview WHERE org_id = %s AND number = %s"
 """What is kept of one release pull request, by the primary key."""
+
+
+def rules_path() -> str:
+    """The rules of the branch, under the name the repository has now."""
+    return f"/repos/{repo_now()}/rules/branches/{BRANCH}"
+
+
+def branch_path() -> str:
+    """The branch itself, likewise."""
+    return f"/repos/{repo_now()}/branches/{BRANCH}"
 
 
 @dataclass(frozen=True)
@@ -91,8 +99,8 @@ def classic(branch: object, *, ruled: bool) -> tuple[str, ...]:
 async def read(github: Any) -> tuple[str, ...]:
     """The names of every check GitHub requires on `main` now (module docstring), with the hub's REST read `github`
     (`automerge.hubfacts.AppRead`); `GitHubAppError` when an answer does not read or is out of form."""
-    rules = await github.items(RULES_PATH, max_pages=RULE_PAGES)
-    branch = await github.get(BRANCH_PATH)
+    rules = await github.items(rules_path(), max_pages=RULE_PAGES)
+    branch = await github.get(branch_path())
     found: tuple[str, ...] | None = None
     try:
         found = tuple(sorted({*required_contexts(rules), *classic(branch, ruled=bool(rules))}))

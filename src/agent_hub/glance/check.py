@@ -52,7 +52,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub import github_access
+from agent_hub import github_access, repo_names
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
@@ -150,7 +150,7 @@ def flows() -> dict[str, tuple[str, ...]]:
 
 
 def _flow(found: Mapping[str, tuple[str, ...]], full_name: str, alias: str | None) -> tuple[str, ...]:
-    return found.get(f"alias:{alias}" if alias is not None else full_name, ())
+    return repo_names.entry(found, f"alias:{alias}" if alias is not None else full_name) or ()
 
 
 _REPOS = (

@@ -104,6 +104,7 @@ import type { PullRef } from './address';
 import { readAutoFix } from './autoFix';
 import { isAutoMergeField, parseAutoMerge } from './autoMerge';
 import { queryKey, rereadQueries } from './queries';
+import { presentRepo, repoSpans, spanHolds } from './repoNames';
 
 /** Links per page of a list (the hub's default; at most 200). */
 export const LIST_LIMIT = 100;
@@ -649,12 +650,15 @@ export function heldEpochs(store: Store, org: string, wg: string): number[] {
     .sort((a, b) => b - a);
 }
 
-/** The links of `ref` under every epoch the browser holds (module comment). */
+/** The links of `ref` under every epoch the browser holds (module comment), also under the former names of its repository
+ *  (`repoSpans`). */
 export async function findLinks(context: TasksContext, org: string, wg: string, ref: PullRef): Promise<PullLink[]> {
   const found: PullLink[] = [];
-  for (const epoch of heldEpochs(context.store, org, wg)) {
+  const spans = repoSpans(context.store, org, ref.repo);
+  const places = heldEpochs(context.store, org, wg).flatMap((epoch) => spans.map((span) => ({ epoch, span })));
+  for (const { epoch, span } of places) {
     const key = keyOf(context.store, org, wg, epoch)!;
-    const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
+    const tag = await prLinkTag(await prLinkKey(key), span.repo, ref.number);
     let row: unknown;
     try {
       row = await context.client.request(
@@ -666,7 +670,8 @@ export async function findLinks(context: TasksContext, org: string, wg: string, 
       throw error;
     }
     if (!isLinkRow(row)) throw new HubError('unavailable', 200);
-    found.push(await openLink(context.store, org, wg, epoch, tag, row));
+    const link = await openLink(context.store, org, wg, epoch, tag, row);
+    if (spanHolds(span, link.createdAt)) found.push(link);
   }
   return found;
 }
@@ -705,14 +710,15 @@ export async function linkPull(
   const existing = await findLinks(context, org, wg, ref);
   if (existing.length > 0) return { status: 'exists', links: existing };
   const [epoch, key] = await currentKey(context, org, wg);
-  const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
+  const repo = presentRepo(store, org, ref.repo);
+  const tag = await prLinkTag(await prLinkKey(key), repo, ref.number);
   const sealed = await sealPrLink(await prLinkBodyKey(key), {
     wgId: wg,
     epoch,
     tag,
     taskId: task,
     origin: `user:${userId}`,
-    repo: ref.repo,
+    repo,
     number: ref.number,
   });
   const answer = await context.client.request('POST', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links`, {

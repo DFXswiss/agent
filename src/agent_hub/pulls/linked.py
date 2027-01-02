@@ -196,7 +196,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 
-from agent_hub import github_access
+from agent_hub import github_access, repo_names
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -278,7 +278,7 @@ def lock_names(connection: Connection) -> None:
 
 def repo_name(repo: str) -> str | None:
     """`owner/name` in lower case as the hub keeps it, None for a name of another form."""
-    found = repo.lower()
+    found = repo_names.present(repo)
     return found if NAMED_RE.fullmatch(found) else None
 
 

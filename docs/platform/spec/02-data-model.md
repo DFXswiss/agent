@@ -3421,6 +3421,17 @@ The backup exports none of them: a restored hub projects its audit again.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`, the last one unless it holds an open pull request the platform created.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
     Exported with its organization.
+- Table: `repo_former_name` **(new, [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md))**
+  - Columns: `org_id`, `full_name` (a former `owner/name` in lower case), `github_id`, `held_from`, `present_name` (the name the repository has now), `renamed_at`, `first_renamed_at`, `taken_at` NULL, `source` (`event`, `comparison` or `list`).
+    The writer has the grants SELECT, INSERT, UPDATE.
+  - Keys: PK (`org_id`, `full_name`, `github_id`, `held_from`)
+  - Notes: one row per former name of a repository GitHub renamed and time the repository had it, by GitHub's ID (hub migration `20270101213700_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
+    `held_from` is when the repository before it no longer had the name, and the epoch where the hub knows none before it.
+    `taken_at` is when the hub learned that another repository has the former name; from then on the name means that one alone.
+    A row of another table that may apply to no repository any more (an order of an unknown one, a rule another one replaced) has a `repo` only the hub gives, `<former name>.held-<github_id>-<time>.git`, which no repository on GitHub can have.
+    `first_renamed_at` is when the repository left the name for the first time; of several that had one name, a versioned list means the one with the earliest.
+    Never deleted; every change is kept in `row_history` (trigger `repo_former_name_history`, E-66).
+    Exported with its organization.
 - Table: `covered_pull` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Columns: `id` PK, `org_id`, `repo_id` → `covered_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
     `mergeable` NULL (`clean`, `conflict`), `mergeable_current`, `ci` (`success`, `failure`, `pending`, `none`), `rollup` NULL, `comments`, `review1_result` NULL (`no_defect`, `defects`, `invalid`), `review1_head_sha` NULL, `review1_on_head`, the same three for `review2`,

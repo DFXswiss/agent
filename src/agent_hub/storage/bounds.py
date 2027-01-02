@@ -853,6 +853,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
         "core_pull_wait": ("entity", "at most one per core pull request, what its next step waits for (ADR-1517)"),
         "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
+        "repo_former_name": ("entity", "one per time a repository of an organization had a former name, never removed"),
         "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
         "covered_cursor": (

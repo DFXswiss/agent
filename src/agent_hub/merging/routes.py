@@ -35,6 +35,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import is_uuid7
@@ -247,7 +248,7 @@ async def get_merge_conditions(
         raise HubError("not_found")
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
-    user, repo = cast(UUID, principal.principal_id), f"{owner}/{name}".lower()
+    user, repo = cast(UUID, principal.principal_id), repo_names.present(f"{owner}/{name}")
     return await asyncio.to_thread(_conditions, context, user, path_id(wg), repo, int(number))
 
 

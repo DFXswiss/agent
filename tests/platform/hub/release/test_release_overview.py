@@ -307,7 +307,7 @@ class App:
 
     async def rest(self, path: str, params: Mapping[str, Any] | None = None, *, keep: bool = True) -> Any:
         self.paths.append(path)
-        return SimpleNamespace(data=[] if path == rules.RULES_PATH else UNPROTECTED, has_next=False)
+        return SimpleNamespace(data=[] if path == rules.rules_path() else UNPROTECTED, has_next=False)
 
     async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
         self.asked.append(dict(variables or {}))
@@ -468,7 +468,7 @@ def test_the_job_reads_only_what_the_installation_permits(checkpoints: Checkpoin
     assert process.app.paths == []
     process.app, process.scope = App(page(commit(7)), FILES), Scope(org)
     assert overview.collect(context) == 1
-    assert process.app.paths == [rules.RULES_PATH, rules.BRANCH_PATH]
+    assert process.app.paths == [rules.rules_path(), rules.branch_path()]
     with hub.pool.connection() as connection:
         kept = rules.kept(connection, UUID(str(org)), NUMBER, hub.clock())
     assert kept == rules.Rules((), hub.clock())  # GitHub requires nothing on main: a fact read, no assumption

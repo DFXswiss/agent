@@ -22,6 +22,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
@@ -157,7 +158,7 @@ def create(
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-grants` (module docstring); the same open grant again changes nothing."""
     org = manager_of(connection, user, wg, session=session)
-    name = repo.lower()  # its form the route's model has checked (`models.GrantRequest`, `Repo`)
+    name = repo_names.present(repo)  # its form the route's model has checked (`models.GrantRequest`, `Repo`)
     if release != is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/release"]})
     if until is not None and until <= now:

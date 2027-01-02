@@ -29,12 +29,13 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from agent_hub import repo_names
 from agent_hub.errors import HubError
 
 FIRST_LINE = "dfx-agent-release-v1"
 REPOSITORY = "DFXswiss/agent"
 REPO = "dfxswiss/agent"
-"""The repository as the hub's tables name it (lower case)."""
+"""The repository as the release text names it, in lower case; the hub's tables name it `repo_now`."""
 ENVIRONMENT = "prd"
 TARGET = "agent-core/agent-hub"
 BRANCH = "main"
@@ -87,9 +88,16 @@ class Release:
     nonce: str
 
 
+def repo_now() -> str:
+    """The name the repository has now, as the hub's tables name it (lower case; `agent_hub.repo_names`)."""
+    return repo_names.listed(REPO, (REPO,))
+
+
 def governs(repo: str, base: str) -> bool:
-    """A merge of `repo` into `base` is this release (ADR-1821 section 1): only its release approval orders it."""
-    return repo.lower() == REPO and base.lower() == BRANCH
+    """A merge of `repo` into `base` is this release (ADR-1821 section 1): only its release approval orders it. The
+    approval follows the repository's identity: it is asked under every name of the repository (`agent_hub.repo_names`),
+    and for no other repository that took a former one."""
+    return repo_names.named((REPO,), repo) and base.lower() == BRANCH
 
 
 def opens(repo: str, base: str, head: str) -> bool:

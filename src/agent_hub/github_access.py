@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import serialization
 
+from agent_hub import repo_names
 from agent_hub.features import HEAD_READ_INSTALLATION
 
 if TYPE_CHECKING:
@@ -318,6 +319,13 @@ class Seen:
         return repo is not None and str(org_id) == self.org_id and repo.lower() in self.listed
 
 
+def _renamed(answer: Answer) -> frozenset[str]:
+    """The repositories of GitHub's answer, each renamed since by its new name, from memory (`repo_names.moved`): the
+    installation reaches the same repository, and the next answer names it itself."""
+    names = repo_names.moved(answer.installed, answer.answered_on)
+    return frozenset(names.get(name, name) for name in answer.installed) if names else answer.installed
+
+
 class Scope:
     """The authorized repositories of one organization's installation (module docstring): what it lists (`refresh`)
     and what its installation reaches (`refresh_installed`), both as last read. Empty until both were read.
@@ -388,13 +396,15 @@ class Scope:
     def seen(self) -> Seen:
         """The scope at this moment, for a decision that asks it more than one question; from memory only."""
         answer = self._answer
-        return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
+        return Seen(self.org_id, self._listed, _renamed(answer), answer.partial, answer.installed_at is not None)
 
     def facts(self) -> Mapping[str, Any]:
         """What GitHub's answer said of each reached repository beside its name (`InstalledRepositories.answer`), from
         memory: the facts of the very answer whose names the scope holds (`_publish`), never those of an ask that ended
         later but began earlier. Empty before the first answer and with a source that says none."""
-        return self._answer.facts
+        answer = self._answer
+        names = repo_names.moved(answer.installed, answer.answered_on)
+        return {names.get(name, name): fact for name, fact in answer.facts.items()} if names else answer.facts
 
     def _due(self, now: float) -> bool:
         last = self._answer
@@ -507,7 +517,7 @@ class Scope:
 
     @property
     def repos(self) -> frozenset[str]:
-        return self._listed & self._answer.installed
+        return self._listed & self.installed
 
     def covers(self, repo: str) -> bool:
         """Whether `repo` (`owner/name`, any case) is in the scope."""
@@ -517,8 +527,9 @@ class Scope:
     def installed(self) -> frozenset[str]:
         """What the installation reaches as GitHub last answered (`owner/name` in lower case; empty before its first
         answer): the repositories of ADR-1316 D-2, whose linked pull requests the hub names and reads
-        (`agent_hub.pulls.linked`), never a grant of anything else."""
-        return self._answer.installed
+        (`agent_hub.pulls.linked`), never a grant of anything else. A repository renamed since that answer has its new
+        name (`_renamed`)."""
+        return _renamed(self._answer)
 
     def reaches(self, repo: str) -> bool:
         """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:

@@ -57,6 +57,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
@@ -283,7 +284,7 @@ def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
 def verified_rows(connection: Connection, org_id: UUID, repo: str) -> bool:
     """Whether every head of the repository owes the verified verdict on the rows of its heavy runs (module
     docstring)."""
-    row = connection.execute(VERIFIED, (org_id, repo.lower())).fetchone()
+    row = connection.execute(VERIFIED, (org_id, repo_names.present(repo))).fetchone()
     return row is not None and row[0] is True
 
 

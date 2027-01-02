@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from agent_hub import repo_names
 from agent_hub.errors import HubError
 from agent_hub.release import text
 
@@ -102,3 +103,21 @@ def test_only_main_of_this_repository_is_the_release() -> None:
     assert not text.opens("dfxswiss/agent", "main", "Staging")
     assert not text.opens("dfxswiss/agent", "main", "hotfix")
     assert not text.opens("dfxswiss/app", "main", "staging")
+
+
+def test_the_release_approval_follows_the_repository_under_every_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, later = "dfxswiss/platform", "dfxswiss/between"
+    rows = (repo_names.Former(text.REPO, now, ISSUED), repo_names.Former(later, now, ISSUED))
+    monkeypatch.setattr(repo_names._Known, "rows", rows)
+    assert text.repo_now() == now
+    for name in ("DFXswiss/Platform", "DFXswiss/agent", later):
+        assert text.governs(name, "main")
+        assert text.opens(name, "main", "staging")
+        with pytest.raises(HubError) as refused:
+            text.refuse_unapproved(name, "main", "person")
+        assert refused.value.detail == {"reason": "release_approval_required"}
+        text.refuse_unapproved(name, "main", text.ORIGIN)
+    # another repository that took the name is another one
+    taken = repo_names.Former(text.REPO, now, ISSUED, ISSUED + timedelta(days=1))
+    monkeypatch.setattr(repo_names._Known, "rows", (taken,))
+    assert (text.governs(now, "main"), text.governs(text.REPO, "main")) == (True, False)

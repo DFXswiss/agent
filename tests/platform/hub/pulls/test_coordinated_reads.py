@@ -23,6 +23,8 @@ READER = {
     ),
     "pulls/linked.py": "the end of a linked pull request (ADR-1316 D-2): every listed repository, also an overview-only"
     " one, is left to the reader's state, and only a repository without any listed row is read by the job itself",
+    "pulls/renames.py": "the names of a repository GitHub renamed (ADR-1137): every listed one, also an overview-only"
+    " one, keeps its rows under its present name. It decides no coordination",
     "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"
     " `pulls/linked.py`, which leaves those to the reader, and the open list of `contexts/watch.py`: every listed"
     " repository, also an overview-only one, as `pulls/linked.py` takes it",

@@ -89,7 +89,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
-from agent_hub.pulls import linked, tasks
+from agent_hub.pulls import linked, renames, tasks
 from agent_hub.pulls.covered import created
 from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
@@ -244,6 +244,21 @@ def register_release(
     return False
 
 
+def _under_every_name(
+    connection: Connection,
+    wg_id: UUID,
+    pull: tuple[str, int] | None,
+    own: tuple[int, str],
+    aliases: Sequence[tuple[int, str]],
+) -> Sequence[tuple[int, str]]:
+    """The other tags of the pull request `pull` beside its `own` one: `aliases`, and those it is registered under by a
+    former name of its repository (`renames.tags`)."""
+    if pull is None:
+        return aliases
+    found = [*aliases, *(at for at in renames.tags(connection, wg_id, pull) if at not in aliases)]
+    return [at for at in found if at != own]
+
+
 def register(
     connection: Connection,
     view: DeviceView,
@@ -274,15 +289,16 @@ def register(
     ADR-1137 section 6; `core_org` the organization of `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing.
     `aliases`, the tags of the same pull request under the workgroup's other epochs the device holds, mark its links
     with the oldest one (`same.record`, contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their
-    rows are locked before the audit lock. `head`, the head of `pull` (the route passes it only while
-    `pull_records_all_repositories` is on and only for the roles of `outside.NOTED`): `pull` may then name a repository
-    of any organization; a new row writes the task link of a listed core repository as before, else the row of
-    `hub.pull_record_pull` of a repository the session's organization does not list
-    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing. `pull_id`, GitHub's ID of the
-    pull request of a creation or adoption (absent from an older device), is kept with the task link
-    (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation by that ID, apart
-    from the gaps the addendum of 2026-12-31 to ADR-695 names."""
+    rows are locked before the audit lock. So do the tags of a `pull` whose repository was renamed
+    (`renames.tags`). `head`, the head of `pull` (the route passes it only while `pull_records_all_repositories` is on
+    and only for the roles of `outside.NOTED`): `pull` may then name a repository of any organization; a new row writes
+    the task link of a listed core repository as before, else the row of `hub.pull_record_pull` of a repository the
+    session's organization does not list (`agent_hub.records.outside.note`), under the audit lock; a replay writes
+    nothing. `pull_id`, GitHub's ID of the pull request of a creation or adoption (absent from an older device), is kept
+    with the task link (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation
+    by that ID, apart from the gaps the addendum of 2026-12-31 to ADR-695 names."""
     session = _session(connection, view, device, session_id, epoch)
+    aliases = _under_every_name(connection, session.wg_id, pull, (epoch, tag), aliases)
     operation = connection.execute(
         "SELECT session_id, type, state, COALESCE(finished_at, created_at) FROM hub.operation WHERE id = %s",
         (operation_id,),

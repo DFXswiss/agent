@@ -68,7 +68,7 @@ from agent_hub.errors import HubError
 from agent_hub.merging.policy import APPROVALS_MISSING
 from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import facts, gate
-from agent_hub.release.text import REPO, parse
+from agent_hub.release.text import parse, repo_now
 from agent_hub.requests import store
 
 Connection = psycopg.Connection[Any]
@@ -274,7 +274,7 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
 
 def reread(connection: Connection, org: UUID, number: int, now: datetime) -> None:
     """Make the reader build the facts of the release pull request anew: it changed at `now` as far as the hub knows."""
-    connection.execute(MOVED, {"at": now, "org": org, "repo": REPO, "number": number})
+    connection.execute(MOVED, {"at": now, "org": org, "repo": repo_now(), "number": number})
 
 
 def renews(connection: Connection, merge_request: UUID) -> bool:

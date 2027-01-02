@@ -48,6 +48,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.coordinator import light
 from agent_hub.coordinator import store as coordinator
@@ -568,7 +569,7 @@ def read(
     head, pull_id, base, ref, alias, fork, measuring, waited, earlier, updated, merged_at = row
     lifted = [(parity.PERSON, at) for at in waited]
     lifted += [(parity.EARLIER, earlier)] if earlier is not None else []
-    chain = known.get(repo.full_name.lower()) or known.get(f"alias:{alias}")
+    chain = repo_names.entry(known, repo.full_name) or known.get(f"alias:{alias}")
     route = None
     if chain is not None and fork is not None:
         route = routes.classify(chain, head_ref=ref, base=base, fork=fork).kind

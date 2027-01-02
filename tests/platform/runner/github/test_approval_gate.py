@@ -1055,7 +1055,7 @@ def test_judge_releases_held_runs_only_where_the_guard_is_removed(monkeypatch: p
         "DFXswiss/agent",
         "DFXswiss/app",
         "DFXswiss/backend",
-        "DFXswiss/front-api",
+        "DFXswiss/api",
         "DFXswiss/wallet-api",
         "DFXswiss/packages",
         "DFXswiss/docs",

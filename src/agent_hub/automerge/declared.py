@@ -34,7 +34,8 @@ class that does not hold, the reason (one of `REASONS`), shown after `not_eligib
 failure of a read of the budget (`rules.read.HOLDING`) is raised, every other one fails closed.
 
 **Layouts** (ADR-1276, addendum of 2026-12-21): where the switches live is a constant of this module, chosen by the
-repository's full name (`LAYOUTS`, without case), never by a file of the pull request. Every repository has the layout
+repository (`LAYOUTS`, under every name it has or had, `agent_hub.repo_names`), never by a file of the pull request.
+Every repository has the layout
 `features/v1` above (`FEATURES_PATH`, snake_case names), except DFXswiss/app with the layout `app`: camelCase names,
 one flat JSON object of booleans per environment (`APP_STG_PATH`, `APP_PRD_PATH`, both naming the same switches, no
 duplicate key), read through `APP_NAMES_PATH`, which a declared class changes only inside its list
@@ -55,6 +56,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
+from agent_hub import repo_names
 from agent_hub.automerge.rules import paths
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.pulls.github_app import GitHubAppError
@@ -166,7 +168,7 @@ LAYOUTS = {"dfxswiss/app": APP}
 
 def layout_of(repo: str) -> Layout:
     """The layout of the repository's switches: `LAYOUTS`, else `features/v1`."""
-    return LAYOUTS.get(repo.casefold(), FEATURES_V1)
+    return repo_names.entry(LAYOUTS, repo) or FEATURES_V1
 
 
 @dataclass(frozen=True)

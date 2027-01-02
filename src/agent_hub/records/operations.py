@@ -59,6 +59,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.errors import HubError
 from agent_hub.records import lists, store, todos
+from agent_hub.repo_names import present
 from agent_hub.sessions.taskstate import Actor, TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -272,7 +273,7 @@ def _bound(connection: Connection, todo: store.Todo, field: TaskTodo, session: U
         return False
     if (todo.done_number, todo.done_head) != (field.number, field.head_sha):
         return False
-    return todos.repo_names(connection, [todo.done_repo]).get(todo.done_repo) == str(field.repo).lower()
+    return todos.repo_names(connection, [todo.done_repo]).get(todo.done_repo) == present(str(field.repo))
 
 
 def replayed(

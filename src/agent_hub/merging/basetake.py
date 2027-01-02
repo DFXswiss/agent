@@ -67,6 +67,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.automerge import basestate
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import is_release, policy, requests
@@ -634,7 +635,7 @@ def leads(connection: Connection, *, org: UUID, repo: str, number: int, pull: UU
     """Whether the hub itself brings the pull request forward now: a base merge of it holds the place, or its request
     waits for one, for a session or for a read. The guard of open pull requests then wakes no session
     (`agent_hub.openpulls.store`). Not with `UNCONFIRMED`, where the hub does nothing more until something moves."""
-    keys = {"pull": pull, "org": org, "repo": repo.lower(), "number": number, "now": now}
+    keys = {"pull": pull, "org": org, "repo": repo_names.present(repo), "number": number, "now": now}
     keys["waits"] = sorted(WAITS - {UNCONFIRMED})
     return bool(cast(tuple[bool], connection.execute(_TAKEN_IN, keys).fetchone())[0])
 

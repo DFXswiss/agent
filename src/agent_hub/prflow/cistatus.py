@@ -127,7 +127,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub import personwaits
+from agent_hub import personwaits, repo_names
 from agent_hub.automerge import ignores, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
@@ -1010,7 +1010,7 @@ def _left(row: Sequence[Any]) -> Head | None:
 
 
 def _chain(known: Mapping[str, routes.Chain], repo: str, alias: str | None) -> routes.Chain | None:
-    return known.get(repo.lower()) or (None if alias is None else known.get(f"alias:{alias}"))
+    return repo_names.entry(known, repo) or (None if alias is None else known.get(f"alias:{alias}"))
 
 
 def _runs(connection: Any, heads: Sequence[Head]) -> dict[tuple[int, str], list[Run]]:

@@ -150,6 +150,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.automerge import asked
 
 Connection = psycopg.Connection[Any]
@@ -403,7 +404,7 @@ def published(
     repo = getattr(written, "repo", None)
     if repo is None:
         return None  # no field, or `{}`: no listed core repository, or nothing moved
-    found = connection.execute(_REPO, (org, str(repo).lower())).fetchone()
+    found = connection.execute(_REPO, (org, repo_names.present(str(repo)))).fetchone()
     if found is None:
         return None
     head_before, created = before(written)

@@ -11,8 +11,9 @@ them, and two of them could each wait for a row the other one held. They follow 
    (`store.lock_branches`);
 2. the row of `hub.core_repo`, where the writer writes it (`store.write_repo`, the signs of a delivery, the list's
    `sync._lock_claims`), in a mode that lets the foreign keys of the other writers' rows pass; a transaction that writes
-   the rows of several repositories takes them in the order of their IDs, all in one go (the list; `heads.expire` and
-   the states of the reader's pass, `reader._pass`, each in a transaction of its own; the signs of one delivery);
+   the rows of several repositories takes them in the order of their IDs, all in one go (the list; a rename,
+   `renames._lock`; `heads.expire` and the states of the reader's pass, `reader._pass`, each in a transaction of its
+   own; the signs of one delivery);
 3. the heads of the repository (`lock_heads`), which one of the four holds at a time;
 4. the locks of the claims, where the writer writes a title (`tasks.lock_claims`);
 5. the rows of `hub.core_branch`, `hub.core_pull` and `hub.core_check`. Whoever writes several pull requests in one

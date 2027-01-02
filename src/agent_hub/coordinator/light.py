@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from agent_hub import repo_names
 from agent_hub.dfx_app import identity
 
 LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -44,7 +45,7 @@ def manual_retry(repo: str) -> bool:
     """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467): no red run is
     retried but one its time limit or a failure of a runner ended. A start that brought no run used none of that
     budget, so its one recovery stays (`agent_hub.prflow.plan.NO_RUN`)."""
-    return repo.lower() == "dfxswiss/agent"
+    return repo_names.named(("dfxswiss/agent",), repo)
 
 
 PLATFORM: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/backend": ("checks", "format")})
@@ -85,19 +86,19 @@ def controller() -> str | None:
 
 def platform_runs(repo: str) -> bool:
     """Whether the platform runs the light checks of `repo` itself (`PLATFORM`), its name in any case."""
-    return repo.lower() in PLATFORM
+    return repo_names.named(PLATFORM, repo)
 
 
 def workflows_of(repo: str) -> tuple[str, ...]:
     """The light workflows of `repo` (module docstring)."""
-    return LIGHT.get(repo.lower(), ())
+    return repo_names.entry(LIGHT, repo) or ()
 
 
 def runs_of(repo: str) -> tuple[str, ...]:
     """The workflow names of the light checks' runs of `repo` (`RUNS`), its name in any case."""
-    return RUNS.get(repo.lower(), ())
+    return repo_names.entry(RUNS, repo) or ()
 
 
 def takes_base(repo: str, workflow: str) -> bool:
     """Whether the light workflow takes the input `base` (`WITH_BASE`)."""
-    return (repo.lower(), workflow) in WITH_BASE
+    return any(file == workflow and repo_names.named((name,), repo) for name, file in WITH_BASE)

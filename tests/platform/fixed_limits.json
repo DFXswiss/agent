@@ -1841,6 +1841,9 @@
    "ENTRIES_MAX": "answer",
    "SHOWN_MAX": "page"
   },
+  "src/agent_hub/pulls/renames.py": {
+   "FORMER_MAX": "answer"
+  },
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",
    "MAX_STEPS": "rate",
@@ -4025,6 +4028,10 @@
   "src/agent_hub/pulls/lives.py": {
    "LIMIT 2": "answer"
   },
+  "src/agent_hub/pulls/renames.py": {
+   "LIMIT 200": "answer",
+   "LIMIT 64": "answer"
+  },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
   },
@@ -4914,6 +4921,7 @@
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",
    "/properties/orgs/items/properties/former_names/maxItems": "answer",
+   "/properties/orgs/items/properties/former_repos/maxItems": "answer",
    "/properties/orgs/maxItems": "answer",
    "/properties/passkeys/maxItems": "answer",
    "/properties/platform_roles/maxItems": "answer"

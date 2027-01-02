@@ -421,6 +421,13 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
 # --- the tables ----------------------------------------------------------------------------------------------------
 
 
+OTHER = (
+    "SELECT id FROM hub.core_repo WHERE full_name = %s AND unlisted_at IS NULL AND github_id IS NOT NULL"
+    " AND github_id <> %s"
+)
+"""The listed core repositories of a name whose GitHub ID is another one than a delivery's."""
+
+
 def listed_repos(connection: Any, full_name: str) -> list[Repo]:
     """The listed core repositories in effect named `full_name` (one per organization that lists it;
     `agent_hub.github_access.IN_EFFECT`: a delivery of a repository a save of the overview setting removed is no
@@ -1180,11 +1187,11 @@ def _pushed_branch(payload: Mapping[str, Any]) -> str | None:
 
 
 UNLISTED = "SELECT id, org_id FROM hub.core_repo WHERE full_name = %s AND id <> ALL(%s::uuid[]) ORDER BY id"
-"""The kept rows of a repository's name beside those a push was handed to: of a repository that is not listed now."""
+"""The kept rows of a repository's name beside the listed ones: of a repository that is not listed now."""
 
 
 def _move_unlisted(
-    connection: Any, full_name: str, payload: Mapping[str, Any], now: datetime, handed: Collection[UUID]
+    connection: Any, full_name: str, payload: Mapping[str, Any], now: datetime, listed: Collection[UUID]
 ) -> None:
     """Number the push for the rows of a repository that is not listed now (`UNLISTED`), as `PLACE` keeps its branch's
     place there: a read that asked GitHub before the repository left the list may write its answer once it is listed
@@ -1193,7 +1200,7 @@ def _move_unlisted(
     branch = _pushed_branch(payload)
     if branch is None:
         return
-    for repo_id, org_id in connection.execute(UNLISTED, (full_name, list(handed))).fetchall():
+    for repo_id, org_id in connection.execute(UNLISTED, (full_name, list(listed))).fetchall():
         locks.lock_heads(connection, repo_id)
         moves.move(connection, repo_id, org_id, branch, now)
 
@@ -1311,12 +1318,16 @@ def hand_off(
     alone: list[told.Key] = [] if unread is None else unread
     moved: list[UUID] = [] if branches is None else branches
     tied: list[int] = [] if titled is None else titled
-    repos = listed_repos(connection, full_name)
+    github_id = _int(_obj(payload.get("repository")).get("id"), GITHUB_ID_MAX)
+    others = {row[0] for row in connection.execute(OTHER, (full_name, github_id)).fetchall()} if github_id else set()
+    # another repository took the name: nothing of it goes into the rows of the one before, and it is not listed by them
+    listed = listed_repos(connection, full_name)
+    repos = [repo for repo in listed if repo.id not in others]
     for repo in repos:
         hand = Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, tied, effects)
         reads.extend(handler(hand))
     if event == "push":
-        _move_unlisted(connection, full_name, payload, now, [repo.id for repo in repos])
+        _move_unlisted(connection, full_name, payload, now, [repo.id for repo in listed])
     if checked is not None and not repos:
         checked.extend(_outside_checks(connection, event, payload, full_name))
     if event == "pull_request":

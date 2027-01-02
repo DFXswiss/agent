@@ -55,6 +55,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from datetime import datetime
 from typing import Any, Literal, cast
 
 import psycopg
@@ -68,6 +69,7 @@ from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.auth.fields import B64u16Id, BundleCt, Empty, ModelId, Strict, decode
 from agent_hub.auth.keys import Principal
 from agent_hub.config import HubConfig
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import ordered, paging, views
@@ -79,6 +81,7 @@ from agent_hub.models import pending
 from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import unique_name
+from agent_hub.pulls import renames
 from agent_hub.push.store import unread as unread_count
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
@@ -205,6 +208,8 @@ def load_me(context: HubContext, user_id: uuid.UUID, first: int | None = None) -
         orgs = connection.execute(
             "SELECT m.org_id, m.role, o.private, o.default_wg, o.log_head_seq, o.log_head_hash, c.unique_name, "
             + unique_name.FORMER
+            + ", "
+            + renames.FORMER
             + " FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id"
             + unique_name.CURRENT
             + " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL"
@@ -244,8 +249,18 @@ def load_me(context: HubContext, user_id: uuid.UUID, first: int | None = None) -
                 "log_head": {"seq": head_seq, "hash": head_hash},
                 "unique_name": name,
                 "former_names": former,
+                "former_repos": [
+                    {
+                        "repo": repo,
+                        "present": present,
+                        "renamed_at": format_time(datetime.fromisoformat(renamed)),
+                        "held_from": None if since is None else format_time(datetime.fromisoformat(since)),
+                        "taken_at": None if taken is None else format_time(datetime.fromisoformat(taken)),
+                    }
+                    for repo, present, renamed, since, taken in repos
+                ],
             }
-            for org_id, role, private, default_wg, head_seq, head_hash, name, former in orgs
+            for org_id, role, private, default_wg, head_seq, head_hash, name, former, repos in orgs
         ],
         "platform_roles": [role for (role,) in roles],
         "unread_notifications": unread,

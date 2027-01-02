@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
@@ -42,7 +43,7 @@ def put(
 ) -> dict[str, Any]:
     """Name `user` with the workgroup `wg_id`, or nobody without one; the caller checked that `user` is an admin of the
     organization. An unchanged setting writes nothing."""
-    found = connection.execute(_REPO, (org, repo)).fetchone()
+    found = connection.execute(_REPO, (org, repo_names.present(repo))).fetchone()
     if found is None:
         raise HubError("not_found")
     if wg_id is not None:

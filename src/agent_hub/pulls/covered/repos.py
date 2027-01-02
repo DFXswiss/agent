@@ -41,9 +41,9 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub import github_access
+from agent_hub import github_access, repo_names
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import shown
+from agent_hub.pulls import renames, shown
 from agent_hub.pulls.covered import created, store
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks.deliveries import MAX_BIGINT
@@ -545,7 +545,8 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     that is reached or listed under another name was renamed, and its old name is retired."""
     name, reach = row.full_name, cover.reach
     created = name in cover.created
-    if name in cover.listed or (owner_of(name) not in cover.active and not created):
+    listed = name in cover.listed or row.github_id in cover.listed_ids
+    if listed or (owner_of(name) not in cover.active and not created):
         return RETIRED
     if created and not cover.read:
         return NOT_INSTALLED
@@ -800,6 +801,17 @@ def _complete(scope: github_access.Scope | None, org_id: UUID, repos: Collection
     return bool(seen.installed) and not seen.partial and seen.installed == frozenset(repos)
 
 
+def _compared(context: Any, org_id: UUID, facts: Mapping[str, Any], now: datetime) -> bool:
+    """`renames.compare` in a transaction of its own, before the pass reads which repositories are listed. Guarded: the
+    set of the covered repositories does not wait for it, and the next pass compares again."""
+    try:
+        with transaction(context.pool) as connection:
+            return renames.compare(connection, org_id, facts, now)
+    except Exception as error:
+        LOG.warning("pulls.renames comparison failed (%s)", type(error).__name__)
+        return False
+
+
 def run_job(context: Any) -> int:
     """One pass (module docstring); how many repositories changed."""
     now = context.clock()
@@ -812,6 +824,10 @@ def run_job(context: Any) -> int:
             for org, repos, read_at in connection.execute(REACHES).fetchall()
         ]
     facts = facts_of()
+    renamed = [reach.org_id for reach in reaches if _compared(context, reach.org_id, facts, now)]
+    with transaction(context.pool) as connection:
+        repo_names.load(connection)  # also what another process of the hub learned
+    renames.after(context, renamed)
     changed = 0
     for reach in reaches:
         owners = owners_of(active, reaches, reach.org_id, home)

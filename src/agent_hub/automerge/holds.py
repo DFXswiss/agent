@@ -33,7 +33,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, LiteralString
 
-from agent_hub import personwaits
+from agent_hub import personwaits, repo_names
 from agent_hub.automerge import admins, mergerules, owners, rulesrelease
 from agent_hub.automerge.rules import text
 from agent_hub.pulls import unchanged
@@ -72,7 +72,7 @@ _NONE = re.compile(r"^\W*none\b", re.IGNORECASE)
 
 def _here(named: str, repo: str) -> bool:
     """`named` is `repo` (`owner/name`), its name alone or nothing."""
-    full = repo.lower()
+    full = repo_names.present(repo)
     return not named or named.lower() in (full, full.rpartition("/")[2])
 
 

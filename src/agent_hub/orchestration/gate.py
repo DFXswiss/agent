@@ -32,6 +32,7 @@ from uuid import UUID
 import psycopg
 from pydantic import ValidationError
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import Check
 from agent_hub.http.context import HubContext
 from agent_hub.orchestration.holder import Holder
@@ -152,7 +153,7 @@ def _body_run(connection: Connection, request: Request) -> list[Target]:
         return []
     if not org or org[0].task is None:
         return []
-    repo = body.repo.lower()
+    repo = repo_names.present(body.repo)
     numbers = pulls_of(connection, org[0].task, repo, branch=body.branch, run_id=body.run_id)
     return [target for number in numbers for target in _pull(repo, number)]
 

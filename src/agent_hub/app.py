@@ -36,7 +36,7 @@ from fastapi import FastAPI
 from psycopg_pool import ConnectionPool
 from starlette.routing import BaseRoute
 
-from agent_hub import __version__, signals, static_routes
+from agent_hub import __version__, repo_names, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.clock import Clock, system_clock
@@ -286,6 +286,19 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
     return own_pool, own_pool
 
 
+def _names_loaded(pool: Pool) -> None:
+    """The former names of the repositories are known before the first request and the first job: the rules of a
+    repository hold under each of them (`agent_hub.repo_names`)."""
+    with pool.connection() as connection:
+        repo_names.load(connection)
+
+
+async def _stored_state_read(pool: Pool, config: HubConfig) -> None:
+    """What the hub keeps in memory of its tables, read before it serves: the former names, then the logs."""
+    await asyncio.to_thread(_names_loaded, pool)
+    await _logs_verified(pool, config)
+
+
 async def _logs_verified(pool: Pool, config: HubConfig) -> None:
     """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
     whole platform log, then the membership logs, the longest first and within limits of time and memory. What the
@@ -355,7 +368,7 @@ def create_app(
         # the jobs a build of merge facts depends on have threads and connections of their own there (ADR-4716)
         runner = HubJobs(job_list, context, lanes=run_jobs)
         try:
-            await _logs_verified(active, config)
+            await _stored_state_read(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool

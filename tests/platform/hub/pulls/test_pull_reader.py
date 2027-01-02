@@ -1578,7 +1578,9 @@ def test_every_writer_of_the_heads_takes_its_locks_in_one_order(scene: Scene, mo
     scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
     assert steps(lambda: scene.run(3)) == {(0, 2, 3, 4)}
-    # a push; a check whose delivery names no ID of its repository, so it gives no sign before, and one that does
+    # a push; a check whose delivery names no ID of its repository, so it gives no sign before, and one that does, for a
+    # row that holds no ID yet: the check of a repository with another one is not written (`handoff.OTHER`)
+    scene.writer.execute("UPDATE hub.core_repo SET github_id = NULL WHERE full_name = %s", (NAME,))
     assert handed("push", push_of_develop(D_SHA, "9" * 40)) == {(1, 2, 4)}
     assert handed("check_run", check("other-ci", "2026-11-21T12:01:00Z")) == {(0, 2, 4)}
     assert handed("check_run", check("other-ci", "2026-11-21T12:02:00Z", id=8)) == {(0, 1, 2, 4)}

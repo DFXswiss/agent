@@ -13,6 +13,9 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 2. unlists every listed row whose pair is no pair of the file any more (`unlisted_at`; E-66: nothing is deleted),
    with its listed branches, in the same transaction - before it lists anything, so no new or returning row meets a
    listed row with its name or alias (the unique indexes `core_repo_listed_name` and `core_repo_listed_alias`);
+   Before that, a listed row whose repository GitHub renamed takes the name the file gives it now, by GitHub's ID
+   (`renames.from_list`), and an entry the file still names by a former name means the renamed repository
+   (`agent_hub.repo_names`): a rename changes no row's listing and keeps its pull requests, checks and rules;
 3. lists every pair: a listed row with the pair stays; else the newest unlisted row with the pair is listed again
    (`listed_at` new, `unlisted_at` cleared), so its pull requests stay with it; else a new row is inserted. An alias
    mapped to another repository, mapped for the first time or no longer mapped is therefore a new pair: the old row is
@@ -52,6 +55,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -85,6 +89,8 @@ class SyncResult:
     changed: bool = field(default=False, compare=False)
     """Whether the pass changed the list at all, also only whether a repository is coordinated or one of its
     branches."""
+    renamed: bool = field(default=False, compare=False)
+    """Whether a listed repository took the name GitHub gives it now (`renames.from_list`)."""
 
 
 def new_id(now: datetime) -> str:
@@ -319,13 +325,19 @@ def _row_key(pair: Pair) -> str:
 
 def targets(entries: Sequence[CoreRepo], aliases: Mapping[str, str]) -> list[tuple[CoreRepo, Pair]]:
     """The pair of every entry (module docstring, step 1)."""
-    taken = {str(entry.repo).lower() for entry in entries if entry.alias is None}
+    beside = {str(entry.repo).lower() for entry in entries if entry.alias is None}
+    names = [None if entry.alias is not None else repo_names.listed(str(entry.repo), beside) for entry in entries]
+    taken = {name for name in names if name is not None}
     found: list[tuple[CoreRepo, Pair]] = []
-    for entry in entries:
+    once: set[str] = set()
+    for entry, name in zip(entries, names, strict=True):
         if entry.alias is None:
-            found.append((entry, (None, str(entry.repo).lower())))
+            if name is not None and name not in once:  # the file may name a renamed repository by both names
+                once.add(name)
+                found.append((entry, (None, name)))
             continue
-        mapped = aliases.get(entry.alias)
+        alias = aliases.get(entry.alias)
+        mapped = None if alias is None else repo_names.listed(alias, beside)
         if mapped is not None and mapped in taken:
             LOG.warning("pulls.sync alias=%s maps to a repository another entry takes; kept unmapped", entry.alias)
             mapped = None
@@ -340,13 +352,17 @@ def targets(entries: Sequence[CoreRepo], aliases: Mapping[str, str]) -> list[tup
 _REACHED = "SELECT repos FROM hub.installation_reach WHERE org_id = %s"
 
 
+def _reached_as(entry: CoreRepo) -> str:
+    return entry.key if entry.repo is None else repo_names.present(entry.repo)
+
+
 def in_reach(connection: Any, org_id: str, entries: Sequence[CoreRepo]) -> list[CoreRepo]:
     """`entries` without those that wait for the App to reach their repository (module docstring)."""
     if not any(entry.when_reached for entry in entries):
         return list(entries)
     row = connection.execute(_REACHED, (org_id,)).fetchone()
     reached = frozenset() if row is None else frozenset(row[0])
-    return [entry for entry in entries if not entry.when_reached or entry.key in reached]
+    return [entry for entry in entries if not entry.when_reached or _reached_as(entry) in reached]
 
 
 def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair]]) -> list[CoreRepo]:
@@ -355,7 +371,7 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
     taken = {full_name for _, (_, full_name) in wanted if full_name is not None}
     found: list[CoreRepo] = []
     for name in names:
-        lower = name.lower()
+        lower = repo_names.present(name)
         if lower not in taken:
             taken.add(lower)
             found.append(CoreRepo(lower, None, ()))
@@ -479,7 +495,12 @@ def write_list(
 ) -> SyncResult:
     """Write `entries` and the repositories of the overview setting `overview_names` for `org_id` (module docstring) in
     the caller's transaction."""
+    from agent_hub.pulls import renames  # noqa: PLC0415 - it imports this module
+
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    named = [str(entry.repo).lower() for entry in entries if entry.repo is not None]
+    renamed = renames.from_list(connection, org_id, [*named, *aliases.values()], now)
+    repo_names.load(connection)
     core = targets(in_reach(connection, org_id, entries), aliases)
     extra = [(entry, (None, str(entry.repo))) for entry in overview_entries(overview_names, core)]
     wanted = [*core, *extra]
@@ -507,7 +528,7 @@ def write_list(
                 moved.append(row_id)
             unlisted.append(_row_key(pair))
     came: dict[str, list[str]] = {"listed": [], "relisted": [], "turned": [], "kept": []}
-    changed = bool(unlisted)
+    changed = bool(unlisted) or renamed
     for entry, pair in wanted:
         row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
         came[how].append(entry.key)
@@ -524,6 +545,7 @@ def write_list(
         turned=tuple(came["turned"]),
         moved=tuple(moved),
         changed=changed,
+        renamed=renamed,
     )
 
 
@@ -540,6 +562,14 @@ def _announce(result: SyncResult) -> None:
     from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
 
     told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
+
+
+def _renamed(context: Any, org_id: UUID | str, result: SyncResult) -> None:
+    """After the commit of a pass that renamed a row (`renames.after`)."""
+    from agent_hub.pulls import renames  # noqa: PLC0415 - it imports this module
+
+    if result.renamed:
+        renames.after(context, [UUID(str(org_id))])
 
 
 def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
@@ -573,6 +603,7 @@ def sync_repos(context: Any) -> SyncResult | None:
     _announce(result)
     effects.flush()
     _written(org_id, result)
+    _renamed(context, org_id, result)
     return result
 
 
@@ -639,6 +670,7 @@ def sync_overview(context: Any) -> SyncResult | None:
     _announce(result)
     effects.flush()
     _written(org_id, result)
+    _renamed(context, org_id, result)
     return result
 
 

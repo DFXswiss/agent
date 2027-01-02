@@ -426,7 +426,7 @@ def test_org_settings_findings() -> None:
 
 def test_the_public_defaults_name_no_private_repository() -> None:
     assert m.Layout(main_only=frozenset({"main-only-repo"})).branches("main-only-repo") == ("main",)
-    assert set(m.PUBLIC_REPOS) == {"agent", "app", "front-api", "wallet-api", "packages", "docs"}
+    assert set(m.PUBLIC_REPOS) == {"agent", "app", "api", "wallet-api", "packages", "docs"}
     assert m.Layout().branches("docs") == ("develop", "main")
     assert m.Layout().branches("agent") == ("develop", "staging", "main")
     assert m.Layout().branches("packages") == ("develop", "staging", "main")

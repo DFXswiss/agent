@@ -128,6 +128,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
@@ -697,7 +698,7 @@ def create(
     org, by_admin = _writable(connection, user, wg, admin=past_review)
     if session:
         raise HubError("mode_needs_instruction")
-    name = repo.lower()  # its form the route's model has checked (`models.StartRequest`, `Repo`)
+    name = repo_names.present(repo)  # its form the route's model has checked (`models.StartRequest`, `Repo`)
     names = sorted(set(checks))
 
     def refuse(reason: str, named: UUID | None = None) -> Refused:
@@ -841,7 +842,7 @@ def list_starts(
         if org is None or rights.wg_archived(connection, wg):
             raise HubError("not_found")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    name = repo.lower()
+    name = repo_names.present(repo)
     if before is None:
         rows = connection.execute(OF_PULL, (wg, name, number, limit + 1)).fetchall()
     else:

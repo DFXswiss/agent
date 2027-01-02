@@ -66,7 +66,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import weblinks
+from agent_platform import reponames, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.attention import _org as member_org
 from agent_platform.commands import Context, Tree
@@ -315,7 +315,8 @@ def _pages(account: Account, org: str, query: dict[str, str]) -> tuple[list[dict
 def overview(account: Account, args: Any) -> dict[str, Any]:
     """`repo overview` (module docstring)."""
     org = member_org(account, args.org)
-    wanted = _wanted(args.repo)
+    given = None if args.repo is None else [reponames.present(account.former_repos(org), name) for name in args.repo]
+    wanted = _wanted(given)
     if args.since is not None:
         return changes(account, org, _since(args.since), wanted)
     fields = _fields(args.fields)
@@ -329,7 +330,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
         found["totals"] = answer.get("totals")  # the hub's totals over every core repository
     if args.summary:
         return found
-    pulls, more = _pulls(account, org, args, args.repo)
+    pulls, more = _pulls(account, org, args, given)
     for line in lines:
         mine = [item for item in pulls if _listed(item, _names(line))]
         kept = [{**item, "task": task_of(account, org, item["task"])} for item in mine]
