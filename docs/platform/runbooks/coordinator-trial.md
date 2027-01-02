@@ -583,8 +583,11 @@ max(agent_hub_textfile_timestamp_seconds)
   The durations divided by the number are its mean; for all requests together the routes are added up first.
 - A read whose third value is the same as in the one before adds nothing, because no file was written between them.
 - The earlier period and the weeks of precondition 8 are read in the same way, each at its own beginning, starts and end.
-- A mean above 1.10 times the older one fails here too, for all requests together and for each route compared; only a route has the excuse above, with its values formed in this way, and neither of the two ways clears the other.
-  In both ways the larger of the two counts of a route in a period, the one by `increase` or the one formed here, decides whether it has the 100 requests, because `increase` can miss a start.
+- A mean above 1.10 times the older one fails here too, for all requests together and for each route compared; neither of the two ways clears the other.
+  Which routes are compared in both ways is decided by the larger of the two counts in each of the two periods, the one by `increase` or the one formed here, because `increase` can miss a start.
+- Only a route has the excuse above, and only when it holds in both ways at once, each with its own values: in every week of both pairs both counts reach 100, so there the smaller one decides.
+  A week that is not measured excuses nothing, and no other week takes its place for that.
+- In precondition 8 the value of all requests together has to hold in both ways too.
 - Apart from the gaps of section 6.1 these values hold exactly the requests from the third value at `<start>` to the one of the last read.
   Where the time by which that is longer than `<range>` is above 1 per cent of the seconds in `<range>`, the edges could hide a slowdown, and the period is not measured.
 - A period is not measured either when the hub started between `<end>` and the last read, or when one of these reads gives no answer.
