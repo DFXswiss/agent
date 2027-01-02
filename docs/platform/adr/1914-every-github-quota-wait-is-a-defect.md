@@ -62,7 +62,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - Every change of the limit GitHub names for an identity and resource is kept (`hub.github_limit_change`) and the newest 50 of the window are listed in the view (`limits`), so a change of an installation's limit is visible over time.
   Only a word of a window that has not ended counts (for the hub's meter only a reading, never a hold alone), so several reporters, one of them idle with an old word, never write rows that alternate every ten seconds.
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
-- The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
+- The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within the maximum response time of the endpoint ([ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), measured per ADR-1191).
 - The hours, the changes of the limit, the breakdown and the defects of a report's holds are written out of its request (section 2b).
 
 ### 2a. The hub's own clients
@@ -171,7 +171,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 - The client counts every request on the budget of its identity and resource (`quota.Budget.tally`), besides the daemon's meter: by type of work (`quota.CALLER`: an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`), endpoint (`quota.endpoint_of`, a fixed set without names) and outcome (`quota.OUTCOMES`), and the counted ones per session.
 - The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` and `session_calls`, once the hub's answer named `breakdown: true`: at most 400 labels and 200 session counts in all budgets of the report together; the hub refuses a report with more.
   The executor neither orders nor picks them (E-76, ADR-820): it sends them in the order it counted them, cuts at the bound and carries the rest on its budget to the next report, so nothing is dropped; the hub ranks.
-  The job `github_budgets.fold` writes them in one statement each per report (section 2b), and at that number its pass stays within 100 ms (a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so the bound is not reached there.
+  The job `github_budgets.fold` writes them in one statement each per report (section 2b), and at that number its pass stays within the default maximum response time of 500 ms (ADR-4525; a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so the maximum is not reached there.
 - A hub that does not name it gets reports without them, because its contract refuses unknown fields; until then every collect drops them, so the first report that carries them names only its own interval.
 - The runner carries out something an older one does not, so `RUNNER_VERSION` rises by one with a reason of the kind `rule`, as one raise file `ADR-1914.json` in `src/agent_runner/runner_raises/` and `src/agent_hub/runner_raises/` (ADR-1299 amendment of 2026-12-22, CONTRIBUTING.md).
   `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
@@ -192,7 +192,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   the requests per outcome with `saved` (everything but `counted`) and its share, the top endpoints and callers by counted requests, the top tasks, the counted requests of no task (`untasked`), and the share of the background lane among the counted requests.
 - Each statement reads one identity and resource through the primary key's prefix and ranks in the database, so the answer holds at most `top` rows per list and hour (ADR-1191).
 - The breakdown covers at most 24 hours: over 168 hours at 300 labels an hour the first, cold read took 271 ms on a work VM, so the week's trend stays with the capacity view.
-  That overrun of earlier code makes the route the violation V63 of `hub-call-inventory.md`, although every request of the 24-hour cap stays within 100 ms on the work VM; it stays one until a run of CI measures it within the bound.
+  That overrun of earlier code makes the route the violation V63 of `hub-call-inventory.md`, although every request of the 24-hour cap stays within the maximum response time of the endpoint on the work VM ([ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md)); it stays one until a run of CI measures it within that maximum.
 
 ### Gaps of the addendum
 
