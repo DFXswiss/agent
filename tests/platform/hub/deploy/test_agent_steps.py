@@ -59,8 +59,11 @@ def _proposed(bench: Bench, target: str, device: Device) -> str:
     return text
 
 
-def _sign(bench: Bench, actor: Actor, target: str, device: Device, text: str, key: Ed25519PrivateKey | None) -> Any:
-    entry = bench.signature(target, device, text, key)
+def _sign(
+    bench: Bench, actor: Actor, target: str, device: Device, text: str, *, key: Ed25519PrivateKey | None = None
+) -> Any:
+    """The answer to a signature entry of `actor` over `text`, signed with `key` (None: a key made for it)."""
+    entry = bench.signature(target, device, text, key=key)
     return actor.browser.post(f"/v1/deploy-targets/{target}/signatures", json=entry)
 
 
@@ -102,7 +105,7 @@ def test_the_device_of_an_agent_ends_with_the_revocation_of_the_agent(bench: Ben
     # it reads as retired from the moment of the revocation, takes no entry and authenticates no device
     assert _shown(bench, target)["retired_at"] == format_time(bench.hub.clock())
     assert bench.entries(device, target).status_code != 200
-    refused = _sign(bench, writer, target, device, text, None)
+    refused = _sign(bench, writer, target, device, text)
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")
     ended = _take_over(writer, target)  # an ended target is registered again, never taken over
     assert (ended.status_code, ended.json()["error"]) == (404, "not_found")
@@ -161,14 +164,14 @@ def test_an_agent_signs_a_deploy_with_its_own_approval_key_alone(bench: Bench) -
     text = _proposed(bench, target, device)
     key = own.own_key(agent.identity)
     # no approval key yet: its own signing key is no approval key before it registered it
-    early = _sign(bench, agent, target, device, text, key)
+    early = _sign(bench, agent, target, device, text, key=key)
     assert (early.status_code, early.json()) == (403, {"error": "forbidden", "detail": {"reason": "key_not_own"}})
     own.register(agent.browser, agent.identity)
     # never an entry in the name of another key, of a passkey or of another agent
-    foreign = _sign(bench, agent, target, device, text, Ed25519PrivateKey.generate())
+    foreign = _sign(bench, agent, target, device, text, key=Ed25519PrivateKey.generate())
     assert (foreign.status_code, foreign.json()["detail"]) == (403, {"reason": "key_not_own"})
     assert bench.rows(ENTRIES, target) == [("proposal", None, None)]
-    stored = _sign(bench, agent, target, device, text, key)
+    stored = _sign(bench, agent, target, device, text, key=key)
     assert stored.status_code == 201, stored.text
     assert bench.rows(ENTRIES, target) == [("proposal", None, None), ("signature", writer.id, agent.id)]
     acted = {"proof": "agent_key", "agent": agent.id, "act": production.SIGN, "step": "acted"}
@@ -176,7 +179,7 @@ def test_an_agent_signs_a_deploy_with_its_own_approval_key_alone(bench: Bench) -
     assert bench.rows(own.TOLD, writer.id, f"agent_act:{agent.id}:{production.SIGN}:%") == [(1,)]
     assert _served(bench, device, target) == [1, 2]
     # the person's own entry names no agent and is told to nobody
-    mine = _sign(bench, writer, target, device, text, None)
+    mine = _sign(bench, writer, target, device, text)
     assert mine.status_code == 201, mine.text
     assert bench.rows(ENTRIES, target)[-1] == ("signature", writer.id, None)
     assert len(bench.rows(own.ACTED, production.SIGN)) == 1
@@ -188,20 +191,20 @@ def test_the_own_key_of_an_agent_signs_one_request_of_a_target_once(bench: Bench
     text = _proposed(bench, target, device)
     key = own.own_key(agent.identity)
     own.register(agent.browser, agent.identity)
-    entry = bench.signature(target, device, text, key)
+    entry = bench.signature(target, device, text, key=key)
     path = f"/v1/deploy-targets/{target}/signatures"
     assert agent.browser.post(path, json=entry).status_code == 201
     # the same entry again is the repeat of a lost answer, a further entry of the key for the request is none
     again = agent.browser.post(path, json=entry)
     assert (again.status_code, again.json()) == (200, {"seq": 2})
-    further = _sign(bench, agent, target, device, text, key)
+    further = _sign(bench, agent, target, device, text, key=key)
     assert (further.status_code, further.json()) == (409, {"error": "conflict", "detail": {"reason": "key_signed"}})
     assert bench.rows(ENTRIES, target) == [("proposal", None, None), ("signature", writer.id, agent.id)]
     assert len(bench.rows(own.ACTED, production.SIGN)) == 1
     # the next request of the target takes its signature
     later = _proposed(bench, target, device)
     assert later != text
-    assert _sign(bench, agent, target, device, later, key).status_code == 201
+    assert _sign(bench, agent, target, device, later, key=key).status_code == 201
 
 
 def test_the_signature_of_a_revoked_agent_is_handed_to_nobody(bench: Bench) -> None:
@@ -209,12 +212,12 @@ def test_the_signature_of_a_revoked_agent_is_handed_to_nobody(bench: Bench) -> N
     target, device = bench.created(writer)
     text = _proposed(bench, target, device)
     own.register(agent.browser, agent.identity)
-    assert _sign(bench, agent, target, device, text, own.own_key(agent.identity)).status_code == 201
-    assert _sign(bench, writer, target, device, text, None).status_code == 201
+    assert _sign(bench, agent, target, device, text, key=own.own_key(agent.identity)).status_code == 201
+    assert _sign(bench, writer, target, device, text).status_code == 201
     assert _served(bench, device, target) == [1, 2, 3]
     own.revoke(bench.hub, writer.id, agent.id)
     assert _served(bench, device, target) == [1, 3]
-    refused = _sign(bench, agent, target, device, text, own.own_key(agent.identity))
+    refused = _sign(bench, agent, target, device, text, key=own.own_key(agent.identity))
     assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
     assert len(bench.rows(ENTRIES, target)) == 3
 
@@ -225,7 +228,7 @@ def test_a_retired_approval_key_signs_no_deploy(bench: Bench) -> None:
     text = _proposed(bench, target, device)
     credential = own.register(agent.browser, agent.identity)
     assert agent.browser.delete(f"{own.KEYS}/{credential}").status_code == 200
-    refused = _sign(bench, agent, target, device, text, own.own_key(agent.identity))
+    refused = _sign(bench, agent, target, device, text, key=own.own_key(agent.identity))
     assert (refused.status_code, refused.json()["detail"]) == (403, {"reason": "key_not_own"})
 
 
@@ -249,7 +252,7 @@ def test_nobody_but_the_agent_with_full_access_of_a_member_takes_these_steps(ben
     ):
         created, _target, _device = bench.create(actor, checked=False)
         assert (created.status_code, created.json()["error"]) in refusals, created.text
-        signed = _sign(bench, actor, target, device, text, own.own_key(actor.identity))
+        signed = _sign(bench, actor, target, device, text, key=own.own_key(actor.identity))
         assert (signed.status_code, signed.json()["error"]) in refusals, signed.text
     # the take-over is no step of production at the gate: the route itself asks for full access
     taken = _take_over(of_session, target)
