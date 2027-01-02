@@ -1336,10 +1336,56 @@ def test_an_event_of_an_open_range_that_lost_its_sealed_bytes_moves_alone(harnes
     run(body)
 
 
-def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_charged_twice(harness: Harness) -> None:
+@pytest.mark.parametrize("new", [False, True], ids=["the-event", "a-later-item"])
+def test_an_item_gets_lost_when_the_hub_gave_its_number_to_another_one(harness: Harness, new: bool) -> None:
+    """Two cases 05-runner.md section 2.3 names, once the receipts are gone: an event whose wait the store lost goes
+    under the number the hub gave to the item behind it; or two events lost their sealed bytes and the key, the running
+    time takes their numbers, and an item written later gets one the hub has given already."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            if new:
+                await scope.install(env)
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)] if new else []
+            for _ in range(2 if new else 1):
+                await env.enqueue("event", scope.draft())
+            for kind, item in [("runtime", one) for one in sent] or [("metrics", METRICS)] * 2:
+                await env.enqueue(kind, item)
+            steps = Steps(env)
+            await steps.keep()
+            await env.sync.pusher.drain()
+            await steps.keep()
+            assert env.hub.last == (4 if new else 2)
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.outbox_held")
+                if new:
+                    await conn.execute("DELETE FROM runner.scope_key")
+            await put_back(env, steps.kept[0], steps.kept[-1])
+            env.hub.prune()
+            if new:
+                await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            else:
+                await scope.install(env)
+            before = len(env.log())
+            await env.sync.pusher.drain()
+            assert charged() == expected(*sent)
+            assert [one["item_kind"] for one in env.hub.items()].count("event") == (2 if new else 0)
+            assert not re.search("item_unproven|runtime_|conflict", env.log()[before:])
+
+    run(body)
+
+
+@pytest.mark.parametrize("key", [True, False], ids=["with-the-key", "without-the-key"])
+def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_charged_twice(
+    harness: Harness, key: bool
+) -> None:
     """The case 05-runner.md section 2.3 names: behind the range an event without its key left its number to two items
     of running time, and a power cut takes that commit and the close once the hub has both. The hub's position covers
-    the former number of the first one, not that of the second."""
+    the former number of the first one, not that of the second. Still without the key, the event leaves its number again
+    before the range is closed, and nothing is charged twice."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -1353,19 +1399,20 @@ def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_char
             assert [await env.enqueue("runtime", item) for item in sent] == [5, 6]
             steps = Steps(env)
             await steps.keep()
-            for hub, again in ((5, []), (6, sent[1:])):
+            for lost, again in ((False, []), (True, sent[1:] if key else [])):
                 with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                     await env.sync.pusher.drain()
                 async with env.pool.connection() as conn:
                     await outbox.clear_fatal(conn)
                 await env.sync.pusher.drain()
                 assert charged() == expected(*sent, *again)
-                assert env.hub.last == hub
-                if hub == 5:
+                assert env.hub.last == 5 + len(again)
+                if not lost:
                     await steps.keep()
                     async with env.pool.connection() as conn:
                         await conn.execute("DELETE FROM runner.outbox_held")
-                    await scope.install(env)
+                    if key:
+                        await scope.install(env)
                     await put_back(env, steps.kept[0], steps.kept[-1])
             assert "conflict_recovered" not in env.log()
 
@@ -1701,6 +1748,23 @@ async def nine_numbers(env: Env, bodies: list[tuple[str, dict[str, Any]]]) -> No
         await env.enqueue(kind, item)
     async with env.pool.connection() as conn, conn.transaction():
         await outbox.set_unproven(conn, len(bodies))
+
+
+def test_a_usage_item_goes_before_an_older_one_of_its_session_that_moved(harness: Harness) -> None:
+    """The decision 05-runner.md section 2.3 names: the newer item keeps its number, so nothing is charged twice, and
+    the hub gets the older one last, whose context fill it then shows until the session's next item."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            session = uuid()
+            await nine_numbers(env, [("usage", {"session_id": session, "at": at}) for at in ("older", "newer")])
+            key = env.sync.storage_key
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.step_range(conn, key, 1, foreign=True) == (False, 3)
+                found = await outbox.load_batch(conn, key, 0, 99)
+                assert [(item.origin_seq, item.body["at"]) for item in found] == [(2, "newer"), (3, "older")]
+
+    run(body)
 
 
 def test_only_what_the_hub_does_not_have_moves_along_also_after_a_restore(harness: Harness) -> None:

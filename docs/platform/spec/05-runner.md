@@ -740,13 +740,14 @@ Steps (each idempotent):
   - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number, and the items behind it, which the hub has under lower ones, go under theirs.
   - The store loses only the sealed bytes of an event the hub has: sealed anew they differ; without the key the event leaves its number to the items behind it, which then go under lower ones than the hub has them.
   In both the hub's answer to each number decides what follows, for the event as well as for every item behind it:
-  - The receipt is gone: the item is `replayed` and not charged again.
+  - The receipt is gone: the item is `replayed` and not charged again, also when the hub has another item there and never got this one.
+    So an event whose wait was lost can get lost itself, and so can an item written later that gets a number the hub has given already; no line names it when the runner knows of no conflict.
   - The receipt is there, and the hub has another body: that is a conflict, and when it is repaired like a lost tail, the item and all behind it get new numbers, and the running time among them that the hub has is charged twice.
   - The hub does not have the number yet: it takes the item, which is charged twice when it is running time the hub has under another number.
-  With a range open in the store, an event of the range is settled as in the table: it moves only when the hub proves to have a foreign item there, and no running time moves with it.
+  With a range open in the store, an event of the range is settled as in the table, and no running time of the range moves because the event moves or waits.
   Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
-  When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all up to there counts as acknowledged.
-  Only running time whose old number lies behind that position goes again under it and is charged twice: that is the last of it, which need not be the one right behind the event.
+  When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all that has a number up to there at that moment counts as acknowledged.
+  Running time that has a number behind it then, because the event now has its key and keeps its own, is sent under that number and charged twice when the hub has it under a lower one.
   The sealed bytes and the numbers are stored before anything is sent, so all of these need a power cut that takes confirmed commits.
   The event itself is not stored twice: the hub knows it by its ID and refuses other bytes under that ID alone.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
