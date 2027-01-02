@@ -346,11 +346,11 @@ def test_the_sum_of_the_organisation_reads_no_log(checkpoints: Checkpoints, hub_
     saved = checkpoints.saved(task, session)
     with hub_db.admin(autocommit=False) as admin:  # rolled back
         admin.execute("SET LOCAL session_replication_role = replica")
-        [org] = admin.execute("SELECT org_id FROM hub.context_object").fetchone() or [None]
+        [(org,)] = admin.execute("SELECT org_id FROM hub.context_object").fetchall()
         admin.execute(
-            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size, created_at,"
-            " updated_at, kind) SELECT gen_random_uuid(), org_id, wg_id, task_id, session_id, author_id, 'uploading', 7,"
-            " created_at, updated_at, 'log' FROM hub.context_object CROSS JOIN generate_series(1, 2000)"
+            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size,"
+            " created_at, updated_at, kind) SELECT gen_random_uuid(), org_id, wg_id, task_id, session_id, author_id,"
+            " 'uploading', 7, created_at, updated_at, 'log' FROM hub.context_object CROSS JOIN generate_series(1, 2000)"
         )
         admin.execute("ANALYZE hub.context_object")
         admin.execute("SET LOCAL plan_cache_mode = force_generic_plan")
