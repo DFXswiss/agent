@@ -729,6 +729,7 @@
   "src/agent_hub/contexts/watch.py": {
    "ASSIGNED_MAX": "page",
    "ITEMS_MAX": "answer",
+   "LIMITS_MAX": "page",
    "NOTICES_MAX": "page",
    "READER_ENDED_MAX": "page"
   },

@@ -63,7 +63,9 @@ A notice counts once a session got it; one no device took woke nobody. Only an o
 where the hub knew none: one without was given before this rule, or for a pull request that was not an own one then, and
 its hourly repeats must not use up the wakes of this rule. Then the guard records the order `limit` once,
 with the step nobody took. While that is the newest order of the pull request, the attention record of the idle task is
-`blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
+`blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it. The reminders of a conflict
+outside the core repositories, which the conflict watch gives, end at the same numbers and are shown the same way
+(`used_up`, `reminded_out`).
 
 **A silent device** (`silent`). A notice the device of the session did not take says nothing about the agent, so it is
 no `limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`),
@@ -446,9 +448,18 @@ def ordered_session(order: str) -> str:
     return f"coalesce({order}.session_id, {order}.retired_session)"
 
 
+def used_up(state: str, total: str) -> str:
+    """The SQL condition that the wakes are used up (module docstring, "How often"): `state` those of the present
+    state, `total` those of every one (SQL expressions). The guard asks it of its orders (`given`), the conflict watch
+    of its reminders, whose state is the conflict at one head (`agent_hub.contexts.watch`, "A conflict that stands
+    still")."""
+    return f"({state} >= {MAX_WAKES} OR {total} >= {MAX_TOTAL})"
+
+
 _GIVEN = (
-    f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s),"
-    f" count(*) FILTER (WHERE {_WOKE}), (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
+    "SELECT "
+    + used_up(f"count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s)", f"count(*) FILTER (WHERE {_WOKE})")
+    + ", (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
     " FROM hub.core_pull_order o"
     " WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.task_id = %(task)s"
     f" AND o.kind IN ('notice', 'start', 'limit') AND NOT {gone('o')}"
@@ -469,12 +480,31 @@ def given(connection: Connection, repo_id: UUID, number: int, task_id: UUID, wor
     row = connection.execute(_GIVEN.format(person=person_input("%(task)s")), named).fetchone()
     if row is None:
         return False, False
-    return int(row[0]) >= MAX_WAKES or int(row[1]) >= MAX_TOTAL, row[2] is True
+    return bool(row[0]), row[1] is True
+
+
+def reminded_out(task: str, person: str) -> str:
+    """The SQL condition that the conflict watch gave up reminding the task `task` of a conflict that still stands on
+    the same head of an open pull request, and that no input of a person `person` came since (as `limited`); by the
+    partial index `pr_link_watch_reminded` and the key of the link."""
+    return (
+        "(SELECT true FROM hub.pr_link_watch rw JOIN hub.pr_link rl ON rl.wg_id = rw.wg_id AND rl.epoch = rw.epoch"
+        f" AND rl.tag = rw.tag AND rl.outcome IS NULL WHERE rw.remind_limit_task = {task} AND rw.state = 'conflict'"
+        " AND rw.told_key = rw.conflict_key"
+        f" AND rw.remind_limit_at > COALESCE({person}, '-infinity'::timestamptz)"
+        " ORDER BY rw.remind_limit_at DESC LIMIT 1) IS NOT NULL"
+    )
 
 
 def limited(task: str, person: str) -> str:
-    """The SQL condition that the guard gave up waking the task `task` (an SQL expression) for one of its open pull
-    requests and nothing happened since: the order `limit` is the newest one of the pull request, later than the newest
+    """The SQL condition that the hub gave up waking the task `task` (an SQL expression) for one of its open pull
+    requests and nothing happened since: the guard (`_limited`), or the conflict watch for one the guard does not cover
+    (`reminded_out`)."""
+    return f"({_limited(task, person)} OR {reminded_out(task, person)})"
+
+
+def _limited(task: str, person: str) -> str:
+    """The guard's part of `limited`: the order `limit` is the newest one of the pull request, later than the newest
     input of a person `person` (`agent_hub.attention.store.person_input`), and the task brought no work of its own
     after it (`_progress`). It asks for one row in the order of the partial index `core_pull_order_limit`, so it reads
     the task's own rows only (as the other lookups of the attention record do)."""

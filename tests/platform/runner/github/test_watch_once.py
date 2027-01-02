@@ -1,27 +1,30 @@
 """U-RUN-github ADR-608 section 7 (one prompt per conflict): `agent_runner.github.watch` tells a resting session a
 conflict once however often the base moves, tells a new head and a conflict that returns after a clean read again, keeps
-that over a restart of the daemon, hands one reminder of the conflicts the hub names as standing still (step 4a), and
-never tells a conflict the hub's order told, nor hands an order for a conflict the watch told (`claim_order`,
-`agent_runner.github.autofix`).
+that over a restart of the daemon, hands the hub's one reminder of the conflicts it names as standing still (step 4a),
+and never tells a conflict the hub's own prompt or order told, nor hands an order for a conflict the watch told
+(`claim_order`, `agent_runner.github.autofix`).
 
 Red on the old state: every new base tip wrote a row of its own and a notice of its own to an idle or suspended session,
-nothing named a conflict that stood still without a new tip, and an order and a notice each told the same conflict.
+nothing named a conflict that stood still without a new tip, and an order, a notice of the hub's guard and a notice of
+the watch each told the same conflict.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_runner.crypto import prnotice
 from agent_runner.github import autofix, watch
 
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_autofix import FirstGuest, OrderHub, fixes, guest_of, order, with_orders
 from .test_merge_base import APP, advance, repo, world
-from .test_watch import NOTICE, Hub, also_assign, assign, checked_out, conflicting, rows, taken, with_hub
+from .test_watch import NOTICE, Hub, also_assign, assign, checked_out, conflicting, rows, taken, wg_key, with_hub
 from .test_watch_hub_state import CoreHub, hub_pull
 from .watch_kit import SIGNED, state
 
@@ -43,6 +46,21 @@ def restarted(r: R10) -> None:
 def reminded(hub: Hub) -> list[bool]:
     """Whether each pull request of the last round (two of them) was reported `reminded`."""
     return [bool(entry.get("reminded")) for entry in hub.reports[-2:]]
+
+
+FRAME = "These pull requests of this task still conflict: {pulls}. Fix each one."
+
+
+class RemindHub(Hub):
+    """The hub's two routes with the text of the reminders it orders (`remind_text`)."""
+
+    frame: Any = FRAME
+
+    async def request(self, method: str, path: str, body: Any = None) -> Any:
+        answer = await super().request(method, path, body)
+        if method == "GET" and self.frame is not None:
+            answer["remind_text"] = self.frame
+        return answer
 
 
 def reminders(files: FirstGuest) -> list[str]:
@@ -125,13 +143,15 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
 ) -> None:
     """Two conflicts told and not fixed: no reminder without the hub's `remind`, whatever the base does; with it one
     prompt that names both, also over a restart and a report the hub did not keep; none while the session works; another
-    time of the hub is another reminder. A reminder that fails ends only itself."""
+    time of the hub is another reminder. The prompt is the hub's text with the two names in its one place and nothing
+    else of this device; without that text, or with one that has no such place or two, nothing is handed. A reminder
+    that fails ends only itself."""
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
     )
     github = start_github(world=found)
-    hub = Hub()
+    hub = RemindHub()
     with_hub(monkeypatch, hub)
     files = guest_of(tmp_path)
     conflicting(github)
@@ -158,9 +178,13 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         await watch.run_once(deliverer)
         assert (reminders(files), reminded(hub)) == ([], [False, False])
         await state(r, sid, "idle")
+        for frame in (None, 7, "no place for a name", "{pulls} and {pulls}"):
+            hub.frame = frame
+            await watch.run_once(deliverer)
+            assert (len(files.prompts), reminded(hub)) == (2, [False, False])
+        hub.frame = FRAME
         await watch.run_once(deliverer)
-        [text] = reminders(files)
-        assert f"{REPO}#1 (branch feature into main), {REPO}#2 (branch topic into main)" in text
+        assert reminders(files) == [FRAME.format(pulls=f"{REPO}#1, {REPO}#2")]
         assert reminded(hub) == [True, True]
         await taken(r)
         restarted(r)
@@ -205,6 +229,136 @@ def test_many_base_tips_of_the_hubs_reader_give_one_notice(
             pull["base_sha"] = tip * 40
             await watch.run_once(deliverer)
             assert (len(files.prompts), hub.reports[-1]["told_session_id"]) == (1, sid)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("session_state", ["idle", "working", "suspended", "failed"])
+def test_a_conflict_the_hub_gave_a_prompt_of_gets_none_of_this_device(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_state: str
+) -> None:
+    """The item says that the hub's own prompt tells the conflict (`guarded`): nothing is handed, resumed or sealed,
+    over a new base tip and a restart; the report says `handed`. Once the hub counts the conflict as told it stays so;
+    once neither holds (its prompt was never taken), this device tells it."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, session_state)
+        await assign(r, hub, sid, state_name=session_state)
+        pull = hub_pull(github, state="conflict", base_sha=head_of(github, "main"), text_due=False)
+        hub.items[0].update(core=True, pull=pull, guarded=True)
+        for tip in "de":
+            await watch.run_once(deliverer)
+            told = hub.reports[-1]
+            assert (told["state"], told["told_session_id"], told["notice"], told["reason"]) == (
+                "conflict",
+                None,
+                None,
+                "handed",
+            )
+            pull["base_sha"] = tip * 40
+            restarted(r)
+        assert (files.prompts, deliverer.resumed) == ([], [])
+        del hub.items[0]["guarded"]
+        hub.items[0]["told_key"] = told["conflict_key"]  # as the hub keeps it from the first report on
+        await watch.run_once(deliverer)
+        restarted(r)
+        await watch.run_once(deliverer)
+        assert (files.prompts, hub.reports[-1]["notice"]) == ([], None)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_whose_prompt_of_the_hub_nobody_took_is_told_by_this_device(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub names `guarded` no more and keeps nothing as told: the watch's own notice follows, once."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = hub_pull(github, state="conflict", base_sha=head_of(github, "main"), text_due=False)
+        hub.items[0].update(core=True, pull=pull, guarded=True)
+        await watch.run_once(deliverer)
+        assert files.prompts == []
+        del hub.items[0]["guarded"]
+        await watch.run_once(deliverer)
+        await watch.run_once(deliverer)
+        [(to, _id, text, _line)] = files.prompts
+        assert (to, text.startswith(NOTICE)) == (sid, True)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_told_under_an_older_runners_key_is_not_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub keeps the conflict as told under the key that also bound the base tip: this device, whose store knows
+    nothing of it, tells it no more and reports the session told under the present key, also once the base moved."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await assign(r, hub, sid)
+        mac, tip = prnotice.conflict_mac_key(await wg_key(r)), head_of(github, "main")
+        former = prnotice.former_conflict_key(mac, base_sha=tip, head_sha=head_of(github), tag=tag)
+        pull = hub_pull(github, state="conflict", base_sha=tip, text_due=False)
+        hub.items[0].update(core=True, pull=pull, told_key=former)
+        await watch.run_once(deliverer)
+        present = prnotice.conflict_key(mac, head_sha=head_of(github), tag=tag)
+        assert present != former
+        assert (hub.reports[-1]["conflict_key"], hub.reports[-1]["told_session_id"]) == (present, sid)
+        pull["base_sha"] = "d" * 40  # the hub did not keep the report: still the former key, on an older tip
+        restarted(r)
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["conflict_key"], hub.reports[-1]["told_session_id"]) == (present, sid)
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_order_for_a_conflict_that_returned_is_handed_after_a_restart(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watch told the conflict, then only the hub read the pull request clean while the daemon was away. The daemon
+    that starts reads the assignment and then the hub's order for the conflict that returned on the same head: the
+    prompt of before the clean read does not hold it back. Without a clean read the order stays refused."""
+    github = start_github(world=world())
+    hub, orders = Hub(), OrderHub()
+    with_hub(monkeypatch, hub)
+    with_orders(monkeypatch, orders)
+    files = guest_of(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await watch.run_once(deliverer)
+        await taken(r)
+        found = order(sid)
+        found["chat"] = {**found["chat"], "head_sha": head_of(github), "base_sha": head_of(github, "main")}
+        orders.orders = [found]
+        hub.items[0]["auto_fix"] = {"open": True, "fixing": [f"{REPO}#1"]}
+        for clean in (False, True):
+            restarted(r)
+            if clean:
+                read = (datetime.now(UTC) + timedelta(seconds=1)).isoformat(timespec="milliseconds")
+                hub.items[0].update(state="clean", checked_at=read.replace("+00:00", "Z"))
+            await watch.run_once(deliverer)
+            await autofix.run_once(deliverer)
+            assert len(fixes(files)) == int(clean)
+        assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

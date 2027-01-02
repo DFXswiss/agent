@@ -91,6 +91,12 @@ def conflict_key(key: bytes, *, head_sha: str, tag: str) -> str:
     return _mac(key, {"head": _sha(head_sha), "tag": tag})
 
 
+def former_conflict_key(key: bytes, *, base_sha: str, head_sha: str, tag: str) -> str:
+    """The key a runner before the rule "the head alone" gave the same conflict on the base tip `base_sha`. Never
+    reported any more: a conflict the hub keeps as told under it is recognized (`agent_runner.github.watch`)."""
+    return _mac(key, {"base": _sha(base_sha), "head": _sha(head_sha), "tag": tag})
+
+
 def head_mac_key(workgroup_key: bytes) -> bytes:
     """`k_head = HKDF(WK_e, info=P || "pr-automerge-head")`: the HMAC key of `head_key`."""
     return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + HEAD_INFO)

@@ -104,11 +104,15 @@ every watching session in every live state itself, and computes nothing of a con
    suspended one gets it handed again once it stayed untaken for `REHAND_S` (the guest withdrew it). A notice the
    agent takes after its row was made untold again (the guest typed it a moment after) is told all the same: a row
    whose prompt ID is accepted counts as told, also when it is marked untold.
-4a. **A conflict that stands still** (`remind`). The hub decides when a resting session is told a conflict again: the
-   item then carries `remind`, the hub's time of the last prompt of it. The round hands the session one prompt that
-   names all such pull requests it read in conflict, told and at rest, and reports each of them `reminded`, so the hub
-   starts its time anew. The prompt ID binds what the hub named, so a round whose report was lost hands the same
-   prompt. A pull request of step 1a has no row at the hub and gets none.
+   A conflict the hub itself gave a prompt of (`guarded` of the item: its guard of open pull requests or its coordinator
+   mode) is reported `handed` and gets no notice of the watch, no relay and no seal: one prompt per conflict.
+4a. **A conflict that stands still** (`remind`). The hub decides whether and when a resting session is told a conflict
+   again and with which text: the item then carries `remind`, the hub's time of the last prompt of it, and the answer
+   `remind_text` with the one place `{pulls}`. This device only puts the names of the pull requests there, which the hub
+   cannot open (ADR-608 section 7), hands the session that one prompt for all such pull requests it read in conflict,
+   told and at rest, and reports each of them `reminded`, so the hub starts its time anew. The prompt ID binds what the
+   hub named, so a round whose report was lost hands the same prompt. A pull request of step 1a has no row at the hub
+   and gets none.
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
    row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
@@ -430,6 +434,8 @@ class Link:
     """The hub's state of the link's pull request (step 2), None while it serves none."""
     remind: datetime | None = None
     """The hub orders the session told this conflict again (step 4a): its time of the last prompt, else None."""
+    guarded: bool = False
+    """The hub gave a session of the task a prompt of the present conflict itself (step 4)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -481,8 +487,13 @@ class Memory:
     """Candidate key -> when a round last read the pull request `clean` (`_clean_since`): a row of a conflict made
     before that is one that ended, so a conflict now is new, also on a head the session was told before
     (`_conflict_row`); a row made after it is the current conflict, whoever handed it."""
-    standing: dict[str, list[Stands]] = field(default_factory=dict)
-    """Session -> the conflicts of this round the hub orders told again (step 4a, `remind`)."""
+    links: dict[tuple[str, str, int], Link] = field(default_factory=dict)
+    """Candidate key -> the link as the newest assignment named it, for the hand-over of an order, which runs beside
+    the rounds (`claim_order`)."""
+    standing: dict[str, list[Link]] = field(default_factory=dict)
+    """Session -> the links of this round whose conflict the hub orders told again (step 4a, `remind`)."""
+    remind_text: str | None = None
+    """The hub's text of that prompt (`remind_text` of the newest assignment), None when it named none."""
     texts: dict[tuple[str, str, int], tuple[str, list[text_rules.Broken] | None, datetime]] = field(
         default_factory=dict
     )
@@ -523,17 +534,6 @@ class Memory:
     outcome round logged it (`uncovered`)."""
     assigned: asyncio.Event = field(default_factory=asyncio.Event)
     """Set by the first assignment since the start (step 12): the outcome round's first pass waits for it."""
-
-
-@dataclass(frozen=True)
-class Stands:
-    """A conflict its resting session was told of, which the hub orders told again (step 4a)."""
-
-    link: Link
-    branch: str
-    base_ref: str
-    told_at: datetime
-    """The hub's time of its last prompt (`Link.remind`)."""
 
 
 @dataclass(frozen=True)
@@ -666,6 +666,7 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         core=item.get("core") is True,
         hub=_hub_pull(item.get("pull"), repo, number),
         remind=_time(item.get("remind")),
+        guarded=item.get("guarded") is True,
     )
 
 
@@ -773,6 +774,8 @@ async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]], 
     memory(env.context).core_repos = (
         frozenset(name.lower() for name in core if isinstance(name, str)) if isinstance(core, list) else None
     )
+    text = answer.get("remind_text") if isinstance(answer, dict) else None
+    memory(env.context).remind_text = text if isinstance(text, str) and text.count(PULLS) == 1 else None
     links: list[Link] = []
     unopened: list[dict[str, Any]] = []
     for item in [item for item in (items if isinstance(items, list) else []) if isinstance(item, dict)]:
@@ -1017,10 +1020,13 @@ async def claim_order(env: SessionEnv, session: LocalSession, conflict: tuple[st
     """The hub's order with the platform prompt `prompt` is about to be handed to the session for the conflict
     `(repo, number, head, base tip)` (`github.autofix`): it takes the conflict's row, so the watch tells the same
     conflict no more, also after the order's turn and after a restart. False when a notice of the watch told the session
-    this conflict already, or was handed and may still be taken (`_lost`): then the order is not handed."""
+    this conflict already, or was handed and may still be taken (`_lost`): then the order is not handed. A clean read only
+    the hub kept counts as in a round (`_clean_since`), so after a restart a conflict that returned on the same head is
+    no told one."""
     repo, number, head_sha, base_sha = conflict
-    item = Candidate(session.id, repo, number)
-    clean_since = memory(env.context).clean_at.get(item.key())
+    item, kept = Candidate(session.id, repo, number), memory(env.context)
+    link = kept.links.get(item.key())
+    clean_since = kept.clean_at.get(item.key()) if link is None else _clean_since(kept, link)
     async with env.transaction() as conn:
         await _lock_row(conn, item)
         row = await _standing(conn, item, head_sha, clean_since)
@@ -1239,19 +1245,22 @@ async def _deliver(
         found.reason = REASON_IN_TURN
         return
     found.base_sha, notified = row.base_sha, row.notified_at
-    base_sha = row.base_sha  # the tip the row, its prompt ID and its text name, however often the base moved since
+    # from here the tip the row, its prompt ID and its text name, however often the base moved since
+    tip, base_sha = base_sha, row.base_sha
     notice = row.prompt(item)
     found.text = _notice(item, branch=branch, base_ref=base_ref, base_sha=base_sha)
+    # told under the key of an older runner: told, and reported so under the present key
+    former = _formerly_told(link, head_sha, (tip, base_sha))
     taken_untold = notified is None and await _accepted(env, session.id, notice)
-    if notified is None and (taken_untold or link.told_key == found.conflict_key):
+    if notified is None and (taken_untold or former or link.told_key == found.conflict_key):
         # the session's agent took the row's notice after the row was made untold again (`_lost` reset it a moment
         # before the guest typed it), or a session of the task took this conflict already (its successor holds its
         # context): it is told
-        found.told = taken_untold
+        found.told = taken_untold or former
         await _mark_told(env, item, base_sha, told=True)
         return
     if notified is not None:
-        taken = await _accepted(env, session.id, notice)
+        taken = await _accepted(env, session.id, notice) or former
         if taken or not _lost(session, notified) or link.told_key == found.conflict_key:
             # told once the session's agent took the notice; until then it was only handed over (the guest holds it
             # for the next step of a turn, #498) and is not handed again
@@ -1259,19 +1268,29 @@ async def _deliver(
             known = taken or link.told_key == found.conflict_key
             found.reason = None if known else REASON_HANDED
             if known and session.state in ACTIVE and link.remind is not None:
-                stands = Stands(link, branch, base_ref, link.remind)
-                memory(env.context).standing.setdefault(session.id, []).append(stands)
+                memory(env.context).standing.setdefault(session.id, []).append(link)
             return
         # the agent will not take the prompt any more (`_lost`): the conflict is untold again - told by the watch's
         # notice to a live session, sealed below for the hub when the session ended, which starts the next session
         await _mark_told(env, item, base_sha, told=False)
         notice = prompt_id(item, base_sha, row.created_at)
+    if link.guarded:  # the hub's own prompt is the one of the conflict (step 4): no notice, no relay, no seal
+        found.handed, found.reason = True, REASON_HANDED
+        return
     if session.state in ENDED:
         if not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
             key, created = found.conflict_key, row.created_at
             found.notice = _sealed(env, link, actor=acts, conflict=key, text=found.text, created=created)
         return
     await _hand_row(deliverer, session, item, found, notice=notice, acts=acts)
+
+
+def _formerly_told(link: Link, head_sha: str, tips: tuple[str, str]) -> bool:
+    """The hub keeps the conflict of this head as told under the key an older runner gave it, which also bound the base
+    tip: recognized on the tips the conflict is known on, the present one and the one of its row."""
+    return link.told_key in {
+        prnotice.former_conflict_key(link.mac, base_sha=base, head_sha=head_sha, tag=link.tag) for base in tips
+    }
 
 
 async def _hand_row(
@@ -1290,40 +1309,39 @@ async def _hand_row(
 
 # -- step 4a: a conflict that stands still ----------------------------------------------------------------------------
 
-REMINDER = (
-    "These pull requests of this task still conflict with their base and their heads have not moved since you were"
-    " told: {pulls}. If this task still works on them, fix each one now with a signed merge commit of its base into its"
-    " branch (for a pull request from a fork, its branch in the fork), never with a rebase or a forced push:"
-    " github.merge_base (it names the conflicting files), resolve, github.commit with merge: true, github.push. Then"
-    " run the checks your repository's rules require for each new head; never wait for a base to stop moving."
-)
+PULLS = "{pulls}"
+"""The one place of the hub's `remind_text` this device fills."""
 
 
 async def remind(deliverer: Any) -> set[tuple[str, int, str]]:
-    """Step 4a: one prompt per session for the conflicts the hub orders told again (`Memory.standing`, the ones of this
-    round); the report keys of the links it names, which the round reports `reminded`."""
+    """Step 4a: the hub's prompt, one per session, for the conflicts it orders told again (`Memory.standing`, the ones
+    of this round); the report keys of the links it names, which the round reports `reminded`. Nothing is handed
+    without the hub's text."""
     env: SessionEnv = deliverer.env
-    standing, memory(env.context).standing = memory(env.context).standing, {}
+    kept = memory(env.context)
+    frame, standing, kept.standing = kept.remind_text, kept.standing, {}
     reminded: set[tuple[str, int, str]] = set()
+    if frame is None:
+        return reminded
     for session_id, found in standing.items():
         try:
-            if await _remind(deliverer, session_id, sorted(found, key=lambda one: one.link.candidate_key)):
-                reminded |= {one.link.report_key for one in found}
+            if await _remind(deliverer, session_id, sorted(found, key=lambda one: one.candidate_key), frame):
+                reminded |= {one.report_key for one in found}
         except Exception as exc:  # this session only: the next round tries again
             _line(env, f"reminder_failed session_id={session_id} error={type(exc).__name__}")
     return reminded
 
 
-async def _remind(deliverer: Any, session_id: str, named: list[Stands]) -> bool:
-    """Hand the prompt that names `named`; True when it was handed, or taken already in a round whose report the hub did
-    not get."""
+async def _remind(deliverer: Any, session_id: str, named: list[Link], frame: str) -> bool:
+    """Hand the hub's prompt `frame` with the names of `named`; True when it was handed, or taken already in a round
+    whose report the hub did not get."""
     env: SessionEnv = deliverer.env
-    pulls_ = ", ".join(f"{one.link.repo}#{one.link.number} (branch {one.branch} into {one.base_ref})" for one in named)
-    text = speaker.inline(REMINDER.format(pulls=pulls_))
+    text = speaker.inline(frame.replace(PULLS, ", ".join(f"{one.repo}#{one.number}" for one in named)))
     # what the hub named, last told at the same times: the same prompt, until the hub took the report of it
-    told = ";".join(one.told_at.isoformat() for one in named)
+    times = [cast(datetime, one.remind) for one in named]
+    told = ";".join(at.isoformat() for at in times)
     seed = hashlib.sha256(f"reminder:{session_id}:{told}:{text}".encode()).digest()
-    prompt = uuid7(int(min(one.told_at for one in named).timestamp() * 1000), seed[:10])
+    prompt = uuid7(int(min(times).timestamp() * 1000), seed[:10])
     if await _accepted(env, session_id, prompt):
         return True
     if not await _hand(deliverer, session_id, prompt, text, await _acting(env, session_id, None)):
@@ -2246,6 +2264,7 @@ async def run_once(deliverer: Any) -> int:
     _keep_served(kept, links, datetime.fromtimestamp(env.wall(), UTC))  # the outcome round's clock (`ContextEnv.now`)
     _keep_covered(kept, links)
     links += await local_links(env, links)
+    kept.links = {link.candidate_key: link for link in links}
     kept.own_forks = await own_forks(env)
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held

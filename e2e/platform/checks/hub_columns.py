@@ -397,6 +397,7 @@ pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code confli
   polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids conflict_at:time reason:code
   text_codes:codes text_at:time
   repo_id:uuid@corepulls number:number@corepulls text_mark:code
+  reminders:number reminders_total:number remind_limit_at:time remind_limit_task:uuid@ids clean_at:time
 pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
   sealed:code@ciphertext created_at:time
 pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids

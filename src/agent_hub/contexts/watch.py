@@ -100,11 +100,20 @@ itself. It decides centrally **who** watches what and keeps the result:
   only while the link is in a conflict (also a
   newer one: the device then takes only the person sealed into it), of an open task whose link has no final outcome.
   The device dedupes its own notices the same way (`agent_runner.github.watch`).
-- **A conflict that stands still** (`_reminders`): while a task rests, its told conflicts are due again `REMIND_AFTER_S`
-  after the last prompt of the oldest of them (`told_at`), whatever the base does. The item of each of them then carries
-  `remind`, and the device hands one prompt that names all of the session's (`agent_runner.github.watch`, step 4a) and
-  reports them `reminded`, which starts their time anew. The hub decides the time, the device none. A pull request of a
-  core repository gets none here: the guard of open pull requests tells those (`agent_hub.openpulls`, ADR-1517).
+  A conflict of a core repository the hub itself gave a prompt of counts as told too (`_guarded`): an order of the guard
+  of open pull requests (ADR-1517) or the conflict job of the coordinator mode (ADR-1417) for the present head, made
+  since the last clean read (`clean_at`). The item of such a link carries `guarded`, so the device hands no prompt of its
+  own, and a report of it is kept as told by the session that got that prompt, with the time of its order.
+- **A conflict that stands still** (`_reminders`): while a task rests, its told conflicts are due again `REPEAT_AFTER`,
+  the interval of the guard, after the last prompt of the oldest of them (`told_at`), whatever the base does. The item
+  of each of them then carries `remind` and the answer `remind_text`, the prompt with one place for the names of the
+  pull requests, which only the device can open. The device hands that one prompt for all of the session's
+  (`agent_runner.github.watch`, step 4a) and reports them `reminded`, which starts their time anew and counts them. The
+  reminders end where the guard's wakes end (`openpulls.wakes.used_up`): per conflict two at one head (`reminders`) and
+  six over all heads (`reminders_total`), until a report reads the link clean or a person writes to the task. An
+  interval after the last one the hub records the limit, and the attention record of the idle task shows it to a person
+  (`reminders_used_up`, `openpulls.wakes.reminded_out`). A pull request of a core repository gets none here: the guard
+  tells those (`agent_hub.openpulls`, ADR-1517).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
   `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned (unless its auto-merge outcome
   is pending, below); a closed one stays (it may be reopened) and moves to the end of the assignment with every
@@ -222,6 +231,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Any, Literal, cast, get_args
 from uuid import UUID
 
@@ -238,6 +248,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.features import PR_OUTCOMES_BOOK, ROUNDS_FROM_HUB, Switches
 from agent_hub.merging import requests as merge_requests
 from agent_hub.models.limits import RUNNER_REFUSED_TIME
+from agent_hub.openpulls.wakes import CONFLICT, REPEAT_AFTER, gone, ordered_session, used_up
 from agent_hub.pulls import held as reader_rule
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.scheduler import health, load
@@ -622,6 +633,8 @@ class Item:
     reminded: bool = False
     """The device handed the session the prompt the assignment's `remind` asked for, which names this conflict (module
     docstring, "A conflict that stands still")."""
+    told_at: datetime | None = None
+    """When the session was told, where the hub's own prompt told it (`_told_by_hub`); None: with this report."""
 
 
 def _derived(
@@ -718,31 +731,140 @@ def _tell(row: tuple[Any, ...], now: datetime) -> bool:
     return bool(noticed) or cast(datetime, since) <= now - timedelta(seconds=TELL_AFTER_S)
 
 
-REMIND_AFTER_S = 3600
-"""How long after the last prompt of a conflict a resting task is told of it again (module docstring, "A conflict that
-stands still"): the interval of the guard of open pull requests (`agent_hub.openpulls.store.REPEAT_AFTER`)."""
+@cache
+def _guarded_sql() -> str:
+    """The links of `k` the hub gave a prompt of the present conflict itself (module docstring, "Once per conflict"):
+    the session it was for, the time of its order and whether the session got it. Counted are the guard's orders for the
+    present head that it did not take back and the conflict job of the coordinator mode (`coordinator.store.
+    CONFLICT_JOB`), each of the watching task and made since the last clean read, once handed, or for `REPEAT_AFTER`
+    while it waits for the session `k.main` (null: that one ended, so it takes nothing). By the key of the watch row,
+    the unique key of the pull request, the index `core_pull_order_head` and the key of the mode."""
+    from agent_hub.coordinator.store import CONFLICT_JOB  # noqa: PLC0415 - the coordinator area imports this one
+
+    return (
+        "SELECT k.wg, k.epoch, k.tag, x.session, x.ordered_at, x.delivered_at IS NOT NULL"
+        " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[], %(mains)s::uuid[])"
+        " k(wg, epoch, tag, task, main) CROSS JOIN LATERAL (SELECT o.repo_id, o.number,"
+        " GREATEST(o.clean_at, CASE WHEN o.state = 'clean' THEN o.checked_at END) AS clean FROM hub.pr_link_watch o"
+        " WHERE o.wg_id = k.wg AND o.epoch = k.epoch AND o.tag = k.tag LIMIT 1) w"
+        " JOIN hub.core_pull p ON p.repo_id = w.repo_id AND p.number = w.number JOIN hub.core_repo r ON r.id = p.repo_id"
+        f" CROSS JOIN LATERAL (SELECT y.* FROM (SELECT {ordered_session('o')} AS session, o.ordered_at, o.delivered_at"
+        " FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number AND o.head_sha = p.head_sha"
+        f" AND o.task_id = k.task AND o.kind IN ('notice', 'start') AND o.next_step = '{CONFLICT}' AND NOT {gone('o')}"
+        f" UNION ALL ({CONFLICT_JOB})) y WHERE y.ordered_at > COALESCE(w.clean, '-infinity'::timestamptz)"
+        " AND (y.delivered_at IS NOT NULL OR (y.ordered_at > %(since)s AND COALESCE(y.session, k.main) = k.main))"
+        " ORDER BY y.delivered_at IS NULL, y.ordered_at DESC LIMIT 1) x"
+    )
+
+
+def _guarded(
+    connection: Connection, links: Sequence[tuple[str, int, str, UUID, UUID | None]], now: datetime
+) -> dict[tuple[str, int, str], tuple[UUID | None, datetime, bool]]:
+    """`_guarded_sql` for each `(wg, epoch, tag, watching task, its main session unless it ended)`, by the link: the
+    session, the time of the order and whether it was handed. Nothing is read for none."""
+    if not links:
+        return {}
+    named = {
+        "wgs": [link[0] for link in links],
+        "epochs": [link[1] for link in links],
+        "tags": [link[2] for link in links],
+        "tasks": [link[3] for link in links],
+        "mains": [link[4] for link in links],
+        "since": now - REPEAT_AFTER,
+    }
+    rows = connection.execute(_guarded_sql(), named).fetchall()
+    return {(str(row[0]), int(row[1]), str(row[2])): (row[3], row[4], bool(row[5])) for row in rows}
+
+
 REMIND_NAMED = 50
 """The most conflicts one prompt names, those told longest ago first."""
+REMIND_TEXT = (
+    "These pull requests of this task still conflict with their base and their heads have not moved since you were"
+    " told: {pulls}. If this task still works on them, fix each one now with a signed merge commit of its base into its"
+    " branch (for a pull request from a fork, its branch in the fork), never with a rebase or a forced push:"
+    " github.merge_base (it names the conflicting files), resolve, github.commit with merge: true, github.push. Then"
+    " run the checks your repository's rules require for each new head; never wait for a base to stop moving."
+)
+"""The prompt of a session whose conflicts stand still (`remind_text` of the assignment). `{pulls}` is the one place the
+device fills, with the names of the pull requests: a link is sealed, so the hub cannot name it (ADR-608 section 7)."""
 RESTING = ("idle", "suspended")
 PENDING_OPERATIONS = ("accepted", "executing")
 """The states of an operation a session waits for, as the guard counts them (`agent_hub.openpulls.store`, which builds
 on this module)."""
-_STANDING = (
-    "SELECT k.wg, k.epoch, k.tag, k.task, w.told_at"
-    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[], %(mains)s::uuid[])"
-    " k(wg, epoch, tag, task, main)"
-    " CROSS JOIN LATERAL (SELECT o.told_at FROM hub.pr_link_watch o WHERE o.wg_id = k.wg AND o.epoch = k.epoch"
-    " AND o.tag = k.tag AND o.repo_id IS NULL AND o.told_at IS NOT NULL LIMIT 1) w"
-    " CROSS JOIN LATERAL (" + failover.HELD_SQL.replace("%s", "k.main") + ") h(stopped, interrupted)"
-    " WHERE NOT (h.stopped OR h.interrupted)"
-    " AND (SELECT 1 FROM hub.session r WHERE r.task_id = k.task AND r.state = ANY(%(running)s) LIMIT 1) IS NULL"
-    " AND (SELECT 1 FROM hub.operation c WHERE c.task_id = k.task AND c.state = ANY(%(pending)s) LIMIT 1) IS NULL"
-    ' ORDER BY w.told_at, k.wg, k.epoch, k.tag COLLATE "C"'
-)
-"""The told conflicts of `_reminders` with the time of their last prompt, the oldest first: none of a pull request of a
-core repository, and none while an agent or an operation of the task works or after a person stopped or interrupted its
-newest main session, as the guard leaves such a task alone (`agent_hub.openpulls.store._LEFT`). Scalar subqueries with
-`LIMIT 1`, so each is one probe by the task and never a hash over every running session or operation."""
+
+
+def _person_since(task: str, told_at: str) -> str:
+    """The SQL condition that a person wrote to the task `task` after `told_at` (SQL expressions), which starts the
+    counts of the reminders anew as it does the guard's (`openpulls.wakes.given`)."""
+    from agent_hub.attention.store import person_input  # noqa: PLC0415 - the attention area imports this one
+
+    return f"COALESCE({person_input(task)} > {told_at}, false)"
+
+
+@cache
+def _standing_sql() -> str:
+    """The told conflicts of `_reminders` with the time of their last prompt, the oldest first: none of a pull request
+    of a core repository, none whose reminders are used up (`used_up`), and none while an agent or an operation of the
+    task works or after a person stopped or interrupted its newest main session, as the guard leaves such a task alone
+    (`agent_hub.openpulls.store._LEFT`). Scalar subqueries with `LIMIT 1`, so each is one probe by the task and never a
+    hash over every running session or operation; the input of a person is read only for a conflict at the limit."""
+    spent = used_up("w.reminders", "w.reminders_total")
+    return (
+        "SELECT k.wg, k.epoch, k.tag, k.task, w.told_at"
+        " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[], %(mains)s::uuid[])"
+        " k(wg, epoch, tag, task, main)"
+        " CROSS JOIN LATERAL (SELECT o.told_at, o.reminders, o.reminders_total FROM hub.pr_link_watch o"
+        " WHERE o.wg_id = k.wg AND o.epoch = k.epoch AND o.tag = k.tag AND o.repo_id IS NULL AND o.told_at IS NOT NULL"
+        " LIMIT 1) w"
+        " CROSS JOIN LATERAL (" + failover.HELD_SQL.replace("%s", "k.main") + ") h(stopped, interrupted)"
+        " WHERE NOT (h.stopped OR h.interrupted)"
+        " AND (SELECT 1 FROM hub.session r WHERE r.task_id = k.task AND r.state = ANY(%(running)s) LIMIT 1) IS NULL"
+        " AND (SELECT 1 FROM hub.operation c WHERE c.task_id = k.task AND c.state = ANY(%(pending)s) LIMIT 1) IS NULL"
+        f" AND CASE WHEN {spent} THEN {_person_since('k.task', 'w.told_at')} ELSE true END"
+        ' ORDER BY w.told_at, k.wg, k.epoch, k.tag COLLATE "C"'
+    )
+
+
+@cache
+def _reminded_sql() -> str:
+    """A reminder was handed: its time starts anew and it counts, as the first one where a person wrote since the last
+    prompt."""
+    fresh = _person_since("%(task)s", "told_at")
+    return (
+        "UPDATE hub.pr_link_watch SET told_at = %(now)s, remind_limit_at = NULL,"
+        " (reminders, reminders_total) = (SELECT CASE WHEN f THEN 1 ELSE reminders + 1 END,"
+        f" CASE WHEN f THEN 1 ELSE reminders_total + 1 END FROM (SELECT {fresh}) x(f))"
+        " WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
+    )
+
+
+LIMITS_MAX = 100
+"""The conflicts one pass of `reminders_used_up` records at most (the rest in the next pass)."""
+
+
+@cache
+def _used_up_sql() -> str:
+    """Record the used-up reminders (`reminders_used_up`), by the partial index `pr_link_watch_reminded`; a row another
+    writer holds is left to the next pass."""
+    return (
+        "WITH due AS (SELECT w.wg_id, w.epoch, w.tag, s.task_id FROM hub.pr_link_watch w"
+        " JOIN hub.session s ON s.id = w.told_session_id JOIN hub.task t ON t.id = s.task_id AND t.state = 'idle'"
+        " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.outcome IS NULL"
+        " WHERE w.reminders_total > 0 AND w.remind_limit_at IS NULL AND w.repo_id IS NULL AND w.state = 'conflict'"
+        f" AND w.told_key = w.conflict_key AND {used_up('w.reminders', 'w.reminders_total')}"
+        f" AND w.told_at <= %(since)s AND NOT {_person_since('s.task_id', 'w.told_at')}"
+        ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %(most)s FOR UPDATE OF w SKIP LOCKED)'
+        " UPDATE hub.pr_link_watch w SET remind_limit_at = %(now)s, remind_limit_task = d.task_id FROM due d"
+        " WHERE w.wg_id = d.wg_id AND w.epoch = d.epoch AND w.tag = d.tag RETURNING d.task_id"
+    )
+
+
+def reminders_used_up(connection: Connection, *, now: datetime) -> list[UUID]:
+    """The idle tasks of which a conflict outside the core repositories still stands `REPEAT_AFTER` after the last of
+    its reminders (module docstring, "A conflict that stands still"), recorded once; the caller derives their attention
+    records anew (the job `contexts.pr_watch_untold`)."""
+    named = {"now": now, "since": now - REPEAT_AFTER, "most": LIMITS_MAX}
+    return list(dict.fromkeys(row[0] for row in connection.execute(_used_up_sql(), named).fetchall()))
 
 
 def _reminders(connection: Connection, rows: Sequence[tuple[Any, ...]], now: datetime) -> dict[tuple[Any, ...], str]:
@@ -768,9 +890,9 @@ def _reminders(connection: Connection, rows: Sequence[tuple[Any, ...]], now: dat
         "pending": list(PENDING_OPERATIONS),
     }
     named: dict[UUID, list[tuple[Any, ...]]] = {}
-    for found in connection.execute(_STANDING, parameters).fetchall():
+    for found in connection.execute(_standing_sql(), parameters).fetchall():
         named.setdefault(found[3], []).append(found)
-    due = now - timedelta(seconds=REMIND_AFTER_S)
+    due = now - REPEAT_AFTER
     return {
         tuple(found[:3]): format_time(found[4])
         for conflicts in named.values()
@@ -800,7 +922,8 @@ def assigned(
     """`{items, notices, core_repos}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a
     candidate for auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2);
     every item carries `tell` (`_tell`, module docstring, "Bound"), one whose conflict stands still `remind`
-    (`_reminders`), and `auto_fix {open, fixing}` while auto-fix is on
+    (`_reminders`; the answer then has `remind_text`), one whose conflict the hub's own prompt told `guarded`
+    (`_guarded`), and `auto_fix {open, fixing}` while auto-fix is on
     (`switches`, module docstring "Auto-fix"). Every item carries `core` (its workgroup belongs to the core organization
     `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with the hub's state of it
     (`_pull_state`); a kept pull request the hub's records do not tie to the watching task gets none, so the device
@@ -834,13 +957,19 @@ def assigned(
         for row in rows
     ]
     reminders = _reminders(connection, rows, now)
+    conflicts: list[tuple[str, int, str, UUID, UUID | None]] = []
     for item, row in zip(items, rows, strict=True):
         pull = _pull_state(row, now=now if rounds else None, covered=covered)
         if pull is not None:
             item["pull"] = pull
+            if pull["state"] == "conflict" and row[14]:
+                conflicts.append((item["wg_id"], row[1], row[2], row[4], None if row[8] in ENDING else row[7]))
         if tuple(row[:3]) in reminders:
             item["remind"] = reminders[tuple(row[:3])]
+    guarded = _guarded(connection, conflicts, now)
     for item in items:
+        if (item["wg_id"], item["epoch"], item["tag"]) in guarded:
+            item["guarded"] = True
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
             item["auto_merge"] = candidate
@@ -868,7 +997,10 @@ def assigned(
     core_repos: list[str] = []
     if core_wgs:  # one statement per read, never one per link, and none for a device outside the core organization
         core_repos = [str(row[0]) for row in connection.execute(_CORE_REPOS, (core_org,)).fetchall()]
-    return {"items": items, "notices": notices, "core_repos": core_repos}
+    answer: dict[str, Any] = {"items": items, "notices": notices, "core_repos": core_repos}
+    if reminders:
+        answer["remind_text"] = REMIND_TEXT
+    return answer
 
 
 def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime, named: Named) -> str | None:
@@ -937,16 +1069,29 @@ _POLLED_MANY = (
 """`_polled` of several links in one statement, keeping the pull request an item names (`_CORE_PULL`; none named: the
 kept one stays)."""
 _FORGET = ", ".join(
-    f"{column} = CASE WHEN EXCLUDED.state = 'clean' THEN NULL ELSE hub.pr_link_watch.{column} END"
-    for column in ("told_key", "told_at", "told_session_id")
+    f"{column} = CASE WHEN EXCLUDED.state = 'clean' THEN {none} ELSE hub.pr_link_watch.{column} END"
+    for column, none in (
+        ("told_key", "NULL"),
+        ("told_at", "NULL"),
+        ("told_session_id", "NULL"),
+        ("reminders", "0"),
+        ("reminders_total", "0"),
+        ("remind_limit_at", "NULL"),
+    )
 )
 """A report that reads `clean` ends the conflict, so what was told of it is forgotten (module docstring, "Once per
-conflict"); every other state keeps it."""
+conflict") with the count of its reminders; every other state keeps it."""
+_CLEAN_AT = (
+    "clean_at = CASE WHEN EXCLUDED.state = 'clean' THEN EXCLUDED.checked_at WHEN hub.pr_link_watch.state = 'clean'"
+    " THEN GREATEST(hub.pr_link_watch.clean_at, hub.pr_link_watch.checked_at) ELSE hub.pr_link_watch.clean_at END"
+)
+"""The newest clean read of the link (`_guarded_sql`), also of a row the previous hub code stored `clean`."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-    " conflict_at, reason, repo_id, number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
+    " conflict_at, reason, repo_id, number, clean_at) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
     " k.checked_at, k.polled_at, k.conflict_since, k.conflict_at, k.reason, cr.id,"
-    " CASE WHEN cr.id IS NOT NULL THEN k.number END FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[],"
+    " CASE WHEN cr.id IS NOT NULL THEN k.number END, CASE WHEN k.state = 'clean' THEN k.checked_at END"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[],"
     " %s::text[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::text[], %s::uuid[],"
     " %s::text[], %s::int[]) k(wg, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
     f" conflict_at, reason, org, repo, number){_CORE_PULL}"
@@ -954,7 +1099,7 @@ _UPSERT_MANY = (
     " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key,"
     " checked_at = GREATEST(EXCLUDED.checked_at, hub.pr_link_watch.checked_at),"
     " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
-    f" {_FORGET},"
+    f" {_FORGET}, {_CLEAN_AT},"
     " reason = EXCLUDED.reason, repo_id = COALESCE(EXCLUDED.repo_id, hub.pr_link_watch.repo_id),"
     " number = CASE WHEN EXCLUDED.repo_id IS NULL THEN hub.pr_link_watch.number"
     " ELSE EXCLUDED.number END" + _RETIED.format(row="hub.pr_link_watch")
@@ -1192,14 +1337,24 @@ def _drop_notice(connection: Connection, item: Item) -> None:
     )
 
 
-def _told(connection: Connection, item: Item, session: str, now: datetime) -> None:
-    """The session was told of the link's current conflict `item.conflict_key`: a waiting notice of the link is done,
-    also one of an older conflict (the told session knows the current one)."""
-    connection.execute(
-        "UPDATE hub.pr_link_watch SET told_key = %s, told_at = %s, told_session_id = %s"
-        " WHERE wg_id = %s AND epoch = %s AND tag = %s",
-        (item.conflict_key, now, session, item.wg_id, item.epoch, item.tag),
+@cache
+def _told_sql() -> str:
+    """A conflict told for the first time: the reminders of its head begin anew, and those over all heads where a person
+    wrote since the last prompt (read only for a link that was reminded)."""
+    fresh = _person_since("%(task)s", "told_at")
+    return (
+        "UPDATE hub.pr_link_watch SET told_key = %(key)s, told_at = %(at)s, told_session_id = %(session)s,"
+        " reminders = 0, remind_limit_at = NULL,"
+        f" reminders_total = CASE WHEN reminders_total = 0 OR {fresh} THEN 0 ELSE reminders_total END"
+        " WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
     )
+
+
+def _told(connection: Connection, item: Item, task_id: UUID, session: str, now: datetime) -> None:
+    """The session of the watching task was told of the link's current conflict `item.conflict_key`: a waiting notice of
+    the link is done, also one of an older conflict (the told session knows the current one)."""
+    named = {"key": item.conflict_key, "at": item.told_at or now, "session": session, "task": task_id}
+    connection.execute(_told_sql(), {**named, "wg": item.wg_id, "epoch": item.epoch, "tag": item.tag})
     _drop_notice(connection, item)
 
 
@@ -1207,7 +1362,8 @@ def forget_task(connection: Connection, wg_id: UUID | str, epoch: int, tag: str)
     """A link moved to another task (a device's link replaced a person's, `store.link_pr`): the conflict a session of
     the old task was told of and the notice kept for it do not belong to the new task; the stored merge state stays."""
     connection.execute(
-        "UPDATE hub.pr_link_watch SET told_key = NULL, told_at = NULL, told_session_id = NULL"
+        "UPDATE hub.pr_link_watch SET told_key = NULL, told_at = NULL, told_session_id = NULL,"
+        " reminders = 0, reminders_total = 0, remind_limit_at = NULL"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s",
         (wg_id, epoch, tag),
     )
@@ -1722,16 +1878,14 @@ def _conflict(
 ) -> str | None:
     """The `wake` of a conflict item (module docstring), None for one without `told_session_id` and `notice`; a notice
     the report kept before its first item (`kept`, `_kept_notices`: True, or False when the task row was held) is not
-    probed and kept again here. A reminder of the told conflict starts its time anew (`Item.reminded`)."""
+    probed and kept again here. A reminder of the told conflict starts its time anew and counts (`Item.reminded`)."""
     if item.reminded and told_key == item.conflict_key:
-        connection.execute(
-            "UPDATE hub.pr_link_watch SET told_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (now, item.wg_id, item.epoch, item.tag),
-        )
+        named = {"now": now, "task": scope.task_id, "wg": item.wg_id, "epoch": item.epoch, "tag": item.tag}
+        connection.execute(_reminded_sql(), named)
     if item.told_session_id is not None:
         if told_key == item.conflict_key:
             return "told"  # told before: nothing changes
-        _told(connection, item, item.told_session_id, now)
+        _told(connection, item, scope.task_id, item.told_session_id, now)
         return "told"
     if item.notice is None:
         return None
@@ -2226,6 +2380,30 @@ def _kept_notices(
     return {(item.wg_id, item.epoch, item.tag): free[task_id] for item, task_id in wanted}
 
 
+def _told_by_hub(
+    connection: Connection, items: list[Item], batch: dict[tuple[str, int, str], Batched], now: datetime
+) -> list[Item]:
+    """The report's items, each batched conflict of a core pull request that is untold by the kept state but of which
+    the hub's own prompt reached a session of the task (`_guarded`) as told by that session at the time of its order
+    (module docstring, "Once per conflict"): stored so, it holds whatever becomes of the order, the device or its
+    runner. One statement for all of them, none for a report without one."""
+    asked: list[tuple[str, int, str, UUID, UUID | None]] = []
+    for item in items:
+        entry = batch.get((item.wg_id, item.epoch, item.tag))
+        if entry is None or item.state != "conflict" or item.told_session_id is not None or item.pull is None:
+            continue
+        scope, stored = entry
+        if scope.task_open and stored.told_key != item.conflict_key:
+            asked.append((item.wg_id, item.epoch, item.tag, scope.task_id, None))
+    told = {key: found for key, found in _guarded(connection, asked, now).items() if found[0] is not None}
+    return [
+        item
+        if (found := told.get((item.wg_id, item.epoch, item.tag))) is None
+        else replace(item, told_session_id=str(found[0]), told_at=found[1])
+        for item in items
+    ]
+
+
 def report(
     connection: Connection,
     view: DeviceView,
@@ -2257,6 +2435,7 @@ def report(
         connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds
     )
     batch = _batch(connection, view, device, items, locked, now=now, core_org=core_org, moved=moved)
+    items = _told_by_hub(connection, items, batch, now)
     # the hub's kept facts, the reasons without facts, the links and the locked auto-merge states of every candidate
     # at once (ADR-1191), not per link: read after the batch stored its watch rows, so a link's `ended` is current for
     # every item of the batch (`automerge.store._current`)

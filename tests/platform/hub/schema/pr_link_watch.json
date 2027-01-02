@@ -17,12 +17,18 @@
     ["text_at", "timestamp with time zone"],
     ["repo_id", "uuid"],
     ["number", "integer"],
-    ["text_mark", "text"]
+    ["text_mark", "text"],
+    ["reminders", "integer"],
+    ["reminders_total", "integer"],
+    ["remind_limit_at", "timestamp with time zone"],
+    ["remind_limit_task", "uuid"],
+    ["clean_at", "timestamp with time zone"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, epoch, tag COLLATE \"C\") WHERE ((repo_id IS NOT NULL) AND (state <> 'merged'::text))",
-    "(repo_id, number) WHERE (repo_id IS NOT NULL)"
+    "(repo_id, number) WHERE (repo_id IS NOT NULL)",
+    "(remind_limit_task) WHERE ((remind_limit_task IS NOT NULL) OR (reminders_total > 0))"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -39,14 +45,16 @@
       "hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)",
       "hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)",
       "hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state",
-      "the same migration: the reader's state the last judgement of the text was asked under"
+      "the same migration: the reader's state the last judgement of the text was asked under",
+      "hub migration 20270102114500_pr_watch_reminders (ADR-608 section 7): the count and the end of the reminders, the last clean read"
     ],
     "primary_key": [
       "ADR-608"
     ],
     "indexes": [
       "the candidates of `watch.reader_ended` (ADR-608 amendment of 2026-12-22), migration 20261222225014_pr_link_watch_reader",
-      "the settings of a link tied by its watch row alone (`merging.requests.settings_of`), migration 20270101174000_pr_link_watch_pull"
+      "the settings of a link tied by its watch row alone (`merging.requests.settings_of`), migration 20270101174000_pr_link_watch_pull",
+      "the used-up reminders (`openpulls.wakes.reminded_out`), migration 20270102114600_pr_link_watch_reminded"
     ],
     "plaintext_allowed": [
       "the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository",

@@ -331,7 +331,7 @@ _INPUTS = (
     # rule 6 (ADR-1490, ADR-4681): the task's newest row of the hub's supervision about its pull requests, or the one
     # about its to-dos, is an escalation under that newest input (`_ESCALATED`), or else the guard of open pull requests
     # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is a
-    # column of its own below).
+    # column of its own below), or the conflict watch its reminders (ADR-608 section 7).
     # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
     # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
     #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
