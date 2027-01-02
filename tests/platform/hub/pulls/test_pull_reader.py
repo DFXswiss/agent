@@ -581,6 +581,7 @@ def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(
     once, and only then the log names a change the event path lost (KONZEPT E-105, point 6)."""
     scene.run()
     scene.run(30)
+    scene.reader.beside = True  # as the reconciliation runs in the hub: only then a reader keeps what it found
     repo = scene.repo().id
     scene.writer.execute("UPDATE hub.core_pull SET node_id = NULL, github_id = NULL WHERE number = 11")
     asked.ASKED.clear()
@@ -594,6 +595,7 @@ def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(
     assert (asked.PULL, repo, 11) in found
     count = len(scene.github.queries)
     scene.run(60)
+    scene.reader.under_way.release()
     assert "pull" not in scene.operations()[count:]
     said = [record.getMessage() for record in caplog.records if reader.LOST_METRIC in record.getMessage()]
     assert [f"repo={repo} pull=11:" in line for line in said] == [True] * lost
