@@ -249,6 +249,63 @@ def test_a_conflict_due_soon_after_the_notice_of_others_waits_for_the_next_one(o
     assert [len(notice["covers"]) for notice in _notices(ops)] == [2]
 
 
+def test_a_conflict_the_watch_sees_after_the_notice_takes_nothing_from_it(ops: Ops) -> None:
+    """The guard's notice is the conflict's first prompt: a watch that reads the conflict later and told nobody does
+    not hide it, so the conflict never waits for two prompts that wait for each other."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _watched(ops, scene, at + MINUTE, told=False)
+    assert len(_notices(ops)) == 1
+
+
+def test_a_conflict_another_pass_decides_or_the_supervision_leads_is_left_out(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The others are read before the audit lock: one whose turn another transaction holds and one the supervision woke
+    the task for are left to their own passes."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    taken, led, free = (_other(ops, scene, f"invented-org/invented-{word}") for word in ("taken", "led", "free"))
+    asked = store._rule_5
+
+    def rule(connection: Any, pull_: store.Pull, now: datetime) -> store.Step | None:
+        if pull_.repo_id == UUID(led.repo):
+            return store.Step("left", why="supervision")
+        return asked(connection, pull_, now)
+
+    monkeypatch.setattr(store, "_rule_5", rule)
+    at = scene.ended + LATER
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert store._turn(connection, UUID(taken.repo), NUMBER)
+        _sweep(ops, at)
+    [covers] = [notice["covers"] for notice in _notices(ops)]
+    assert len(covers) == 2
+    assert [len(_kinds(ops, one)) for one in (scene, taken, led, free)] == [1, 0, 0, 1]
+
+
+def test_a_conflict_told_while_the_pass_waited_for_the_lock_is_not_ordered(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What was read before the audit lock is asked again under it: auto-fix's order of another conflict, made while the
+    pass waited, leaves that one out of the notice."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    other = _other(ops, scene, "invented-org/invented-second")
+    at, waited, orders = scene.ended + LATER, store.wait_audit_lock, [other]
+
+    def waiting(connection: Any) -> None:
+        while orders:
+            _ordered(ops, orders.pop(), "taken", at)
+        waited(connection)
+
+    monkeypatch.setattr(store, "wait_audit_lock", waiting)
+    _sweep(ops, at)
+    assert (_kinds(ops, scene), _kinds(ops, other)) == ([("notice", "conflict")], [])
+    assert [len(notice["covers"]) for notice in _notices(ops)] == [1]
+
+
 def test_a_pull_request_with_another_step_or_author_keeps_its_own_notice(ops: Ops) -> None:
     """Only own pull requests whose next step is the conflict share a prompt."""
     scene = _idle(ops)

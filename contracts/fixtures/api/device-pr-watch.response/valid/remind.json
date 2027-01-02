@@ -16,5 +16,6 @@
     }
   ],
   "notices": [],
-  "core_repos": []
+  "core_repos": [],
+  "remind_text": "These pull requests of this task still conflict with their base: {pulls}. Fix each one now."
 }

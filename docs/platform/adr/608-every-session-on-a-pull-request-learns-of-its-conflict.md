@@ -352,18 +352,34 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    A session gets either the notice of this decision or the hub's order of ADR-1088 for one conflict, never both.
    The device hands both under the same advisory lock of the conflict's row, and the row names the prompt of the order (`order_prompt_id`), so whichever comes second is not handed.
    The hub makes no order for a conflict it knows as told, and ends one that was not handed yet.
+   - **A prompt of the hub itself** counts as told too: a notice or start of the guard ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md)) and the conflict job of the coordinator mode ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)), made for the present head since the last clean read.
+     The hub reads them from its stored rows (`contexts.watch._guarded`) and names such a conflict `guarded` on the assignment item, so the device hands no notice of its own.
+     The device's first report of it stores the conflict as told by the session that got that prompt, with the time of its order.
+     From then on the watch and auto-fix find it in the watch's own row, also after a restart and after the order was taken back.
+   - A prompt that no session got yet counts for one hour (`REPEAT_AFTER`) and only for the live newest main session, so a device that stays away never silences the conflict for good.
+   - The watch only reads what the guard and the coordinator stored; their own rules are unchanged.
+   - What remains: a report that read the pull request clean before the guard's order, and reaches the hub after it, ends the told state of that order, and the watch tells the conflict once more.
+     Both are true at their time and the hub cannot order them by GitHub's clock, so the rule prefers one notice too many to none.
 5. **A conflict that stands still.**
    A conflict that stays on the same head while its task rests is told again 60 minutes after its last prompt, whatever the base does.
    - For a pull request of a core repository the guard of open pull requests does this with its own interval ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 14).
-   - For every other pull request the hub sets `remind` on the link's assignment item (`contexts.watch.REMIND_AFTER_S`, the guard's interval).
-     The device hands one prompt and reports `reminded`, which starts the time anew.
+   - For every other pull request the hub sets `remind` on the link's assignment item, after the guard's own interval (`openpulls.wakes.REPEAT_AFTER`).
+     The device hands one prompt and reports `reminded`, which starts the time anew and is counted in the link's row.
      The device holds no interval and decides nothing about it ([KONZEPT E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)).
+   - These reminders end where the guard's wakes end, by the same rule and the same numbers (`openpulls.wakes.used_up`): two on one head and six over all heads.
+     A clean read and a person's input begin both counts anew, and a new head begins the first.
+     An hour after the last one the hub records the limit, and the attention record of the idle task is `blocked/pulls_unfinished`, as for the guard, until one of these happens or the pull request ends.
+   - The text comes from the hub as well (`remind_text`), with one place for the names of the pull requests.
+     Filling in these names is all that stays on the device: a link outside the core repositories is sealed with the workgroup key, which the hub never has, so the hub cannot name the pull request.
+     Without the text, or with one that has not exactly one such place, the device hands nothing.
    - The told conflicts of a task are due together once the oldest of them is, and one prompt names them all, at most 50.
    - Nothing is due while a session or an operation of the task works, or after a person stopped or interrupted the newest main session.
    - A pull request a task continues without a link of its own (`local_links`, section 1) has no row at the hub and gets no reminder; the task that holds the link does.
 6. **Side by side with older versions.**
    The hub is deployed first.
-   An older runner still binds its key to the base tip and is served as before, and it ignores `remind`.
+   An older runner still binds its key to the base tip and is served as before, and it ignores `remind`, `remind_text` and `guarded`.
+   A conflict that was told under such a key before the update is not told again: the runner computes the former key for the present base tip and for the tip of its own row and reports the conflict told under the new one.
+   Where the base moved since and the row lies on another device, neither matches, and that conflict is told once more.
    A runner sends `reminded` only for an item that carried `remind`, so an older hub never gets the field.
 
 ## Worst-case delay

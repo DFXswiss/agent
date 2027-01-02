@@ -691,11 +691,13 @@
 ### GB-47  Who tells a conflict, when, and again
 - where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
 - names: `agent_runner.github.watch:_deliver`, `agent_runner.github.watch:_hand_row`, `agent_runner.github.watch:_hand`, `agent_runner.github.watch:_ready`, `agent_runner.github.watch:_waits`, `agent_runner.github.watch:_lost`,
-  `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`, `agent_runner.github.watch:remind`, `agent_runner.github.watch:_remind`, `agent_runner.github.watch:REMINDER`
+  `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`, `agent_runner.github.watch:remind`, `agent_runner.github.watch:_remind`, `agent_runner.github.watch:PULLS`, `agent_runner.github.watch:_formerly_told`
 - kind: schedule, admit, threshold, retry-policy, choose
 - decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
   that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
-  When a conflict that stands still is told again the hub decides (`remind` of the assignment, ADR-608 section 7); the device only hands that prompt (`remind`).
+  When, how often and with which text a conflict that stands still is told again the hub decides (`remind` and `remind_text` of the assignment, ADR-608 section 7); the device hands that prompt (`remind`).
+  What stays on the device of it is one thing: it puts the names of the pull requests at the place `PULLS`, because a link outside the core repositories is sealed for the hub and only a device with the workgroup key can open it.
+  That a prompt of the hub itself tells a conflict the hub decides too (`guarded`).
 - inputs: session state, prompt queue, deliverer lock, pause state, protected branches of the workgroup settings, the device's clock.
 - hub knows today: `told_session_id` and the sealed notice of an ended session; the hub decides the start of a new session (`src/agent_hub/contexts/watch.py`).
 - two devices differ: versions differ in when a session is woken or interrupted for a conflict and when a VM is resumed for it.

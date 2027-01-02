@@ -7787,10 +7787,14 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A broken text, a failed build and a pull request without facts ask the device as before.
     `changed_files` is the reader's count of the changed files of exactly `head_sha`.
     With both switches off the statement and the item are those of before.
-    **ADR-608 §7 (2027-01-02):** an item may carry `remind`, the hub's time of the last prompt of its conflict: the conflict was told, stands still on the same head, and its task rests since (`watch.REMIND_AFTER_S`, 3600 s).
+    **ADR-608 §7 (2027-01-02):** an item may carry `remind`, the hub's time of the last prompt of its conflict: the conflict was told, stands still on the same head, and its task rests since (the guard's `openpulls.wakes.REPEAT_AFTER`, 3600 s).
     The told conflicts of a task carry it together once the oldest is due, at most 50; none does while a session or an operation of the task works, after a person stopped or interrupted its newest main session, or for a pull request of a core repository (the guard of open pull requests names those, ADR-1517 §14).
-    The device hands one prompt that names all of them; an older one ignores the field.
+    A conflict is reminded of at most twice on one head and six times in all (`openpulls.wakes.used_up`), until it is read clean or a person writes to the task; an hour after the last one the idle task is shown as `blocked/pulls_unfinished`.
+    The answer then also has `remind_text`, the hub's prompt with the place `{pulls}` once: the device puts the names of the pull requests there, which the hub cannot open, and hands one prompt; an older one ignores both.
     One further small statement reads it, and only when a told conflict of a resting session outside the core repositories is in the page.
+    An item of a core pull request in conflict carries `guarded` (true) when the hub gave a prompt of this conflict itself since the last clean read: a notice or start of the guard (ADR-1517) or the conflict job of the coordinator mode (ADR-1417).
+    A prompt no session got yet counts for 3600 s and only while it is for the live newest main session.
+    The device hands and seals none then and reports `handed`; one statement reads it, only when such a conflict is in the page.
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
 - Endpoint: `POST /v1/device/pr-watch` **(ADR-608)**
@@ -7801,7 +7805,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Otherwise the state is stored (`pr_link_watch`: `checked_at` and `polled_at`, `conflict_since` from the first `conflict` report after a state that was not one - it stays across newer conflict keys); `checking` (pending data, or a link the device could not read) only renews `polled_at` of a stored state, which orders the assignment (`checked_at` stays the time the stored state was read;
     a link's first report creates its row, a first `checking` with both times of that report); `clean`, `merged` and `closed` drop the waiting notice.
     With `told_session_id` the conflict counts as told (`told_key`, `told_at`; `wake` `told`) and the link's waiting notice goes; a report that reads `clean` clears both, so the next conflict is a new one also on the same head.
-    With `reminded` true (only with `conflict`, else `400 request_invalid` at `/items/<i>/reminded`; sent only for an item that carried `remind`) the device handed the prompt that names this told conflict again, and `told_at` is the time of the report (ADR-608 §7).
+    With `reminded` true (only with `conflict`, else `400 request_invalid` at `/items/<i>/reminded`; sent only for an item that carried `remind`) the device handed the prompt that names this told conflict again, and `told_at` is the time of the report (ADR-608 §7); the reminder is counted (`reminders`, `reminders_total`).
+    An untold conflict of a core pull request whose prompt of the hub reached a session of the task is kept as told by that session with the time of that order, `wake` `told`.
     With `notice` (a conflict no live session of the device could take): `wake` `told` when that key was told already (nothing kept); `wake` `waits` with nothing kept when another writer holds the task row (the report never waits for a task row; the device reports the conflict again with its next tick);
     else the notice is kept for the task (`pr_link_notice`, one per link, a new key replaces it) and `wake` is `live` (the newest main session lives:
     it gets the notice through `notices`), `started` (the newest main session ended `failed` or `stopped`, no person stopped it, for a failure HOT-51 would start an attempt itself and has not given up on the task, the closing of the task did not end it (ADR-608 §3), that session was not itself started for a notice, and the task is open:

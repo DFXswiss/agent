@@ -191,6 +191,7 @@ The device also writes the chat entry of point 8 (section 10) with the hand-over
 The hub cannot read which pull request a link names (I-1), so it marks no link: each item of ADR-608's assignment carries `auto_fix {open, fixing}`, whether the watching task has an order that is open or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders (`store.fixing`).
 The device opens the link's sealed body and hands neither the keeper's nor the watch's conflict notice only for a link whose pull request an open order names (its `chat {repo, number}`, the same as in `fixing`; `watch.extra`): one prompt per conflict, and every other link of the task is told as before.
 The order and the watch share the conflict's row on the device (`runner.branch_keeper.order_prompt_id`), so an order whose conflict the watch told already is not handed, and the watch tells none an order told, also after the order ended.
+A clean read that only the hub kept ends the told state for the order too, so after a restart of the device an order for a conflict that returned on the same head is handed.
 For such a link the device reports `told_session_id` with the session that took the order (ADR-608's report), so `untold` and `blocked/conflict_untold` see it; the hub writes and deletes no link notice of its own (E-66).
 
 #### 6a. Wake (point 5)

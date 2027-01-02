@@ -2309,7 +2309,8 @@ covers that.
   - Where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
   - Decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
     that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
-    When a conflict that stands still is told again the hub decides (`remind` of the assignment, ADR-608 section 7); the device only hands that prompt.
+    When, how often and with which text a conflict that stands still is told again the hub decides (`remind` and `remind_text` of the assignment, ADR-608 section 7); the device hands that prompt.
+    It only puts the names of the pull requests into it, because a link outside the core repositories is sealed for the hub.
   - Package: WP-28
 - ID: GU-02
   - Risk: medium

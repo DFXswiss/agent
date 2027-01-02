@@ -324,10 +324,13 @@ The pass of every minute was the way by which a change reached the guard and the
 - For an own pull request of section 10 whose next step is the conflict, that prompt counts as the guard's first notice.
   The guard orders none beside it, and its own follows one hour (`REPEAT_AFTER`) after the prompt reached the task, or after it was ordered when no device took it.
 - A conflict nobody was told of yet has the ten minutes of section 2 for its prompt; then the guard tells it.
+  That notice is the conflict's prompt then: the conflict watch and auto-fix count it as told, and a later first read of the watch does not take it from the offer.
 - No commit of the base moves either time.
 - The hour is the interval of section 6, and the limit of section 10 holds as before: after it the task shows the pull request to a person.
 - The notice of a conflict also orders, in the same transaction and by the same rules, the notices of the task's other own pull requests whose conflict is due, at most 25 (`OTHERS_MAX`).
   The device gets them as one prompt that names all of them, and its `covers` holds each stored notice.
+  The others are read before the global audit lock is taken (`store._others_due`), each under its own turn; under the lock the guard asks again only what another holder of that lock may have changed.
+- The reminders of the conflict watch for pull requests outside the core repositories end by the rule and the numbers of section 10 (`wakes.used_up`), and their end shows the task the same way (`wakes.reminded_out`).
 - A conflict that becomes due within the hour after such a prompt waits for the next one, so a task hears of its conflicts once an hour and not once per pull request.
 - Nothing of this pauses or limits a session: a task that works is left alone as in section 2.
 - Not chosen: a second timer in the conflict watch for these pull requests, because the guard already knows whether the task works, waits or was stopped.
