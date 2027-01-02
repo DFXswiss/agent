@@ -20,6 +20,11 @@ Interface:
 * ``properties(spec) -> list[str]`` - the ``-p``/``--setenv`` arguments
 * ``user_name(session_id) -> str`` - ``s-`` and the 30 hex digits of the session id without its fixed version and
   variant digits
+* ``shown_dir(spec) -> str`` - the session directory as the unit's processes are told it: under the session's own ID,
+  or under ``spec.shown_as``, the ID a restored conversation's paths name (``agent_guest.shown``, ADR-072 amendment of
+  2027-01-02). The directory on disk is always ``session_dir(spec.session_id)``; a unit with ``shown_as`` has it bound
+  under both names, with every read-only bind below it under both as well, and gets its work directory, ``HOME`` and
+  the launcher's paths under the shown one
 * ``terminal_command(spec, thread_id) -> list[str]`` - the terminal client of a session of the second program: the same
   account and hardening in a unit of its own, without the session token and without any network
 * ``interpreter_paths(python="/usr/bin/python3", lib_root="/usr/lib") -> tuple[str, str]`` - realpath of the
@@ -190,6 +195,8 @@ class SessionSpec:
     launcher: str = LAUNCHER
     terminal: bool = False
     """The unit of the second program's terminal client instead of the session's own (``terminal_command``)."""
+    shown_as: str | None = None
+    """The session ID under which the unit's processes see the session directory (``shown_dir``); None: its own."""
 
     @property
     def binary(self) -> str:
@@ -223,6 +230,29 @@ def _path(value: str) -> str:
 
 def session_dir(session_id: str) -> str:
     return f"{SESSIONS_ROOT}/{_session_uuid(session_id)}"
+
+
+def shown_dir(spec: SessionSpec) -> str:
+    """The session directory as the unit's processes are told it (module docstring)."""
+    return session_dir(spec.session_id if spec.shown_as is None else spec.shown_as)
+
+
+def _names(spec: SessionSpec) -> list[str]:
+    """The names the session directory has inside the unit: its own and, when it differs, the shown one."""
+    own, shown = session_dir(spec.session_id), shown_dir(spec)
+    return [own] if shown == own else [own, shown]
+
+
+def _bound(spec: SessionSpec, source: str, inner: str | None = None, *, optional: bool = False) -> list[str]:
+    """The bind of ``source``, a path below the session directory on disk, to ``inner`` below that directory (None:
+    the same place) under every name the directory has inside the unit; ``optional``: a missing source is skipped."""
+    own, mark = session_dir(spec.session_id), "-" if optional else ""
+    place = source[len(own) :] if inner is None else f"/{inner}"
+    binds: list[str] = []
+    for name in _names(spec):
+        target = f"{name}{place}"
+        binds.append(f"{mark}{source}" if target == source else f"{mark}{source}:{target}")
+    return binds
 
 
 def harness_file(session_id: str) -> str:
@@ -283,18 +313,19 @@ def _read_only_binds(spec: SessionSpec) -> list[str]:
     directories, before the harness file."""
     if spec.terminal:
         return [
-            f"{terminal_config_source(spec.session_id)}:{terminal_home(spec.session_id)}/{CODEX_CONFIG_TARGET}",
+            *_bound(spec, terminal_config_source(spec.session_id), f"{TERMINAL_DIR}/{CODEX_CONFIG_TARGET}"),
             terminal_sockets(spec.session_id),
         ]
     if spec.agent == "codex":
         work = f"{session_dir(spec.session_id)}/work"
+        state = CODEX_STATE_DIR
         return [
-            f"{codex_config_source(spec.session_id)}:{codex_config_target(spec.session_id)}",
-            f"{codex_catalog_source(spec.session_id)}:{codex_catalog_target(spec.session_id)}",
-            *(f"-{work}/{name}" for name in CODEX_PROTECTED_NAMES),
+            *_bound(spec, codex_config_source(spec.session_id), f"{state}/{CODEX_CONFIG_TARGET}"),
+            *_bound(spec, codex_catalog_source(spec.session_id), f"{state}/{CODEX_CATALOG_TARGET}"),
+            *(bind for name in CODEX_PROTECTED_NAMES for bind in _bound(spec, f"{work}/{name}", optional=True)),
         ]
     if spec.agent == "agy":
-        return [f"{agy_settings_source(spec.session_id)}:{agy_settings_target(spec.session_id)}"]
+        return _bound(spec, agy_settings_source(spec.session_id), f"{AGY_STATE_DIR}/{AGY_SETTINGS_TARGET}")
     return []
 
 
@@ -302,7 +333,7 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     """The complete unit environment (05 sections 4.3 and 10.3), sorted by name."""
     if spec.terminal:
         # a screen and a keyboard: it reaches the guest over its socket alone and authenticates with nothing
-        home = terminal_home(spec.session_id)
+        home = f"{shown_dir(spec)}/{TERMINAL_DIR}"
         return sorted([*SESSION_ENV, ("HOME", home), ("CODEX_HOME", home)])
     if not _TOKEN_RE.fullmatch(spec.token):
         raise UnitError("session token must be 16-256 b64u characters")
@@ -316,7 +347,7 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     for key, value in spec.model_env.items():
         if not value or not _ENV_VALUE_RE.fullmatch(value):
             raise UnitError(f"invalid value for {key}")
-    base = session_dir(spec.session_id)
+    base = shown_dir(spec)
     env = dict(FIXED_MODEL_ENV) if spec.agent == "claude" else {}
     env.update(spec.model_env)
     env.update(SESSION_ENV)
@@ -324,7 +355,7 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     if spec.agent == "claude":
         env.update(CLAUDE_CONFIG_DIR=f"{base}/home/.claude", ANTHROPIC_AUTH_TOKEN=spec.token)
     elif spec.agent == "codex":
-        env["CODEX_HOME"] = codex_home(spec.session_id)
+        env["CODEX_HOME"] = f"{base}/{CODEX_STATE_DIR}"
     else:
         # ADR-1027: API-key mode towards the gateway, the session token as the key; never a provider key
         env.update(GOOGLE_GEMINI_BASE_URL=AGY_GATEWAY, GEMINI_API_KEY=spec.token)
@@ -350,7 +381,7 @@ def properties(spec: SessionSpec) -> list[str]:
     if spec.kind not in RUNTIME_MAX:
         raise UnitError(f"unknown session kind {spec.kind!r}")
     user = user_name(spec.session_id)
-    base = session_dir(spec.session_id)
+    base = shown_dir(spec)
     props = [
         # Identity
         f"User={user}",
@@ -365,7 +396,8 @@ def properties(spec: SessionSpec) -> list[str]:
         "PrivateTmp=no",
         "TemporaryFileSystem=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=512M",
         f"TemporaryFileSystem={SESSIONS_ROOT}",
-        f"BindPaths={base}",
+        # the directory on disk, under its own name and under the shown one when that differs (`shown_dir`)
+        "BindPaths=" + " ".join(_bound(spec, session_dir(spec.session_id))),
         # Beyond 05 section 4.3 (ATS-03, ADR-045, EMPTY_RUN): only the own harness file is bound into the empty /run.
         EMPTY_RUN,
         "BindReadOnlyPaths=" + " ".join([*_read_only_binds(spec), harness_file(spec.session_id)]),
@@ -417,19 +449,20 @@ def properties(spec: SessionSpec) -> list[str]:
 
 def launcher_args(spec: SessionSpec) -> list[str]:
     """The launcher options of a session (05 section 4.3), without program; also the probe's second layer."""
+    base = shown_dir(spec)
     args = [
-        *["--session-dir", session_dir(spec.session_id), "--harness", harness_file(spec.session_id)],
+        *["--session-dir", base, "--harness", harness_file(spec.session_id)],
     ]
     if spec.terminal:
-        own = ["--session-read-only", "--rw", terminal_home(spec.session_id)]
+        own = ["--session-read-only", "--rw", f"{base}/{TERMINAL_DIR}"]
         return [*args, *own, "--exec", _path(spec.binary)]
     if spec.agent != "claude":
         # A piped program needs mutable runtime state, but no write access to its root-owned configuration source or
         # the session base; the third program's state lies below home/.
         args.append("--session-read-only")
-        writable = [f"{session_dir(spec.session_id)}/work", f"{session_dir(spec.session_id)}/home"]
+        writable = [f"{base}/work", f"{base}/home"]
         if spec.agent == "codex":
-            writable.append(codex_home(spec.session_id))
+            writable.append(f"{base}/{CODEX_STATE_DIR}")
         for path in writable:
             args += ["--rw", path]
     return [*args, "--exec", _path(spec.binary), "--connect", str(PLATFORM_PORT)]

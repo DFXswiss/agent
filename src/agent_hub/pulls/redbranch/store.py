@@ -254,12 +254,16 @@ def shown(light: Light, repairs: Mapping[UUID, Any], *, whole: bool = False) -> 
 
 # --- whether a repository is blocked ---
 
-_BLOCKED: LiteralString = (
-    "EXISTS (SELECT 1 FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL"
-    " AND b.name = ANY(%(blocking)s::text[])"
-    " AND (b.light_state = 'red' OR (b.light_state IS NULL AND b.ci = 'failure')))"
+_BLOCKS: LiteralString = (
+    "b.unlisted_at IS NULL AND b.name = ANY(%(blocking)s::text[])"
+    " AND (b.light_state = 'red' OR (b.light_state IS NULL AND b.ci = 'failure'))"
 )
 """A listed branch of `BLOCKING` is red: by the hub's verdict, by its CI only while there is none."""
+_BLOCKED: LiteralString = "EXISTS (SELECT 1 FROM hub.core_branch b WHERE b.repo_id = r.id AND " + _BLOCKS + ")"
+BLOCKERS: LiteralString = (
+    "SELECT b.repo_id, b.id, b.light_state IS NULL FROM hub.core_branch b"
+    " WHERE (%(repos)s::uuid[] IS NULL OR b.repo_id = ANY(%(repos)s::uuid[])) AND " + _BLOCKS
+)
 UNSETTLED: LiteralString = (
     "SELECT r.id FROM hub.core_repo r WHERE (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
     " AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
@@ -276,6 +280,16 @@ def unsettled(connection: Any, repos: Sequence[UUID] | None = None) -> list[UUID
     list has no listed branch, so it is free, also when it is listed again without any. It takes no lock."""
     asked = {"repos": None if repos is None else list(repos), "blocking": list(BLOCKING)}
     return [row[0] for row in connection.execute(UNSETTLED, asked).fetchall()]
+
+
+def blockers(connection: Any, repos: Sequence[UUID] | None = None) -> dict[UUID, dict[UUID, bool]]:
+    """The branches that block the repositories, of `repos` or of all, by the repository; each with whether its CI alone
+    says so, without a verdict. It takes no lock."""
+    asked = {"repos": None if repos is None else list(repos), "blocking": list(BLOCKING)}
+    found: dict[UUID, dict[UUID, bool]] = {}
+    for repo, branch, by_ci in connection.execute(BLOCKERS, asked).fetchall():
+        found.setdefault(repo, {})[branch] = by_ci
+    return found
 
 
 def hold(connection: Any, repo: UUID) -> bool:
