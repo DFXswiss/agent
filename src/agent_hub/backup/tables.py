@@ -954,6 +954,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"
     ),
+    "sign_in_place": (
+        "runtime state: the automatic sign-ins a device holds and the free memory decides about (05-runner.md section"
+        " 11.3); the device's next report writes the rows again"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"

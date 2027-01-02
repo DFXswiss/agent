@@ -5148,6 +5148,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - What measures that a kept work VM works no more.
   - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
   - How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
+  - What becomes of a credential a session itself put on the disk of a work VM, such as a released vault item or a login, when that VM is kept and stored.
 - **Bezug:** Keeps [Idee 27](#k-idee-27): a test VM is removed after its run, also after a failure, and the results stay.
   Changes [E-08](#e-08) for the lifetime of a work VM: it no longer stays stopped on its device after an idle time, it is deleted or, on an express order, stored centrally.
   Changes the sharpening of [E-67](#e-67) of 2026-12-12: the local files of a session are stored centrally, each once; git stays the holder of git data, and the central store keeps a reference and no second copy of what git holds.
@@ -5155,6 +5156,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Carries [Idee 39](#k-idee-39), [Idee 40](#k-idee-40) and [Idee 44](#k-idee-44) further: a session is restored with its local files and not only with its context.
   Carries [E-50](#e-50) further: the work of a session lies centrally as well and on no single device.
   Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
+  The sentence of [E-92](#e-92) that the hub stores no copy of code follows [E-67](#e-67) as changed here: it holds for the hub database, and the local files of a session lie in the central store.
 - **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
   The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
 

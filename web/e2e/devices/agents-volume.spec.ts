@@ -1,8 +1,9 @@
 // KOR-52 (ADR-095 section 5, E-02, E-19): the view by person stays small and usable with thousands of main agents of
 // one person and hundreds of people. On the page of every person (`/o/:org/people`, which "By person" of the
-// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time while
-// scrolling, with a bounded number in the DOM (the shared windowed list). An opened person shows ten agents and the way
-// to the page of all of them (`/o/:org/people/:person`), which pages them from the hub the same way. The user's own
+// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time, one
+// page after the other without scrolling, because the browser puts them in order by name (`useWholeList`), with a bounded
+// number in the DOM (the shared windowed list). An opened person shows ten agents and the way
+// to the page of all of them (`/o/:org/people/:person`), which pages them from the hub while scrolling. The user's own
 // 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
 // each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`); a time over its bound is
 // reported and fails no test (ADR-3753, `helpers/time-report.ts`).
@@ -92,7 +93,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
 
   const opened = Date.now();
   // the address of the view by person of before leads to the page of every person (Home shows no person since the
-  // situations moved to their sub-page): the shared windowed list, paged by the hub while scrolling
+  // situations moved to their sub-page): the shared windowed list
   await page.goto(`/o/${user.org}?by=person`);
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people$`));
@@ -100,7 +101,9 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const personRows = people.getByTestId('agents.person');
   await expect(personRows.first()).toBeVisible({ timeout: 60_000 });
   console.log(`KOR-52 ${label}: first page of people after ${Date.now() - opened} ms`);
-  expect(await number(people, 'total')).toBe(WINDOW);
+  // the order by name needs every person: the page reads the hub's further pages by itself, and shows a window of them
+  await expect.poll(() => number(people, 'total'), { timeout: 60_000 }).toBe(PEOPLE + 1);
+  expect(await personRows.count()).toBeLessThanOrEqual(2 * WINDOW);
 
   // the user's own row is first, with all agents counted; opened, it shows ten of them and the way to all
   const own = personRows.first();
@@ -128,14 +131,15 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await page.getByTestId('home.person.back').click();
   await expect(personRows.first()).toBeVisible({ timeout: 60_000 });
 
-  // hundreds of people: paged by the hub while scrolling, one window in the DOM, larger only by the rows the screen
-  // shows at once
-  for (let steps = 0; steps < 80 && (await number(people, 'total')) < PEOPLE + 1; steps += 1) {
+  // hundreds of people: one window in the DOM while scrolling, larger only by the rows the screen shows at once
+  const older = page.getByTestId('home.people.rows.older');
+  for (let steps = 0; steps < 80 && (await older.count()) > 0; steps += 1) {
     await scrollToListEnd(page.locator('body'), 'home.people.rows', 'older');
     await page.waitForTimeout(200);
     expect(await personRows.count()).toBeLessThanOrEqual(2 * WINDOW);
   }
-  expect(await number(people, 'total')).toBeGreaterThanOrEqual(PEOPLE + 1);
+  await expect(older).toHaveCount(0);
+  expect(await number(people, 'total')).toBe(PEOPLE + 1);
   // the window moved: "Jump to the newest" returns to the first rows, the user's own first
   await expect(page.getByTestId('home.people.rows.newer')).toBeAttached();
   await page.getByTestId('home.people.rows.newest').click();
