@@ -537,6 +537,7 @@ class _Vms:
         vms = object.__new__(WorkVms)
         vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
         vms.job_calls, vms.calls, vms.ending, vms.unsure = Counter(), Counter(), {}, {}
+        vms.marking = asyncio.Lock()
         vms.deps = SimpleNamespace(db=env.pool, log=self.logs.append)  # type: ignore[assignment]
 
         async def for_scope(_db: Any, *, task_id: str, session_id: str | None) -> Any:
@@ -952,6 +953,77 @@ def test_the_sessions_of_an_end_that_did_not_begin_may_start_jobs_again(
             assert await release(str(row.vm_id), [child]) == {child: False}
         # one that is `stopping` ends all the same
         assert work.vms.ending == ({child: row.task_id} if outcome == "unconfirmed" else {})
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_the_work_vms_keep_the_hold_before_anything_is_stopped(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    """ADR-093 addendum PR-5764: a daemon that restarts after the stop finds the hold on the rows of the work VMs. When
+    the store does not take it, nothing is stopped and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        marked: list[tuple[str, set[str], str]] = []
+
+        async def mark(_db: Any, task_id: str, session_ids: Any) -> None:
+            marked.append((task_id, set(session_ids), (await found.stored(child)).state))
+            if not written:
+                raise RuntimeError("store")
+
+        monkeypatch.setattr(records, "mark", mark)
+        release = found.controller.turns.release
+        if written:
+            assert await release(str(row.vm_id), [child]) == {child: True}
+        else:
+            with pytest.raises(RuntimeError, match="store"):
+                await release(str(row.vm_id), [child])
+            assert work.vms.ending == {}
+        assert marked == [(row.task_id, {child, grand}, "suspended")]
+        assert (await found.stored(child)).state == ("stopped" if written else "suspended")
+
+    run(rig, body)
+
+
+def test_a_job_below_a_child_reported_while_the_hold_is_written_keeps_the_child(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-093 addendum PR-5764: the hub's word on a job below the child on another device arrives while the rows of the
+    work VMs take the hold. Nothing is stopped, the parent is told nothing and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        told, release = found.ops.kit.session_env, found.controller.turns.release
+        work = _Vms(env, monkeypatch)
+        mark = records.mark
+
+        async def told_meanwhile(db: Any, task_id: str, session_ids: Any) -> None:
+            await mark(db, task_id, session_ids)
+            told.desired = {"sessions": [{"session_id": child, "jobs_below": True}]}
+
+        monkeypatch.setattr(records, "mark", told_meanwhile)
+        calls, pinged = len(controls(found)), len(found.pinged)
+        assert await release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert controls(found)[calls:] == []
+        assert len(found.pinged) == pinged
+        assert work.vms.ending == {}
+        assert any(f"release_kept child_session_id={child} vm_id={vm_id} reason=job" in line for line in found.lines)
+        assert not any(f"released child_session_id={child}" in line for line in found.lines)
+
+        monkeypatch.setattr(records, "mark", mark)
+        told.desired = {"sessions": [{"session_id": child}]}
+        assert await release(vm_id, [child]) == {child: True}
 
     run(rig, body)
 

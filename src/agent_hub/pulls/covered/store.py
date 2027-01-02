@@ -748,10 +748,17 @@ GitHub answered, and the refusal is none of that one (`write_refused`). The stat
 under the lock of the row."""
 FAILED: LiteralString = "UPDATE hub.covered_repo SET read_failure = %(code)s, due_at = %(due)s WHERE id = %(id)s"
 PAUSED: LiteralString = (
-    "UPDATE hub.covered_repo SET read_failure = CASE WHEN id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
-    " WHERE org_id = %(org)s AND state = 'covered' AND reconciled_at IS NULL"
-    " AND (id = ANY(%(held)s::uuid[])) <> (read_failure IS NOT DISTINCT FROM 'rate_limited')"
+    "WITH held AS MATERIALIZED (SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered'"
+    " AND c.reconciled_at IS NULL"
+    " AND (c.id = ANY(%(held)s::uuid[])) <> (c.read_failure IS NOT DISTINCT FROM 'rate_limited')"
+    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE OF c)'
+    " UPDATE hub.covered_repo u SET read_failure = CASE WHEN u.id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
+    " FROM held WHERE u.id = held.id"
 )
+"""The repositories of one organization whose mark of the budget changes, taken in the order of their names first and
+written then (`created.KEEP_REPO` says why by the bytes). An update alone takes the rows as it finds them: it could
+hold the row of a later name and wait for an earlier one, which a batch of the job `pulls.covered_repos` holds while
+it waits for the later one (`repos.note`). A row another writer changed meanwhile is looked at again under its lock."""
 
 
 def write_listed(

@@ -142,6 +142,30 @@ def test_a_refused_or_foreign_handshake_fails(answer: Callable[[str], bytes], st
     asyncio.run(main())
 
 
+def test_a_connection_starts_only_when_its_caller_still_wants_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller is asked after the TLS context is made and before the connection begins."""
+    steps = list[str]()
+
+    def start() -> None:
+        steps.append("start")
+        raise TimeoutError
+
+    async def opening(*_: Any, **_named: Any) -> Any:
+        steps.append("connection")
+        raise OSError
+
+    monkeypatch.setattr(ssl, "create_default_context", lambda: steps.append("context"))
+    monkeypatch.setattr(asyncio, "open_connection", opening)
+
+    async def main() -> None:
+        with pytest.raises(TimeoutError):
+            async with connect("wss://127.0.0.1/x", {}, start=start):
+                pass
+
+    asyncio.run(main())
+    assert steps == ["context", "start"]
+
+
 def test_only_websocket_addresses_are_opened() -> None:
     async def main() -> None:
         with pytest.raises(ValueError, match="ws:// or wss://"):

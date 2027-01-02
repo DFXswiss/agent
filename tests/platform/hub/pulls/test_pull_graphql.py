@@ -1225,6 +1225,70 @@ def test_a_failed_run_of_no_workflow_is_awaited_beside_a_newer_one_nobody_named(
     assert reader._left(awaited, [passed[0]], frozenset({22})) == awaited, "a run of a workflow does not replace it"
 
 
+@pytest.mark.parametrize("unfinished", [False, True], ids=["passed", "unfinished_first"])
+def test_a_pass_is_awaited_where_an_answer_lists_no_check(unfinished: bool) -> None:
+    """Review 1 of #5614: beside the red status of a heavy check an answer listed no run of a head whose runs had all
+    passed. Only a failure was awaited then, so the CI stayed `none`."""
+    found = reader.Reader(None)
+    passed = (run_of(22, "CI", "success", ended=2), False)
+    try:
+        model = Model([passed])
+        model.remember(found)
+        for answer in ([(run_of(22, "CI", None), False)], []) if unfinished else ([],):
+            model.answer(answer)
+            model.read()
+            model.remember(found)
+        model.rows = {}
+        assert model.ci == "none"
+        assert found.answers[KEY].awaited == {row_of(passed[0])}
+        model.answer([passed])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+CI_21, CI_22 = run_of(21, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
+NONE_21, NONE_22 = run_of(21, "", "success", ended=1), run_of(22, "", "failure", ended=2)
+NIGHTLY_23, UNNAMED_23 = run_of(23, "Nightly", "success", ended=3), run_of(23, "", "success", ended=3)
+CI_23 = run_of(23, "CI", "success", ended=3)
+
+
+@pytest.mark.parametrize(
+    ("answered", "delivered", "outdated", "right"),
+    [
+        ([CI_21], [NONE_22], [CI_21, NIGHTLY_23], [CI_22, NIGHTLY_23]),
+        ([CI_22], [UNNAMED_23], [CI_21], [CI_22, NIGHTLY_23]),
+        ([CI_22, UNNAMED_23], [], [NONE_21], [CI_22, UNNAMED_23]),
+        ([NONE_22], [], [CI_23], [NONE_22, CI_23]),
+    ],
+    ids=["unnamed_beside_another", "named_before_an_unnamed", "named_before_none", "none_before_a_named"],
+)
+def test_a_failed_run_is_awaited_unless_one_rule_says_it_is_replaced(
+    answered: list[Check], delivered: list[Check], outdated: list[Check], right: list[Check]
+) -> None:
+    """Reviews 1 of #5614: any newer run of the name hid a failed one an answer left out where either had no workflow,
+    but it did not settle the failed one (`_settles`), so the CI stayed green for good."""
+    found = reader.Reader(None)
+    try:
+        model = Model([(check, False) for check in answered])
+        model.remember(found)
+        model.write(delivered)
+        model.answer([(check, False) for check in outdated])
+        model.read()
+        model.remember(found)
+        assert model.ci == "success"
+        assert 22 in {run.github_id for run in found.answers[KEY].awaited}
+        model.answer([(check, False) for check in right])
+        model.reads(found)
+        assert model.ci == "failure"
+        assert not found.answers[KEY].awaited
+        assert not model.reconcile(found)
+    finally:
+        found.loop.close()
+
+
 @pytest.mark.parametrize("last", ["failure", "success"])
 def test_a_result_another_reader_read_is_known_from_the_rows(last: str) -> None:
     """Review 2 of #5296: each of the hub's two readers remembers its own answers. This one never read the last result
@@ -1379,8 +1443,8 @@ def test_a_green_ci_is_read_again_only_for_a_failed_run_an_outdated_answer_took_
     again = frozenset({row_of(passed)})
     assert taken_back(run_of(21, "CI", "failure", ended=1), known=again) == [row_of(passed)]
     assert not taken_back(run_of(21, "CI", "failure", "lint", ended=1), known=again), "a pass left out changes no CI"
-    both = known | {row_of(run_of(23, "CI", "success", ended=3))}
-    assert not taken_back(known=both), "the known newer run replaced it"
+    newer = row_of(run_of(23, "CI", "success", ended=3))
+    assert taken_back(known=known | {newer}) == [newer], "the known newer run replaced it, and no check is listed"
     found = reader.Reader(None)
     green = stored(ci="success")
     try:
