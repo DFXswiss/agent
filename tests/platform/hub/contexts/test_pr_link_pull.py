@@ -75,11 +75,11 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
-    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), frozenset()
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), ()
     linked.TOLD.take()
     yield
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
-    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), frozenset()
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), ()
     linked.TOLD.take()
 
 
@@ -2781,7 +2781,7 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     def told() -> tuple[Any, ...]:
         clock[0] += github_access.INSTALLED_SECONDS
         ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
-        linked.installation_told(frozenset())
+        linked.installation_told(())
         job(ops, GitHub(), scope)
         return tuple(ops.desk.rows("SELECT repos, read_only, writable FROM hub.installation_reach")[0])
 
@@ -2798,7 +2798,7 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     assert told() == (both, [], both)
 
 
-@pytest.mark.parametrize("told", ["never", "before", "right behind", "of another account"])
+@pytest.mark.parametrize("told", ["never", "before", "right behind", "of another account", "of its return"])
 def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
     ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, told: str
 ) -> None:
@@ -2827,8 +2827,8 @@ def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
         assert set(lines) <= {linked.UNTOLD % (ops.scene.org, 1)}
         return len(lines)
 
-    def suspended(name: str) -> None:
-        linked.installation_told(frozenset({("right", name), ("name", name)}))
+    def suspended(name: str, way: str = "lost") -> None:
+        linked.installation_told((("right", way, name), ("name", way, name)))
 
     assert timed() == 0
     ended[0] = account
@@ -2836,10 +2836,12 @@ def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
         suspended(account)
     if told == "of another account":
         suspended("another-org")
+    if told == "of its return":
+        suspended(account, "gained")
     assert timed() == 0  # judged by the next pass
     if told == "right behind":
         suspended(account)
-    missed = 1 if told in {"never", "of another account"} else 0
+    missed = 1 if told in {"never", "of another account", "of its return"} else 0
     assert [timed(), timed()] == [missed, missed]
     ended[0] = None
     assert [timed(), timed(), timed()] == [missed, missed + 1, missed + 1]
@@ -2879,7 +2881,7 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
     ):
         ops.hub.clock.advance(1)
         if told:
-            linked.installation_told(frozenset({("right", NAME.partition("/")[0])}))
+            linked.installation_told((("right", "gained", NAME.partition("/")[0]),))
         job(ops, GitHub(), scope)
         assert (ops.desk.rows(kept), renewed) == (expected, asked)
     assert linked.TOLD.take() is None
@@ -2958,12 +2960,12 @@ def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
     assert timed() == []
     if change == "a right":
         answers[NAME] = replace(fact, writes=True)
-        tells = frozenset({("right", NAME.partition("/")[0])})
+        tells = ("right", "gained", NAME.partition("/")[0])
     else:
         answers["example-org/more"] = fact
-        tells = frozenset({("name", "example-org/more")})
+        tells = ("name", "gained", "example-org/more")
     if told.startswith("before"):
-        linked.installation_told(tells)
+        linked.installation_told((tells,))
     if told == "before an answer that lacks some":
         partial[0] = True
         assert timed() == []
@@ -2972,7 +2974,7 @@ def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
     rows = ops.desk.rows("SELECT repos, writable FROM hub.installation_reach")
     assert rows == [([NAME], [NAME]) if change == "a right" else (sorted([NAME, "example-org/more"]), [])]
     if told == "right behind":
-        linked.installation_told(tells)
+        linked.installation_told((tells,))
     expected = [linked.UNTOLD % (ops.scene.org, 1)] if told == "never" else []
     assert timed() == expected
     assert timed() == expected
@@ -2982,15 +2984,22 @@ def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
 @pytest.mark.parametrize(
     "tells",
     [
-        frozenset({("right", "another-org"), ("name", "another-org")}),
-        frozenset({("name", NAME.partition("/")[0])}),
-        frozenset({("name", "example-org/more")}),
-        frozenset(),
+        (("right", "gained", "another-org"), ("name", "gained", "another-org")),
+        (("name", "gained", NAME.partition("/")[0]),),
+        (("name", "gained", "example-org/more"),),
+        (("right", "lost", NAME.partition("/")[0]),),
+        (),
     ],
-    ids=["another account", "the names of the account", "another repository", "an action the hub does not know"],
+    ids=[
+        "another account",
+        "the names of the account",
+        "another repository",
+        "the opposite",
+        "an action the hub does not know",
+    ],
 )
 def test_a_delivery_about_something_else_hides_no_missed_change(
-    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, tells: frozenset[tuple[str, str]], when: str
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, tells: tuple[linked.Change, ...], when: str
 ) -> None:
     """Review 2 of #5535 (KONZEPT E-105 point 6): GitHub's delivery of an accepted right is lost and the timed ask finds
     it; a delivery about something else, before that ask or right behind it, is no word of it. Red before: any delivery
@@ -3023,6 +3032,85 @@ def test_a_delivery_about_something_else_hides_no_missed_change(
     assert len(timed()) == 1
 
 
+@pytest.mark.parametrize("way", ["gained", "lost"])
+@pytest.mark.parametrize(
+    ("what", "whom"),
+    [("name", "example-org/more"), ("name", "example-org"), ("right", "example-org")],
+    ids=["a repository", "the repositories of the account", "the right of the account"],
+)
+@pytest.mark.parametrize(
+    ("order", "missed"),
+    [
+        ("read", 1),
+        ("same read", 0),
+        ("read same", 0),
+        ("other read", 1),
+        ("read other", 1),
+        ("same other read", 1),
+        ("other same read", 0),
+        ("same read other", 0),
+        ("other read same", 0),
+        ("read same other", 0),
+        ("read other same", 0),
+    ],
+)
+def test_every_order_of_both_ways_and_the_timed_ask(
+    ops: Ops,
+    core_org: CoreOrg,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    order: str,
+    missed: int,
+    what: str,
+    whom: str,
+    way: str,
+) -> None:
+    """Review 2 of #5698 (KONZEPT E-105 point 6): the timed ask (`read`) finds a change; the delivery of the `same` way
+    and one of the `other` way, as `added` for `removed`, come before it, right behind it or never. The change is logged
+    unless the last delivery before the ask, or any right behind it, tells of its very way. What an `other` one right
+    behind tells of may have happened after the ask, which the next answer then shows, or long before: neither is logged
+    a second time. Red before: `other` took the warning away."""
+    core_org(ops.scene.org)
+    more = "example-org/more"
+    there = [way == "lost"]
+    clock = [0.0]
+
+    def reach() -> tuple[Any, ...]:
+        facts = {NAME: RepositoryFacts(1, False, False, "main", writes=True)}
+        if what == "right" or there[0]:
+            facts[more] = RepositoryFacts(2, False, False, "main", writes=there[0])
+        return frozenset(facts), False, facts
+
+    scope = github_access.Scope(ops.scene.org, reach=reach, clock=lambda: clock[0], wall=wall_of(ops))
+
+    def timed() -> int:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        lines = [record.getMessage() for record in caplog.records if "event path" in record.getMessage()]
+        assert set(lines) <= {linked.UNTOLD % (ops.scene.org, 1)}
+        return len(lines)
+
+    opposite = {"gained": "lost", "lost": "gained"}[way]
+    before, _, behind = order.partition("read")
+    assert timed() == 0
+    logged = 0
+    for returns in [False, True] if "other" in behind else [False]:
+        there[0] = way == "lost"
+        linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), ()
+        assert timed() == logged
+        there[0] = way == "gained"
+        for name in before.split():
+            linked.installation_told(((what, way if name == "same" else opposite, whom),))
+        assert timed() == logged  # judged by the next pass
+        for name in behind.split():
+            linked.installation_told(((what, way if name == "same" else opposite, whom),))
+        if returns:
+            there[0] = way == "lost"
+        logged += missed
+        assert [timed(), timed(), timed()] == [logged] * 3
+
+
 def test_a_delivery_at_any_moment_of_a_pass_is_asked_for(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of #5535: a delivery arrives before any line of `_keep`, each once, and GitHub is asked anew after it,
     by this pass or the next. Red before: one between the look at the flag and its clearing was lost, and both passes
@@ -3051,7 +3139,7 @@ def test_a_delivery_at_any_moment_of_a_pass_is_asked_for(ops: Ops, core_org: Cor
         def line(frame: Any, event: str, _argument: Any) -> Any:
             if event == "line" and frame.f_lineno == moment and moment not in heard:
                 heard[moment] = len(asked)
-                linked.installation_told(frozenset())
+                linked.installation_told(())
             return line
 
         return lambda frame, _event, _argument: line if frame.f_code is code else None

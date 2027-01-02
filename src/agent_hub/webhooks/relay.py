@@ -129,7 +129,7 @@ class Step:
     named: tuple[str, str | None, str | None] | None = None
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
-    installation: frozenset[tuple[str, str]] | None = None
+    installation: tuple[tuple[str, str, str], ...] | None = None
     """What it tells of an installation of the App (`deliveries.installation_tells`), None for a delivery of no event of
     `deliveries.INSTALLATION_EVENTS`; also of one that is not `trusted`: it only has the hub ask GitHub itself
     (`agent_hub.pulls.linked.installation_told`)."""
