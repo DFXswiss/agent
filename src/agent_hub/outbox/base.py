@@ -117,7 +117,8 @@ class TurnFirst(Exception):
 @dataclass
 class Owed:
     """A task whose derivation applied session transitions of a part left for later (`PushContext.owed`): the one state
-    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`).
+    all of them reported (`working` is reported by one alone), and what each of them has to send
+    (`agent_hub.sessions.taskstate.settle_all`, `recorded`).
     `turn`: the session whose turn ended with the last of them, None once anything of the task followed it, another
     transition or a step of an operation: only the derivation right after the end of its turn books a task without the
     device's proof (`turns_ended`, ADR-4681 section 8)."""
