@@ -40,10 +40,14 @@ names the state of every open session: one it names further on than the hub read
 and the hub does not hold (`watchdog.unheard`). The job keeps when it first saw that, and the time since then is a
 delay the report has at least; the larger of the two delays counts. A device that has nothing to report names its
 sessions as the hub reads them, so its silence is no delay. Neither is a report the hub refused: a later sample of the
-device came through the same outbox (`watchdog.Unheard.waits`). A new hub process begins to look anew, so it finds such
-a device `BEHIND_SECONDS` after its first measurement; so does the count of a device a measurement did not find
-connected. Such a device is never left out for it: like every delayed one it comes last, and takes the work when no
-other device can.
+device came through the same outbox (`watchdog.Unheard.waits`); when the outbox stands still after such a sample, the
+time counts from the first heartbeat after it that names the session further on. A new hub process begins to look
+anew, from what the heartbeats hold then: the newest frame that names a session further on, or the last one that named
+it `working`, which may be up to two hours old. So it finds such a device `BEHIND_SECONDS` after its first measurement
+at the latest, and at once where the last frame that named a session `working` is that old and the hub holds no
+report since. A device a measurement does not find connected keeps its count for the next one that does
+(`watchdog.UNHEARD_KEPT_SECONDS`), and counts for nothing meanwhile. Such a device is never left out for it: like
+every delayed one it comes last, and takes the work when no other device can.
 
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in
 the hub process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a
