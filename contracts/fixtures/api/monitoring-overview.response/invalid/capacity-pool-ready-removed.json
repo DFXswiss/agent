@@ -87,7 +87,7 @@
         "cost_basis": "provider",
         "context_used_tokens": 1500,
         "context_window_tokens": 128000,
-        "last_provider": "DeepSeek",
+        "last_provider": "Example Provider",
         "updated_at": "2026-11-21T12:00:05.250Z"
       },
       "context_share": 0.01171875

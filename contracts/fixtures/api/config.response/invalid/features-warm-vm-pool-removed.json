@@ -25,17 +25,17 @@
   },
   "models": {
     "platform": [
-      "deepseek/deepseek-v4.1-flash-1017"
+      "example-provider/example-model-1"
     ],
     "api_key": [
-      "claude-sonnet-4-5"
+      "example-model-2"
     ],
     "subscription": [
-      "claude-sonnet-4-5"
+      "example-model-2"
     ]
   },
   "defaults": {
-    "platform": "deepseek/deepseek-v4.1-flash-1017"
+    "platform": "example-provider/example-model-1"
   },
   "features": {
     "work_management": true,
