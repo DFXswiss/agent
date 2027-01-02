@@ -101,7 +101,8 @@ DEPLOYMENT = re.compile(
 )
 """What the ID or the name of a job that carries out a deployment, or an action it uses, names."""
 DEPLOYING = re.compile(
-    r"\bdocker (?:buildx |image )?push\b|\bdocker (?:buildx )?build\b.*--push\b|\bkubectl (?:apply|set|rollout restart)\b"
+    r"\bdocker (?:buildx |image )?push\b|\bdocker (?:buildx )?build\b.*--push\b"
+    r"|\bkubectl (?:apply|set|rollout restart)\b"
     r"|\bdocker buildx imagetools create\b|\bhelm upgrade\b|\bwrangler\b.*\bdeploy\b|\bfastlane\b|\bmake [\w-]*deploy"
     r"|\b(?:npm|pnpm|yarn)(?: run| -\S+)* (?:publish|deploy)\b"
 )
@@ -291,7 +292,7 @@ def has_checks(name: str, job: Json, files: dict[str, Json]) -> bool:
 
 
 def does_deploy(job: Json) -> bool:
-    """Whether an action or a command of the job deploys; the name of a step proves nothing, and a dry run is a check."""
+    """Whether an action or a command of the job deploys. The name of a step proves nothing; a dry run is a check."""
     return any(deploying_action(step) for step in job.get("steps") or []) or any(
         DEPLOYING.search(line) and "--dry-run" not in line for line in commands(job)
     )
@@ -774,9 +775,9 @@ def measured(
     deploy: list[str],
     others: bool = True,
 ) -> Json:
-    """The cell of a row and a column from the newest successful runs. A part no run did is left out. Without any run the
-    checks stay `not measured`, and so does a deployment where the cell already had one or the workflow does nothing
-    else: a workflow that deploys from one branch shows none on the others."""
+    """The cell of a row and a column from the newest successful runs. A part no run did is left out. Without any run
+    the checks stay `not measured`, and so does a deployment where the cell already had one or the workflow does
+    nothing else: a workflow that deploys from one branch shows none on the others."""
     runs: list[Json] = []
     for file in row["files"]:
         for query in queries(row, column, release):

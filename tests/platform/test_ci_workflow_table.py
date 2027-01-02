@@ -488,9 +488,7 @@ def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() ->
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     m.write(repo, record(PR={"mean": "4.0"}, develop={"mean": "2.9"}))
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 0
-    (repo / ".github" / "workflows" / "check.yml").write_text(
-        "on: {push: {branches: [develop]}}\njobs: {test: {}}\n"
-    )
+    (repo / ".github" / "workflows" / "check.yml").write_text("on: {push: {branches: [develop]}}\njobs: {test: {}}\n")
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 1
     assert "::error title=CI workflow table::check, PR: 4.0 min, at most 3 min" in capsys.readouterr().out
     # without the history the change is not judged, but a wrong table still fails
