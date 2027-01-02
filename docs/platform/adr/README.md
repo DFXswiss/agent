@@ -38,3 +38,7 @@ Limits of a session or subagent without full access are not affected.
 Rule [E-109](../KONZEPT.md#e-109) (2027-01-02, [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md)) amends every ADR that lets an agent rest after its job, suspends or resumes a session, ties a follow-up to the VM of a resting session, or keeps something of an ended agent on a device.
 Such a passage describes the built state until the step of ADR-5806 that changes it is merged, and it is no permission for new code to let an agent rest.
 The ADRs that state the old rule themselves carry an amendment of 2027-01-02.
+
+Rule [E-112](../KONZEPT.md#e-112) (2027-01-02, [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)) amends every ADR that keeps a stopped VM or its disk on a device, lets a work VM outlive its work without an express order, or lets the local files of a session be lost with its VM.
+Such a passage describes the built state until the step of ADR-5898 that changes it is merged, and it is no permission for new code to keep something of a VM on a device.
+ADR-059, ADR-072, ADR-111 and ADR-5806 carry an amendment of 2027-01-02.

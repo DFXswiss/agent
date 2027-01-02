@@ -3,7 +3,8 @@
 // (E-101). A colour holds until the item's `stale_at`: from then on the item is grey here as in the hub's answer
 // (`colourAt`), so a page that stays open never shows old data green. The end of a colour is counted from the moment the
 // answer was asked for, by the hub's own clock at the answer (`as_of`): a colour never holds too long, whatever this
-// browser's clock says. The time of a measurement is shown, so it stays exactly the hub's.
+// browser's clock says. The time of a measurement is shown, so it stays exactly the hub's, and its age counts on the hub's
+// clock as well (`clockAhead`).
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -83,6 +84,8 @@ export interface OperationsItem {
   readonly measuredAt: number | null;
   /** Until when the colour holds, on this browser's clock (Unix ms). */
   readonly staleAt: number | null;
+  /** How far the hub's clock was ahead of this browser's when the hub answered (ms): an age counts on the hub's. */
+  readonly clockAhead: number;
 }
 
 export const isAlerting = ({ kind }: { readonly kind: string }): boolean => ALERT_KINDS.includes(kind);
@@ -153,7 +156,7 @@ function itemOf(value: unknown, offset: number): OperationsItem {
   const staleAt = value.stale_at === null ? null : timeOf(value.stale_at) + offset;
   // a colour without an end would hold for good
   const colour = staleAt === null ? 'grey' : (value.colour as Colour);
-  return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt };
+  return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt, clockAhead: -offset };
 }
 
 function summaryOf(value: unknown, offset: number): OperationsSummary | null {
