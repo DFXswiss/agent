@@ -2767,6 +2767,39 @@ def test_an_answer_that_may_lack_repositories_is_kept_as_one(ops: Ops, core_org:
         ops.hub.clock.advance(1000)
 
 
+@pytest.mark.parametrize("told_here", [True, False], ids=["told here", "told to another process"])
+def test_a_renamed_account_is_in_doubt_by_its_new_name_too(ops: Ops, core_org: CoreOrg, *, told_here: bool) -> None:
+    """Review 2 of #5708: the account of a further installation is renamed, and GitHub does not confirm the
+    installation. Red before: only the old name was in doubt, so a branch of the new one went to a fork. The next full
+    answer ends it."""
+    core_org(ops.scene.org)
+    clock, lacking = [0.0], [frozenset({"old-org"})]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset({NAME}), bool(lacking[0]), {}, lacking[0]),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+        renew=lambda: True,
+    )
+
+    def owners() -> Any:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return ops.desk.rows("SELECT partial_owners FROM hub.installation_reach")[0][0]
+
+    assert owners() == ["old-org"]
+    renamed = (("name", "lost", "old-org"), ("name", "gained", "new-org"))
+    another = (("name", "lost", "sure-org"), ("name", "gained", "surer-org"))  # its installation is verified
+    linked.installation_told((*another, *renamed) if told_here else (linked.UNSAID,))
+    expected = ["new-org", "old-org"] if told_here else ["", "old-org"]
+    assert [owners(), owners()] == [expected] * 2
+    lacking[0] = frozenset()
+    assert owners() is None
+    lacking[0] = frozenset({"old-org"})
+    assert owners() == ["old-org"]
+
+
 def test_the_end_of_an_installation_ends_an_earlier_doubt(ops: Ops, core_org: CoreOrg) -> None:
     """Review 1 of #5708: GitHub did not confirm an installation, and then says that it ended. Red before: the doubt
     stayed, so every write was refused until the App was back instead of going to the fork."""

@@ -445,10 +445,16 @@ class Scope:
         With `anew`, because GitHub told of a change of an installation, it asks at once, after the installations were
         verified again (`renew`): the permissions in force may be older than the change. False only when GitHub gave no
         definite answer to that, so the caller asks anew at its next pass; that the installation is removed or suspended
-        is one (`Answer.ended`), and the names and facts of the last answer stay as after a failure."""
+        is one (`Answer.ended`), and the names and facts of the last answer stay as after a failure. Once the renewal
+        says so, nothing more is asked: a failure of GitHub right behind it would take that word back (Review 2 of
+        #5708)."""
         sourced = self._source is not None or self._reach is not None
         verified = not anew or self._renew is None or self._renew()
         now = self._clock()
+        ended = self._ended() if sourced and anew and verified and self._ended is not None else None
+        if ended is not None:
+            self._publish(self._number(), now, None, ended=ended)
+            return True
         if sourced and (anew or self._due(now)):
             asked, began = self._number(), self._wall()
             found = self._ask()

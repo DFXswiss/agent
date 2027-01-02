@@ -1323,6 +1323,43 @@ def test_a_renewal_without_an_answer_leaves_every_installation_in_doubt(world: W
     assert (found.partial, found.lacking) == (False, frozenset())
 
 
+def test_an_installation_only_an_unread_list_names_is_in_doubt(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #5708: the organization named none, then names one, and the list cannot be read when GitHub's
+    delivery about it has the hub ask. Red before: none was open, so the answer counted as complete and was not asked
+    again."""
+    world.named = ()
+    made = _verified(world, key)
+    assert not made.further_pending()
+    world.named = (GIFTS,)
+    world.failing.append("database")
+    assert made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert (GIFT in found.repos, found.partial, found.lacking) == (False, True, frozenset({""}))
+    world.failing.clear()
+    found = made.reach_answer()
+    assert found is not None
+    assert (GIFT in found.repos, found.partial, found.lacking) == (True, False, frozenset())
+
+
+def test_a_suspension_outlives_a_failure_right_behind_it(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #5708: GitHub says that the installation is suspended, and fails at the very next request. Red
+    before: the ask verified it a second time and lost the word, so the rights stayed."""
+    made = _verified(world, key)
+
+    def renew() -> bool:
+        found = made.renew()
+        world.own.installation_status = 500
+        return found
+
+    scope = Scope(TENANT, reach=made.reach_answer, renew=renew, ended=made.ended, clock=lambda: 0.0)
+    world.own.installation["suspended_at"] = "2027-01-02T00:00:00Z"
+    assert scope.refresh_installed(anew=True)
+    assert scope.answered().ended == "dfxswiss"
+    assert scope.refresh_installed(anew=True) is False  # a failure alone still says nothing
+    assert scope.answered().ended is None
+
+
 def test_an_open_installation_never_verified_has_no_account_to_name(world: World, key: rsa.RSAPrivateKey) -> None:
     world.failing.append("gifts")
     made = _provider(world, key)

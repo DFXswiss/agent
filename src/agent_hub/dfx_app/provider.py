@@ -572,6 +572,9 @@ class DfxAppProvider:
     _own_open = False
     """GitHub gave no definite answer when the provider's own installation was to be verified again after it told of a
     change (`renew`): the permissions in force may be older than that change."""
+    _further_unread = False
+    """The organization's list of further installations could not be read since the last one in force (`_open_named`):
+    it may name one that list does not."""
 
     def __init__(
         self,
@@ -943,7 +946,7 @@ class DfxAppProvider:
             # the other installations act only under the organization's binding of the App: they end with it
             self._head, self._head_refusal = None, code
             self._further = {}
-            self._further_open, self._own_open = None, False
+            self._further_open, self._own_open, self._further_unread = None, False, False
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -1260,17 +1263,19 @@ class DfxAppProvider:
         """Under the lock: the accounts, in lower case, of whose repositories and rights the provider may hold an older
         word of GitHub: that of its own installation after a renewal without an answer (`_own_open`), and those of the
         further ones that are open (`further_pending`). The empty name stands for an account whose login is not known,
-        as its installation was never verified."""
+        as its installation was never verified or only a list nobody could read names it (`_further_unread`)."""
         found = {self._account.login.lower()} if self._own_open and self._account is not None else set[str]()
         if self.further_pending():
             kept = [self._further.get(installation_id) for installation_id in self._further_open or ()]
             found.update("" if item is None else item.account.login.lower() for item in kept)
-            if self._further_open is None:
+            if self._further_open is None or self._further_unread:
                 found.add("")
         return frozenset(found)
 
     def _open_named(self) -> None:
-        """Under the lock: every further installation of the list in force is open until its next check."""
+        """Under the lock: every further installation of the list in force is open until its next check, and whether
+        there are others is not known until the list is read again (Review 2 of #5708)."""
+        self._further_unread = True
         if self._further_open is not None:
             self._further_open |= frozenset(self._further_named)
 
@@ -1445,10 +1450,10 @@ class DfxAppProvider:
 
     def further_pending(self) -> bool:
         """Whether a further installation the organization named, or some of its repositories, may be missing from
-        `installed_repositories`: its last check has no definite answer (`TRANSIENT`), or two checks at once left it
-        open (`_take_further`), from memory."""
+        `installed_repositories`: its last check has no definite answer (`TRANSIENT`), two checks at once left it open
+        (`_take_further`), or the list that may name it could not be read (`_further_unread`), from memory."""
         still = self._further_open  # read once: another thread may replace it meanwhile
-        return self._further_binding is not None and (still is None or bool(still))
+        return self._further_binding is not None and (still is None or bool(still) or self._further_unread)
 
     def _current_further(self, installation_id: int) -> Further:
         """The verified further installation, while its verification is at most `VERIFY_SECONDS` old; an older one is
@@ -1488,6 +1493,7 @@ class DfxAppProvider:
                 refusals = self._refusals
                 # one named before keeps its result, a new name or account has none yet
                 before, still = self._further_named, self._further_open
+                self._further_unread = False
                 self._further_open = frozenset(
                     named
                     for named, account_id in wanted.items()

@@ -190,8 +190,9 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
@@ -1451,6 +1452,24 @@ def _unanswered(owed: tuple[Change, ...], changes: frozenset[Change]) -> tuple[C
     return tuple(one for one in owed if not any(_about(one, change) for change in changes))
 
 
+RENAMED = ((deliveries.NAME, deliveries.LOST), (deliveries.NAME, deliveries.GAINED))
+"""How a renaming is told (`deliveries.installation_tells`): the old name went, and right behind it the new one came."""
+
+
+def _in_doubt(answer: github_access.Answer, owed: tuple[Change, ...]) -> github_access.Answer:
+    """The answer with the new name of every account it is in doubt of by its old one: GitHub told of the renaming, and
+    the installation there is not verified since, so the answer knows neither the name nor its repositories (Review 2 of
+    #5708). Where another process was told (`UNSAID`), the name is not known here either (the empty one)."""
+    if not answer.partial or answer.lacking is None:
+        return answer
+    lacking = set(answer.lacking) | ({""} if UNSAID in owed else set())
+    for lost, gained in pairwise(owed):
+        ways = (lost[:2], gained[:2])
+        if ways == RENAMED and lost[2] in lacking and "/" not in gained[2]:
+            lacking.add(gained[2])
+    return replace(answer, lacking=frozenset(lacking))
+
+
 def _ended(known: dict[str, bool | None], account: str) -> dict[str, bool | None]:
     """What is known once GitHub said that the installation of `account` ended: it writes none of its repositories."""
     lost = [name for name, writes in known.items() if writes and name.partition("/")[0] == account]
@@ -1486,7 +1505,7 @@ def _keep(context: Any, scope: github_access.Scope) -> None:
     if counts == STATE.kept:
         return
     with transaction(context.pool) as connection:
-        keep_installed(connection, scope.org_id, answer)
+        keep_installed(connection, scope.org_id, _in_doubt(answer, STATE.owed))
     if answer.answers > STATE.kept[0] and not answer.partial:
         said = _said(answer)
         changes = frozenset[Change]() if STATE.known is None else _changed(STATE.known, said)
