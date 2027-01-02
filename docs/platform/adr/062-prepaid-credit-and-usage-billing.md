@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-11-23)
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a price list may price runtime per package and hour (`runtime.per_package_hour`, packages = the cores of the VM; the dedicated Mac at `mac_packages` × `per_package_hour`, the price of 12 packages); lists priced per size name stay valid for stored history; the list of 2026-12-14 is not in force.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): section 6: the credit pause no longer suspends a main session.
+The session is ended with its final archive, and the hub orders the continuation once the organization is no longer exhausted (step 9 of ADR-5806).
 
 - [KONZEPT](../KONZEPT.md): [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -115,15 +117,33 @@ device can therefore neither cause nor avoid a charge.
   Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: before a combined item in conflict gets another number, the runner asks in turn with its first tick and with itself, each only compared.
   `replayed` from a hub whose position is the item settles it, because that receipt is always there.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
-  After three conflicts the same time holds for the hub's position, which the new number follows.
-  For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed or was refused and none was sent more than 10 s after the answer before.
+  After three conflicts, and after the one conflict of any other item, the same time holds for the hub's position, which the new number follows.
+  No number of slower answers decides instead: the hub may have been restored between any two of them, and how many would be enough is a policy the runner must not have (ADR-820 section 3).
+  The runner goes on asking until three come in time, and the alert on the outbox's backlog shows that it waits.
   A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
   This holds for a restore before the decision: when the hub is restored to before the item only after the item got its new number, and then stores it from such a late push under the old one, it is charged twice.
-  A request held through the restore comes back late instead of failing, so the first answer that comes more than 10 s after the one before, also the one with the hub's position, starts the count anew.
-  The exception is a hub that had already needed more than 10 s for an answer about this item and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
-  When all three are `replayed`, the receipt was deleted: an item in conflict that was written less than half an hour ago cannot be the one it belonged to, as long as the hub's clock was right, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
-  The same questions follow when a conflict of several items is narrowed, also by a later process, and a young combined one of them is `replayed` without a receipt.
-  The exception is an older item there, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
+  The same holds for a divided item whose first tick was acknowledged: when the hub is then restored to before the item and stores the combined one from such a late push, the other ticks, which follow as items of their own, are charged twice.
+  A request held through the restore comes back late instead of failing, so an answer that comes too late, also the one with the hub's position, proves nothing.
+  While only the hub's position is missing, the runner goes on asking as well.
+  When all three are `replayed`, the receipt was deleted, and an item in conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  Its age proves nothing: a hub whose clock was set forward for a while deletes the receipt of an item it charged minutes ago, so an item never gets a new number because a receipt is missing.
+  The same holds for the other items stored by then, as far as the hub's position reaches: the log names all of them, and each one without a receipt counts as acknowledged.
+  The runner settles them before it stops: each keeps its number, and only one under whose number the hub proves to have a foreign item moves, behind the position the hub had when the conflict was found.
+  With it move the later items whose order counts and that the hub, by its position, does not have: reports behind a report, and the running time of Macs behind that of a Mac, whose first item starts a booking or its minimum time; all other running time and usage never moves with another item.
+  The hub's position that ends this must come in time as well.
+  Nothing behind that position is sent before the stop, except the steps of a start that go ahead of the outbox (ADR-048): they carry no running time, and the hub stores them under no number.
+  So a hub that is not beyond it has no item under a second number, whatever commits the store lost, and after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
+  When the hub is restored to before that position in between, the items go again from there under their own numbers, and a number without an item gets an audit that names it as lost, a bounded part of them in one commit, so that no moved item ever takes it.
+  Those that have to follow a moved item move as well instead: the hub is only asked about such an item before it may store it.
+  When a push of a Mac's running time is still under way under the former number and reaches the restored hub right when it expects that number, that time is charged twice.
+  When a power cut takes that commit after the operator cleared the stop and items were sent, the hub is beyond the position the store kept: then no item gets another number, each up to the hub's position counts as acknowledged, and the outbox stops again.
+  An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
+  A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
+  The same holds when the hub is restored to before the stop's position after the stop, the items follow the restored position, and the store then loses that commit too.
+  An item written after the stop is charged under the number it gets, however far ahead the hub is.
+  When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
+  The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.
+  The exception is an older item there or one of any other form, which the log names, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
   So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.
   It also counts as acknowledged when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
@@ -238,6 +258,8 @@ device can therefore neither cause nor avoid a charge.
   again.
   The session keeps its transcript and is resumable as after
   an idle suspension.
+  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) the sentence "a working main session is interrupted, then suspended" is replaced for the target design: the session is interrupted and ended with its final archive and the reason `credit_exhausted`.
+  When the organization is no longer exhausted, the hub orders the continuation, which starts a successor from the archive; nothing stays suspended on the device.
 - **Continue after a credit**: when the organization is no longer exhausted the runner resumes the sessions it
   suspended for credit that were interrupted in a turn and delivers the fixed platform prompt "Credit is available
   again.

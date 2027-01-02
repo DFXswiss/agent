@@ -53,9 +53,15 @@ async def mark(conn: AsyncConnection[Any], session_id: str, at: datetime) -> Non
     that turn makes no request. A request still due ends here, since a session whose takeover failed has no row that
     `forget` would end it with; one marked at the same moment, which cannot see this mark yet, is passed over by all who
     wait for a request (`contexts.store.NEVER_TAKEN`). Its VM and its task stay on this device while it has not ended
-    (`contexts.store.checkpoint_holds`)."""
+    (`contexts.store.checkpoint_holds`).
+
+    A main session that was never due for a checkpoint gets its row here, since nothing makes one later: the ends of its
+    turns are noted in it, and `contexts.rest` reports them. A session this device does not know gets none."""
     await conn.execute(
-        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1 WHERE session_id = %s",
+        "INSERT INTO runner.context_session AS c (session_id, task_id, org_id, wg_id, turn_ended)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state IN ('idle', 'suspended', 'stopped', 'failed')"
+        " FROM runner.session s WHERE s.id = %s AND s.depth = 0"
+        " ON CONFLICT (session_id) DO UPDATE SET due_at = NULL, due_seq = c.due_seq + 1",
         (session_id,),
     )
     await conn.execute(

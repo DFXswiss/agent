@@ -430,6 +430,89 @@ def test_two_lost_events_of_one_row_within_one_pass_are_both_named(
     assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row] * 2
 
 
+@pytest.mark.parametrize("restarted", [False, True], ids=["retry", "restart"])
+@pytest.mark.parametrize("fails", ["before its write", "at its commit"])
+def test_a_failure_in_a_later_batch_loses_no_find_and_names_none_twice(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch, fails: str, restarted: bool
+) -> None:
+    """Review 2 of #5735: the finds were logged once every batch was through, so a batch that failed, or the end of the
+    process between two, lost those the batches before had written."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    copies(ops, 1)
+    job()
+    job()
+    settled = "SELECT id, by_person FROM hub.pull_record_pull ORDER BY id"
+    before = ops.desk.rows(settled)
+    first, second = (row for row, _by in before)
+    for row in (first, second):
+        ops.desk.execute(UNSETTLE, row)  # nobody is woken
+    follow, moved = outside_follow.follow, outside_hold.moved
+    batches: list[int] = []
+
+    def batch(connection: Any, org: UUID | None) -> list[UUID]:
+        batches.append(1)
+        if len(batches) == 2 and fails == "before its write":
+            raise RuntimeError("the second batch fails")
+        return follow(connection, org)
+
+    def commit(connection: Any) -> list[UUID]:
+        if len(batches) == 2:
+            raise RuntimeError("the second batch fails")
+        return moved(connection)
+
+    def seen() -> list[str]:
+        return [line.getMessage() for line in job.caplog.records if "behind without a wake" in line.getMessage()]
+
+    limit = f"LIMIT {outside_follow.FOLLOW_ROWS}"
+    assert limit in outside_follow.FOLLOW
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_follow, "FOLLOW_ROWS", 1)  # one row fills a batch
+        patch.setattr(outside_follow, "FOLLOW", outside_follow.FOLLOW.replace(limit, "LIMIT 1"))
+        patch.setattr(outside_follow, "follow", batch)
+        patch.setattr(outside_hold, "moved", commit)
+        with pytest.raises(RuntimeError, match="the second batch fails"):
+            job()
+    named = [first] if fails == "before its write" else [first, second]
+    assert seen() == [outside_merge.SEEN % row for row in named]
+    if restarted:
+        monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    job()
+    assert ops.desk.rows(settled) == before
+    found = named if restarted else [first, second]  # the first pass of a process names nothing
+    assert seen() == [outside_merge.SEEN % row for row in found]
+    lost = [] if restarted else [outside_merge.LOST % row for row in (first, second)]
+    assert sorted(line.getMessage() for line in job.lost()) == lost
+    job()
+    assert len(job.lost()) == len(lost)
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["another hold stays", "no hold stays"])
+def test_one_lost_event_that_ends_a_hold_and_changes_who_merges_is_named_once(
+    ops: Ops, job: Follower, refused: bool
+) -> None:
+    """Reviews of #5735: the end of the `off` ends `held:opt_out`, and where the refused light checks still hold the
+    pull request, it also gives their hold back to the hub in the same transaction."""
+    ready(ops, guardless())
+    set_to(ops, created_link(ops), "off")
+    merged(ops)
+    if refused:
+        ops.desk.execute(
+            "UPDATE hub.pull_record_pull SET light_head = head_sha, light_at = %s, refused_by = 'hub',"
+            " light_outcome = 'refused:github_403', facts = facts || '{\"checks\": \"failure\"}'",
+            ops.hub.clock(),
+        )
+    job()
+    job()
+    assert shown(ops) == ("light_refused" if refused else "opt_out", "person")
+    set_to(ops, created_link(ops), "inherit")  # nobody is woken
+    job()
+    assert shown(ops) == (("light_refused", "hub") if refused else None)
+    [(row, failure)] = ops.desk.rows("SELECT id, merge_failure FROM hub.pull_record_pull")
+    assert failure is None
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row]
+
+
 def test_a_wake_noted_in_time_counts_before_it_reaches_the_job(
     ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
 ) -> None:

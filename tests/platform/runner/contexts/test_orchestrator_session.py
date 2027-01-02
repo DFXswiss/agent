@@ -326,12 +326,15 @@ def test_a_checkpoint_under_way_answers_for_no_terminal_on_an_orchestrator(rig: 
 
 
 def test_a_terminal_on_an_orchestrator_that_was_never_due_is_reported(rig: Rig) -> None:
-    """It has no row in the store before its first terminal, and no end of a turn was noted for it."""
+    """One that a runner before this one paired has no row in the store before its first terminal, and no end of a turn
+    was noted for it."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
         api(ck, rest.BOUND_API)
         await make_orchestrator(env, sid, ck.contexts.now())
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.context_session")
         await observe(ck, sid, state="idle", at=AT)
         assert await env.rows("SELECT 1 FROM runner.context_session") == []
         assert [await terminal.hold(env.context, sid) for _ in range(2)] == [1, 2]
@@ -383,8 +386,9 @@ def test_a_terminal_from_before_the_pairing_leads_to_no_checkpoint(rig: Rig, *, 
                 await orchestrator_store.move(conn, parked, other, ck.contexts.now())
             else:
                 await orchestrator_store.forget(conn, sid)
-        assert await rest.round(ck.contexts) == 1
-        assert await reports(ck) == [("unknown", False)]
+        resting = 1 + moved  # the session the pairing moved to rests as well
+        assert await rest.round(ck.contexts) == resting
+        assert await reports(ck) == [("unknown", False)] * resting
         assert await due_rows(ck) == []
 
     run(rig, body)

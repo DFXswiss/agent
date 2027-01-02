@@ -472,6 +472,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per organization and person who ever was its member: the newest model list the person may choose"
             " from there (ADR-5092, 20270101113202_org_model_list)",
         ),
+        "org_model_list_alive": (
+            "latest",
+            "one row: when the job of the model lists last said that it lives, and since when without a gap"
+            " (ADR-5092 decision 14, 20270102023127_org_model_list_alive)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
@@ -877,6 +882,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per organization and set of workgroups its members read at most one per person and age, each of at most"
             " 1,440 points (ADR-1516 section 17)",
         ),
+        "core_pull_awaited": ("entity", "at most one per core pull request, the results awaited on it (ADR-4716)"),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_run_check": ("record", "one per dispatched workflow run on a head of a core pull request (ADR-3794)"),

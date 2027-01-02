@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-31).
 Amends [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) (point 3: what keeps a session from being replaced) and [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) (decision 1: what holds the repeat of a job).
 It also amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (the reasons of the waits) and [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) (the steps shown).
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): point 5 is generalised for the target design to every finished subagent, whoever leads its pull request (step 2 of ADR-5806).
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -59,6 +60,10 @@ There is no feature switch.
    Its answer and its record stay; only its place among the live sessions of the task becomes free.
    None ends while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
    The texts of the session say that a further review then needs a new subagent.
+   Amended 2027-01-02 ([ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109)): the rule is generalised for the target design to every finished subagent, also where the hub does not lead the pull requests.
+   This replaces "The hub ends a finished review subagent" and the condition "It gave its verdict in its newest turn".
+   The hub ends a child that has rested since the delivery bound and has worked, with no open operation, no live child, no open or recent instruction, no due model retry and no attached terminal (step 2 of ADR-5806).
+   The last sentence is replaced with step 5: a further instruction then starts a successor from the child's archive, and no new subagent is needed.
 6. **A job that waits for the end of a turn is `parked`.**
    It is never `undelivered` meanwhile, and the time of its delivery begins when the turn ended (`Order.offered`).
 7. **A stop a session works on is `session_asked`.**

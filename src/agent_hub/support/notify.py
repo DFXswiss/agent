@@ -8,8 +8,8 @@
   recorded (`tell_due`, `agent_hub.support.jobs`);
 - `support.people` (`people_notices`): a person joined or left support, to the admins of every org with an active
   release, because the set of readers of its released workgroups changed (`ref` = `joined:<user>` / `left:<user>`);
-  the job `support.tell_people` writes it, org by org, right after the platform-log append that changed the roster
-  (`agent_hub.support.people`).
+  the job `support.tell_people` writes it, many orgs at a time, right after the platform-log append that changed the
+  roster (`agent_hub.support.people`).
 """
 
 from __future__ import annotations
@@ -30,12 +30,20 @@ RELEASE_TYPES = frozenset({"support_grant", "support_revoke"})
 
 
 def _admins(connection: Connection, org: UUID) -> list[UUID]:
+    return _admins_of(connection, [org])[org]
+
+
+def _admins_of(connection: Connection, orgs: Sequence[UUID]) -> dict[UUID, list[UUID]]:
+    """The admins of each of the orgs, sorted, in one statement."""
+    found: dict[UUID, list[UUID]] = {org: [] for org in orgs}
     rows = connection.execute(
-        "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND role = 'admin' AND removed_seq IS NULL"
-        " ORDER BY principal_id",
-        (org,),
+        "SELECT org_id, principal_id FROM hub.org_member WHERE org_id = ANY(%s::uuid[]) AND role = 'admin'"
+        " AND removed_seq IS NULL ORDER BY org_id, principal_id",
+        (uuid_array(found),),
     ).fetchall()
-    return [UUID(str(found[0])) for found in rows]
+    for org, admin in rows:
+        found[org].append(admin)
+    return found
 
 
 def _write(
@@ -135,27 +143,27 @@ INSERT_ROWS = 600
 
 
 def people_notices(
-    connection: Connection, org: UUID, changes: Iterable[tuple[str, str]], at: datetime
+    connection: Connection, orgs: Sequence[UUID], changes: Sequence[tuple[str, str]], at: datetime
 ) -> list[Notification]:
-    """`support.people` of each change (`joined` or `left`, the user) to the admins of the org, in the order of the
-    changes and the admins: one read of the admins and one insert per `INSERT_ROWS` rows (ADR-1191)."""
-    admins = _admins(connection, org)
-    told = [(f"{change}:{user}", admin) for change, user in changes for admin in admins]
+    """`support.people` of each change (`joined` or `left`, the user) to the admins of each org, in the order of the
+    orgs, the changes and the admins: one read of the admins and one insert per `INSERT_ROWS` rows (ADR-1191)."""
+    admins = _admins_of(connection, orgs)
+    told = [(org, f"{change}:{user}", admin) for org in orgs for change, user in changes for admin in admins[org]]
     written: list[Notification] = []
     for start in range(0, len(told), INSERT_ROWS):
         part = told[start : start + INSERT_ROWS]
         rows = connection.execute(
             "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
-            " SELECT k.id, k.recipient, %s, %s, NULL, NULL, k.ref, %s"
-            " FROM unnest(%s::uuid[], %s::uuid[], %b::text[]) WITH ORDINALITY AS k(id, recipient, ref, n)"
-            f" ORDER BY k.n RETURNING {COLUMNS}",
+            " SELECT k.id, k.recipient, %s, k.org, NULL, NULL, k.ref, %s"
+            " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %b::text[]) WITH ORDINALITY"
+            f" AS k(id, org, recipient, ref, n) ORDER BY k.n RETURNING {COLUMNS}",
             (
                 PEOPLE,
-                org,
                 at,
                 uuid_array(new_id(at) for _ in part),
-                uuid_array(admin for _ref, admin in part),
-                [ref for ref, _admin in part],
+                uuid_array(org for org, _ref, _admin in part),
+                uuid_array(admin for _org, _ref, admin in part),
+                [ref for _org, ref, _admin in part],
             ),
         ).fetchall()
         written += [row(tuple(found)) for found in rows]
