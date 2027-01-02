@@ -4060,6 +4060,7 @@ The search stands on the list page: "Search a pull request" in the head leads th
 Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
+It asks for these pages together, each after the last pull request of the one before it, so a longer list takes no longer; only where pull requests came or went does it then read what is missing between two pages or at the end.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.

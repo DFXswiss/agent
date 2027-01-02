@@ -4,7 +4,7 @@
 // page on with `next`. The reads are controlled promises here, and each is settled explicitly.
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PullPage, RepoPull, RepoSummary } from '../../src/core/repos/overview';
 import { frames } from '../../src/core/store/slices/repos';
 import { usePulls, useSummary } from '../../src/ui/screens/repos/hooks';
@@ -20,6 +20,8 @@ interface Read<T> {
 
 const summaries: Read<RepoSummary>[] = [];
 const pages: Read<PullPage>[] = [];
+/** A hub that answers each page by itself, where a test has one. */
+let serve: ((read: Read<PullPage>) => void) | null = null;
 
 vi.mock('../../src/core/repos/overview', () => ({
   PULL_PAGE: 50,
@@ -29,7 +31,9 @@ vi.mock('../../src/core/repos/overview', () => ({
     }),
   loadPulls: (_context: unknown, _org: string, query: unknown) =>
     new Promise<PullPage>((resolve, reject) => {
-      pages.push({ query, resolve, reject });
+      const read = { query, resolve, reject };
+      pages.push(read);
+      serve?.(read);
     }),
 }));
 
@@ -44,6 +48,9 @@ const EMPTY: RepoSummary = {
 };
 const OLDER: RepoSummary = { ...EMPTY, blocked: 7 };
 const pull = (number: number) => ({ id: `p${number}`, number }) as unknown as RepoPull;
+/** `count` pull requests from `from` down, in the order of the hub. */
+const many = (from: number, count: number): readonly RepoPull[] =>
+  Array.from({ length: count }, (_, index) => pull(from - index));
 
 function wrapper(t: TaskWorld) {
   const app = appStandIn({ store: t.store, tasks: t.context });
@@ -159,22 +166,23 @@ describe('the read of the pull requests', () => {
   it('reads the pages the list holds on a frame and shows them at once, and one page for another filter', async () => {
     pages.length = 0;
     const t = await taskWorld();
-    const many = (from: number, count: number) => Array.from({ length: count }, (_, index) => pull(from + index));
     const { result, rerender } = renderHook(({ cls }) => usePulls(t.org, { repo: 'a/b', cls }), {
       wrapper: wrapper(t),
       initialProps: { cls: 'draft' },
     });
-    await settle(() => pages[0]!.resolve({ pulls: many(1, 50), next: 'p50', total: null }));
+    await settle(() => pages[0]!.resolve({ pulls: many(150, 50), next: 'p101', total: null }));
     act(() => result.current.loadMore());
-    await settle(() => pages[1]!.resolve({ pulls: many(51, 50), next: 'p100', total: null }));
+    await settle(() => pages[1]!.resolve({ pulls: many(100, 50), next: 'p51', total: null }));
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(pages[2]!.query).toMatchObject({ limit: 50 });
     expect(pages[2]!.query).not.toHaveProperty('after');
-    await settle(() => pages[2]!.resolve({ pulls: many(1, 50), next: 'p50', total: null }));
+    // the second is asked for with the first
+    expect(pages[3]!.query).toMatchObject({ after: 'p101', limit: 50 });
+    await settle(() => pages[2]!.resolve({ pulls: many(150, 50), next: 'p101', total: null }));
     // the first page alone is not shown: the reader keeps the place until the second is there
-    expect(result.current.status).toMatchObject({ next: 'p100' });
-    expect(pages[3]!.query).toMatchObject({ after: 'p50', limit: 50 });
-    await settle(() => pages[3]!.resolve({ pulls: many(51, 49), next: null, total: null }));
+    expect(result.current.status).toMatchObject({ next: 'p51' });
+    await settle(() => pages[3]!.resolve({ pulls: many(100, 49), next: null, total: null }));
+    expect(pages).toHaveLength(4);
     expect(result.current.status).toMatchObject({ next: null });
     expect((result.current.status as { pulls: readonly RepoPull[] }).pulls).toHaveLength(99);
     rerender({ cls: 'red' });
@@ -245,8 +253,13 @@ describe('the read of the pull requests', () => {
     await settle(() => pages[1]!.resolve({ pulls: [pull(3), pull(2)], next: 'p2', total: null }));
     expect(result.current.status).toMatchObject({ pulls: [pull(4), pull(3), pull(2)], next: 'p2', more: false });
     expect(pages[2]!.query).not.toHaveProperty('after');
-    await settle(() => pages[2]!.resolve({ pulls: [pull(5), pull(4)], next: 'p4', total: null }));
-    await settle(() => pages[3]!.resolve({ pulls: [pull(3), pull(2)], next: null, total: null }));
+    // the fifth is new and pushed the third out of the first page: it is read after the two pages
+    await settle(() => {
+      pages[2]!.resolve({ pulls: [pull(5), pull(4)], next: 'p4', total: null });
+      pages[3]!.resolve({ pulls: [pull(2)], next: null, total: null });
+    });
+    expect(pages[4]!.query).toMatchObject({ after: 'p4' });
+    await settle(() => pages[4]!.resolve({ pulls: [pull(3), pull(2)], next: null, total: null }));
     expect(result.current.status).toMatchObject({ pulls: [pull(5), pull(4), pull(3), pull(2)], next: null });
   });
 
@@ -316,5 +329,104 @@ describe('the read of the pull requests', () => {
     await settle(() => finish(pages[1]!));
     await settle(() => finish(pages[2]!));
     expect(result.current.status).toMatchObject({ kind: 'ready', pulls: [pull(9)], more: false, failed: false });
+  });
+});
+
+describe('a list of several pages on a hub that answers each read after 300 ms', () => {
+  const ANSWER_MS = 300;
+  afterEach(() => {
+    serve = null;
+    vi.useRealTimers();
+  });
+
+  /** The list with `loaded` pages: each answer is what the hub held when it was asked. */
+  async function list(loaded: number) {
+    pages.length = 0;
+    const hub = { rows: many(1000, 400) };
+    const t = await taskWorld();
+    vi.useFakeTimers();
+    serve = (read) => {
+      const { after, limit } = read.query as { after?: string; limit: number };
+      const from = after === undefined ? Infinity : Number(after.slice(1));
+      const below = hub.rows.filter((row) => row.number < from);
+      const pulls = below.slice(0, limit);
+      const next = below.length > limit ? pulls.at(-1)!.id : null;
+      setTimeout(() => read.resolve({ pulls, next, total: null }), ANSWER_MS);
+    };
+    const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+    const pass = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await pass(ANSWER_MS);
+    for (let page = 1; page < loaded; page += 1) {
+      act(() => result.current.loadMore());
+      await pass(ANSWER_MS);
+    }
+    const shown = () => (result.current.status as { pulls: readonly RepoPull[] }).pulls;
+    expect(shown()).toHaveLength(loaded * 50);
+    return {
+      hub,
+      pass,
+      shown,
+      frame: () => act(() => frames.pulls(t.store, { org_id: t.org })),
+      /** The hub stores that `kind` holds the pull request `number`. */
+      hold: (number: number, kind: string) => {
+        hub.rows = hub.rows.map((row) =>
+          row.number === number ? ({ ...row, mergeHold: { kind } } as unknown as RepoPull) : row,
+        );
+      },
+      held: (number: number) => shown().find((row) => row.number === number)?.mergeHold?.kind,
+    };
+  }
+
+  it.each([
+    [2, 1000],
+    [2, 901],
+    [4, 1000],
+    [4, 801],
+  ])(
+    'shows within a second, with %i pages, a changed hold of #%i that a running read missed',
+    async (loaded, number) => {
+      const t = await list(loaded);
+      t.frame();
+      await t.pass(1); // the hub took its answer to the first page
+      t.hold(number, 'conflict');
+      t.frame();
+      await t.pass(998);
+      expect(t.held(number)).toBe('conflict');
+      expect(t.shown()).toEqual(t.hub.rows.slice(0, loaded * 50));
+    },
+  );
+
+  it('shows every change within a second while frames come faster than the hub answers', async () => {
+    const t = await list(2);
+    for (let turn = 0; turn < 6; turn += 1) {
+      const number = turn % 2 === 0 ? 1000 : 901;
+      t.hold(number, `turn ${turn}`);
+      for (let tenth = 0; tenth < 9; tenth += 1) {
+        t.frame();
+        await t.pass(100);
+      }
+      expect(t.held(number)).toBe(`turn ${turn}`);
+      expect(t.shown()).toHaveLength(100);
+    }
+  });
+
+  it.each<[string, (rows: readonly RepoPull[]) => readonly RepoPull[]]>([
+    ['one was opened', (rows) => [pull(1001), ...rows]],
+    ['more were opened than a page holds', (rows) => [...many(1060, 60), ...rows]],
+    ['one of the first page was closed', (rows) => rows.filter((row) => row.number !== 990)],
+    ['the last one of a page was closed', (rows) => rows.filter((row) => row.number !== 951)],
+    ['a whole page was closed', (rows) => rows.slice(50)],
+    ['more were closed than a page holds', (rows) => rows.slice(70)],
+    ['all but some of the first page were closed', (rows) => rows.slice(0, 20)],
+    ['one was opened and one closed', (rows) => [pull(1001), ...rows.slice(1)]],
+  ])('keeps the pages without a gap and without a row twice where %s', async (_name, change) => {
+    const t = await list(3);
+    t.hub.rows = change(t.hub.rows);
+    t.frame();
+    await t.pass(3 * ANSWER_MS + 50); // the pages, and at most two reads of what is missing
+    expect(t.shown()).toEqual(t.hub.rows.slice(0, 150));
   });
 });

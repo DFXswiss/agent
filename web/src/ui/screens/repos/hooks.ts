@@ -115,28 +115,43 @@ interface Held {
   readonly status: PullsStatus;
 }
 
-/** The first `pages` pages of `query`, read one after the other while `current` holds: the rows of all of them, the
- *  total of the first and `next` of the last. */
+/** The pages of `query` that hold the rows `held`, read again: their rows, the total of the first and `next` of the last.
+ *  They are asked for together, each after the last row of the page before it, so a long list shows a change as soon as a
+ *  short one (KONZEPT E-105); one after the other, each page would add its time to every frame. The hub orders them by
+ *  falling number. Where pull requests came or went since, what is missing between two pages or at the end is read
+ *  after them, while `current` holds. */
 async function readPages(
   tasks: TasksContext,
   org: string,
-  query: PullQuery,
-  pages: number,
+  query: PullQuery & { readonly limit: number },
+  held: readonly RepoPull[],
   current: () => boolean,
 ): Promise<PullPage> {
-  const first = await loadPulls(tasks, org, query);
-  let pulls = first.pulls;
-  let next = first.next;
-  for (let page = 1; page < pages && next !== null && current(); page += 1) {
-    const further = await loadPulls(tasks, org, { ...query, total: undefined, after: next });
-    pulls = [...pulls, ...further.pulls];
-    next = further.next;
+  const read = (after: string) => loadPulls(tasks, org, { ...query, total: undefined, after });
+  const ends = held.filter((_, index) => (index + 1) % query.limit === 0 && index + 1 < held.length);
+  const [first, ...further] = await Promise.all([loadPulls(tasks, org, query), ...ends.map((end) => read(end.id))]);
+  if (further.length === 0) return first;
+  let { pulls, next } = first;
+  const last = () => pulls.at(-1)?.number ?? 0;
+  const add = (page: PullPage) => {
+    const below = page.pulls.filter((pull) => pull.number < last());
+    // a page that ends above the last row so far says nothing of what follows it
+    if (below.length > 0 || page.pulls.length === 0) next = page.next;
+    pulls = [...pulls, ...below];
+  };
+  for (const [index, page] of further.entries()) {
+    // what was opened since pushed rows out of the page before
+    while (next !== null && last() > ends[index]!.number && current()) add(await read(next));
+    if (next !== null) add(page);
   }
-  return { pulls, next, total: first.total };
+  const size = (further.length + 1) * query.limit;
+  while (next !== null && pulls.length < size && current()) add(await read(next)); // what was closed left fewer
+  const shown = pulls.slice(0, size);
+  return { pulls: shown, next: shown.length < pulls.length ? shown.at(-1)!.id : next, total: first.total };
 }
 
 /** The pull requests of one repository with `query`'s filters: the first page of `limit`, and further pages on
- *  request. A live frame reads as many pages as the list holds and shows them at once, so a reader further down keeps
+ *  request. A live frame reads the pages the list holds together and shows them at once, so a reader further down keeps
  *  the place. A further page asked for while the list is read follows that read, before the one of the frames that came
  *  meanwhile, so neither keeps the other from the page. The rows of one filter never stand under another one: from the
  *  change on the list is loading until the new filter is answered. */
@@ -186,8 +201,8 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
       if (!stale.current) return null;
       stale.current = false;
       // a read for the filter shown is as long as its list
-      const loaded = now.kind === 'ready' ? now.pulls.length : 0;
-      return readPages(app.tasks, org, { ...asked, total }, Math.ceil(loaded / limit), current).then(
+      const loaded = now.kind === 'ready' ? now.pulls : [];
+      return readPages(app.tasks, org, { ...asked, total }, loaded, current).then(
         (page) => {
           if (!current()) return;
           further.current = further.current && page.next !== null;
