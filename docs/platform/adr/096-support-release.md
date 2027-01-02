@@ -231,6 +231,8 @@ Until the pull request that opens it lands, the code still behaves as described 
   Each wake names its row: a row without one of its own is told all the same and logged once as a defect of the event path, also in the first pass of a hub process and when the event of another row arrives meanwhile.
   What is owed is derived from the roster and the stored wraps when the job comes, and every org append derives it as well.
   An organization sees the state where it did: `rotation_pending` of `GET /v1/orgs/{org}`, its audit and its admins' notifications.
+  Until it is told, `people_pending` of `GET /v1/orgs/{org}/support` shows its members since when it waits and whether the last try failed (`failed_ids` of the row), and the agent command `wg support list` shows the same.
+  An organization whose lock another transaction holds only waits; that is no failure.
   Before, the append did this for every organization itself, so its time grew with their number.
 - **The release dialog** (workgroup settings) says, before the release: what support then sees ("Support sieht alle
   Aufgaben, Gespräche und das Whiteboard dieser Workgroup – auch frühere – sowie technische Kennungen der

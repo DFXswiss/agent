@@ -103,10 +103,21 @@ def _tell_once(context: Any, due: UUID, step: list[UUID], orgs: int) -> list[UUI
     return None
 
 
+def _note_failed(context: Any, due: UUID, org: UUID) -> None:
+    """Store that the organization could not be told (`people.note_failed`), in a transaction of its own; an error of
+    this write is logged and ends nothing."""
+    try:
+        with transaction(context.pool) as connection:
+            people.note_failed(connection, due, org)
+    except Exception:
+        LOG.exception("support.tell_people row %s organization %s: its failure could not be stored", due, org)
+
+
 def _tell_step(context: Any, due: UUID, step: list[UUID], orgs: int) -> int:
     """Tell some of the `orgs` organizations of one row together (`_tell_once`); the number told. When it fails, each
-    half is told by itself, down to the single organization that fails, which stays on the row for the next pass. Those
-    of several whose row was held are told one by one. What another process told or holds is left to that one."""
+    half is told by itself, down to the single organization that fails, which stays on the row for the next pass and is
+    stored as failed. Those of several whose row was held are told one by one. What another process told or holds is
+    left to that one."""
     try:
         told = _tell_once(context, due, step, orgs)
     except Exception:
@@ -116,6 +127,7 @@ def _tell_step(context: Any, due: UUID, step: list[UUID], orgs: int) -> int:
             LOG.warning(text, due, len(step), exc_info=True)
             return _tell_step(context, due, step[:half], orgs) + _tell_step(context, due, step[half:], orgs)
         LOG.exception("support.tell_people row %s organization %s failed", due, step[0])
+        _note_failed(context, due, step[0])
         _report_lost(due, orgs)
         return 0
     if told is None:

@@ -9,9 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
 from agent_platform import keywraps
 from agent_platform.account import Account
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
@@ -142,7 +145,7 @@ def test_list_names_the_releases_and_the_support_persons(
     org = team(tool)
     wg = wg_create(tool, org)
     quiet = wg_create(tool, org, "Quiet")
-    assert tool.run("wg", "support", "list")[1] == {"ok": True, "releases": []}
+    assert tool.run("wg", "support", "list")[1] == {"ok": True, "releases": [], "people_pending": []}
     sam, tom = person(hub, "Sam"), person(hub)
     seq = hub.orgs[org].log.head.seq + 1
     tool.run("wg", "support", "grant", "--wg", wg, "--access", "read")
@@ -157,6 +160,10 @@ def test_list_names_the_releases_and_the_support_persons(
         seq,
     )
     assert isinstance(release["since"], str)
+    assert listed["people_pending"] == []
+    waits = {"since": "2026-11-25T12:00:00.000Z", "failed": True}
+    support(hub).people_pending[org] = waits
+    assert tool.run("wg", "support", "list")[1]["people_pending"] == [{"org_id": org, **waits}]
     by_id = {row["user_id"]: row for row in release["people"]}
     assert (by_id[sam.id]["name"], by_id[tom.id]["name"]) == ("Sam", None)
     assert by_id[sam.id]["mark"].startswith("#")
@@ -171,7 +178,9 @@ def test_list_names_the_releases_and_the_support_persons(
             "people": [{"user_id": sam.id, "name": 5}, {"user_id": stranger, "name": "Eve"}],
         },
     )
-    [shifted] = tool.run("wg", "support", "list", "--wg", wg)[1]["releases"]
+    older = tool.run("wg", "support", "list", "--wg", wg)[1]
+    assert older["people_pending"] == []  # a hub that does not say it
+    [shifted] = older["releases"]
     assert shifted["since"] is None
     assert [(row["user_id"], row["name"]) for row in shifted["people"]] == sorted([(sam.id, None), (tom.id, None)])
     hub.hooks[("GET", f"/v1/orgs/{org}/support")] = lambda body, request: (
@@ -189,6 +198,46 @@ def test_list_names_the_releases_and_the_support_persons(
         ),
     )
     assert [row["wg_id"] for row in tool.run("wg", "support", "list")[1]["releases"]] == [wg]
+
+
+def test_list_names_a_waiting_org_without_a_release(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change stored while the org had a release waits on after the release ended, and `--wg` of a workgroup without
+    one hides it as little. The roster of the platform log is read only for a release."""
+    org = team(tool)
+    wg, quiet = wg_create(tool, org), wg_create(tool, org, "Quiet")
+    person(hub, "Sam")
+    waits = {"since": "2026-11-25T12:00:00.000Z", "failed": False}
+    support(hub).people_pending[org] = waits
+    rosters: list[object] = []
+    read = PlatformState.support_roster
+
+    def counted(state: PlatformState) -> Any:
+        rosters.append(state)
+        return read(state)
+
+    def listed(*argv: str) -> tuple[list[str], Any, int]:
+        rosters.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(PlatformState, "support_roster", counted)
+            code, found = tool.run("wg", "support", "list", *argv)
+        assert code == 0, found
+        # the hub fake reads the roster once for its answer
+        return [row["wg_id"] for row in found["releases"]], found["people_pending"], len(rosters) - 1
+
+    tool.run("wg", "support", "grant", "--wg", wg, "--access", "read")
+    named = [{"org_id": org, **waits}]
+    assert listed("--wg", wg) == ([wg], named, 1)
+    assert listed("--wg", quiet) == ([], named, 0)
+    tool.run("wg", "support", "revoke", "--wg", wg)
+    assert hub.orgs[org].log.state.support == {}
+    assert listed("--wg", wg) == ([], named, 0)
+    releases, pending, _read = listed()
+    assert (releases, pending) == ([], named)
+    # a hub from before the field says nothing of it
+    hub.hooks[("GET", f"/v1/orgs/{org}/support")] = lambda body, request: (200, {"releases": [], "people": []})
+    assert tool.run("wg", "support", "list")[1] == {"ok": True, "releases": [], "people_pending": []}
 
 
 def test_catch_up_gives_a_new_support_person_every_released_epoch(

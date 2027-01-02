@@ -66,6 +66,32 @@
         "additionalProperties": false
       }
     },
+    "people_pending": {
+      "description": "only in the whole answer, absent from an older hub: whether the organization still waits to be told that a person joined or left support; null when nothing waits",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "the time of the oldest change that waits"
+            },
+            "failed": {
+              "type": "boolean",
+              "description": "the last try to tell the organization of one of the waiting changes failed; the hub tries again"
+            }
+          },
+          "required": [
+            "since",
+            "failed"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "releases_total": {
       "type": "integer",
       "minimum": 0,
@@ -105,6 +131,7 @@
       "properties": {
         "releases": {},
         "people": {},
+        "people_pending": {},
         "releases_total": {},
         "people_total": {}
       },

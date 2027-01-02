@@ -9,6 +9,7 @@
     ["at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "number"],
+  "plaintext_allowed": ["repo_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

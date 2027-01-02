@@ -7,10 +7,12 @@
   read);
 - `GET /v1/orgs/{org}/support` (browser, `org:member`): the organization's active releases and the current support
   persons with their display names (the release dialog names them) - `{releases: [{wg_id, access, granted_seq,
-  granted_at}], people: [{user_id, name}]}`; with `limit` at most that many of each with `releases_total` and
-  `people_total`, with `part` (`releases`, `people`), `before` and `limit` one page of that list with `next_before` and
-  `total`, everything of an answer from one snapshot: the releases latest grant first, with `wg` that workgroup's alone,
-  the people by name, those without one last;
+  granted_at}], people: [{user_id, name}], people_pending}`; `people_pending` is null, or `{since, failed}` while the
+  organization still waits to be told that a person joined or left support (`agent_hub.support.people.pending`); with
+  `limit` at most that many of each with `releases_total` and `people_total`, with `part` (`releases`, `people`),
+  `before` and `limit` one page of that list with `next_before` and `total`, without `people_pending`, everything of an
+  answer from one snapshot: the releases latest grant first, with `wg` that workgroup's alone, the people by name, those
+  without one last;
 - `PUT /v1/platform/support/{user}` (root): `{name}` sets the display name of a person of the roster (`404 not_found`
   for a user that never held the role); audited as `support.name` without the name.
 
@@ -39,6 +41,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.support import store
+from agent_hub.support.people import pending
 
 router = HubRouter()
 RELEASES_MAX = 1000
@@ -222,7 +225,8 @@ def _wanted(page: ordered.Wanted, wg: str | None) -> _Wanted:
 
 def org_support_page(connection: Any, org: UUID, user: UUID, wanted: _Wanted) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/support` with `limit` or `part`: at most `limit` rows of each list with its
-    number, or one page of the list `part`. The caller reads it in one snapshot (`agent_hub.db.snapshot`)."""
+    number and what the organization still waits to be told of, or one page of the list `part`. The caller reads it in
+    one snapshot (`agent_hub.db.snapshot`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     asked = wanted.page.part
     if asked is not None:
@@ -232,11 +236,12 @@ def org_support_page(connection: Any, org: UUID, user: UUID, wanted: _Wanted) ->
     for part in _PARTS:
         rows, _, total = _part(connection, org, part, wanted)
         answer |= {part: rows, f"{part}_total": total}
-    return answer
+    return {**answer, "people_pending": pending(connection, org)}
 
 
 def org_support(connection: Any, org: UUID, user: UUID) -> dict[str, Any]:
-    """The body of `GET /v1/orgs/{org}/support` without a parameter: both lists whole."""
+    """The body of `GET /v1/orgs/{org}/support` without a parameter: both lists whole and what the organization still
+    waits to be told of."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     rows = connection.execute(
         "SELECT wg_id, access, granted_seq, granted_at FROM hub.support_release WHERE org_id = %s ORDER BY wg_id",
@@ -246,6 +251,7 @@ def org_support(connection: Any, org: UUID, user: UUID) -> dict[str, Any]:
     return {
         "releases": [_release(row) for row in rows],
         "people": [_person(row) for row in people],
+        "people_pending": pending(connection, org),
     }
 
 

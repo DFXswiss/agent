@@ -7,6 +7,9 @@ An append to the platform log that changes the roster stores what is to be told 
 rotations their releases owe now are added to `org.rotation_pending`, and each change gets an audit row of the
 organization and a notification to its admins.
 
+An organization whose last try failed stays on the row and is named in its `failed_ids` too (`note_failed`), until it is
+told. `GET /v1/orgs/{org}/support` shows what an organization still waits for (`pending`).
+
 That transaction also sends the frames of the notifications (`agent_hub.notifications.rules.tell_rows`), so they reach
 the browsers at every hub process with its commit, also when this one stops right after it.
 
@@ -30,6 +33,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audits, try_audit_lock
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.jobs import wake
 from agent_hub.log.rotation import as_json
@@ -141,6 +145,28 @@ def tell(
     return told
 
 
+def note_failed(connection: Connection, due: UUID, org: UUID) -> None:
+    """Store that the last try to tell the organization failed, once, while the row still names it. A row another
+    process holds is left alone: that process tells of it now."""
+    connection.execute(
+        "UPDATE hub.support_people_due SET failed_ids = failed_ids || %(org)s::uuid WHERE id ="
+        " (SELECT id FROM hub.support_people_due WHERE id = %(due)s AND %(org)s = ANY(org_ids)"
+        " AND NOT %(org)s = ANY(failed_ids) FOR UPDATE SKIP LOCKED)",
+        {"org": org, "due": due},
+    )
+
+
+def pending(connection: Connection, org: UUID) -> dict[str, Any] | None:
+    """What the organization still waits to be told of: the time of the oldest waiting row that names it, and whether
+    the last try of one of its rows failed; None when nothing waits. The table holds only what waits, so it is read
+    without an index."""
+    since, failed = connection.execute(
+        "SELECT min(at), bool_or(%(org)s = ANY(failed_ids)) FROM hub.support_people_due WHERE %(org)s = ANY(org_ids)",
+        {"org": org},
+    ).fetchall()[0]
+    return None if since is None else {"since": format_time(since), "failed": failed}
+
+
 def _take_off(connection: Connection, due: UUID, told: Sequence[UUID], *, last: bool) -> None:
     """Take the organizations off the row, which goes with the `last` ones."""
     if last:
@@ -148,8 +174,10 @@ def _take_off(connection: Connection, due: UUID, told: Sequence[UUID], *, last: 
     elif told:
         connection.execute(
             "UPDATE hub.support_people_due SET org_ids = ARRAY(SELECT k.id FROM unnest(org_ids) WITH ORDINALITY"
-            " AS k(id, n) WHERE NOT k.id = ANY(%s::uuid[]) ORDER BY k.n) WHERE id = %s",
-            (uuid_array(told), due),
+            " AS k(id, n) WHERE NOT k.id = ANY(%(told)s::uuid[]) ORDER BY k.n),"
+            " failed_ids = ARRAY(SELECT f FROM unnest(failed_ids) AS f WHERE NOT f = ANY(%(told)s::uuid[]))"
+            " WHERE id = %(due)s",
+            {"told": uuid_array(told), "due": due},
         )
 
 
