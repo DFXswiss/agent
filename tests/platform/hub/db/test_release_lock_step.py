@@ -30,6 +30,7 @@ PENDING = frozenset(
         "org_model_list",
         "model_list_indexes",
         "org_model_list_alive",
+        "org_model_list_valid",
         "rules_release_lock_order",
         "rules_release_org_admin",
         "release_tables_lock_order",

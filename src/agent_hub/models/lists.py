@@ -8,7 +8,8 @@ computation, the earliest time it names (`due_at`) and the access keys its compu
 
 **Who writes it.** Two jobs, each pair computed as the request computed it before (one transaction of its own that
 locks nothing) and stored in a short one of its own; at most `PAIRS` pairs of an organization and a person per pass. A
-pair whose computation fails is logged, holds up nobody else and comes again after `EVERY`.
+pair whose computation fails is logged, holds up nobody else and comes again after `EVERY`; the row it has is
+answered by its age alone until then ("A row is answered only while it is valid" below).
 
 **A change is computed when it is committed** (the job `models.lists_named`, `Named`). Every write that changes what
 the list shows names the rows it concerns after its commit (`agent_hub.models.listnames.named`), in memory, and that
@@ -58,7 +59,8 @@ In a hub process that runs no jobs the names go to the processes that do, over t
 ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
 
 **Every row, and the safety net** (the job `models.lists`, `Pass`). It computes, in this order: a pair without a row
-(a hub that was restored; a new member is named by the entry of the log as well); every row after the start of the hub
+that stands (none, as in a hub that was restored - a new member is named by the entry of the log as well -, one of an
+earlier membership, or one with a failed computation since); every row after the start of the hub
 and after a write that may concern every row (`everyone`: a record or its use, a new epoch of an owner's key, the
 platform log, a central certificate, a platform device - the catalog of a release, its switches and the least runner
 version are read at the start); and every row older than `EVERY`. The last one is the safety net of the events above
@@ -92,6 +94,17 @@ time since it was computed, so every change had its event and the sweep looked f
 longer than `STALE` the rows from before it are answered to nobody until they are computed again. Without a row that
 is answered the answer holds the caller's stored default, no model and `computed_at` null, and nothing is computed for
 it. The right `org:member` is checked before, so nobody reads a row after leaving the organization.
+
+**A row is answered only while it is valid for its pair and the membership** (migration
+`20270102073147_org_model_list_valid`, ADR-5092 decision 16; `ANSWERED` is the one rule of the request, the frame and
+the order of the sweep). The mark says that the jobs live, not that each pair was computed, so a row says two things
+of its own. `joined_seq` is the membership it was computed for, read before the computation (`put`): a row is
+answered only to the membership the pair has now, so after a person joined an organization again the row of the
+earlier membership is answered no more. `failed_at` says that a computation of the pair failed since the row was
+stored (`_stored`, `FAILED`): such a row is answered by its age alone, so it runs out `STALE` after its own
+computation however long the failure lasts, and the next stored row of the pair clears it. The sweep computes a pair
+without a row that stands before every other one (`DUE`), and it stores a failure no row says yet before it renews
+its mark (`Owed`).
 
 `PUT /v1/tasks/{task}/model` and the creation of a task never read this table: they decide from the data itself
 (`agent_hub.models.allowed`, `agent_hub.agents.pinning`, `agent_hub.models.access`)."""
@@ -161,15 +174,17 @@ _PAIRS = (
 )
 """The active human members of every organization with the row each has, without those that failed within the last
 `EVERY`."""
+_NOT_VALID = "(l.computed_at IS NULL OR l.failed_at IS NOT NULL OR l.joined_seq IS DISTINCT FROM m.joined_seq)"
+"""A pair without a row that stands (module docstring, "Who reads it"): it has none, a computation of it failed since,
+or its row was computed for another membership."""
 DUE = (
-    "SELECT m.org_id, m.principal_id, l.computed_at, CASE WHEN l.computed_at IS NULL THEN 0"
-    " WHEN l.computed_at < %(everyone)s::timestamptz THEN 1 ELSE 2 END AS reason"
-    + _PAIRS
-    + "(l.computed_at IS NULL OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)"
+    f"SELECT m.org_id, m.principal_id, l.computed_at, CASE WHEN {_NOT_VALID} THEN 0"
+    f" WHEN l.computed_at < %(everyone)s::timestamptz THEN 1 ELSE 2 END AS reason{_PAIRS}"
+    f"({_NOT_VALID} OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)"
     " ORDER BY reason, l.computed_at, m.org_id, m.principal_id LIMIT %(count)s"
 )
-"""The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a missing row
-first, then every row while all are asked for, then the old ones, the oldest first."""
+"""The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a pair without a
+row that stands first, then every row while all are asked for, then the old ones, the oldest first."""
 _NAMED_WITH = (
     "WITH direct AS (SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
     " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[])),"
@@ -218,11 +233,27 @@ PLATFORM_DEVICE = "SELECT EXISTS (SELECT 1 FROM hub.device WHERE id = ANY(%s::uu
 NEXT_DUE = "SELECT min(due_at) FROM hub.org_model_list WHERE due_at > %s"
 """The earliest time a stored row names that is still to come."""
 ANSWERED = (
-    "({row}.computed_at > %(fresh)s OR EXISTS (SELECT 1 FROM hub.org_model_list_alive a"
-    " WHERE a.alive_at > %(fresh)s AND {row}.computed_at >= a.since))"
+    "(EXISTS (SELECT 1 FROM hub.org_member c WHERE c.org_id = {row}.org_id AND c.principal_id = {row}.user_id"
+    " AND c.removed_seq IS NULL AND c.joined_seq = {row}.joined_seq)"
+    " AND ({row}.computed_at > %(fresh)s OR ({row}.failed_at IS NULL AND EXISTS (SELECT 1"
+    " FROM hub.org_model_list_alive a WHERE a.alive_at > %(fresh)s AND {row}.computed_at >= a.since))))"
 )
-"""Whether the row `{row}` is answered at the time `fresh` is `STALE` before (module docstring, "A list is there while
-the jobs live"): it is younger than that, or the mark of the jobs is and the row is not from before its `since`."""
+"""Whether the row `{row}` is answered at the time `fresh` is `STALE` before, the one rule of every reader (module
+docstring, "Who reads it"). It was computed for the membership the pair has now (`joined_seq`), and it is younger than
+`STALE` or stands by the mark of the jobs: no computation of the pair failed since (`failed_at`), the mark is younger
+than `STALE` and the row is not from before its `since`. The membership and the mark are each read by their primary
+key."""
+MEMBERSHIP = (
+    "SELECT joined_seq FROM hub.org_member"
+    " WHERE org_id = %s AND principal_id = %s AND kind = 'user' AND removed_seq IS NULL"
+)
+"""The membership a pair has now, by its primary key: the row computed after this read is stored for it (`put`)."""
+FAILED = (
+    "UPDATE hub.org_model_list SET failed_at = %(now)s"
+    " WHERE org_id = %(org)s AND user_id = %(user)s AND failed_at IS NULL AND computed_at <= %(now)s"
+)
+"""Store that the computation of a pair at `now` failed, on the row the pair has from before it: that row is answered
+by its age alone from then on (`ANSWERED`), until a computation of the pair is stored (`KEEP`)."""
 ALIVE = (
     "INSERT INTO hub.org_model_list_alive AS a (only_row, since, alive_at) VALUES (true, %(fresh)s, %(now)s)"
     " ON CONFLICT (only_row) DO UPDATE SET"
@@ -233,18 +264,23 @@ ALIVE = (
 than that (`fresh`) begins anew at `now`. The first mark of a hub begins at `fresh`: until then a row was answered by
 its age alone, so exactly the rows that were answered before it stay answered."""
 KEEP = (
-    "WITH before AS (SELECT listed, computed_at FROM hub.org_model_list"
+    "WITH before AS (SELECT org_id, user_id, listed, computed_at, joined_seq, failed_at FROM hub.org_model_list"
     " WHERE org_id = %(org)s AND user_id = %(user)s)"
-    " INSERT INTO hub.org_model_list AS l (org_id, user_id, listed, due_at, computed_at, access_keys)"
-    " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s, %(keys)s) ON CONFLICT (org_id, user_id) DO UPDATE"
+    " INSERT INTO hub.org_model_list AS l (org_id, user_id, listed, due_at, computed_at, access_keys, joined_seq)"
+    " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s, %(keys)s, %(joined)s)"
+    " ON CONFLICT (org_id, user_id) DO UPDATE"
     " SET listed = EXCLUDED.listed, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at,"
-    " access_keys = EXCLUDED.access_keys WHERE l.computed_at <= EXCLUDED.computed_at"
+    " access_keys = EXCLUDED.access_keys, joined_seq = EXCLUDED.joined_seq, failed_at = NULL"
+    " WHERE l.joined_seq < EXCLUDED.joined_seq OR (l.computed_at <= EXCLUDED.computed_at"
+    " AND (l.joined_seq IS NULL OR l.joined_seq = EXCLUDED.joined_seq))"
     " RETURNING EXISTS (SELECT 1 FROM before b WHERE b.listed = l.listed),"
     " EXISTS (SELECT 1 FROM before b WHERE " + ANSWERED.format(row="b") + ")"
 )
-"""Store the row unless a later computation stands there. It answers one row when it stored: whether the row before
-said the same, and whether the row before was answered at the time `fresh` is `STALE` before (`ANSWERED`); both false
-without a row before. The row before is read by its key in the same statement."""
+"""Store the row for the membership `joined` unless a later computation for that membership, or one for a later
+membership, stands there; a row of an earlier membership always gives way. Storing clears `failed_at`. It answers one
+row when it stored: whether the row before said the same, and whether the row before was answered at the time `fresh`
+is `STALE` before (`ANSWERED`); both false without a row before. The row before is read by its key in the same
+statement."""
 SERVED = (
     "SELECT l.listed, l.computed_at FROM hub.org_model_list l"
     " WHERE l.org_id = %(org)s AND l.user_id = %(user)s AND " + ANSWERED.format(row="l")
@@ -422,11 +458,13 @@ def keep(
     answer: Mapping[str, Any],
     now: datetime,
     *,
+    joined: int,
     keys: set[str] | frozenset[str] = frozenset(),
     at: datetime | None = None,
 ) -> Stored | None:
-    """Store the row with the access keys its computation read (`keys`); one of a later computation stays, and then
-    the answer is None. `now` is the time of the computation and `at` the hub clock of this write (`now` without one).
+    """Store the row for the membership `joined` (`MEMBERSHIP`) with the access keys its computation read (`keys`);
+    one of a later computation stays, and then the answer is None. `now` is the time of the computation and `at` the
+    hub clock of this write (`now` without one).
     The row before counts as answered only if it still is `MARGIN` after `at`: a request takes its time before it
     reads, so one that read the row before this commit may have found it too old already, and its page waits for the
     frame (`KEEP`). A crash of the database may forget the row: the job computes it again, so its commit does not wait
@@ -441,6 +479,7 @@ def keep(
         "now": now,
         "fresh": (at or now) + MARGIN - STALE,
         "keys": Jsonb(sorted(keys)),
+        "joined": joined,
     }
     row = connection.execute(KEEP, named).fetchone()
     if row is None:
@@ -459,12 +498,19 @@ def put(context: Any, org: UUID, user: UUID, shared: Shared) -> Stored | None:
     """Compute the row of one pair and store it, each in a transaction of its own, and tell the person's open pages
     after the commit when they show something else from now on. Whether the row before was answered is judged at the
     hub clock of the write, taken after the computation: the pass began at `shared.now`, and a row may have stopped
-    being answered since. None when a later computation stands there."""
+    being answered since. None when a later computation stands there.
+
+    The membership of the pair is read before anything of the list, in the transaction of the computation: what that
+    reads afterwards is never older than the membership the row is stored for, so a row names a membership only when
+    it was computed for it. A pair that is no member any more is computed no more (None)."""
     with context.pool.connection() as connection:
         with limits.watched() as keys, connection.transaction():
+            member = connection.execute(MEMBERSHIP, (org, user)).fetchone()
+            if member is None:
+                return None
             answer = compute(connection, org, user, shared)
         with connection.transaction():
-            kept = keep(connection, org, user, answer, shared.now, keys=keys, at=context.clock())
+            kept = keep(connection, org, user, answer, shared.now, joined=member[0], keys=keys, at=context.clock())
     if kept is not None and kept.told:
         announce(org, user, shared.now)
     return kept
@@ -515,14 +561,55 @@ NOT_STORED = Stored(told=False, missed=False, due=None)
 """What a pair of a pass answers whose row a later computation kept (`_stored`)."""
 
 
+class Owed:
+    """The pairs whose computation failed and whose row does not say so yet, in the memory of the process: `mark`
+    stores it on each row (`FAILED`). The sweep stores what is owed before it says that the jobs live (`_alive`), so
+    the mark of the jobs never vouches for a row of a pair that failed."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pairs: dict[tuple[UUID, UUID], datetime] = {}
+
+    def add(self, org: UUID, user: UUID, at: datetime) -> None:
+        with self._lock:
+            self._pairs[org, user] = max(at, self._pairs.get((org, user), at))
+
+    def mark(self, context: Any) -> None:
+        """Store every failure that is owed, each in a transaction of its own; one that cannot be stored stays owed
+        and is the error of this call."""
+        with self._lock:
+            pairs = dict(self._pairs)
+        for (org, user), at in pairs.items():
+            with context.pool.connection() as connection, connection.transaction():
+                connection.execute(NO_DISK_WAIT)
+                connection.execute(FAILED, {"org": org, "user": user, "now": at})
+            with self._lock:
+                if self._pairs.get((org, user)) == at:
+                    del self._pairs[org, user]
+
+    def forget(self) -> None:
+        with self._lock:
+            self._pairs.clear()
+
+
+OWED = Owed()
+
+
 def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed) -> Stored | None:
     """`put` of one pair of a pass: what it found (`NOT_STORED` where a later computation stands), None for a pair
-    that failed (logged, and left out of the passes of the next `EVERY`)."""
+    that failed (logged, and left out of the passes of the next `EVERY`). The row such a pair has says from then on
+    that a computation failed (`FAILED`): it is answered by its age alone until a computation of the pair is stored.
+    Where that cannot be stored either, it stays owed and the sweep stores it before its next mark (`Owed`)."""
     try:
         return put(context, org, user, shared) or NOT_STORED
     except Exception as error:
         failed[org, user] = shared.now
         LOG.warning("models.lists_failed org=%s user=%s error=%s", org, user, type(error).__name__)
+        OWED.add(org, user, shared.now)
+        try:
+            OWED.mark(context)
+        except Exception as again:
+            LOG.warning("models.lists_failed_unmarked org=%s user=%s error=%s", org, user, type(again).__name__)
         return None
 
 
@@ -556,7 +643,10 @@ def _lasting(failed: Failed, now: datetime) -> Failed:
 
 def _alive(context: Any, at: datetime) -> datetime:
     """Store that the sweep lives at `at` (`ALIVE`, module docstring); since when it did without a gap longer than
-    `STALE`. Like a row, the mark is written again all the time, so its commit does not wait for the disk."""
+    `STALE`. Like a row, the mark is written again all the time, so its commit does not wait for the disk. A failure
+    of a pair that no row says yet is stored first (`Owed`); while that fails, so does this call, and the mark stays
+    as it was."""
+    OWED.mark(context)
     with context.pool.connection() as connection, connection.transaction():
         connection.execute(NO_DISK_WAIT)
         [(since,)] = connection.execute(ALIVE, {"now": at, "fresh": at - STALE}).fetchall()
@@ -844,7 +934,7 @@ class Named:
 def served(connection: Connection, org: UUID, user: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/models`: the stored row as it is with the time of its computation; without
     one that may be answered the caller's stored default, no model and no time (module docstring)."""
-    # the row and the mark of the jobs are each read by their primary key
+    # the row, the membership of the pair and the mark of the jobs are each read by their primary key
     row = connection.execute(SERVED, {"org": org, "user": user, "fresh": now - STALE}).fetchone()
     if row is None:
         return {"default": choice.default_of(connection, user), "models": [], "withheld": [], "computed_at": None}

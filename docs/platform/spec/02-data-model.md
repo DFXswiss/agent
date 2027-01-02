@@ -480,7 +480,7 @@ Size limits from `04-crypto.md` E8.
   - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
   - Notes: every answer with `model_label` reads the name in the statement that reads the model.
 - Table: `org_model_list` (KONZEPT E-101, ADR-5092, hub migration `20270101113202_org_model_list`)
-  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`, `access_keys` jsonb array (default `[]`).
+  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`, `access_keys` jsonb array (default `[]`), `joined_seq` integer null, `failed_at` null.
   - Notes: the model list of an organization for one of its members as `GET /v1/orgs/{org}/models` shows it, one row per organization and active human member.
     The jobs `models.lists_named` and `models.lists` alone write it (`agent_hub.models.lists`).
     The first computes a row when a write that changes it is committed (KONZEPT E-105): a change of the person's settings or records of model access, an entry of an organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline, connects anew or changes its state, a DFX key issued or revoked.
@@ -488,6 +488,9 @@ Size limits from `04-crypto.md` E8.
     The second computes every row after the start of the hub and after a write of a record, its use, the epoch of an owner's key, the platform log, a central certificate or a platform device (ADR-5092 decision 13 holds the table of every input), and every 60 s the rows older than that: the safety net, which logs a change no event named (`models.lists_event_missed`).
     `access_keys` holds the access keys whose readings and limits the computation read (`own:<owner>`, the ID of a subscription record): a write that names one of them names the rows that depend on it.
     The request shows the row as it is while it is younger than five minutes, and an older one while the jobs lived all the time since it was computed (`org_model_list_alive` below).
+    Hub migration `20270102073147_org_model_list_valid` (ADR-5092 decision 16) adds `joined_seq`, the membership the row was computed for (`org_member.joined_seq`, read before the computation), and `failed_at`, the time of a computation of the pair that failed after the row was stored.
+    The request shows a row only to the membership the pair has now, and a row with `failed_at` only while it is younger than five minutes; the next stored row of the pair clears `failed_at`.
+    A row without `joined_seq`, from before that migration, is shown to nobody until it is computed again.
     After the commit of a row that is new, says something else than the one before or follows one that was not answered when it was stored, the job sends the frame `org_models` to the person (03-api.md §5), so an open page reads the list again; the statement that stores the row compares it with the one before.
     The same migration adds the index `access_pending_personal` on `access_pending` (`user_id`, `requested_at`) for the occasions `owner` and `credential`, by which the job finds a person's kept changes.
     Hub migration `20270101235528_model_list_indexes` adds the partial index `org_model_list_due` (`due_at`, where it is set), by which the job reads the earliest time a row names, and the index `access_candidate_owner` on `access_candidate` (`owner_id`), by which it finds the organizations that show a record of a named organization or of its members.

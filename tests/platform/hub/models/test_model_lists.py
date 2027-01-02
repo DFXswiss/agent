@@ -50,9 +50,11 @@ def nothing_asked() -> Iterator[None]:
     next one."""
     listnames.ASKED.take(), listnames.ASKED.take_everyone(), listnames.ASKED.take_personal()
     lists.NEAREST.forget()
+    lists.OWED.forget()
     yield
     listnames.ASKED.take(), listnames.ASKED.take_everyone(), listnames.ASKED.take_personal()
     lists.NEAREST.forget()
+    lists.OWED.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -491,8 +493,7 @@ def test_a_removed_member_and_a_device_have_no_row(keys: Keys) -> None:
     job = lists.Pass()
     assert _pass(keys, job) == len(everyone)
     assert [(org, user) for org, user in keys.rows(STORED)] == everyone
-    leave = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
-    keys.execute(leave, keys.org, reader.id)
+    keys.execute(LEAVE, keys.org, reader.id)
     left = _pairs(keys)
     assert left == [pair for pair in everyone if pair != gone]
     keys.hub.clock.advance(lists.EVERY.total_seconds())
@@ -1257,6 +1258,130 @@ def test_whether_the_row_before_was_answered_is_judged_when_the_row_is_stored(
     assert _answer(keys)["computed_at"] == at
     assert _write(keys, org, user) is True
     assert len(_frames(published)) == 1
+
+
+def test_a_list_whose_computation_keeps_failing_runs_out_until_a_computation_of_it_is_stored(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep lives and computes everybody else, while the computation of one pair fails every time: the row of
+    that pair is answered by its age alone, so the request answers no list once it is five minutes old, for as long
+    as the failure lasts, and the list is back with the next row that is stored (red before: the mark of the jobs
+    kept the row of the failing pair answered without end)."""
+    mine = (UUID(keys.org), UUID(keys.bill.scene.writer.id))
+    others = [pair for pair in _pairs(keys) if pair != mine]
+    assert others
+    job = _settled(keys)
+    computed = _answer(keys)["computed_at"]
+    assert computed is not None
+    real = lists.compute
+
+    def compute(connection: Any, org: UUID, user: UUID, shared: lists.Shared) -> Json:
+        if (org, user) == mine:
+            raise ValueError("no list")
+        return real(connection, org, user, shared)
+
+    monkeypatch.setattr(lists, "compute", compute)
+    minute = lists.EVERY.total_seconds()
+
+    def a_minute_later() -> Json:
+        keys.hub.clock.advance(minute)
+        _pass(keys, job)
+        assert _computed_now(keys) == others  # the sweep lives, and the pair failed again
+        return _answer(keys)
+
+    # younger than five minutes the row is answered as it is
+    for _minute in range(4):
+        assert a_minute_later()["computed_at"] == computed
+    # then it has run out, and it stays so while the failure lasts: for more than five minutes
+    for _minute in range(7):
+        found = a_minute_later()
+        assert (found["computed_at"], found["models"]) == (None, [])
+    # the mark of the jobs was never old, and everybody else has a list
+    [(_since, alive)] = keys.rows(MARK)
+    assert alive == keys.hub.clock()
+    assert None not in _served(keys, others)
+    # the computation succeeds again: the pair is computed first, and the list is there
+    monkeypatch.setattr(lists, "compute", real)
+    monkeypatch.setattr(lists, "PAIRS", 1)
+    keys.hub.clock.advance(minute)
+    assert _pass(keys, job) == 1
+    assert _computed_now(keys) == [mine]
+    found = _answer(keys)
+    assert (found["computed_at"], bool(found["models"])) == (format_time(keys.hub.clock()), True)
+
+
+LEAVE = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
+JOIN_AGAIN = (
+    "UPDATE hub.org_member SET joined_seq = removed_seq + 1, removed_seq = NULL WHERE org_id = %s AND principal_id = %s"
+)
+"""A person leaves an organization and joins it again, as the projection of the log writes it
+(`agent_hub.orgs.projection`): the row of the membership stays and gets the sequence number of the new join."""
+
+
+def test_a_person_who_joins_again_is_answered_no_list_of_the_earlier_membership(keys: Keys) -> None:
+    """A person leaves an organization, what the list shows changes, and the person joins again while the jobs lived
+    all the time: the row of the earlier membership is answered no more, and the request answers no list until the
+    pair is computed for the new membership (red before: the request answered the list from before the departure)."""
+    reader = keys.bill.scene.reader
+    mine = (UUID(keys.org), UUID(reader.id))
+    job = _settled(keys)
+    before = _answer(keys, reader)
+    assert before["computed_at"] is not None
+    assert before["default"]["model_access"] != "api_key"
+    keys.execute(LEAVE, keys.org, reader.id)
+    assert reader.browser.get(f"/v1/orgs/{keys.org}/models").status_code == 404
+    # what the list of the person shows changes while the person is no member
+    body = {"model_access": "api_key", "model_id": None, "locale": "en"}
+    assert reader.browser.put("/v1/me/settings", json=body).status_code == 200
+    # the jobs live on, for longer than a row is answered by its age, and compute nothing for the pair
+    for _minute in range(6):
+        keys.hub.clock.advance(lists.EVERY.total_seconds())
+        _pass(keys, job)
+        assert mine not in _computed_now(keys)
+    keys.execute(JOIN_AGAIN, keys.org, reader.id)
+    found = _answer(keys, reader)
+    assert (found["computed_at"], found["models"]) == (None, [])
+    # the entry of the log names the organization: the pair is computed for the new membership
+    keys.hub.clock.advance(1)
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    _pass(keys, lists.Named())
+    assert mine in _computed_now(keys)
+    found = _answer(keys, reader)
+    assert (found["computed_at"], found["default"]["model_access"]) == (format_time(keys.hub.clock()), "api_key")
+    # and the sweep takes a pair whose row is of an earlier membership first, as one without a row
+    keys.execute(LEAVE, keys.org, reader.id)
+    keys.execute(JOIN_AGAIN, keys.org, reader.id)
+    assert _answer(keys, reader)["computed_at"] is None
+    keys.hub.clock.advance(1)
+    assert _pass(keys, job) == 1
+    assert _computed_now(keys) == [mine]
+    assert _answer(keys, reader)["computed_at"] == format_time(keys.hub.clock())
+
+
+def test_a_row_computed_while_its_person_left_and_joined_again_is_not_answered(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The membership is read before the list is computed: a computation that began in the earlier membership stores
+    its row for that one, so the request does not answer it to the new one (red before: it was answered)."""
+    reader = keys.bill.scene.reader
+    org, user = UUID(keys.org), UUID(reader.id)
+    real = lists.compute
+
+    def compute(connection: Any, org: UUID, user: UUID, shared: lists.Shared) -> Json:
+        answer = real(connection, org, user, shared)
+        keys.execute(LEAVE, keys.org, reader.id)
+        keys.execute(JOIN_AGAIN, keys.org, reader.id)
+        return answer
+
+    monkeypatch.setattr(lists, "compute", compute)
+    _write(keys, org, user)
+    assert keys.rows(AT, keys.hub.clock()) == [(org, user)]
+    assert _answer(keys, reader)["computed_at"] is None
+    # the next computation is for the membership the pair has now
+    monkeypatch.setattr(lists, "compute", real)
+    keys.hub.clock.advance(1)
+    assert _write(keys, org, user) is True
+    assert _answer(keys, reader)["computed_at"] == format_time(keys.hub.clock())
 
 
 def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_the_named_job(

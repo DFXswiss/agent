@@ -42,8 +42,9 @@ a stored row names. `models.lists` computes every row after the start of the hub
 every row (wakeable, at least 2 s after its last pass), and every 60 s the rows older than that: the safety net of the
 events, which logs what it finds changed. A DFX key that `models.dfx_keys` revokes names its device to the first one.
 Each pass of `models.lists` also stores that the jobs live (`hub.org_model_list_alive`): a list is answered while they
-do, whatever the age of its row, and a pass that stores a row with an earlier time than the one `models.lists_named`
-waits for wakes that job.
+do, whatever the age of its row, as long as the row was computed for the membership the pair has now and no
+computation of the pair failed since. At the commit of a row that names an earlier time than any the jobs know,
+`models.lists` wakes `models.lists_named`, which never pauses past that time.
 """
 
 from __future__ import annotations

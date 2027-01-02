@@ -121,11 +121,11 @@ _MEMBERS = (
     " LATERAL (VALUES (md5('large')::uuid), (md5('second')::uuid), (md5('own-' || n)::uuid)) AS v(org)"
 )
 _STORED = (
-    "INSERT INTO hub.org_model_list (org_id, user_id, listed, due_at, computed_at, access_keys)"
+    "INSERT INTO hub.org_model_list (org_id, user_id, listed, due_at, computed_at, access_keys, joined_seq)"
     " SELECT m.org_id, m.principal_id, %(listed)s, CASE WHEN m.place %% 10 = 0 THEN"
     " %(now)s + make_interval(mins => m.place::int) END, %(now)s - make_interval(secs => %(age)s),"
-    " jsonb_build_array('own:' || m.principal_id, md5('record-' || m.org_id))"
-    " FROM (SELECT org_id, principal_id, row_number() OVER (ORDER BY org_id, principal_id) AS place"
+    " jsonb_build_array('own:' || m.principal_id, md5('record-' || m.org_id)), m.joined_seq"
+    " FROM (SELECT org_id, principal_id, joined_seq, row_number() OVER (ORDER BY org_id, principal_id) AS place"
     " FROM hub.org_member WHERE kind = 'user' AND org_id IN"
     " (SELECT md5('org-' || n)::uuid FROM generate_series(1, %(orgs)s) AS n)) AS m"
 )
