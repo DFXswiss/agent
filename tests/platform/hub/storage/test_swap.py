@@ -55,7 +55,13 @@ def run_of(database: HubDatabase, sleep: Callable[[float], None] = time.sleep, *
     """A run of the owner with its two connections; its lines are in `out`."""
     owner = database.owner_role
     with database.connect(owner, autocommit=True) as holder, database.connect(owner, autocommit=True) as worker:
-        yield swap.Swap(holder, worker, io.StringIO(), swap.Settings(**{"pause_ms": 0, **settings}), sleep)
+        yield swap.Swap(
+            holder,
+            worker,
+            io.StringIO(),
+            swap.Settings(**{"pause_ms": 0, "megabytes_per_second": 0, **settings}),
+            sleep,
+        )
 
 
 def lines(run: swap.Swap) -> list[dict[str, Any]]:

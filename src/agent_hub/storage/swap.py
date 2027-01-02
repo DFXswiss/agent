@@ -108,6 +108,8 @@ TELL_SECONDS = 60
 DEFAULT_ATTEMPTS = 60
 DEFAULT_PAUSE_MS = 20
 RETRY_SECONDS = 1.0
+DEFAULT_MEGABYTES_PER_SECOND = 16
+"""What the server may write into its log per second, on average, while the run works; 0: no limit."""
 
 UNSUPPORTED = """
 SELECT 'foreign key' FROM pg_constraint WHERE contype = 'f'
@@ -247,6 +249,7 @@ class Settings:
     lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS
     attempts: int = DEFAULT_ATTEMPTS
     vacuum_wait_seconds: int = DEFAULT_VACUUM_WAIT_SECONDS
+    megabytes_per_second: int = DEFAULT_MEGABYTES_PER_SECOND
 
 
 @dataclass
@@ -264,6 +267,21 @@ class Swap:
     """The last event the retention's place moves to; None when nothing is left out."""
     rule: sql.Composable = field(default_factory=lambda: sql.SQL("false"))
     """Whether the row `a` is left out."""
+
+    wal: tuple[float, int] | None = None
+    """When the run began to write, and the place of the server's log then."""
+
+    def rest(self) -> None:
+        """A pause after a piece of work: long enough that the server wrote no more than `megabytes_per_second` into its
+        log since the run began. The disk then keeps up, and a commit of the hub does not wait for the copy's writes."""
+        pause = self.settings.pause_ms / 1000
+        if self.settings.megabytes_per_second:
+            now, written = time.monotonic(), int(_one(self.worker, "SELECT (pg_current_wal_lsn() - '0/0')::bigint"))
+            if self.wal is None:
+                self.wal = now, written
+            began, first = self.wal
+            pause = max(pause, (written - first) / (self.settings.megabytes_per_second * 2**20) - (now - began))
+        self.sleep(pause)
 
     def emit(self, step: str, **values: object) -> None:
         print(json.dumps({"step": step, **values}, separators=(",", ":")), file=self.out, flush=True)
@@ -513,7 +531,7 @@ def _rows(run: Swap, columns: list[str]) -> tuple[int, int]:
             kept, gone = _take(run, columns, source, bounds)
             _wrote(run)
         copied, left_out = copied + kept, left_out + gone
-        run.sleep(run.settings.pause_ms / 1000)
+        run.rest()
     return copied, left_out
 
 
@@ -543,6 +561,7 @@ def _indexes(run: Swap) -> None:
                     )
                 )
         run.emit("index", name=name, seconds=round(time.monotonic() - started, 1))
+        run.rest()
     rights = connection.execute(
         "SELECT a.privilege_type, r.rolname, a.is_grantable FROM pg_class c, aclexplode(c.relacl) a"
         " LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE c.oid = 'hub.event'::regclass AND a.grantee <> c.relowner"
@@ -628,8 +647,8 @@ def _check(run: Swap, columns: list[str]) -> int:
     differs = sql.SQL("({}) IS DISTINCT FROM ({})").format(_names(columns, "a"), _names(columns, "b"))
     # a row missing in the copy must stand among those left out, and the rule must name it
     unexplained = sql.SQL(
-        "{logged} AND NOT (EXISTS (SELECT 1 FROM {left} o WHERE o.scope_id = a.scope_id AND o.scope_seq = a.scope_seq)"
-        " AND {expired})"
+        "NOT (EXISTS (SELECT 1 FROM {left} o WHERE o.scope_id = a.scope_id AND o.scope_seq = a.scope_seq)"
+        " AND {expired}) AND {logged}"  # the log has no index, so it is asked last
     ).format(logged=logged, left=sql.Identifier(NEW, "left_out"), expired=run.rule)
     wrong = _one(
         run.worker,
@@ -660,7 +679,7 @@ def _check(run: Swap, columns: list[str]) -> int:
             if row[1]:
                 raise SwapError(f"{row[1]} rows of the copy differ from hub.event")
             compared += row[0] if one == NEW else 0
-            run.sleep(run.settings.pause_ms / 1000)
+            run.rest()
     return compared
 
 
@@ -680,6 +699,7 @@ def copy(run: Swap, free_bytes: int) -> list[str]:
     columns = _columns(run.worker)
     _prepare(run)
     _rule(run)
+    run.rest()
     started = time.monotonic()
     rows, left_out = _rows(run, columns)
     run.emit("rows", rows=rows, left_out=left_out, seconds=round(time.monotonic() - started, 1))
@@ -885,7 +905,7 @@ def compare_old(run: Swap) -> None:
         if row[1]:
             raise SwapError(f"{row[1]} events of the old table are missing and no rule names them: it stays")
         gone += row[0]
-        run.sleep(run.settings.pause_ms / 1000)
+        run.rest()
     figures = run.worker.execute(SCOPES.encode()).fetchone()
     assert figures is not None  # one row always
     scopes, old, new, behind, wrong = figures
