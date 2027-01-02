@@ -645,7 +645,7 @@ only of a fully configured central executor.
 
 Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 81
 tokens and 88 leaves room for seven. The token sorts early and stays; a hub of 80 or less cuts one more token for it,
-one of 48 `model.program_personal` as well, only of a fully configured central executor."""
+one of 56 `program.sessions` as well, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

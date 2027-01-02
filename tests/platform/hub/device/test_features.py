@@ -114,10 +114,10 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
     # `hold.files` (ADR-4767), `log.agent_access` (ADR-4880), `github.person_act_agent` (ADR-4749) and `log.agent_chain`
-    # (ADR-5003) sort before these two: a hub of 48 cuts the first, one of 52 or less the second; both hubs are older
-    # than the tokens they cut
+    # (ADR-5003) sort before these two, `notice.checks_unread` (ADR-695) before the second: a hub of 48 cuts the first,
+    # one of 56 or less the second; both hubs are older than the tokens they cut
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
+    assert (features.PROGRAM_SESSIONS in kept) is (bound > 56)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 
