@@ -204,10 +204,11 @@ def _own_identity(hub: HubHarness, agent: TestAgent, gen: int = 1) -> None:
         )
 
 
-def _paired(hub: HubHarness, user: Actor) -> SigningKey:
-    """The key of the tool on the person's computer: an agent of the user with its own identity."""
+def _paired(hub: HubHarness, user: Actor, gen: int = 1) -> SigningKey:
+    """The key of the tool on the person's computer: an agent of the user with its own identity, of the generation
+    `gen` (a user has one agent per generation, index `agent_user_gen`)."""
     agent = stored_agent(hub, uuid.UUID(user.id), state="active")
-    _own_identity(hub, agent)
+    _own_identity(hub, agent, gen)
     return agent.signing_key()
 
 
@@ -522,7 +523,7 @@ def test_the_agent_with_full_access_takes_the_pass_and_its_helper_joins(
     taken = actor.browser.post(f"/v1/vnc/{request_id}/passes", json={})
     assert taken.status_code == 200, taken.text
     token = str(taken.json()["pass"])
-    helper = _paired(hub, admin)
+    helper = _paired(hub, admin, 2)  # the admin's agent with full access holds generation 1
     device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
     helper_end = _helper(live, helper, request_id, token)
     assert device_end.recv(timeout=10) == PAIRED
@@ -547,7 +548,7 @@ def test_nobody_but_the_persons_agent_with_full_access_joins_the_persons_screen(
     assert actor.browser.post(f"/v1/vnc/{writers}/passes", json={}).status_code == 404
     assert _asked(desk, actor, writers).status_code >= 400  # no follow-up of another user's request
     # an agent of the person whose certificate is not the person's
-    _refused(live, _agent(hub, admin).signing_key(), f"/v1/vnc/{admins}")
+    _refused(live, _agent(hub, admin, 2).signing_key(), f"/v1/vnc/{admins}")  # generation 1 is the agent's above
     # a request that ended is not joined again
     ended = _open(desk, admin, slot=uuid7())
     with hub.pool.connection() as connection:
