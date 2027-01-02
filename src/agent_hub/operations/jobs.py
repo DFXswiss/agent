@@ -120,7 +120,8 @@ BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
 Also the most tasks of a part of the comparison, whose size aims at a hold of `HOLD_SECONDS`, a target and no limit."""
 HELD = 0
-"""The passes of this process that ended because the audit lock stayed held (module docstring)."""
+"""The passes of this process whose expiries ended because a try still found the audit lock held after `RETRY_SECONDS`
+(module docstring)."""
 _lock = threading.Lock()
 EXECUTING_LIMIT = timedelta(hours=4)
 TEST_LIMIT = timedelta(hours=10)
