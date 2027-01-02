@@ -122,7 +122,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   In the same transaction it ends the sealed device requests the agent signed (`failed`, with `key_revoked` in their audit rows).
   Every way an agent is revoked also voids its open challenges and the acts it proved that nobody acted on yet (`src/agent_hub/agents/proofend.py`, [ADR-4880](docs/platform/adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 4).
   Where an agent is revoked another way, such as the end of its session, no device is served its requests any more, and the job `requests.expire` closes them.
-  Of ADR-4749 section 7 the end of what the agent left open elsewhere is not built yet: a merge request or a workflow start it queued, a merge order it set, its release of a rules pull request and a deploy signature it stored stay valid, because nothing there asks whether the agent was revoked.
+  Of ADR-4749 section 7, the end of what the agent left open in the steps of groups B and C (merge requests, workflow starts, merge orders, releases of rules pull requests, deploy signatures) is not built yet.
+  It is built with the pull requests that open those groups (ADR-4749 section 4), and no such step counts as fully opened to the agent before it.
   A step that is still to be opened is opened to the agent only together with both: the notice, and a revocation that ends what the agent left open in that step (ADR-4749 sections 2 and 7).
   Open today without a notice are the grants into a release base and the merge freeze: of the agents, `src/agent_hub/merging/grants.py` and `freeze.py` refuse only one that acts as a session, and they write the audit row and no notice (ADR-4749 section 4, B7).
   A person and their agent are one approver, never two, wherever a second one is asked for.
