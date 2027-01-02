@@ -1090,11 +1090,11 @@ ESLINT_PARTS = {
 }
 """What the configuration of ESLint for the web client loads. The rules of each judge a file by its own text."""
 NEEDS_MORE = re.compile(
-    r"parserOptions|projectService|TypeChecked|\bimport\(|\brequire\(|getBuiltinModule|getTypeChecker|readFile"
+    r"parserOptions|projectService|TypeChecked|\bimport\(|\brequire\(|getBuiltinModule\(|getTypeChecker|readFile"
 )
 """What a rule needs that reads types or another file."""
-LOADS = re.compile(r"^import |^export [^\n]*\bfrom ['\"]|^\} from ['\"]", re.M)
-"""How a file of rules loads another module when it is read."""
+LOADS = re.compile(r"^import |^export [^\n]*\bfrom ['\"]|^\} from ['\"]|getBuiltinModule", re.M)
+"""How a file of rules loads another module. The configuration names `getBuiltinModule` as a name it forbids."""
 WHOLE_COMMENT = re.compile(r"^[ \t]*(?://[^\n]*|/\*.*?\*/)", re.M | re.S)
 """A comment that begins its line: one that names `import()` loads nothing."""
 

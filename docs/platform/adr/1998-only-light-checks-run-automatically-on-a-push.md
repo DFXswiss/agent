@@ -476,13 +476,16 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
    The output stays the same, also when one of the processes breaks.
 2. A test run without the plugin of `tests/platform/heap.py` freezes the heap once, when every test file is loaded.
 3. Tests that worked out the same value again for each case work it out once per file.
+   The collection of the tests, which each of the four workers does for itself, no longer walks the folder of the contract fixtures.
 4. ESLint and Prettier read the changed files of the web client ([ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 5. Every listed test and every check stays, and no limit and no figure of the budget changes.
 
 ### Consequences
 
 - On four cores the lists take 11 s instead of 23 s, and the consistency tests 128 s instead of 146 s with decision 2 alone.
-- The times on GitHub's runners are not measured yet, and a runner at the slow end takes about twice as long as another one.
+- With every decision the two halves of the consistency tests take 46 s and 49 s there (test run tr-489723fa6a43).
+- On GitHub's runner the tests of the first half took 162 s at a commit that had only a part of decision 3 (run 53289482767), beside a setup of about 31 s.
+  The time of a whole run with every decision is not measured there yet, and a runner at the slow end takes about twice as long as another one.
 
 ### Alternatives
 
