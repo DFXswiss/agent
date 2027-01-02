@@ -27,7 +27,7 @@ from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_runner.operations.extensions import OPERATION_ERROR_CODES
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import Actor
 
 SUBAGENT = "subagent.request"
@@ -43,7 +43,7 @@ a decision that is not `accepted` or `duplicate`, and every code outside its cop
 def _room(ops: Ops, device: Actor, *, children: float = 3) -> None:
     """The device has the free RAM of `children` children and no capacity warning."""
     ops.desk.set_capacity(
-        device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(children * placement.CHILD_MIB)}
+        device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(children * CHILD_NEED)}
     )
 
 

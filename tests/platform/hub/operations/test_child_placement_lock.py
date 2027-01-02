@@ -23,7 +23,6 @@ from agent_hub import signals
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, verify_chain
 from agent_hub.models.access import ACCESS_LOCK
-from agent_hub.operations import placement
 from agent_hub.scheduler import jobs, occupancy, reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import child_retry
@@ -31,7 +30,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations import test_child_retry as attempts
 from tests.platform.hub.operations import test_remote_children as children
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 
 TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
 BLOCKED = "SELECT count(*) FROM pg_catalog.pg_locks WHERE pid = %s AND NOT granted"
@@ -384,7 +383,7 @@ def test_waiting_children_hold_the_placement_lock_for_one_decision_at_a_time(
     one decision at most, never for the whole pass."""
     [child] = children._requested(ops, children._leftover_parent(ops), 1, monkeypatch)
     ops.desk.execute(COPIES, child, WAITING - 1)
-    room = 2 * WAITING * placement.CHILD_MIB
+    room = 2 * WAITING * CHILD_NEED
     ops.desk.set_capacity(
         ops.scene.other_device,
         {**CAPACITY, "vm_memory_budget_mib": room, "memory_free_mib": room, "vm_slots_free": 200},

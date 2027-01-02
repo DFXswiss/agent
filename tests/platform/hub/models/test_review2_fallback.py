@@ -47,6 +47,7 @@ from tests.platform.hub.models.test_review_child import (
     _review,
     _second,
 )
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 
 REASONS = review2_fallback.DECIDED
@@ -167,7 +168,7 @@ def _away(keys: Keys, state: str) -> None:
     elif state == "offline":
         _desk(keys).offline(keys.issuer)
     else:
-        _desk(keys).set_capacity(keys.issuer, {**ROOM, "memory_free_mib": placement.CHILD_MIB // 2})
+        _desk(keys).set_capacity(keys.issuer, {**ROOM, "memory_free_mib": CHILD_NEED // 2})
 
 
 @pytest.mark.parametrize(

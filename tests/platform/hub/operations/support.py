@@ -20,13 +20,15 @@ from agent_hub.attention import store as attention_store
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.operations import register
 from agent_hub.operations.placement import CHILD_MIB
-from agent_hub.scheduler import sessionvms
+from agent_hub.scheduler import diskroom, sessionvms
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
 
+CHILD_NEED = diskroom.footprint_mib(CHILD_MIB)
+"""The RAM of one child: its session VM and that VM's host share (ADR-5880 section 4)."""
 CHILD_ROOM = 6
 """The children a requesting device of these suites has room for unless the test says otherwise (`Ops.child_room`)."""
 FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
@@ -201,7 +203,7 @@ class Ops:
         self.desk.execute(
             "UPDATE hub.device SET capacity = capacity || jsonb_build_object('memory_free_mib', %s::int)"
             " WHERE id = %s AND NOT (capacity ? 'memory_free_mib')",
-            CHILD_ROOM * CHILD_MIB,
+            CHILD_ROOM * CHILD_NEED,
             device.id,
         )
 

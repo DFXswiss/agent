@@ -280,6 +280,56 @@ describe('device list', () => {
     );
   });
 
+  it('marks a device whose refused VM start still stands, with what was short (ADR-5880)', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const refusal = { refused_at: '2027-01-02T10:00:00.000Z', changed_at: null };
+    devices[0] = hubRow(w.others.dev1.id, {
+      vm_refusal: { resource: 'turn', need_mib: 8400, free_mib: 2048, ...refusal },
+    });
+    devices[1] = hubRow(w.others.dev2.id, {
+      vm_refusal: { resource: 'disk', need_mib: 16384, free_mib: 0, ...refusal },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    const badge = 'devices.item.vm-refused';
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId(badge)).toBeVisible());
+    const memory = within(item(w.others.dev1.id)).getByTestId(badge);
+    expect(memory).toHaveTextContent(
+      /^VM start refusedNot enough memory: needs 8\.2 GiB, 2 GiB free – gets no such VM until that changes$/,
+    );
+    expect(within(memory).getByTestId(`${badge}.state`)).toHaveAttribute('data-tone', 'warn');
+    const disk = within(item(w.others.dev2.id)).getByTestId(badge);
+    expect(disk).toHaveTextContent(
+      /^VM start refusedNot enough disk space: needs 16 GiB, 0 GiB free – gets no such VM until that changes$/,
+    );
+    expect(disk.dataset.resource).toBe('disk');
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.vm-refused')).toBe('VM-Start abgelehnt');
+    expect(i18n.t('device-card.vm-refused.memory', { need: '8,2', free: '2' })).toBe(
+      'Arbeitsspeicher reicht nicht: benötigt 8,2 GiB, frei 2 GiB – bekommt keine solche VM, bis sich das ändert',
+    );
+    expect(i18n.t('device-card.vm-refused.disk', { need: '16', free: '0' })).toBe(
+      'Speicherplatz reicht nicht: benötigt 16 GiB, frei 0 GiB – bekommt keine solche VM, bis sich das ändert',
+    );
+  });
+
+  it('shows no refused VM start that ended, is malformed or comes from an older hub', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const ended = {
+      resource: 'memory' as const,
+      need_mib: 8400,
+      free_mib: 2048,
+      refused_at: '2027-01-02T10:00:00.000Z',
+      changed_at: '2027-01-02T10:00:15.000Z',
+    };
+    devices[0] = hubRow(w.others.dev1.id, { vm_refusal: ended });
+    devices[1] = hubRow(w.others.dev2.id, { vm_refusal: { ...ended, resource: 'cpu', changed_at: null } as never });
+    mount(w, at, `/o/${w.org}/devices`);
+    for (const device of [w.others.dev1.id, w.others.dev2.id]) {
+      await waitFor(() => expect(within(item(device)).getByTestId('devices.item.version')).toBeVisible());
+      expect(within(item(device)).queryByTestId('devices.item.vm-refused')).toBeNull();
+    }
+  });
+
   it('names the operations of a device that wait for their start, and none for a calm or malformed row', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, {

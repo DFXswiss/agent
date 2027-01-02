@@ -1410,6 +1410,8 @@ The room of a new VM is that free space less a reserve and less the VMs being ma
 A VM being started is charged what a start is expected to take: its nominal disk, at most 16 GiB (`diskfit.start_gib`).
 That is every clone and pool VM in flight, every restart until it ended (`Pool.disk_reserved`), and every VM whose row still says that it is being made (`workvm.records.disk_starting`).
 The hub and the runner compute this room with the same formula and the same constants (`agent_hub.scheduler.diskroom`; a test compares them), so the runner's last check refuses nothing the hub's figures allow.
+The runner reports the charge of the VMs being started as `disk_container_starting_mib`, and the hub counts it (only to a hub whose device state sends `refusal_reports`, `contracts/changes/VM-REFUSAL.md`).
+The hub counts the RAM like the runner, too: the memory of the VM and its host share of 208 MiB.
 What the disks may still grow to (`disk_container_growth_mib`, `disk_work_growth_mib`, still reported) and how many VMs there are decide nothing.
 The reserve takes what running VMs write further, and a disk that runs short gives space back before the reserve is used up.
 While the room holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives one unused VM back per round (a warm work VM, a warm workgroup VM, then the oldest stopped work VM; `runner.workvm space_given_back`), and no warm VM is filled until two starts fit.
@@ -1423,6 +1425,7 @@ idle VM of another workgroup (no running or suspended session younger than `deci
 request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again).
+Such a refusal carries what was short, what the VM needs and what was measured free, without the VM's own reservation (`vm.refused.VmRefused`); the `failed` transition of the start takes the figures to the hub at once, and the hub decides what follows.
 A device without a ready golden and without a VM (a new one that
 still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0) and
 `pool_ready = 0`, so the hub places nothing on it until the golden is ready.

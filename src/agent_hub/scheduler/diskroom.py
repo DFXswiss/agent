@@ -289,13 +289,13 @@ RESERVED_SQL = (
     " LEFT JOIN named n ON n.device_id = d.id WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk (each VM charged by `start_mib`) and the RAM (each by `footprint_mib`): of the work starts
-granted since its capacity last changed (`hub.work_start.granted_at`, index `work_start_granted_at`; a ticket judged again loses its grant time, a
-closed one keeps it), of the live attempts of placed test runs on it placed since then (`hub.run_placement.created_at`
-by `run_placement_target`; an attempt that ended frees its VM's room, ADR-1776), of the live placements of work VMs on
-it placed or resumed since then (`hub.work_placement.created_at` and `resumed_at` by `work_placement_target`, ML-18; the
-ticket of such a placement has no `granted_at`; a stopped VM counts its disk without its RAM) and of its session VMs
-created or given a workgroup since then (`taken_at`, the time a pool VM was taken by a session, else `created_at`; index
-`vm_device_counted` of the live rows). A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what
+granted since its capacity last changed (`hub.work_start.granted_at`, index `work_start_granted_at`; a ticket judged
+again loses its grant time, a closed one keeps it), of the live attempts of placed test runs on it placed since then
+(`hub.run_placement.created_at` by `run_placement_target`; an attempt that ended frees its VM's room, ADR-1776),
+of the live placements of work VMs on it placed or resumed since then (`hub.work_placement.created_at` and
+`resumed_at` by `work_placement_target`, ML-18; the ticket of such a placement has no `granted_at`; a stopped VM counts
+its disk without its RAM) and of its session VMs created or given a workgroup since then (`taken_at`, the time a pool VM
+was taken by a session, else `created_at`; index `vm_device_counted` of the live rows). A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what
 was granted or created before that time less `SKEW`; one that does not, what came before the hub received its capacity
 (`hub.device.updated_at`, which moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat
 measured before a grant but received after it never ends that grant's reservation. A VM is counted here until the first

@@ -339,7 +339,7 @@ def test_the_weight_counts_only_when_every_device_reports_its_cores() -> None:
     [
         ("paused or offline", dev(A, online=False), "offline"),
         ("broken: repeated start failures", dev(A, failures=FAILING_THRESHOLD), f"failing({FAILING_THRESHOLD})"),
-        ("full: no free RAM", dev(A, ram_mib=0), "full(memory need_mib=8192 free_mib=0)"),
+        ("full: no free RAM", dev(A, ram_mib=0), "full(memory need_mib=8400 free_mib=0)"),
         ("stale data: a score 31 s old", dev(A, age=31), "stale(31)"),
         ("no score at all", dev(A, score=None), "none"),
         ("strained: VMs wait in its queue", dev(A, queued=2048), "strained(queue)"),

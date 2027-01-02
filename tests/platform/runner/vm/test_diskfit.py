@@ -60,7 +60,11 @@ def test_written_bytes_count_once_beside_the_free_space() -> None:
     assert asked.count("golden-a") == 1  # each golden measured once
     found = figures(100 * GIB, None, disks)
     assert found is not None
-    assert found.heartbeat() == {"disk_container_free_mib": 100 * 1024, "disk_container_growth_mib": 151 * 1024}
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 100 * 1024,
+        "disk_container_growth_mib": 151 * 1024,
+        "disk_container_starting_mib": 0,
+    }
 
 
 def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
@@ -73,6 +77,7 @@ def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
     assert found.heartbeat() == {
         "disk_container_free_mib": 357 * 1024,
         "disk_container_growth_mib": 140 * 1024,
+        "disk_container_starting_mib": 0,
         "disk_work_free_mib": 85 * 1024,
         "disk_work_growth_mib": 100 * 1024,
     }
@@ -82,7 +87,11 @@ def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
 def test_a_migrated_device_reports_the_container_alone_and_rounding_never_promises_a_byte() -> None:
     found = figures(15 * GIB + MIB - 1, None, [Disk(MIB + 1, None, work_volume=True)])
     assert found is not None
-    assert found.heartbeat() == {"disk_container_free_mib": 15 * 1024, "disk_container_growth_mib": 2}
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 15 * 1024,
+        "disk_container_growth_mib": 2,
+        "disk_container_starting_mib": 0,
+    }
     assert figures(None, None, []) is None
     empty = figures(-5, 0, [])
     assert empty is not None
@@ -99,6 +108,7 @@ def test_the_container_size_is_reported_as_measured_rounded_down() -> None:
     assert found.heartbeat() == {
         "disk_container_free_mib": 110 * 1024,
         "disk_container_growth_mib": 0,
+        "disk_container_starting_mib": 0,
         "disk_container_size_mib": 228 * 1024 + 225,
     }
     unread = figures(110 * GIB, None, [])
@@ -132,6 +142,7 @@ def test_the_room_is_the_free_space_less_the_reserve_and_the_vms_being_started()
     starting = figures(512 * GIB, None, grown, 926 * GIB, [(16, False), (16, True)])
     assert starting is not None
     assert starting.room_mib() == found.room_mib() - 32 * 1024
+    assert starting.heartbeat()["disk_container_starting_mib"] == 32 * 1024  # reported, so the hub counts the same starts
     limited = figures(512 * GIB, 60 * GIB, [], 926 * GIB, [(16, False), (15, True)])
     assert limited is not None
     assert limited.room_mib() == (60 - 20 - 15) * 1024  # the session VM does not lie on the work volume

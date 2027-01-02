@@ -1128,6 +1128,12 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: `session_id` uuid PK, `task_id` uuid, `object_id` uuid (index on both), `failed_at` timestamptz
   - Notes: a main session whose start failed (`sandbox_failed`, `agent_start_failed`) before the agent it restored from checkpoint `object_id` ran, as its runner reported it (`restored_object`); the device state then does not offer that checkpoint to the task's next main session, and never after two rows (`agent_hub.contexts.start_failures`); no foreign key, rows go with their task;
     in the org export by task
+- Table: `vm_refusal` (migration `20270102101500_vm_refusal`, ADR-5880)
+  - Columns: `session_id` uuid PK, `device_id` uuid, `resource` CHECK in (`memory`,`turn`,`disk`), `need_mib` bigint, `free_mib` bigint, `reported_mib` bigint NULL, `refused_at` timestamptz, `changed_at` timestamptz NULL
+  - Indexes: partial `vm_refusal_open` (`device_id`) WHERE `changed_at` IS NULL, `vm_refusal_device` (`device_id`,`refused_at` DESC,`session_id` DESC)
+  - Notes: a start whose VM the device could not hold, as its runner reported it (`refusal` of the `failed` transition, `agent_hub.scheduler.refusals`); `reported_mib` is the figure of the heartbeat the hub judged the device by then.
+    `changed_at` is set once, by the first heartbeat whose figure moved enough, or at once for a device that does not report the figure; until then the device gets no new VM that needs as much or more (`03-api.md` §4.6.2).
+    No foreign key; rows are never deleted (E-66); in the org export by session
 - Table: `browser_watch` (UNLOGGED, KOR-44)
   - Columns: (`session_id`, `instance` text) PK, `until` timestamptz, `kbps` integer
   - Notes: the watch lease of one hub process for a session's platform browser (13-work-vm.md §13.6): written when the process's first stream watches, renewed every 10 s (`until` = now + 30 s), deleted when its last watching stream ends; not backed up
@@ -4693,7 +4699,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `github_limit_change` (`20261221151506_github_capacity`, ADR-1914), `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
-    `boot_key` and `boot_sig` set with the row, `20261216063512_operation_handover`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
+    `boot_key` and `boot_sig` set with the row, `20261216063512_operation_handover`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `vm_refusal` (`changed_at` is set once), `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
     `minted_handover` (the confirmation is set once, `20261215193222_minted_handover`), `support_access`,
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;

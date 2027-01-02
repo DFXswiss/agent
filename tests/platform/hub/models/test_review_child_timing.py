@@ -58,6 +58,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     _plan,
     clone,
 )
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
@@ -76,8 +77,8 @@ LOG_QUERIES = 50_000
 RUNTIME = "agent.codex-app-server"
 ROOM = {
     **CAPACITY,
-    "vm_memory_budget_mib": 128 * placement.CHILD_MIB,
-    "memory_free_mib": 128 * placement.CHILD_MIB,
+    "vm_memory_budget_mib": 128 * CHILD_NEED,
+    "memory_free_mib": 128 * CHILD_NEED,
 }
 """The capacity of the other device: room for every child the tests place there (`placement.room` books each one)."""
 

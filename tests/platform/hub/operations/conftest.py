@@ -17,7 +17,7 @@ from agent_hub.operations import limits, placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.scheduler.test_strain import NOW
@@ -106,7 +106,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         placement,
         "with_room",
         lambda _connection, items, _now: [
-            item for item in items if capacity_room.has_room(item, placement.CHILD_MIB, 0)
+            item for item in items if capacity_room.has_room(item, CHILD_NEED, 0)
         ],
     )
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` that runs the child's own

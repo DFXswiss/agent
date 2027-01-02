@@ -136,6 +136,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     # ADR-940 (turns: P3; the notices moved to `GET /v1/device/notices`, ADR-1316 P4)
     "monitor": {"api": 1, "runs": [], "wakes": [], "turns": []},
     "restore_reports": True,  # agent_hub.contexts.start_failures
+    "refusal_reports": True,  # agent_hub.scheduler.refusals (ADR-5880)
     "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)

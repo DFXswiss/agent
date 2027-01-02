@@ -2420,6 +2420,10 @@ scheduler.
 A device that refused is not eligible (`refused`), for the refused workgroup and every other one alike (ADR-2928), **until its next heartbeat** after the refusal; then it is
 judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
 the former stay behind "until another session of the workgroup is placed there").
+The runner names the figures of a VM it could not hold (`refusal` of the `failed` transition, `contracts/changes/VM-REFUSAL.md`), and the hub stores them in `hub.vm_refusal` (`agent_hub.scheduler.refusals`).
+While the device reports the figures it refused with, it gets no new VM that needs as much or more: `full(memory need_mib=… free_mib=… refused=unchanged)`, or `disk` in place of `memory`.
+The refusal ends once the reported figure moved by what was missing, at most by 208 MiB, and then never stands again.
+A session that joins a running VM, a smaller VM and every other device stay possible meanwhile.
 There is no last resort: the
 attempt goes to the first eligible device in the order above (the smallest occupancy, then the lowest score), and when no device is eligible it waits
 `scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible.
@@ -2496,7 +2500,8 @@ the age of the oldest in whole minutes (null without one); an older hub does not
 Only the hub's time of the decision counts, never the time the device named.
 The device is the central executor an operation was routed to, else the session's.
 The job `operations.waiting` counts both and stores them with the hub time `at` (`device_presence.operations_waiting`); a request only reads them ([KONZEPT E-101](../KONZEPT.md#e-101)).
-A reported start, an end by the hub itself and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
+The rows of `GET /v1/orgs/{org}/devices` also carry `vm_refusal` `{resource, need_mib, free_mib, refused_at, changed_at}` once the device refused the start of a VM for its hardware (§4.6.2, `agent_hub.scheduler.refusals.newest`): the newest refusal with what was short, `changed_at` null while it stands; it names no session.
+For `operations_waiting`, a reported start, an end by the hub itself and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -6898,6 +6903,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
+    `refusal_reports: true`: the same for `refusal` of a failed `session_transition` and for the capacity counter `disk_container_starting_mib` (`contracts/changes/VM-REFUSAL.md`);
     `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `starts_ahead: true`: this hub takes the steps of a start before the older items of the device's outbox (`ahead` of `POST /v1/device/outbox`, ADR-048), and a runner sends them ahead only to a hub that sends this one;
     `start_steps_ahead: true`: this hub takes the steps after `vm_ready` the same way, and a runner sends those ahead only to a hub that sends this one;
@@ -8250,7 +8256,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{event}` (device-authored kinds)
   - Effect: append (E1–E9)
 - `item_kind`: `session_transition`
-  - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?}`
+  - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?,refusal?}`
+  - `refusal` `{resource,need_mib,free_mib}` (only with state `failed` and reason `capacity_exhausted`, only to a hub whose device state sends `refusal_reports`): the device could not hold the VM of this start; the hub stores it in `vm_refusal` in the same transaction, before the next attempt is placed (§4.6.2).
   - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
   - `reason` with the state `idle` (ADR-4581, `contracts/common.json#/$defs/model_stop_reason`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` when the turn ended because the model provider refused the request, else null.
     A runner before that change sends null there, and the hub then shows a plain `idle`.

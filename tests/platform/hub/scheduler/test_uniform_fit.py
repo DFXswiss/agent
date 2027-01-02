@@ -30,6 +30,8 @@ from agent_hub.scheduler.core import (
 NOW = datetime(2026, 12, 26, 14, 35, tzinfo=UTC)
 GIB = 1024
 SESSION_DISK, SESSION_RAM = 60 * GIB, 8 * GIB
+SESSION_NEED = SESSION_RAM + 208
+"""The free RAM a new session VM asks for: its own and its host share (`diskroom.footprint_mib`)."""
 BESIDE: dict[str, tuple[Vm, ...]] = {
     "none": (),
     "running": (Vm("vm-1", RUNNING, 25, SESSION_DISK),),
@@ -73,7 +75,9 @@ LEAST_DISK = 926 * GIB // 10 + diskroom.START_MIB
 """The least free disk a device of 926 GiB takes a new session VM with: its reserve and one start."""
 CAPACITIES = [
     figures(disk, ram)
-    for disk, ram in itertools.product((0, LEAST_DISK - 1, LEAST_DISK, 661 * GIB), (0, 8191, 8192, 126 * GIB))
+    for disk, ram in itertools.product(
+        (0, LEAST_DISK - 1, LEAST_DISK, 661 * GIB), (0, SESSION_NEED - 1, SESSION_NEED, 126 * GIB)
+    )
 ]
 
 
@@ -172,11 +176,11 @@ def test_the_ram_is_the_next_bound_of_the_small_devices_of_the_pool(name: str) -
     many as the smaller of its two rooms holds, and on every device with less than 64 GiB of RAM free the RAM is what
     says no."""
     ram, _total, free, size = POOL[name]
-    by_ram = ram * GIB // SESSION_RAM
+    by_ram = ram * GIB // SESSION_NEED
     by_disk = (free * GIB - diskroom.reserve_mib(size * GIB)) // diskroom.START_MIB
     placed = 0
     while True:
-        promised = tuple((f"wg-{n}", diskroom.START_MIB, SESSION_RAM) for n in range(placed))
+        promised = tuple((f"wg-{n}", diskroom.START_MIB, SESSION_NEED) for n in range(placed))
         fit = pool_device(name, diskroom.Reserved(pending=promised)).fit()
         if not fit.level:
             break
@@ -200,9 +204,9 @@ def test_a_device_at_its_reserve_gets_nothing_new_to_the_mib(size_gib: int, besi
 
 
 def test_the_measured_ram_decides_to_the_mib_and_not_the_budget() -> None:
-    exact, less = figures(661 * GIB, 8192), figures(661 * GIB, 8191)
+    exact, less = figures(661 * GIB, 8400), figures(661 * GIB, 8399)
     assert device("a", exact).fit().level > 0
-    assert device("a", less).fit().short == "memory need_mib=8192 free_mib=8191"
+    assert device("a", less).fit().short == "memory need_mib=8400 free_mib=8399"
     # a budget the promised VMs have used up says nothing about the RAM really free
     promised = replace(exact, vm_memory_used_mib=exact.vm_memory_budget_mib)
     assert device("a", promised).fit().level > 0
@@ -238,7 +242,7 @@ def test_the_refusal_names_what_is_full() -> None:
     assert isinstance(decision, NoPlacement)
     assert decision.reason == "capacity_exhausted"
     assert "cpu:full(cpu need=4 free=0.32)" in decision.detail
-    assert "memory:full(memory need_mib=8192 free_mib=0)" in decision.detail
+    assert "memory:full(memory need_mib=8400 free_mib=0)" in decision.detail
     assert "disk:full(disk need_mib=16384 free_mib=-94822)" in decision.detail
 
 

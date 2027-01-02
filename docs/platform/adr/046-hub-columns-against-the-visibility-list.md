@@ -85,6 +85,7 @@ Status: Accepted (2026-11-22)
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
       A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
     - `context_start_failure` → **contexts**: checkpoints whose restored start failed.
+    - `vm_refusal` → **placement**: the starts of a VM a device could not hold, with the RAM or disk the VM needs and what the device had free (ADR-5880).
     - `pr_link_state`, `pr_link_figure`, `pr_link_task_total` → **contexts**: the stored state, age class and person of each linked pull request, the figures of a workgroup's links and the number of links of a task's list (contracts/changes/PULLS-LINK-STATES.md).
     - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
     - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free, and the names of the test runs and endpoints that need a person before they are too old, with the reason and the pull request (ADR-2852).

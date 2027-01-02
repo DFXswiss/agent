@@ -79,6 +79,7 @@ from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _r
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
 from tests.platform.hub.models.test_program_limits_timing import _plan
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -662,7 +663,7 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_th
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB),
+        "memory_free_mib": int(2 * TRIES * CHILD_NEED),
     }
     # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
     # timed calls, so each figure is the hub's request alone
@@ -1342,7 +1343,7 @@ def _reviewers(
     scene, parent, records = review_scene
     _accepted(monkeypatch, accepted=True)
     desk, ops = keys.bill.meter.desk, keys.bill.meter.ops
-    room = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)}
+    room = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * CHILD_NEED)}
     desk.set_capacity(keys.issuer, room)
     # the test's own work - the operation bodies, the device's heartbeat - before the timed calls
     bodies = [

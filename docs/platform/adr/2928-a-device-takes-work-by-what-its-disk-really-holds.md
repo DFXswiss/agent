@@ -59,6 +59,8 @@ Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.
    The placement log names on every full device what is short, the need and what is free: `full(cpu …)`, `full(memory …)` or `full(disk …)`.
 9. The runner's last check before a clone computes the same room with the same constants, and it gives unused VMs back before the reserve is used up.
    Running work is never ended.
+   Since DFXswiss/agent#5891 (ADR-5880) the hub counts for a session VM all the runner counts: the host share of every VM (208 MiB) and the disk of the VMs the device is starting.
+   A refusal reaches the hub with its figures and is stored, and no such VM is ordered there again until the device reports other figures (`contracts/changes/VM-REFUSAL.md`).
 10. The placement of a waiting child session never waits for the global audit lock (ADR-2964).
 11. **A start that gets no VM goes on elsewhere**, main session and subagent alike (addendum of 2026-12-26 to [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
     The runner announces `start.confirmed`: it opens a session only after the hub took its `vm_ready`, so nothing the hub ended runs later.

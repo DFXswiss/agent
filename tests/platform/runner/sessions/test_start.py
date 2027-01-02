@@ -33,6 +33,7 @@ from agent_runner.sessions import start as start_module
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
 from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.refused import VmRefused
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
@@ -318,6 +319,27 @@ def test_a_capacity_refusal_names_the_resource(rig: Rig) -> None:
         sid = desired().session_id
         line = f"start_failed session_id={sid} reason=capacity_exhausted step=vm capacity=disk"
         assert any(line in text for text in found.lines)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("reads", [True, False], ids=["hub_reads_it", "hub_of_the_release_before"])
+def test_a_refused_vm_reaches_the_hub_with_its_figures(rig: Rig, reads: bool) -> None:
+    """ADR-5880 section 4: the `failed` transition of a start whose VM the device could not hold carries what the VM
+    needs and what the device measured. A hub that does not name `refusal_reports` would refuse the field: to it the
+    transition is the one of before."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env, desired_state={"refusal_reports": True} if reads else None)
+        found.vms.error = VmRefused("memory", 8400, -20)
+        await _fails(found, "capacity_exhausted")
+        sent = [item["body"] for item in env.hub.items() if item["item_kind"] == "session_transition"]
+        assert [item.get("refusal") for item in sent] == [
+            None,
+            {"resource": "memory", "need_mib": 8400, "free_mib": 0} if reads else None,
+        ]
+        assert "refusal" not in sent[0]
+        assert ("refusal" in sent[1]) is reads
 
     run(rig, body)
 

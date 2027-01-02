@@ -949,7 +949,7 @@ def test_a_stopped_vm_takes_disk_but_no_ram_and_no_cpu(scene: Moves) -> None:
     before = scene.now() - timedelta(seconds=30)
     _session, placement = _running(scene)
     disk, memory = row(scene, placement, "disk_mib, memory_mib")
-    charged = diskroom.start_mib(disk)
+    charged, memory = diskroom.start_mib(disk), diskroom.footprint_mib(memory)
     assert promised(before) == (charged, memory, 1)
     assert act(scene, "stop", placement)[0] == "stopped"
     assert promised(before) == (charged, 0, 0)

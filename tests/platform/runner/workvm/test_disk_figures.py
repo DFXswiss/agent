@@ -68,6 +68,7 @@ def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -
     assert found == {
         "disk_container_free_mib": 110 * GIB,
         "disk_container_growth_mib": 2 * pool_disk * GIB,
+        "disk_container_starting_mib": min(pool_disk, diskfit.START_GIB) * GIB,  # the entry that boots
         # review 2 of #1855: what a start takes back by itself - the ready pool entry, which a start of its cores
         # takes and any other start drops when its disk is short
         "workvm_disk_reclaim_mib": pool_disk * GIB,

@@ -10,7 +10,7 @@ import pytest
 
 from agent_hub.operations import placement
 from agent_hub.scheduler import jobs
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.operations.test_child_retry import SUBAGENT, _announce, _attempts, _refuse, _room
 from tests.platform.hub.operations.test_remote_children import _strained
 from tests.platform.hub.orgs.support import Actor
@@ -104,7 +104,7 @@ def test_a_child_joins_a_vm_elsewhere_before_a_new_one_beside_its_parent(ops: Op
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
     assert _row(ops, answer["child_session_id"]) == (ops.device.id, None, None)
-    assert _booked(ops, ops.device) == placement.CHILD_MIB
+    assert _booked(ops, ops.device) == CHILD_NEED
 
 
 def test_an_attempt_after_a_refusal_joins_a_running_vm(ops: Ops) -> None:

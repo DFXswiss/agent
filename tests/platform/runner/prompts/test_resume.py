@@ -19,6 +19,7 @@ from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
 from agent_runner.sessions.desired import Program, vm_choice
 from agent_runner.sessions.extensions import RequestAmender
+from agent_runner.vm.refused import VmRefused
 
 from ..held import no_frame_kept
 from ..reconcile.rig import Rig
@@ -200,6 +201,29 @@ def test_resume_retries_and_failures(rig: Rig) -> None:
         request = [value for name, value in pk.guest.calls if name == "create_session"][-1]
         assert "resume_claude_session_id" not in request  # no Claude session ID known: the guest uses its own
         assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+def test_a_resume_the_device_cannot_hold_reports_the_figures(rig: Rig) -> None:
+    """ADR-5880 section 4: a resume whose VM was refused ends with the figures, as a start does; another failure of the
+    VM names none."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        refused, broken = await pk.add_session(state="suspended"), await pk.add_session(2, state="suspended")
+        pk.kit.session_env.desired = {**(pk.kit.session_env.desired or {}), "refusal_reports": True}
+        pk.kit.vms.error = VmRefused("disk", 16384, 9000)
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(refused)) == "capacity_exhausted"
+        pk.kit.vms.error = RunnerError("lima_failed", "x")
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(broken)) == "vm_start_failed"
+        ends = {
+            item["session_id"]: item.get("refusal")
+            for item in await pk.kit.of_kind("session_transition")
+            if item["state"] == "failed"
+        }
+        assert ends == {refused: {"resource": "disk", "need_mib": 16384, "free_mib": 9000}, broken: None}
+        await env.sync.pusher.drain()  # the hub's contract takes both
 
     run(rig, body)
 

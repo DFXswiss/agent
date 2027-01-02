@@ -71,7 +71,7 @@ from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.usage import binding
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     _TASK_VALUES,
@@ -149,7 +149,7 @@ def _reaching(found: list[Candidate], now: datetime) -> None:
 def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     """The volume of the module docstring; a task with its working parent on the scene's device."""
     desk = ops.desk
-    capacity = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 8 * placement.CHILD_MIB}
+    capacity = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 8 * CHILD_NEED}
     desk.online(ops.device, capacity)
     desk.online(ops.scene.other_device, capacity)
     # both announce `subagent.retry` beside the default `capacity.move`, and so does every copy below: the attempt
