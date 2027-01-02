@@ -238,8 +238,9 @@ def _measured(
     status: int = 200,
     data: dict[str, Any] | None = None,
     session_id: str = SESSION_ID,
+    model: str = OPUS,
 ) -> dict[str, Any]:
-    call = _Call(session_id, OPUS, b"{}", True, data=data or {}, subscription=served, started=at)
+    call = _Call(session_id, model, b"{}", True, data=data or {}, subscription=served, started=at)
     gateway._measure(call, status)
     return call.cache
 
@@ -263,6 +264,28 @@ def test_the_measurement_compares_a_request_with_the_previous_accepted_one() -> 
     assert _measured(gateway, 9499.0, SERVED_B) == {**same, "gap": "lt5m"}
     other = "01930028-0000-7000-8000-0000000000ff"
     assert _measured(gateway, 9499.0, SERVED_B, session_id=other) == {"cache_ttl": "none", "gap": "first"}
+
+
+def test_the_measurement_compares_requests_of_the_same_model_only() -> None:
+    """The provider keeps a cache entry per model: a request of another model between two of the main model neither
+    shortens their pause nor hides a change of the subscription."""
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    first = {"cache_ttl": "none", "gap": "first"}
+    assert _measured(gateway, 0.0, SERVED_A) == first
+    assert _measured(gateway, 3900.0, SERVED_B, model=DEEPSEEK) == first
+    main = _measured(gateway, 3901.0, SERVED_B)
+    assert main == {"cache_ttl": "none", "gap": "gt60m", "subscription_changed": True}
+    side = _measured(gateway, 3902.0, SERVED_B, model=DEEPSEEK)
+    assert side == {"cache_ttl": "none", "gap": "lt5m", "subscription_changed": False}
+
+
+def test_the_memory_of_the_measurement_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Above `LAST_MAX` pairs of a session and a model the one without a request for the longest time is forgotten."""
+    monkeypatch.setattr(gateway_module, "LAST_MAX", 2)
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    gaps = [_measured(gateway, 0.0, SERVED_A, model=model)["gap"] for model in ("a", "b", "a", "c", "a", "b")]
+    assert gaps == ["first", "first", "lt5m", "first", "lt5m", "first"]
+    assert len(gateway._last) == 2
 
 
 def test_the_measurement_names_no_change_of_a_subscription_it_does_not_know() -> None:

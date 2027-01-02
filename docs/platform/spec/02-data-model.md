@@ -3941,7 +3941,7 @@ The backup exports none of them: a restored hub projects its audit again.
     index (`org_id`,`slot`)
   - Notes: the prompt cache measurement of every session per hour, model, gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, hub migration `20270102104500_cache_usage`).
     Every row of the `cache` of a `usage` item adds its counts, in the transaction of the item's counters and in one statement per push (`agent_hub.subscriptions.cache`).
-    `gap` is the time from the sending of the session's previous accepted model request to the sending of this one, `changed` whether another subscription record served it than the one before (`unknown`: a first request, or a record the gateway could not name), `ttl` the cache lifetime the request asked for.
+    `gap` is the time from the sending of the session's previous accepted request of the same model to the sending of this one, `changed` whether another subscription record served it than that previous one (`unknown`: a first request, or a record the gateway could not name), `ttl` the cache lifetime the request asked for.
     `cache_write_5m_tokens` and `cache_write_1h_tokens` are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
     The rows are a measurement beside the billing: no charge, limit or other counter reads them, and an item without `cache` adds none.
     A row names no subscription record and no kind of one, so the rule is the same for every subscription kind (KONZEPT E-100).

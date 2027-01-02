@@ -46,7 +46,7 @@
               "5m_60m",
               "gt60m"
             ],
-            "description": "the class of the time from the sending of the session's previous accepted model request to the sending of this one: under five minutes, five to sixty minutes, above; first for a request without one before it that the guest's gateway remembers"
+            "description": "the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one: under five minutes, five to sixty minutes, above; first for a request without one before it that the guest's gateway remembers"
           },
           "subscription_changed": {
             "anyOf": [
@@ -57,7 +57,7 @@
                 "type": "null"
               }
             ],
-            "description": "whether another subscription record served the request than the one before; null when that is not known: a first request, or a request whose record the gateway could not name"
+            "description": "whether another subscription record served the request than that previous one of the same model; null when that is not known: a first request, or a request whose record the gateway could not name"
           },
           "cache_ttl": {
             "type": "string",

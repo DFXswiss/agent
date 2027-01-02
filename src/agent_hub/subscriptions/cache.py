@@ -2,14 +2,14 @@
 contract change CACHE-LIFETIME), and the two answers read from it.
 
 **Recording.** The guest gateway classifies every model request its provider accepted: the cache lifetime the request
-asked for, the time since the session's previous accepted request, and whether another subscription record served it
-than the one before. The runner carries these classes on the `usage` item (`cache`, only to a hub that announces
-`subscriptions.usage_cache`). Every row of an item adds its counts to the row of the session, the full UTC hour of the
-item's request time (`at`, never after the receive time), its model (the item's, else the session's, the model of
-`hub.token_usage`), its gap, its change and its lifetime (`rows_of`, `add`). `changed` is the text of the item's
-`subscription_changed`: `yes`, `no`, or `unknown` for null. An item without `cache` - an older runner or guest, requests
-the gateway did not classify - adds nothing. The rows are a measurement beside the billing: no charge,
-limit or counter reads them, and the item's other counters are written as before.
+asked for, the time since the session's previous accepted request of the same model, and whether another subscription
+record served it than that one. The runner carries these classes on the `usage` item (`cache`, only to a hub that
+announces `subscriptions.usage_cache`). Every row of an item adds its counts to the row of the session, the full UTC
+hour of the item's request time (`at`, never after the receive time), its model (the item's, else the session's, the
+model of `hub.token_usage`), its gap, its change and its lifetime (`rows_of`, `add`). `changed` is the text of the
+item's `subscription_changed`: `yes`, `no`, or `unknown` for null. An item without `cache` - an older runner or guest,
+requests the gateway did not classify - adds nothing. The rows are a measurement beside the billing: no charge, limit
+or counter reads them, and the item's other counters are written as before.
 
 The rule is one for every subscription kind (KONZEPT E-100): a row names no kind of record and no record, and no kind
 decides whether a row is written.

@@ -40,7 +40,8 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   of a guest with the change - becomes one row `{gap, subscription_changed, cache_ttl, requests: 1, cache_read_tokens,
   cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens}`: `subscription_changed` null where the guest does
   not say it, the writes of a lifetime 0 where the provider's answer did not split them (they are then only part of
-  `cache_write_tokens`). Every other record adds no row, so nothing is said of a request that was not measured. The
+  `cache_write_tokens`). Every other record adds no row, so nothing is said of a request that was not measured; one
+  whose measurement is outside the contract adds none either, with a fact line, and its tokens are counted. The
   runner only carries these facts: it computes and judges nothing of them, and `delta`, the cost and the charge are
   untouched.
 
@@ -200,15 +201,25 @@ def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, las
 
 
 def cache_row(body: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The row of `cache` of one `usage` record (module docstring); None for a record without the measurement. A record
-    that names only one of `gap` and `cache_ttl`, or a value outside the contract, is refused as a whole."""
+    """The row of `cache` of one `usage` record (module docstring); None for a record without the measurement, and for
+    one that names only one of `gap` and `cache_ttl` or a value outside the contract: the measurement stands beside
+    the billing, so the tokens of such a record are counted as if it had none."""
     gap, lifetime, changed = body.get("gap"), body.get("cache_ttl"), body.get("subscription_changed")
-    if gap is None and lifetime is None:
-        return None
     if gap not in GAPS or lifetime not in LIFETIMES or (changed is not None and not isinstance(changed, bool)):
-        raise JournalRecordInvalid("usage")
-    counts = {name: _count(body.get(name, 0)) for name in CACHE_COUNTS}
+        return None
+    try:
+        counts = {name: _count(body.get(name, 0)) for name in CACHE_COUNTS}
+    except JournalRecordInvalid:
+        return None
     return {"gap": gap, "subscription_changed": changed, "cache_ttl": lifetime, "requests": 1, **counts}
+
+
+def _measurement(env: Any, session_id: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`cache_row`, with a fact line for a record whose measurement is outside the contract."""
+    row = cache_row(body)
+    if row is None and ("gap" in body or "cache_ttl" in body):
+        env.log(f"runner.model cache_measurement_malformed session_id={session_id}")
+    return row
 
 
 REFUSED_MODEL = 400
@@ -242,7 +253,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     remembered = memory(journal)
     body = record.body
     item = usage_item(session, body, journal.env.catalog, remembered.last.get(session.id))
-    measured = cache_row(body)
+    measured = _measurement(journal.env, session.id, body)
     if billing.api(journal.env.desired):
         item.update(model=body["model"], access_origin=await billing.origin(conn, session))
         if _TIME_RE.fullmatch(record.ts):

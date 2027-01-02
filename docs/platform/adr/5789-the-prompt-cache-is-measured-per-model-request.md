@@ -22,14 +22,16 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 
 - `cache_ttl` is read from every `cache_control` of the parsed request body: `none`, `5m`, `1h` or `mixed`; a request form without a cache mark gives `none`.
   The body is forwarded byte for byte as before.
-- `gap` is the class of the time from the sending of the session's previous accepted request to the sending of this one: `first`, `lt5m`, `5m_60m`, `gt60m`.
+- `gap` is the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one: `first`, `lt5m`, `5m_60m`, `gt60m`.
+  The provider keeps a cache entry per model: a side request of another model does not renew the entry of the main model, so it does not shorten its pause.
   The time is taken when the request is sent, after the wait for a credential, because the provider's cache clock runs from the start of a request.
   It is the wall clock: the monotonic clock of a VM stops while the VM rests, and a rest is one of the pauses to be measured.
-- `subscription_changed` compares the record that served the request with the record of the request before.
+- `subscription_changed` compares the record that served the request with the record of that previous request of the same model.
   It is left out where one of the two is not known; nothing is guessed.
 - Only a request the provider accepted is classified and remembered.
   A refused request wrote nothing to the cache and read nothing, so it does not count as the request before.
-- The gateway remembers the previous request of each session in memory alone; after a restart the next request is `first`.
+- The gateway remembers the previous request of each session and model in memory alone; after a restart the next request is `first`.
+  It remembers at most 1024 of them and forgets the one without a request for the longest time first.
 - The classification on the guest is a measuring unit, not a decision of the device ([E-76](../KONZEPT.md#e-76)).
   The two bounds of `gap` are the provider's two cache lifetimes, fixed in the enum of the contract, so the device chooses no threshold.
   Nothing on the device acts on a class: the gateway writes it and the runner adds it up.
@@ -38,6 +40,7 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 ### 2. The runner carries the classes and decides nothing
 
 - A `usage` record with the fields becomes one row of the item's `cache`; merging adds rows of equal classes.
+  A record whose measurement is outside the contract loses that row alone, and its tokens are counted: a measurement never costs the billing a request.
 - `delta`, the price and the charge of an item stay as they are.
 - The hub announces `subscriptions.usage_cache`; a runner sends `cache` only to such a hub.
 
@@ -65,9 +68,8 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 
 - No field, column or branch names a kind of subscription ([E-100](../KONZEPT.md#e-100)).
 - The gateway of every registered kind's agent program classifies its requests by the same method, in the direct form and in the relay form; the runner, the hub, the endpoints and the commands take the rows of every agent program.
-- What differs is the request form of the provider, and it stays with that form: the second program's carries no cache mark, so its `cache_ttl` is `none`.
-  Its answer names the cache reads and no cache write, so its writes and their split are 0.
-- The relay form of a relay-only program, which is no registered kind, is not measured: the guest journals no `usage` record of it (issue #1398), so there is no record that could carry the classes.
+- What differs is the request form of the provider, and it stays with that form: one without a cache mark gives the `cache_ttl` `none`.
+  An answer that names the cache reads and no cache write gives 0 writes.
 
 ## Consequences
 

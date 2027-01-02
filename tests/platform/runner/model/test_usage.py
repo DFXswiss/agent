@@ -239,9 +239,27 @@ def test_the_cache_row_of_a_record_holds_what_the_guest_measured() -> None:
         {**MEASURED, "cache_write_1h_tokens": True},
     ],
 )
-def test_a_record_with_a_malformed_cache_measurement_is_refused(values: dict[str, Any]) -> None:
-    with pytest.raises(JournalRecordInvalid):
-        usage.cache_row(record(OPUS, **TOKENS, **values))
+def test_a_malformed_cache_measurement_makes_no_row(values: dict[str, Any]) -> None:
+    assert usage.cache_row(record(OPUS, **TOKENS, **values)) is None
+
+
+def test_the_tokens_of_a_record_with_a_malformed_cache_measurement_are_counted(store_dsn: str) -> None:
+    """The measurement stands beside the billing: a field of it outside the contract costs the row and never the
+    record, so the request and its tokens reach the hub, and a fact line names the session."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "platform")
+        sid = session_id()
+        found.session_env.desired = {"subscriptions": {"usage_cache": True}}
+        found.guest.emit(sid, "usage", record(FLASH, **TOKENS, **{**MEASURED, "gap": "10m"}))
+        found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
+        await consume(found, reader)
+        malformed, plain = await found.of_kind("usage")
+        assert "cache" not in malformed
+        assert malformed["delta"] == plain["delta"]
+        assert "\n".join(found.lines).count(f"cache_measurement_malformed session_id={sid}") == 1
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("takes", [True, False], ids=["hub-takes-cache", "older-hub"])

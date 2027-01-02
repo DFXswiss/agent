@@ -9,18 +9,18 @@ This change measures it; it switches no lifetime, changes no price and changes n
 ## What is measured
 
 - `cache_ttl`: the cache lifetime a request asked for, read from every `cache_control` of its body (top level, `system[]`, `tools[]`, `messages[].content[]`): `none` without one, `5m` (also for one without `ttl`), `1h`, or `mixed`.
-- `gap`: the class of the time from the sending of the session's previous accepted request to the sending of this one: `first`, `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes), `gt60m`.
+- `gap`: the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one: `first`, `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes), `gt60m`.
+  The provider keeps a cache entry per model, so a request of another model in between does not count.
   The provider's cache clock runs from the start of a request, so the time is taken when the request is sent, on the guest's wall clock, which goes on while a VM rests.
-- `subscription_changed`: whether another subscription record served the request than the one before.
+- `subscription_changed`: whether another subscription record served the request than that previous request of the same model.
   It is not stated where that is not known: for a first request and where the gateway could not name the record of either request.
 - The cache tokens of these requests: the reads, the writes, and the writes per lifetime as the provider's answer names them (`usage.cache_creation.ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`).
 
 Only a request the provider accepted (a status from 200 to 299) is measured and remembered; a refused one, a token count and a request with a cache mark of a form the gateway does not know carry no field.
-The gateway remembers the previous request of a session in memory alone, so the first request after its restart is `first`.
+The gateway remembers the previous request of each session and model in memory alone, at most 1024 of them, so the first request after its restart is `first`.
 The gateway of every agent program that journals `usage` writes the fields by the same rule (`agent_guest.gateway.Gateway.measured`), in the direct form and in the relay form.
 A request form without a cache mark gives `cache_ttl` `none`, and a retention it asks for in another form (`prompt_cache_retention`) is no lifetime of the measurement, so such a request carries no field.
 An answer that names no split of the cache writes leaves the two counts out.
-The relay form of a relay-only program journals no `usage` record (issue #1398), so there is no record that could carry the fields.
 No field names a kind of subscription, and no kind decides whether a request is measured (KONZEPT E-100).
 
 The classification on the guest is a measuring unit and no decision of the device (KONZEPT E-76).
@@ -32,6 +32,7 @@ The hub cannot classify the requests itself, because a merged item holds the req
 
 - `usage`: the optional `cache_ttl`, `gap`, `subscription_changed`, `cache_write_5m_tokens` and `cache_write_1h_tokens`.
 - `cache_ttl` and `gap` come together; `subscription_changed` and the two counts only beside them.
+- A record whose measurement is outside this contract loses its row of `cache` alone: the runner counts its tokens as before.
 - Fixtures: `valid/cache-lifetime.json`, `valid/cache-lifetime-first.json`, `invalid/cache-ttl-unknown.json`, `invalid/gap-unknown.json`, `invalid/subscription-changed-null.json`, `invalid/cache-write-5m-negative.json`.
 
 ## Outbox (`outbox/objects.json`, `usage`)

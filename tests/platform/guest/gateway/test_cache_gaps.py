@@ -50,7 +50,7 @@ def provider(request: pytest.FixtureRequest) -> Callable[[str], str]:
         if provisioning == subscription_kind:  # the further program's: its route takes only a session that runs it
             request.getfixturevalue("second_program")
             return str(request.getfixturevalue("responses_upstream")(provisioning).url)
-        steps = [text_step(text) for text in ("One.", "Two.", "Three.")]
+        steps = [text_step(text) for text in ("One.", "Two.", "Three.", "Four.", "Five.")]
         return str(request.getfixturevalue("start_double")(provisioning, *steps).url)
 
     return start
@@ -67,26 +67,32 @@ def test_every_program_measures_its_accepted_requests_alike(
     context: ControlContext,
 ) -> None:
     """A request the gateway answers itself (a model off the allow-list) carries no field and is no previous request;
-    the first accepted one has nothing to compare with; the next ones name the time since the one before and whether
-    another subscription record served it. None of these bodies asks for a cache lifetime."""
+    the first accepted one of each model has nothing to compare with; the next ones name the time since the one before
+    of their model and whether another subscription record served it. None of these bodies asks for a cache
+    lifetime."""
     provisioning, route, request_of, model = GUEST_SIDE[subscription_kind]
+    side = f"{model}-side"
     url = provider(subscription_kind)
 
     def put(record: str) -> None:
-        body = credential_body(provisioning, url) | {"subscription_id": record}
+        allowed = credential_body(provisioning, url, models={model: 400_000, side: 400_000})
+        body = allowed | {"subscription_id": record}
         reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
         assert (reply.status, reply.json()) == (200, {}), reply.body
 
     put(SERVED_A)
     assert api.request("POST", route, request_of("not-allowed")).status == 400
-    for count, record in enumerate((SERVED_A, SERVED_A, SERVED_B), start=2):
+    sent = ((SERVED_A, model), (SERVED_A, side), (SERVED_A, model), (SERVED_B, model), (SERVED_B, side))
+    for count, (record, asked) in enumerate(sent, start=2):
         put(record)
-        assert api.request("POST", route, request_of(model)).status == 200
+        assert api.request("POST", route, request_of(asked)).status == 200
         usage_of(context, count)  # the record is written once the answer ended
-    measured = ("cache_ttl", "gap", "subscription_changed")
-    assert [[usage.get(name) for name in measured] for usage in usage_of(context, 4)] == [
-        [None, None, None],
-        ["none", "first", None],
-        ["none", "lt5m", False],
-        ["none", "lt5m", True],
+    measured = ("model", "cache_ttl", "gap", "subscription_changed")
+    assert [[usage.get(name) for name in measured] for usage in usage_of(context, 6)] == [
+        ["not-allowed", None, None, None],
+        [model, "none", "first", None],
+        [side, "none", "first", None],
+        [model, "none", "lt5m", False],
+        [model, "none", "lt5m", True],
+        [side, "none", "lt5m", True],
     ]

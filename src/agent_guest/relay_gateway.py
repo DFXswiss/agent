@@ -300,6 +300,7 @@ def _measured(
     return gateway.measured(
         call.session_id,
         upstream.status,
+        model=call.checked.model,
         started=started,
         subscription=credential.served_by(upstream.getheader(SUBSCRIPTION_HEADER)),
         lifetime=lambda: call.checked.cache_ttl,

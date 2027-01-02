@@ -9,10 +9,10 @@ each cache lifetime the requests asked for.
   before its end; without `--until` it ends now - the tool's now without `--since`, so the span is never longer than
   the hub takes, and the hub's with it.
 
-Every row names `gap` (the time from the sending of the session's previous accepted model request to the sending of
-this one: `first`, `lt5m`, `5m_60m`, `gt60m`), `subscription_changed` (whether another subscription record served the
-request than the one before; null: not known) and `cache_ttl` (the cache lifetime the request asked for: `none`, `5m`,
-`1h`, `mixed`), a row of an organization its `model_id` as well, and the counts of `COUNTS`: the requests of these
+Every row names `gap` (the time from the sending of the session's previous accepted request of the same model to the
+sending of this one: `first`, `lt5m`, `5m_60m`, `gt60m`), `subscription_changed` (whether another subscription record
+served the request than that one; null: not known) and `cache_ttl` (the cache lifetime the request asked for: `none`,
+`5m`, `1h`, `mixed`), a row of an organization its `model_id` as well, and the counts of `COUNTS`: the requests of these
 classes, the tokens they read from the cache, the tokens they wrote to it, and of those the ones the provider reported
 per lifetime. Every figure is the hub's; the tool sums nothing. The rows are a measurement beside the billing and count
 only the requests the guest's gateway classified.
@@ -129,7 +129,7 @@ def register(tree: Tree) -> None:
         then="agent-platform session show --session <session_id>",
     )
     sub.add_argument("--session", required=True)
-    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "subscriptions logged in on a platform device")
     sub = tree.command(
         group,
         "cache",

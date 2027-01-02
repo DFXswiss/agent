@@ -669,11 +669,11 @@
             "5m_60m",
             "gt60m"
           ],
-          "description": "guest change CACHE-LIFETIME: the class of the time from the sending of the session's previous accepted request to the sending of this one, by the guest's wall clock - lt5m under five minutes, 5m_60m from five to sixty minutes, gt60m above; first for the session's first accepted request since the guest's API process started; present together with cache_ttl"
+          "description": "guest change CACHE-LIFETIME: the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one, by the guest's wall clock - lt5m under five minutes, 5m_60m from five to sixty minutes, gt60m above; first for the session's first accepted request of the model that the guest's API process remembers, which begins anew when it starts; present together with cache_ttl"
         },
         "subscription_changed": {
           "type": "boolean",
-          "description": "guest change CACHE-LIFETIME: whether another subscription record served this request than the session's previous accepted request (subscription_id of both); present only beside gap, and absent when gap is first or the record of either request is not known"
+          "description": "guest change CACHE-LIFETIME: whether another subscription record served this request than the session's previous accepted request of the same model (subscription_id of both); present only beside gap, and absent when gap is first or the record of either request is not known"
         },
         "cache_write_5m_tokens": {
           "$ref": "../../common.json#/$defs/count",

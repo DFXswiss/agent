@@ -66,9 +66,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    A request the provider accepted (status 2xx) also carries what the prompt cache measurement needs (guest change
    ``CACHE-LIFETIME``; ``Gateway.measured``, which the gateway of the further agent programs, ``relay_gateway``, asks
    as well): ``cache_ttl``, the cache lifetime its body asked for (``cache_ttl_of``);
-   ``gap``, the class of the time since the session's previous accepted request was sent (``gap_of``; ``first``
-   without one since this process started); ``subscription_changed``, whether another subscription record served it
-   than that previous request, left out where either is not known; and ``cache_write_5m_tokens`` and
+   ``gap``, the class of the time since the session's previous accepted request of the same model was sent
+   (``gap_of``; ``first`` without one this process remembers); ``subscription_changed``, whether another subscription
+   record served it than that previous request, left out where either is not known; and ``cache_write_5m_tokens`` and
    ``cache_write_1h_tokens`` where the answer splits its cache writes by lifetime. Nothing of it changes the request:
    the body is forwarded as it came.
 
@@ -235,7 +235,10 @@ CACHE_WRITES = (
 """The fields of a ``usage`` record for the cache writes of each lifetime, and the names the provider's answer gives
 them in ``usage.cache_creation``."""
 FIRST = "first"
-"""The ``gap`` of a session's first accepted request since this process started (``Gateway.measured``)."""
+"""The ``gap`` of a session's first accepted request of a model that this process remembers (``Gateway.measured``)."""
+LAST_MAX = 1024
+"""The pairs of a session and a model whose latest accepted request a gateway remembers; above it, the pair that had no
+request for the longest time is forgotten, and its next request is ``FIRST`` again."""
 
 
 def _marks(data: dict[str, Any]) -> Iterator[object]:
@@ -677,9 +680,10 @@ class Gateway:
         """Sessions whose agent got an answer since this process started and since their last ``context_overflow``
         (``journal_usage``, ``overflowed``)."""
         self._last_lock = threading.Lock()
-        self._last: dict[str, tuple[float, dict[str, str | None]]] = {}
-        """Session -> when its latest accepted request was sent and the field that names the subscription record that
-        served it (``measured``); kept in this process alone, so a restart begins anew."""
+        self._last: dict[tuple[str, str], tuple[float, dict[str, str | None]]] = {}
+        """Session and model -> when its latest accepted request was sent and the field that names the subscription
+        record that served it (``measured``), the latest pair last, at most ``LAST_MAX``; kept in this process alone,
+        so a restart begins anew."""
         self.sleep = sleep
         self.monotonic = monotonic
         self.clock = clock
@@ -801,6 +805,7 @@ class Gateway:
         call.cache = self.measured(
             call.session_id,
             status,
+            model=call.model,
             started=call.started,
             subscription=call.subscription,
             lifetime=partial(cache_ttl_of, call.data),
@@ -811,28 +816,33 @@ class Gateway:
         session_id: str,
         status: int,
         *,
+        model: str,
         started: float,
         subscription: dict[str, str | None],
         lifetime: Callable[[], str | None],
     ) -> dict[str, Any]:
         """The fields of the prompt cache measurement of a request the provider accepted (``status`` 2xx; module
         docstring, step 8), one rule for the gateways of every agent program (``relay_gateway``): the ``lifetime`` its
-        body asked for, the class of the time since the session's previous accepted request was sent, and whether
-        another ``subscription`` record served it than that one. Empty for every other request. The provider counts a
-        cache entry's lifetime from a request that used it, so the time runs from sending (``started``) to sending, by
-        the wall clock: it also counts the time a VM stood still, once its clock was set again. A request the provider
-        refused touched no cache and leaves the session's memory as it is. The first accepted request of a session
-        since this process started has nothing to compare with (``FIRST``, no ``subscription_changed``);
-        ``subscription_changed`` is also left out when the record of either request is not known. A body that asks for
-        a lifetime in an unknown form (``lifetime`` None) records nothing, and still counts as the previous request of
-        the next one. Requests of a session that run at the same time compare with whichever was accepted before them;
-        an earlier one accepted later counts as sent at the same time."""
+        body asked for, the class of the time since the session's previous accepted request of the same ``model`` was
+        sent, and whether another ``subscription`` record served it than that one. Empty for every other request. The
+        provider keeps a cache entry per model, so a request of another model neither renews it nor counts here. It
+        counts an entry's lifetime from a request that used it, so the time runs from sending (``started``) to sending,
+        by the wall clock: it also counts the time a VM stood still, once its clock was set again. A request the
+        provider refused touched no cache and leaves the memory as it is. The first accepted request of a session and
+        model that this process remembers (``LAST_MAX``) has nothing to compare with (``FIRST``, no
+        ``subscription_changed``); ``subscription_changed`` is also left out when the record of either request is not
+        known. A body that asks for a lifetime in an unknown form (``lifetime`` None) records nothing, and still counts
+        as the previous request of the next one. Requests that run at the same time compare with whichever was accepted
+        before them; an earlier one accepted later counts as sent at the same time."""
         if not 200 <= status < 300:
             return {}
+        key = (session_id, model)
         with self._last_lock:
-            before = self._last.get(session_id)
+            before = self._last.pop(key, None)
             newest = started if before is None else max(before[0], started)
-            self._last[session_id] = (newest, subscription)
+            self._last[key] = (newest, subscription)
+            if len(self._last) > LAST_MAX:
+                del self._last[next(iter(self._last))]
         ttl = lifetime()
         if ttl is None:
             return {}

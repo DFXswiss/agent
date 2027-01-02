@@ -1,5 +1,5 @@
 {
-  "summary": "A usage record of a request the provider accepted carries the cache lifetime the request asked for, the class of the time since the session's previous request, whether the subscription changed and the cache writes of each lifetime, so the hub can measure the prompt cache.",
+  "summary": "A usage record of a request the provider accepted carries the cache lifetime the request asked for, the class of the time since the session's previous request of the same model, whether the subscription changed and the cache writes of each lifetime, so the hub can measure the prompt cache.",
   "parts": [
     "contracts/guest/journal/record.json"
   ]

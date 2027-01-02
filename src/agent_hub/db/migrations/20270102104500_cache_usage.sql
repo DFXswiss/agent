@@ -9,8 +9,8 @@
 -- - `session_id`, `org_id`, `task_id`: the session, its organization and its task (a session never moves);
 -- - `slot`: the full UTC hour of the request time (`at`, never after the receive time);
 -- - `model_id`: the model of the request (the item's, else the session's; '' when neither is known);
--- - `gap`: the time from the sending of the session's previous accepted request to the sending of this one: `first`
---   (none before it that the gateway remembers), `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes), `gt60m`;
+-- - `gap`: the time from the sending of the session's previous accepted request of the same model (the previous one
+--   below as well) to the sending of this one: `first` (none before it that the gateway remembers), `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes), `gt60m`;
 -- - `changed`: whether another subscription record served the request than the previous one: `yes`, `no`, or
 --   `unknown` (a first request, or a request whose record the gateway could not name);
 -- - `ttl`: the cache lifetime the request asked for: `none` (no cache mark), `5m`, `1h` or `mixed`;
