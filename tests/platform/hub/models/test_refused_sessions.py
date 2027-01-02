@@ -22,7 +22,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
@@ -43,7 +43,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_deferral import _placed
-from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
+from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _record_reading, _wait
 from tests.platform.hub.usage.support import window
 from tests.platform.kind_cases import KINDS, each_kind
 
@@ -470,6 +470,16 @@ def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
     assert _on(keys, child) == [None]
 
 
+EARLIEST = "0001-01-01T00:00:00.000Z"
+"""The earliest time a body can name; no span can be taken from it (`limits._before`)."""
+
+
+def _earliest(keys: Keys, session: str, status: str, seq: int = 1, **fields: Any) -> Any:
+    """Push an observation of the session dated `EARLIEST`; `(status, error)` of its receipt."""
+    body = {"session_id": session, "seq": seq, "status": status, "at": EARLIEST, **fields}
+    return keys.status("access_observation", body, keys.device)
+
+
 @each_kind()
 def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
     keys: Keys, subscription_kind: str
@@ -482,8 +492,7 @@ def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
     only = _further(keys, keys.bill.scene.writer.id, 20)
     session, other = _placed(keys)[0], _placed(keys)[0]
     _wait(keys, limits.GRACE.total_seconds() + 1)
-    body = {"session_id": session, "seq": 1, "status": "429", "at": "0001-01-01T00:00:00.000Z"}
-    assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    assert _earliest(keys, session, "429") == ("ok", None)
     assert _effects(keys, session) == ["grace"]
     assert _held(keys, only) == []
     with keys.hub.pool.connection() as connection:
@@ -493,6 +502,99 @@ def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
     assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
     assert _effects(keys, other) == ["deferred"]
     assert [row[0] for row in _held(keys, only)] == ["deferred"]
+
+
+@each_kind()
+@pytest.mark.parametrize("named", [False, True], ids=["no-version", "its-version"])
+@pytest.mark.parametrize("status", ["401", "403"])
+@pytest.mark.parametrize("source", [SHARED, "own"])
+def test_a_refused_login_dated_at_the_earliest_time_blocks_nothing_and_the_next_item_is_judged(
+    keys: Keys, source: str, status: str, named: bool, subscription_kind: str
+) -> None:
+    """A first placement's `401`/`403` dated at the earliest time was made before the write of its record, as every very
+    early one: it is no fact about the record of now, for a record of the organization (`limits._pool`) and for the
+    owner's own one (`limits._subscription`), with and without the version it names. Red before: taking the guard of a
+    renewal from that time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    writer = keys.bill.scene.writer
+    if source == SHARED:
+        key = _further(keys, writer.id, 20)
+        [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE id = %s", key)
+    else:
+        keys.bill.meter.subscribe(writer)
+        key = keys.own_key(writer.id)
+        [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    (session, order), (other, _order) = _placed(keys), _placed(keys)
+    assert order.source == source
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    fields = {"record_version": version} if named else {}
+    assert _earliest(keys, session, status, **fields) == ("ok", None)
+    assert _effects(keys, session) == ["none"]
+    assert _held(keys, key) == []
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred" if source == SHARED else "counted"]
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403"])
+def test_a_refusal_of_a_removed_record_dated_at_the_earliest_time_is_its_sessions_one_act(
+    keys: Keys, status: str, subscription_kind: str
+) -> None:
+    """A removed record has no write, so a first placement's `401`/`403` of it blocks it whatever its date, and the next
+    one of the session, dated as early, finds that act (`limits._ACTED`). Red before: taking `limits.ONE_ACT` from that
+    time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session, other = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", only)
+    assert _earliest(keys, session, status) == ("ok", None)
+    assert _effects(keys, session) == ["blocked"]
+    assert _held(keys, only) == [("blocked", None, None)]
+    assert _earliest(keys, session, status) == ("ok", None)
+    assert sorted(_effects(keys, session)) == ["blocked", "limited"]
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, only)] == ["blocked", "deferred"]
+
+
+@each_kind()
+def test_a_long_wait_dated_at_the_earliest_time_marks_nothing_and_the_next_item_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """A `429` of a session that moved, with hours of wait and dated at the earliest time: no mark of its former access
+    ends at the end of that wait, so it is graced and not `late` (`limits._late`). Red before: taking
+    `limits.LONGEST_WAIT` from that time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    (session, other), _former, now_on, _spare = _moved(keys, 2)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _earliest(keys, session, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, now_on) == []
+    assert _observe(keys, other, "429", seq=2, retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, now_on)] == ["deferred"]
+
+
+@each_kind()
+def test_a_reading_dated_at_the_earliest_time_ends_no_wait_and_the_next_reading_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """A late reading of a subscription that has a newer one, free and dated at the earliest time, was taken before the
+    refusal whose wait holds, so the mark stays; the device's next reading, settled after the refusal, ends it
+    (`limits.read`). Red before: taking `limits.SETTLED` from that time failed, so the item was never kept and the
+    outbox of its device stood still."""
+    keys.kind = subscription_kind
+    record = _further(keys, keys.bill.scene.writer.id)
+    _record_reading(keys, record, _now(keys))
+    until = _now(keys) + timedelta(seconds=HOURS)
+    _limit(keys, record, "exhausted", _session(keys), at=_now(keys), until=until)
+    keys.execute("UPDATE hub.access_limit SET reason = %s WHERE access_key = %s", limits.RETRY_AFTER, record)
+    _record_reading(keys, record, parse_time(EARLIEST))
+    assert _held(keys, record) == [("exhausted", until, None)]
+    settled = _wait(keys, limits.SETTLED.total_seconds())
+    _record_reading(keys, record, settled)
+    assert _held(keys, record) == [("exhausted", until, settled)]
 
 
 STEP = timedelta(seconds=50)

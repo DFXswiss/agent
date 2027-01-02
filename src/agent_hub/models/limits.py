@@ -839,6 +839,16 @@ of them for one dated before the session's first order. The orders without a kin
 before them are passed over one by one (`tests/platform/hub/models/test_limits_ordered_timing.py`)."""
 
 
+def _before(at: datetime, span: timedelta) -> datetime | str:
+    """The time `span` before `at`, as the parameter of a statement. `at` is a device's word and may be the earliest
+    time a `datetime` holds: where nothing that early can be expressed it is the database's `-infinity`, no cutoff, so
+    the item is judged as every very early one and never fails the push of its device."""
+    try:
+        return at - span
+    except OverflowError:
+        return "-infinity"
+
+
 def ordered(
     connection: Connection, session: UUID, seq: int, at: datetime | None = None
 ) -> tuple[str | None, datetime] | None:
@@ -854,12 +864,7 @@ def ordered_before(
 ) -> tuple[str | None, datetime, bool] | None:
     """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
     access. A time so early that `GRACE` cannot be taken from it is read without a cutoff, as the whole log."""
-    settled: datetime | None = None
-    if at is not None:
-        try:
-            settled = at - GRACE
-        except OverflowError:
-            settled = None
+    settled = None if at is None else _before(at, GRACE)
     row = connection.execute(_ORDERED, {"session": session, "seq": seq, "settled": settled}).fetchone()
     return None if row is None else (row[0], row[1], bool(row[2]))
 
@@ -892,9 +897,9 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
     if seen.status != "429":
         replaced = _replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
-        if replaced or _renewed_since(connection, key, seen.at - guard):
+        if replaced or _renewed_since(connection, key, _before(seen.at, guard)):
             return NONE, None
-    acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
+    acted = connection.execute(_ACTED, (seen.session, _before(seen.at, ONE_ACT))).fetchone()
     if seen.status == "429":
         if acted is None and _marked(connection, key, seen.at):
             # everybody knows already: no new limit and no act, so the session can still mark the one it moves to
@@ -933,7 +938,7 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
         # fact about the new one
         replaced = _own_replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
-        if replaced or _renewed_since(connection, key, seen.at - guard):
+        if replaced or _renewed_since(connection, key, _before(seen.at, guard)):
             return NONE, None
         return (COUNTED if seen.status == "429" else BLOCKED), None
     return _pool(connection, seen, key)
@@ -970,11 +975,10 @@ def _own_login(key: str) -> tuple[str, str]:
     return owner, FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
 
 
-def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
-    """The subscription record of the access `key` was written after `since` (the owner's own record of the key's
-    program, or the record of the organization the key names): the refused request may still have carried the token
-    its renewal revoked, so the refusal is no fact about the record of now. A removed record has
-    no write."""
+def _renewed_since(connection: Connection, key: str, since: datetime | str) -> bool:
+    """The subscription record of the access `key` was written after `since` (`_before`; the owner's own record of the
+    key's program, or the record of the organization the key names): the refused request may still have carried the
+    token its renewal revoked, so the refusal is no fact about the record of now. A removed record has no write."""
     if key.startswith(OWN):
         owner, kind = _own_login(key)
         connection.execute(_OWNER_SHARED, (owner,))
@@ -1107,7 +1111,7 @@ def _late(connection: Connection, seen: Observed) -> bool:
         return False
     until = seen.at + wait
     values = {
-        "since": seen.at - LONGEST_WAIT,
+        "since": _before(seen.at, LONGEST_WAIT),
         "from": until - SAME_RESET,
         "to": until + SAME_RESET,
         "key": seen.key,
@@ -1317,7 +1321,7 @@ def read(
             "at": fetched,
             "cause": ENDED_BY_READING,
             "key": key,
-            "settled": fetched - SETTLED,
+            "settled": _before(fetched, SETTLED),
             "unknown": None in windows,
             "full": [resets for resets in windows if resets is not None],
             "same": SAME_RESET,
