@@ -20,9 +20,9 @@ minute, #2598), or its head, its records or the facts the hub read changed withi
 `PENDING_SECONDS` while the checks of its head are pending or while it is a reviewed draft (`_REVIEWED`), which the hub
 takes out of draft by itself once a read finds nothing missing, else `QUIET_SECONDS`. A reviewed draft is not read every
 `READ_SECONDS` once it is quiet: six drafts a person holds would use up the whole `HOUR_MAX`. So an open pull request
-nobody works on is read twice an hour, not sixty times. A session's Ready that waits for the read makes the row busy and due, and a refusal of Ready that the read
-decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than `READ_SECONDS` after its last read), so a
-session that asks on a quiet row waits a minute, not half an hour.
+nobody works on is read twice an hour, not sixty times. A session's Ready that waits for the read makes the row busy and
+due, and a refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
+`READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
 
 A merged row is read again only after a change, or while a live merge request waits for the merge commit no read named
 yet (`facts_of`): every `READ_SECONDS`, for `RECENT_SECONDS` after the row's last change. GitHub may show the merge

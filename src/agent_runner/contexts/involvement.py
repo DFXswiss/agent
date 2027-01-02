@@ -42,8 +42,9 @@ also a row of another organization - carries `pull {repo, number, head_sha}`, so
 and task for its review records; a repository of the list the installation only reaches (the answer's `reached`,
 ADR-1316 D-2) counts as outside here.
 The head is the push's commit or the rebase's new head, and for a creation the head of the task's newest push, rebase or
-creation of its branch before it (`head_of`); without a known head the row goes out as before: without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
-without a pull request waits as above and names none.
+creation of its branch before it (`head_of`); without a known head the row goes out as before: without `pull`, or with
+`pull` and no head for a repository of the list. A push to a branch without a pull request waits as above and names
+none.
 
 A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
 them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that

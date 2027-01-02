@@ -152,7 +152,7 @@ def test_what_the_read_names_keeps_it_a_draft(ops: Ops, change: dict[str, Any]) 
 
 
 @pytest.mark.parametrize("how", [{"review1": False}, {"review2": False}, {"admin": False}])
-def test_a_missing_review_and_a_pull_request_of_no_admin_keep_it_a_draft(ops: Ops, how: dict[str, bool]) -> None:
+def test_a_missing_review_and_a_pull_request_of_no_admin_keep_it_a_draft(ops: Ops, how: dict[str, Any]) -> None:
     finished(ops, **how)
     assert stays(ops)
 

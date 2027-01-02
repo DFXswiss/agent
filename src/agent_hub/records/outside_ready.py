@@ -17,7 +17,8 @@ this order: `not_coordinated` while the switches are off or for a repository the
 GitHub's answer on that installation does not name the repository (`reached`, from memory, before any statement),
 `overview_only` for a repository the organization lists for the overview alone (`outside.LISTED`) and `no_record`
 without a row (`READY`). While GitHub's answer does not decide on the repository yet (`github_access.Seen.decides`,
-right after a start of the hub) nothing is refused for it: the Ready is decided as any other one and the writer waits for that answer.
+right after a start of the hub) nothing is refused for it: the Ready is decided as any other one and the writer waits
+for that answer.
 The reasons of a kept row, in the order they are checked (`reason`):
 
 - `not_own`: the row names another task than the session's;
@@ -43,8 +44,8 @@ Accepted, check H3e marks the row (`MARK`: the head, the operation, the account 
 marks it ready outside the request path (`agent_hub.records.outside_write`); the device writes nothing. A Ready the
 writer has not settled (`IN_FLIGHT`) is never replaced: one at the same head counts as this one's mark. Where only a
 fresh read is missing (`unread`) the Ready is accepted as well: its mark makes the row busy and due, the writer waits
-for the read and asks everything again before it writes. So a Ready asked on a quiet row is carried out with the next read
-and never lost. A refusal a newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass
+for the read and asks everything again before it writes. So a Ready asked on a quiet row is carried out with the next
+read and never lost. A refusal a newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass
 (`DUE_NOW`), so it is decided anew within a minute or two, not half an hour (Review 2 of #2549).
 
 The hub takes a finished draft out of draft by itself too, without a session's request, by the same rule and a few

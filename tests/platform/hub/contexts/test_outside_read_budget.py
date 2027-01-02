@@ -79,9 +79,9 @@ def _started(ops: Ops) -> None:
 
 def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
     """A row nobody changed for longer than `RECENT_SECONDS` since its first read, read again: its next read is
-    `PENDING_SECONDS` away, or `QUIET_SECONDS` without its Review 2; with the reader and the session of its task. The first read changes the row (its state and
-    facts), which keeps it busy for `RECENT_SECONDS`; the start of the light checks its clean Review 1 record marked is
-    settled (`_started`), since a waiting start keeps the row busy."""
+    `PENDING_SECONDS` away, or `QUIET_SECONDS` without its Review 2; with the reader and the session of its task. The
+    first read changes the row (its state and facts), which keeps it busy for `RECENT_SECONDS`; the start of the light
+    checks its clean Review 1 record marked is settled (`_started`), since a waiting start keeps the row busy."""
     _task, session = kept(ops, review2=review2)
     _started(ops)
     reader = Reader(ANSWER)

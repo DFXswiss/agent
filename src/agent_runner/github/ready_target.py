@@ -134,8 +134,8 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "overview_only": (
         "The organization lists this repository for the overview only, so the hub marks none of its pull requests"
-        " ready. An admin takes the repository off the overview list, then the hub decides its pull requests by itself. Wait"
-        " for nobody: finish the rest of your work."
+        " ready. An admin takes the repository off the overview list, then the hub decides its pull requests by itself."
+        " Wait for nobody: finish the rest of your work."
     ),
     "no_record": (
         "The hub keeps no record of this pull request: no task created it or pushed to it through the platform so that"

@@ -383,9 +383,7 @@ def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
     assert holds_audited(ops) == [("no_checks", "hub")]
 
 
-@pytest.mark.parametrize(
-    ("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, HELD_DRAFT)]
-)
+@pytest.mark.parametrize(("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, HELD_DRAFT)])
 def test_a_check_or_a_draft_ends_the_hold_while_github_computes_the_mergeability(
     ops: Ops, checks: str | None, change: dict[str, Any]
 ) -> None:
