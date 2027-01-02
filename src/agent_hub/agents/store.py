@@ -59,6 +59,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
+from agent_hub.orgs import logs
 from agent_hub.profiles.model import ORCHESTRATOR
 
 Connection = psycopg.Connection[Any]
@@ -394,6 +395,7 @@ def confirm(
     *,
     by_agent: bool = False,
     confirming: UUID | None = None,
+    orgs: Sequence[UUID] = (),
 ) -> Confirmed:
     """Confirm an open pairing for `user` by the browser session of the pairing-tagged login (the passkey gesture),
     or - `by_agent` - by the active agent of an account without a passkey, which holds the identity (KOR-62; `403
@@ -402,14 +404,16 @@ def confirm(
     is idempotent (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`). The audit lock comes before the agent's row, as in every writer
-    of one (`agents.fullaccess`, **Locks**).
+    the new form are the caller's (`agents.identity`); `orgs` names their organizations, whose rows are locked here,
+    before the audit lock, as every append to a log takes the two. The audit lock comes before the agent's row, as in
+    every writer of one (`agents.fullaccess`, **Locks**).
 
     `confirming` is an own-identity agent with full access that confirms with its own key (ADR-5003): the caller checks
     in this transaction that it is one (`agents.steps.taken`). It gives no gesture and never the old form; the
     certificate is its own signature over the chain the hub's rows give (`check_own`), and the row names it
     (`confirmed_by`), so the new agent ends with it (`revoke_tree`)."""
     _admit(connection, user, key_id, body, now, by_agent=by_agent, confirming=confirming)
+    logs.lock_orgs(connection, orgs)
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, bundle_ct, label_ct, claim_hash, remote, handover_ct, gen, cert, user_ct,"
@@ -730,14 +734,18 @@ def _public_json(pub: tuple[bytes, bytes]) -> dict[str, str]:
     return {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
 
 
-def convert(connection: Connection, agent_id: UUID, user: UUID, own: OwnIdentity, now: datetime) -> Confirmed:
+def convert(
+    connection: Connection, agent_id: UUID, user: UUID, own: OwnIdentity, now: datetime, *, orgs: Sequence[UUID] = ()
+) -> Confirmed:
     """Convert the user's active agent that still holds the user's identity into an own-identity agent (ADR-082
     section 5): `check_own`, then `own_identity`, `gen`, `cert`, `user_ct` are set and the sealed identity is deleted
     (`held_identity` stays set); audit `agent.identity`. Only for an account with a passkey (`403 forbidden`: the
     registering agent of an account alone holds the identity by design, ADR-082 section 7). A repeat with the stored
     values is answered unchanged (`changed` False), other values are `409 id_conflict`; a row revoked meanwhile is
-    `401 key_revoked`. The answer carries the agent's keys; the log batches are the caller's (`agents.identity`)."""
+    `401 key_revoked`. The answer carries the agent's keys; the log batches are the caller's (`agents.identity`), the
+    rows of their organizations `orgs` are locked here before the audit lock, as in `confirm`."""
     lock_user(connection, user)
+    logs.lock_orgs(connection, orgs)
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, own_identity, gen, cert, user_ct, kem_pub, sig_pub FROM hub.agent WHERE id = %s FOR UPDATE",

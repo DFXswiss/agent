@@ -1125,10 +1125,18 @@ _ORG_REQUESTS = (
 """`request_org` and the right `org:admin` of the sender there, of many requests (`active_for_device`)."""
 
 
+_MAY_ASK = (
+    "(envelope::jsonb #>> '{header,user}' = user_id::text OR EXISTS (SELECT 1 FROM hub.agent a"
+    " WHERE a.id = (device_request.envelope::jsonb #>> '{header,user}')::uuid AND a.state = 'active'))"
+)
+"""`active_senders` for the sender of the row itself, so the device state needs no round trip of its own for it."""
+
+
 def active_read(device_id: UUID, now: datetime) -> Read:
-    """The read of the requests of `active_for_device`."""
+    """The read of the requests of `active_for_device`, each with whether its sender may still ask (`_MAY_ASK`)."""
     return Read(
-        f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
+        f"SELECT {_COLUMNS}, {_MAY_ASK} FROM hub.device_request"
+        " WHERE device_id = %s AND state IN ('pending', 'delivered')"
         " AND expires_at > %s ORDER BY created_at, id",
         (device_id, now),
     )
@@ -1139,7 +1147,7 @@ def active_for_device(
 ) -> list[dict[str, str]]:
     """The active requests addressed to the device (oldest first) that it still serves: `serves` for all of them at
     once (ADR-1191: one to six statements per request before), read in the device state's repeatable-read snapshot."""
-    rows = [_row(record) for record in kept.rows(connection, active_read(device_id, now))]
+    rows = [_row(record[:-1]) for record in kept.rows(connection, active_read(device_id, now)) if record[-1]]
     if not rows:
         return []
     named = [row.id for row in rows if row.kind in ORG_KINDS]
@@ -1149,11 +1157,8 @@ def active_for_device(
         org_owners_held(connection, device_id, {org for org, _admin in orgs.values()}, root_key)[1] if orgs else set()
     )
     users = eligible_users(connection, device_id)
-    senders = active_senders(connection, rows)
 
     def served(row: RequestRow) -> bool:
-        if row.sender not in senders:
-            return False
         if row.id in orgs:
             org, admin = orgs[row.id]
             return bool(admin) and org in held
