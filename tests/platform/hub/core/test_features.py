@@ -697,7 +697,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "step_confirmation",
                 "run_vm_lifetime",
                 "test_run_files",
-                        "org_subscriptions",
+                "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
                 "admin_private_accesses",

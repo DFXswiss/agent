@@ -18,7 +18,7 @@ def _vm_of(outbox: Outbox, session: str) -> str | None:
 def test_vm_state_links_the_open_sessions_of_its_workgroup(outbox: Outbox) -> None:
     _task, session = outbox.session()
     assert _vm_of(outbox, session) is None
-    pool, vm = new_vm(), new_vm()
+    spare, vm = new_vm(), new_vm()
     outbox.ok(outbox.vm(1, spare, "pool", wg=None))
     assert _vm_of(outbox, session) is None
     outbox.ok(outbox.vm(2, vm, "assigning"))

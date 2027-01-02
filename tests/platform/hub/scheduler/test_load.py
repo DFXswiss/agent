@@ -76,7 +76,7 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     desk.online(busy, CAPACITY, load=(72, 40))
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == busy.id
-    assert desk.session(second)["estimate_ms"] == 8000 # a new VM: the running one has no room
+    assert desk.session(second)["estimate_ms"] == 8000  # a new VM: the running one has no room
     # the first session's new VM is promised the idle device's free RAM: no room for another one there, so it is named
     assert placed_lines(caplog)[-1].endswith(
         f"score=72 new_vm=yes pinned=no candidates={busy.id}:72"
