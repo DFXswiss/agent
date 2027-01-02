@@ -174,9 +174,11 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
     run(rig, body)
 
 
-async def updated(conn: Any, *, private: bool = True) -> None:
+async def updated(conn: Any, *, private: bool = True, own: bool = False) -> None:
     """The store of the runner before, whose verified log calls the organization `private` or not, meets the migrations
-    of this update."""
+    of this update. `own`: on a device of the organization itself, which its enrolment gave the keys."""
+    if own:
+        await conn.execute("UPDATE runner.scope_key SET source = 'package'")
     await conn.execute("DELETE FROM runner.orchestrator_session")
     await conn.execute("ALTER TABLE runner.context_session DROP COLUMN recheck")
     genesis = {"body": {"type": "genesis", "private": private}, "sig": "x"}

@@ -973,7 +973,9 @@ For that `runner.git_tree.executable` bytea NULL (runner migration `202701011738
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
 Runner migration `20270101234653_rest_modes_proof` cleared every stored `git` once, because it may have come from contents alone.
 It marked each resting session it took the answer from (`recheck` boolean NOT NULL default false): the workspace is checked again once the corrected report `unknown` is queued, and the mark ends with that request.
-Runner migration `20270102052000_former_orchestrators` marked each main session that had ended before it in `runner.orchestrator_session`, so no checkpoint of it is asked for, except those of an organization whose verified log (`runner.log_entry`) says that it is not private: none of them was ever an orchestrator, and their due checkpoints stay.
+Runner migration `20270102052000_former_orchestrators` marked each main session that had ended before it in `runner.orchestrator_session`, so no checkpoint of it is asked for, except those of an organization whose verified log (`runner.log_entry`) says that it is not private.
+On a device of an organization itself, which the keys of the source `package` in `runner.scope_key` tell, it marked none.
+None of these sessions was ever an orchestrator, and their due checkpoints stay.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device

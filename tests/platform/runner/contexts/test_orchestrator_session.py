@@ -164,11 +164,16 @@ def test_the_update_asks_for_nothing_of_a_former_orchestrator(rig: Rig, left: st
     run(rig, body)
 
 
-@pytest.mark.parametrize("private", [False, True])
-def test_the_first_checkpoint_of_a_stopped_session_outlasts_the_update(rig: Rig, *, private: bool) -> None:
+@pytest.mark.parametrize(
+    ("private", "own", "ends"), [(False, False, False), (True, False, True), (True, True, False), (False, True, False)]
+)
+def test_the_first_checkpoint_of_a_stopped_session_outlasts_the_update(
+    rig: Rig, *, private: bool, own: bool, ends: bool
+) -> None:
     """The session stopped right before the update, and its first checkpoint is still due. In an organization that is
-    not private no session was ever the orchestrator, so the checkpoint is taken and the next session has the
-    conversation. Red before: the update ended each due request of an ended session. In a private one it ends."""
+    not private, and on a device of the organization itself (`own`), no session was ever the orchestrator, so the
+    checkpoint is taken and the next session has the conversation. Red before: the update ended each due request of an
+    ended session, then still that of a private organization on its own device. On a platform device it ends."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
@@ -176,12 +181,12 @@ def test_the_first_checkpoint_of_a_stopped_session_outlasts_the_update(rig: Rig,
         await observe(ck, sid, state="stopped", at=AT)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
-            await updated(conn, private=private)
-        assert [row.session_id for row in await due_rows(ck)] == ([] if private else [sid])
-        assert await Checkpointer(ck.contexts).round() == (0 if private else 1)
-        assert [obj.session_id for obj in await objects(ck)] == ([] if private else [sid])
+            await updated(conn, private=private, own=own)
+        assert [row.session_id for row in await due_rows(ck)] == ([] if ends else [sid])
+        assert await Checkpointer(ck.contexts).round() == (0 if ends else 1)
+        assert [obj.session_id for obj in await objects(ck)] == ([] if ends else [sid])
         marked = await env.rows("SELECT session_id::text FROM runner.orchestrator_session")
-        assert marked == ([(sid,)] if private else [])
+        assert marked == ([(sid,)] if ends else [])
 
     run(rig, body)
 

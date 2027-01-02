@@ -15,11 +15,15 @@
 -- What tells them apart is the log of the organization, which the runner stores only after it verified it
 -- (`orgs.book`): a session of an organization that is not private never got the keys of an orchestrator
 -- (`orchestrator.work`, `orgs.book.private_refusal`), and only the first entry of the log says whether it is private.
+-- Nor did a session on a device of an organization itself, whatever its organization (`orchestrator.work`): only the
+-- enrolment of such a device stores keys of the source `package` (`enroll.org.store_enrollment`), together with the
+-- first rows of its store, and a platform device never has one.
 -- So such a session stays an ordinary one with its last checkpoint still due. Each other session that ended before this
 -- update counts as a former orchestrator, also one whose log this device does not hold.
 INSERT INTO runner.orchestrator_session (session_id, marked_at)
   SELECT s.id, COALESCE(s.ended_at, now()) FROM runner.session s
   WHERE s.depth = 0 AND s.state IN ('stopped', 'failed')
+    AND NOT EXISTS (SELECT 1 FROM runner.scope_key k WHERE k.source = 'package')
     AND NOT EXISTS (
       SELECT 1 FROM runner.log_entry g
       WHERE g.org_id = s.org_id AND g.seq = 0 AND g.entry_text::jsonb #>> '{body,private}' = 'false'
