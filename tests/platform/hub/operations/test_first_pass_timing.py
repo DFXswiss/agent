@@ -320,6 +320,7 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
     hub = ops.hub
     contexts = [SimpleNamespace(pool=pool, clock=hub.clock) for pool in processes]
     passes = timing.owned("job", JOB, _passes)
+    statements = _statements(monkeypatch)  # of the pass alone as well as of those side by side
     # one pass alone corrects every task
     ((alone, corrected),) = passes(contexts[0])
     assert corrected == FIRST
@@ -328,7 +329,6 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
     pushed = _second(ops, migrated_db)
     hub_time = HubTime(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    statements = _statements(monkeypatch)
     holds = _holds(monkeypatch)
     written = beside = 0
     ended = threading.Event()

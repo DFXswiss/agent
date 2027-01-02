@@ -28,7 +28,8 @@ Then it follows the pull requests of the idle tasks: a review, a check, a confli
 they lack (`agent_hub.attention.pulls`) without a write to the task. It reads that for every idle task with an open link
 whose record rule 6 made, `PULLED` tasks per statement and every link of each of them, page by page, and re-derives only
 the tasks whose record names something else, so a pass without a change takes no lock and writes nothing. A refresh
-reads a bounded number of links, so the job hands it what it found.
+reads a bounded number of links, so the job hands it what it found. A failed task whose wakes are used up is read the
+same way, whether its record says so or not (`_PULLED`).
 These records follow the events (`follow`, called by the job `openpulls.step`, ADR-1517 section 12): a change, the
 close or the merge of a pull request. What `recheck` still corrects of them is what no event brought, so it logs their
 tasks as a defect of the event path, except in its first pass of a process. Without an event are the pull requests
@@ -76,6 +77,7 @@ from agent_hub.attention.derive import (
     PULLS_UNHEARD,
     QUOTA_CHOICE,
     QUOTA_WAIT,
+    REPAIR_PLACE,
     RESTS,
     URGENCY_HOLD,
 )
@@ -93,7 +95,7 @@ BATCH = 20
 NAMED = 20
 """The tasks a line of the log names at most."""
 PULLED = 5
-"""The idle tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
+"""The tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
 stays within the bound of ADR-1191."""
 
 RECORDS: Turns[UUID] = Turns("attention.recheck")
@@ -147,11 +149,6 @@ _RECHECK = (
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
-    # one CASE, so the lookups run for a failed task alone and the last one only for a task with such an order
-    " UNION SELECT a.task_id, true FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
-    " WHERE a.reason <> 'closed' AND a.need IS NULL AND CASE WHEN t.state = 'failed' AND EXISTS (SELECT 1"
-    " FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
-    f" THEN {limited('a.task_id', store.person_input('a.task_id'))} ELSE false END"
     " ORDER BY 1"
 )
 """The tasks, each with whether an event should have brought the change before (module docstring): the records whose
@@ -163,22 +160,31 @@ subagent that had not ended; at most 100 a pass, none once they are derived agai
 reason or of a failed task beside it (`need`), that the wakes of a pull request are used up after that pull request
 ended or somebody moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull
 request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And
-the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`). Last the failed tasks whose
-wakes are used up and whose record does not say so: it stopped while no agent had the next step (`NO_AGENT_STEP`), and
-an agent may have it again. The look without a lock (`store.moved`) decides."""
+the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`). The look without a lock
+(`store.moved`) decides."""
 TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1], PULLS_UNHEARD[1])
 """The records a look at every device decides nothing of: the waits every change of which writes to the task's record
 (`agent_hub.models.outbox`, `agent_hub.urgency`), and the silent device, whose end a part of its own finds."""
 
 
+_UNSAID = ""
+"""In `_PULLED` in place of a reason: the record of the failed task does not say that its wakes are used up."""
 _PULLED = (
     f"SELECT a.task_id, CASE WHEN a.need = '{PULLS_UNFINISHED[1]}' THEN a.need ELSE a.reason END"
     f" FROM hub.task_attention a WHERE (a.reason = ANY(%s) OR a.need = '{PULLS_UNFINISHED[1]}') AND EXISTS (SELECT 1"
     " FROM hub.pr_link l WHERE l.task_id = a.task_id AND l.session_id IS NOT NULL AND l.outcome IS NULL)"
-    " ORDER BY a.task_id"
+    # one CASE, so the lookups run for a failed task alone and the last one only for a task with such an order
+    f" UNION ALL SELECT a.task_id, '{_UNSAID}' FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
+    " WHERE a.reason <> 'closed' AND a.need IS NULL AND CASE WHEN t.state = 'failed' AND EXISTS (SELECT 1"
+    " FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
+    f" THEN {limited('a.task_id', store.person_input('a.task_id'))} ELSE false END"
+    " ORDER BY 1"
 )
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link. Those of a failed
-task that say beside their reason that the wakes are used up are judged by that (`_HOLDING`)."""
+task that say beside their reason that the wakes are used up are judged by that (`_HOLDING`). Last the failed tasks
+whose wakes are used up and whose record does not say so (`_UNSAID`): it stopped while no agent had the next step
+(`NO_AGENT_STEP`), and an agent may have it again. Every link is read for both states of a failed task, so the record
+of one with more links than a refresh reads does not change from pass to pass."""
 _HOLDING = (PULLS_UNFINISHED[1], PULLS_UNHEARD[1])
 """The reasons of rule 6 that come before what a pull request lacks."""
 PULL_REASONS = (MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS)
@@ -186,7 +192,7 @@ PULL_REASONS = (MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS)
 
 
 def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
-    """The idle tasks whose open pull requests lack something else than their record names, and what (module
+    """The tasks of `_PULLED` whose open pull requests lack something else than their record says, and what (module
     docstring)."""
     with connection.transaction():
         stored = connection.execute(_PULLED, (list(PULL_REASONS),)).fetchall()
@@ -208,7 +214,10 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def _differs(reason: str, lack: str | None) -> bool:
     """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
-    agent has the next step any more (`NO_AGENT_STEP`), and one of `RESTS` names no pull request, as `IDLE`."""
+    agent has the next step any more (`NO_AGENT_STEP`), `_UNSAID` until one has it again, and one of `RESTS` names no
+    pull request, as `IDLE`."""
+    if reason == _UNSAID:
+        return lack not in NO_AGENT_STEP
     if reason in _HOLDING:
         return lack in NO_AGENT_STEP
     return (lack or IDLE) != (IDLE if reason in RESTS else reason)
@@ -264,9 +273,11 @@ def _reasons(connection: Any, tasks: Sequence[UUID]) -> dict[UUID, str]:
 
 
 def _ripened(before: Mapping[UUID, str], after: Mapping[UUID, str]) -> set[UUID]:
-    """The tasks whose record left a reason of `RESTS` for another one: every writer of a task derives its record
-    itself and a device changes only the next step of such a record, so time alone did that (module docstring)."""
-    return {task_id for task_id, reason in after.items() if before.get(task_id) in RESTS and before[task_id] != reason}
+    """The tasks whose record left a reason of `RESTS` or the wait for a place of a repair (`REPAIR_PLACE`) for another
+    one: every writer of a task derives its record itself and a device changes only the next step of such a record, so
+    time alone did that (module docstring)."""
+    timed = (*RESTS, REPAIR_PLACE[1])
+    return {task_id for task_id, reason in after.items() if before.get(task_id) in timed and before[task_id] != reason}
 
 
 def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str], *, job: str) -> list[UUID]:
