@@ -10,6 +10,7 @@ Red on the old state: the tool knows neither command."""
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from agent_platform.release_review_order import RELEASE_REVIEW, SECURITY_REVIEW, Facts, review_order
@@ -70,6 +71,17 @@ def _session(real: RealHub, task: str) -> str:
         *(session, task),
     )
     return session
+
+
+def _paired(real: RealHub, who: Person, session: str | None, device: str | None) -> None:
+    """Pair the person's agent to `session` on `device`, with the device's signature, as the table keeps the three
+    together (`agent_session_check`); None for both: the agent the person connected, paired to no session."""
+    signature = None if session is None else secrets.token_bytes(64)
+    _execute(
+        real,
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        *(session, device, signature, who.agent_id),
+    )
 
 
 def _reviews(real: RealHub) -> list[tuple[str, str, str, str]]:
@@ -134,7 +146,8 @@ def test_the_agent_with_full_access_starts_both_reviews_and_a_session_none(real:
     assert len(_reviews(real)) == 1
 
     # the same agent acting as a session of a task: the hub refuses the start, and nothing is stored
-    _execute(real, "UPDATE hub.agent SET session_id = %s WHERE id = %s", _session(real, other), ada.agent_id)
+    device = real.world.device("platform")
+    _paired(real, ada, _session(real, other), device.id)
     tasks = _rows(real, "SELECT count(*) FROM hub.task")
     code, refused = ada.tool.run("release", "review-start", *PULL, "--type", SECURITY_REVIEW)
     assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", "release_review_session")
@@ -142,7 +155,7 @@ def test_the_agent_with_full_access_starts_both_reviews_and_a_session_none(real:
     assert (len(_reviews(real)), _rows(real, "SELECT count(*) FROM hub.task")) == (1, tasks)
 
     # with full access again it starts the security review
-    _execute(real, "UPDATE hub.agent SET session_id = NULL WHERE id = %s", ada.agent_id)
+    _paired(real, ada, None, None)
     second = run_ok(ada.tool, "release", "review-start", *PULL, "--type", SECURITY_REVIEW, "--wg", wg)
     assert second["review"]["type"] == SECURITY_REVIEW
     assert [(kind, state, person) for kind, state, _task, person in _reviews(real)] == [

@@ -55,6 +55,10 @@ amendment of 2026-12-12) -, and in every answer of a helper of a work image buil
 drops it unread, so no call of the platform browser ever carries a picture (ADR-085 amendment of 2026-12-12);
 `parse_picture` reads it."""
 IMAGE_SIDE = 16384
+HUMAN_CHECK_KEY = "human_check"
+"""The check for humans on the active page (ADR-5285): in every answer of a work image that looks for one, absent in
+the answer of an older one."""
+HUMAN_CHECKS = ("page", "widget")
 
 
 def call_argv() -> list[str]:
@@ -111,6 +115,8 @@ class Answer:
     masked: bool
     result: str | None
     file: File | None
+    human_check: str | None = None
+    """`page` or `widget` while the active page shows a check for humans, which nothing here answers (ADR-100)."""
 
 
 @dataclass(frozen=True)
@@ -203,6 +209,11 @@ def parse_answer(result: ShellResult) -> Answer:
         raise _invalid() from None
     if isinstance(data, dict) and PICTURE_KEY in data:  # dropped unread (`PICTURE_KEY`)
         data = {key: value for key, value in data.items() if key != PICTURE_KEY}
+    human_check = None
+    if isinstance(data, dict) and HUMAN_CHECK_KEY in data:
+        human_check = data.pop(HUMAN_CHECK_KEY)
+        if human_check is not None and human_check not in HUMAN_CHECKS:
+            raise _invalid()
     answer = _object(data, ANSWER_KEYS)
     result_text = answer["result"]
     return Answer(
@@ -217,6 +228,7 @@ def parse_answer(result: ShellResult) -> Answer:
         masked=_boolean(answer["masked"]),
         result=None if result_text is None else cut(_string(result_text), RESULT_LIMIT),
         file=_file(answer["file"]),
+        human_check=human_check,
     )
 
 

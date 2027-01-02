@@ -15,9 +15,11 @@ in a pass that follows soon (`agent_hub.jobs.turns`). What goes to a device or a
 
 An order can come before its session takes one: the session still starts, or it works. The job `redrepair.tell` runs
 when a session becomes able to (`agent_hub.redrepair.signals`) and tells the device of each such task a message waits
-for. Where the repair names the wait for that start as its reason although it is over, it wakes the sweep, which takes
-the reason back. It looks once more after the commit that names the wait, because the session may start between the read
-of its state and that commit. A pass that fails leaves its tasks to the next one, which follows soon.
+for, also the order of a task started to repair a row of a list (`agent_hub.tasks.repair_starts`, ADR-5456); where such
+a task rests, it wakes the job that starts the next one. Where the repair names the wait for that start as its reason
+although it is over, it wakes the sweep, which takes the reason back. It looks once more after the commit that names the
+wait, because the session may start between the read of its state and that commit. A pass that fails leaves its tasks to
+the next one, which follows soon.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from agent_hub.pulls import frames
 from agent_hub.redrepair import orders, store
 from agent_hub.redrepair.case import Hub
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import repair_starts
 
 LOG = logging.getLogger("agent_hub.redrepair")
 SWEEP_SECONDS = 60.0
@@ -135,11 +138,14 @@ def tell(context: Any) -> int:
         return 0
     try:
         with transaction(context.pool) as connection:
-            devices = orders.takers(connection, tasks)
+            devices, rests = repair_starts.answer(connection, tasks)
+            devices.update(orders.takers(connection, tasks))
         effects = Effects()
-        for device in devices:
+        for device in sorted(devices):
             effects.hint(device, NOTICE_HINT, {})
         effects.flush()
+        if rests:
+            repair_starts.look()
         with transaction(context.pool) as connection:  # after the hints, which wait for nothing of it
             waited = orders.waited(connection, tasks)
     except Exception:

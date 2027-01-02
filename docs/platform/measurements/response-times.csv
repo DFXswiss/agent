@@ -1773,6 +1773,10 @@ GET /{rest:path},1.1,2026-12-26T10:21:09.638Z,,500,
 
 WORK alerts.evaluate,0,0,,500,
 
+WORK attention.about_to_close,0,0,,500,
+
+WORK attention.inputs,0,0,,500,
+
 WORK centralbuilds.at_volume,0,0,,500,
 
 WORK consumption.task_figures,0,0,,500,
@@ -1791,6 +1795,8 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_note,0,0,,500,
+
 WORK coordinator.next_steps_page,0,0,,500,
 
 WORK coordinator.saved_settings,0,0,,500,
@@ -1798,6 +1804,8 @@ WORK coordinator.saved_settings,0,0,,500,
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
+
+WORK core_heads.routes_beside_holders,0,0,,500,
 
 WORK covered.release_kept,0,0,,500,
 

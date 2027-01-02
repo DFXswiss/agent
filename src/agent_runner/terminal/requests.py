@@ -12,8 +12,11 @@ tool made for this one connection.
    The session must run here with its pane (`PANE_STATES`) in a VM of this device, else `failed` `no_terminal`. A
    session suspended for idleness is woken first, without a prompt (`wake`: a main session by the prompt delivery,
    `prompts.deliver.Deliverer.wake_session`, a subagent by the subagent controller,
-   `subagents.turns.Turns.wake_child`), and its pane is awaited for at most `wake_wait`. While a terminal is attached,
-   the session is never suspended for idleness, and its idle time restarts when it leaves (`terminal.attached`).
+   `subagents.turns.Turns.wake_child`), and its pane is awaited. Both end at the latest `wake_wait` after the device
+   took the request up, so the answer comes while the window still waits for it (`agent_platform.terminal.WAIT_S`), with
+   room for the host key and the join; a resume that takes longer goes on, for the next request. While a terminal is
+   attached, the session is never suspended for idleness, and its idle time restarts when it leaves
+   (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
    key go to the requester once the hub holds the task (3): `{step: "terminal", key, host_key}` (sealed to the
    requester like every response, never logged). A host key that cannot be read is `failed` `upstream_error`. Before
@@ -130,6 +133,9 @@ Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
 Place = Callable[[Any, str, str, Sequence[Mapping[str, Any]]], Awaitable[list[str]]]
 WINDOW_FILES = "window-{request}"
 """The workspace directory below `attachments/` of the files of one follow-up (module docstring, 6)."""
+_wakes: set[asyncio.Future[object]] = set()
+"""The resumes under way (`ready`), also one whose request was answered already: the event loop alone would not keep
+it."""
 
 
 def _line(flow: Flow, text: str) -> None:
@@ -183,7 +189,8 @@ async def readable(context: Any, session_id: str, user: str) -> bool:
 
 async def hold(context: Any, session_id: str) -> int | None:
     """Count the terminal about to be granted in the device's store and commit it
-    (`contexts.store.terminal_attached`); its number, None for a session that is never reported at rest."""
+    (`contexts.store.terminal_attached`); its number, None for a subagent's session. Every main session has one, the
+    orchestrator's too."""
     async with context.pool.connection() as conn, conn.transaction():
         return await context_store.terminal_attached(conn, session_id)
 
@@ -212,21 +219,29 @@ async def place(context: Any, session_id: str, directory: str, refs: Sequence[Ma
     return await found.place_files(session_id, directory, refs)
 
 
-async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
+async def ready(flow: Flow, session: str, opts: TerminalOptions, began: float) -> str | None:
     """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended session (main
-    or subagent) is woken first and its pane awaited for at most `wake_wait`; None when the session has no pane
-    here."""
+    or subagent) is woken first and its pane awaited, both together until `wake_wait` after the start of the request;
+    None when the session has no pane here. `began`: `flow.remaining()` at that start."""
+
+    def left() -> float:
+        return opts.wake_wait - (began - flow.remaining())
+
     found = await opts.locate(flow.context, session)
     if found is not None and found[0] in RESUMABLE:
         _line(flow, "waking")
-        # shielded: a flow cancelled by a newer request of the same window never cuts a resume off halfway
-        await asyncio.shield(asyncio.ensure_future(opts.wake(flow.context, session)))
-        waited = 0.0
+        # only waited for: neither the end of this time nor a newer request of the same window, which cancels this
+        # flow, cuts a resume off halfway
+        waking = asyncio.ensure_future(opts.wake(flow.context, session))
+        _wakes.add(waking)
+        waking.add_done_callback(_wakes.discard)
+        if waking in await first_done(waking, timeout=left()):
+            waking.result()  # its error is this request's
         while found is not None and found[0] not in PANE_STATES and found[0] not in records.FINAL:
-            if waited >= opts.wake_wait:
+            seconds = min(POLL_SECONDS, left())
+            if seconds <= 0:
                 break
-            await flow.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
+            await flow.sleep(seconds)
             found = await opts.locate(flow.context, session)
     if found is None or found[0] not in PANE_STATES:
         return None
@@ -254,8 +269,9 @@ async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float)
     )
     assert process.stdout is not None
     try:
-        output = await asyncio.wait_for(process.stdout.read(ANSWER_LIMIT), seconds)
-        return await asyncio.wait_for(process.wait(), seconds), output
+        async with asyncio.timeout(seconds):  # the output and the end together
+            output = await process.stdout.read(ANSWER_LIMIT)
+            return await process.wait(), output
     except TimeoutError:
         spawner.end(process)
         return 124, b""
@@ -480,6 +496,7 @@ async def terminal_attach(flow: Flow) -> None:
         await _fail(flow, "upstream_error")
         return
     session, _window, public_key = found
+    began = flow.remaining()
     opts = options(flow.context)
     if not await opts.readable(flow.context, session, flow.user):
         await _fail(flow, "no_terminal")
@@ -487,7 +504,7 @@ async def terminal_attach(flow: Flow) -> None:
     # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
     try:
         with attached.held(session):
-            await _attach(flow, session, public_key, opts)
+            await _attach(flow, session, public_key, opts, began)
     finally:
         _report_rest(flow)
 
@@ -499,8 +516,8 @@ def _report_rest(flow: Flow) -> None:
         found.wake.set()
 
 
-async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions) -> None:
-    vm = await ready(flow, session, opts)
+async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions, began: float) -> None:
+    vm = await ready(flow, session, opts, began)
     if vm is None:
         await _fail(flow, "no_terminal")
         return
