@@ -1,0 +1,5 @@
+f4ccc591,2027-01-02T18:43:02.969Z,9.9,,GET /v1/device/state
+f4ccc591,2027-01-02T18:40:45.869Z,19.7,,GET /v1/orgs/{org}/devices
+f4ccc591,2027-01-02T18:39:51.220Z,6.1,,GET /v1/platform/fleet
+f4ccc591,2027-01-02T18:42:10.114Z,8.8,,GET /v1/workgroups/{wg}
+f4ccc591,2027-01-02T18:42:27.942Z,94.1,,POST /v1/device/outbox
