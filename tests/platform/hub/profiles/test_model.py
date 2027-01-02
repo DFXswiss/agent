@@ -219,5 +219,45 @@ def test_snapshots_round_trip_and_intersect() -> None:
     assert intersect([profile, other]) == Profile("x", frozenset({"github.get_issue"}), model.REACH_TASK)
 
 
+def test_who_changes_pull_requests_orders_their_reviews() -> None:
+    """The reviewer is the one child that may have more than its parent: the verdict, and only below a profile that
+    opens or changes a pull request and starts children."""
+    assert {name for name, role in BUILTIN.items() if model.orders_reviews(role)} == {"development"}
+    assert set(model.CHANGES_A_PULL) | {model.VERDICT, model.STARTS_A_CHILD} <= OPERATION_TYPES
+    for op_type in model.CHANGES_A_PULL:
+        assert model.orders_reviews(Profile("x", frozenset({op_type, "subagent.request"}), model.REACH_ALL))
+        assert not model.orders_reviews(Profile("x", frozenset({op_type}), model.REACH_ALL))
+    development, review = BUILTIN["development"], BUILTIN["review"]
+    assert not within(review, development)
+    assert model.may_start(review, development)
+    assert model.may_start(review, None)
+    assert {name for name, role in BUILTIN.items() if model.may_start(role, development)} == {
+        "read_only",
+        "development",
+        "review",
+        "analysis",
+    }
+    for name in ("read_only", "security", "merge", "analysis"):
+        assert not model.may_start(review, BUILTIN[name]), name
+    same_types = Profile("other", review.operations, review.reads)
+    assert not model.may_start(same_types, development)
+
+
+def test_a_reviewer_keeps_the_verdict_and_nothing_else_beyond_its_parent() -> None:
+    development, review, read_only = BUILTIN["development"], BUILTIN["review"], BUILTIN["read_only"]
+    assert model.narrowed(review, None) == review
+    assert model.narrowed(review, development) == review
+    assert intersect([review, development]) == review
+    assert model.VERDICT not in model.narrowed(review, read_only).operations
+    # the name alone gives nothing: a snapshot without the verdict gets none
+    bare = Profile("review", frozenset({"github.get_issue"}), model.REACH_TASK)
+    assert model.narrowed(bare, development) == bare
+    # a narrower level between the two takes it away, and a level below the reviewer does not bring it back
+    assert intersect([review, read_only, development]) == Profile("review", read_only.operations, model.REACH_ALL)
+    assert intersect([development, review, development]) == Profile(
+        "development", development.operations & review.operations, model.REACH_ALL
+    )
+
+
 def test_invalid_operations() -> None:
     assert invalid_operations(["github.comment", "nope.type", "github.get_issue", "x.y"]) == [1, 3]

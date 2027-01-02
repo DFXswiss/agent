@@ -74,7 +74,7 @@ import sqlite3
 import threading
 from typing import Any
 
-from agent_guest import harness, sessions
+from agent_guest import harness, sessions, shown
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.policy import lexical
@@ -107,8 +107,11 @@ _settled_lock = threading.Lock()
 
 
 def checkout_repo(workspace: str, path: str) -> str | None:
-    """The repository ``owner/name`` (lower case) of a file written in its checkout directory, else None."""
+    """The repository ``owner/name`` (lower case) of a file written in its checkout directory, else None. ``path`` is
+    the session's program's: one below the text a restored session's program names its directory by is taken as the
+    place on disk (``shown.disk_path``)."""
     absolute = lexical(path if path.startswith("/") else f"{workspace}/{path}")
+    absolute = shown.disk_path(workspace, absolute)
     prefix = workspace.rstrip("/") + "/"
     if not absolute.startswith(prefix):
         return None

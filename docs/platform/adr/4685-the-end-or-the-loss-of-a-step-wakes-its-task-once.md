@@ -86,7 +86,7 @@ What the three tasks show:
 - A runner of before that acknowledgement tells the hub nothing when its virtual machine accepted the wake without holding the ping, and it never hands the same wake over again, also not after its update.
   It reports the reads of its session all the same (`read.session.get_operation` or `read.session.get_subagent_result` with the step as the target).
   - Such a read ends the ping as delivered when it arrives, during the attempts and after the hub gave up (`steps.read_open`, `steps.told`).
-  - It counts also when the read log only counts it, because the session polled the step within the five minutes before.
+  - It counts also when the read log only counts it, because the session polled the step within the window before (one hour for an answered read, ADR-063 §3).
   - A device reports in its order, so the read belongs to the newest turn the hub knows, also within one push; a read of before the turn proves nothing.
 - Before the hub gives up, for either reason, it looks for a turn that a prompt of the platform started after the ping was written (`working` with `platform_prompt`, `steps._turn_read`, `steps._settle`).
   - With such a turn and a read after it that an earlier hub only stored, the ping ends as delivered.

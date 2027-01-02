@@ -97,6 +97,33 @@ The points above say what has to hold; the built state does not meet them everyw
 
 The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text that counts a wait as work is superseded as far as it contradicts it.
 
+## Hard rule: reviews survive develop, and a merge never waits
+
+This rule of priority 1 binds every change in this repository, every review and the hub.
+
+1. **A review judges what the pull request changes.**
+   A new commit on `develop` never invalidates Review 1 or Review 2 of a feature branch.
+2. **A clean merge of `develop` keeps both reviews.**
+   When `develop` is merged into the branch without a change made by hand, the reviews of the head before hold for the new head, also when the merge touches files the pull request changes.
+   The hub carries their records over, and nobody orders, demands or gives a new review there.
+3. **Only the author's own new content needs a review.**
+   That is a new commit of the branch's own, or a conflict resolved by hand, and of a conflict only the resolved hunks.
+   What [docs/a38.md, "Review records"](docs/a38.md#review-records) lets pass without a review, such as a commit of only CSV files, stays without one.
+4. **The checks run at the new head.**
+   Before the merge the light checks are green at the head that took `develop` in, and the rows of the heavy runs are there as their rules say.
+5. **The hub merges in the same pass.**
+   A pull request that fulfils the merge conditions is merged by the hub in the pass that sees the last one fulfilled.
+   When the hub has to take `develop` in first, it does so at once and merges as soon as the light checks of that head are green, without asking for a review again.
+   No merge request stands in a queue until `develop` has moved on and its head is stale.
+6. **A wait inside the merge process is a priority 1 defect.**
+   The Agent API reports it with its cause and its beginning, and it is repaired, never accepted.
+   The running light checks of point 5 are no such wait, and neither is a merge condition that is not fulfilled, such as a missing release, a freeze or a hold a person set.
+
+The built state does not meet these points everywhere yet.
+Where the hub carries no review over a clean merge, or lets a merge request wait for another one, that is a defect awaiting repair: it justifies nothing, and no new code may rely on it.
+Until it is repaired the hub still refuses the merge of such a head, and no session goes around that refusal.
+An older text that voids a review because of `develop`, or that lets a merge request wait, is superseded as far as it contradicts this rule.
+
 ## Rules for every change
 
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
@@ -648,7 +675,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
   Where the reviews are records the hub writes no such record any more; one written before keeps counting (ADR-1468, amended on 2026-12-31).
   In a repository whose reviews are comments, a review comment of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
-  In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
+  In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in without a change made by hand, also when the merge touches files the pull request changes or conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
   Such a record counts as the review of that head for Ready and the merge, and no review is given again there: the light checks have to pass, and `heavy test rows` has to be green where the change touches a heavy run.
@@ -693,8 +720,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
   The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   So do `rules_mixed` and `rules_release` ([Rules documents](#rules-documents)), whoever the pull request belongs to.
-  In a core repository alone, and only for the pull requests ADR-1660 section 4, "The base is taken in", names (opened by a task of the platform, its own App or a merge owner), a merge the hub orders by itself also waits where the base has since changed a file the pull request changes too: the hub first merges the base into the head and merges the new head once its conditions hold.
-  A merge a person requests never waits for that, and outside the core repositories the hub takes no base in.
+  In a core repository alone, and only for the pull requests ADR-1660 section 4, "The base is taken in", names (opened by a task of the platform, its own App or a merge owner), the hub takes the base in first where the base has since changed a file the pull request changes too: it merges the base into the head at once, the reviews stay valid, and it merges the new head as soon as its light checks are green.
+  No other pull request holds that up ("Hard rule: reviews survive develop, and a merge never waits" above).
+  A merge a person requests needs no such step, and outside the core repositories the hub takes no base in.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where Review 2 may follow the merge (**Merge** above), the hub then asks for no Review 2 before it.
@@ -1088,7 +1116,7 @@ It is posted only once every one of these runs has its row: while a run is still
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
-Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
+Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, in a run of at most 3 minutes ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md)); everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in a part of `platform-pr-check` whose token only reads: a platform test in `platform consistency tests 1 of 2`, `2 of 2` or `platform tests`, a web test in `web checks and release build`.
 The job `check` runs no test itself; it is red unless every part is green, and every merge the platform makes into develop requires it, so the platform does not merge a pull request that breaks one.
@@ -1155,7 +1183,7 @@ A run whose red result is known in advance proves nothing and holds a test VM th
 The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
 The file names only `static`, which is light and starts by itself.
 No heavy check runs in the platform's CI, in no repository and on no order ([ADR-4552](docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs.
-`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for it.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) names it in the line of those that start nothing by themselves.
 A person with write access starts a light check again with a comment on the pull request:
 
 ```text
@@ -1231,8 +1259,10 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
-What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
-A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+How long a run of each workflow takes from its start to its end, on a pull request and on each long-lived branch, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone, with the total of each column.
+No run takes longer than 3 minutes and no total is more than 10 minutes; only the time of a deployment stands in round brackets and counts in neither.
+`scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json` and renews its times from recorded runs; nobody writes them by hand.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py`, that record and the table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
 `tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
@@ -1377,7 +1407,7 @@ Ready for review requires all of:
 2. The first review run is required.
    Where the reviews are comments, a later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
    Where they are records, as here, a Markdown file changed without a conflict needs its reviews again, and a later commit keeps both review runs only in the cases below.
-   It keeps them when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+   It keeps them when it only takes the base branch in without a change made by hand, also where the merge touches files the pull request changes ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
    The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first, then the files in `rules/` that apply to the change.

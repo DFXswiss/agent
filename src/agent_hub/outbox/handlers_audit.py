@@ -25,7 +25,7 @@ A read row (`read.*`, a session's read of the platform such as `read.session.get
 windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window
 (everything the row says except its time) is appended in the push's transaction, so it is committed with the push's
 receipt; an identical read while that window is open writes no row and is counted after the commit, in the window's
-`audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per 300 s, not
+`audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per hour, not
 one row per poll. What the items read of their sessions and of open pings is read once per part, by the first of them
 behind the audit lock (`_reporter`, `_open_read`): three statements per item were most of what a part with many of them
 did while it held that lock, which the whole hub waits for (ADR-1191). Before the lock each item reads for itself, and
