@@ -369,8 +369,9 @@ def with_jobs_read(session_ids: list[str]) -> Read:
 
 def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
-    VMs or of a session below it there (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
-    report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`).
+    VMs or of a session below it there (`jobs` of its `session_transition`; the handler checked that the child runs on
+    the pushing device). The report of any other session is left out: only a child elsewhere keeps its parent's task by
+    it (`busy`).
     The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
     by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""
     if not running:

@@ -535,7 +535,7 @@ class _Vms:
         self.on_read: Callable[[], None] = lambda: None
         vms = object.__new__(WorkVms)
         vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
-        vms.executing, vms.calls, vms.ending = Counter(), Counter(), {}
+        vms.job_calls, vms.calls, vms.ending = Counter(), Counter(), {}
         vms.deps = SimpleNamespace(db=env.pool, log=self.logs.append)  # type: ignore[assignment]
 
         async def for_scope(_db: Any, *, task_id: str, session_id: str | None) -> Any:
@@ -859,7 +859,7 @@ def test_a_job_that_starts_after_the_work_vm_answered_keeps_the_child(
             if not work.asked:
                 return
             if what == "call":
-                vms.executing[grand] = 1
+                vms.job_calls[grand] = 1
             elif what == "job":
                 vms.runs = {"job-1": job_of(grand, "wvm-job")}
             elif what == "start":

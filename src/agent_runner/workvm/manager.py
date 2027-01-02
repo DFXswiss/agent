@@ -559,7 +559,7 @@ NOT_RUNNING = "The work VM is starting or being removed. Try again shortly."
 """The tool error `unavailable` of a call whose VM does not run (yet): a VM being removed, the other tools during an
 implicit start, and a guest that does not know the `starting` answer."""
 SESSION_ENDING = "This session is ending: no command starts in its work VM any more."
-"""The tool error `unavailable` of a call that would start a job for a session whose end has begun (`WorkVms.ending`)."""
+"""The tool error `unavailable` of a call that would start a job for a session whose end began (`WorkVms.ending`)."""
 NOT_STARTED = "The work VM did not start."
 START_REASON_TEXT: Mapping[str, str] = {
     "hostagent_slow": "the host process of the VM did not come up in time while the device started many VMs",
@@ -1842,9 +1842,9 @@ class WorkVms:
         scope (`("task", task_id)` or `("session", session_id)`, `_requesting`), from before the queue until the
         request answered."""
         self.runs: dict[str, Run] = {}
-        self.executing = Counter[str]()
-        """Calls under way per session that may start a job (`IMPLICIT_TOOLS`), from before their first wait: a job is in
-        `runs` only once its VM started it, and its call in `calls` only once it has its VM (`under_way`)."""
+        self.job_calls = Counter[str]()
+        """Calls under way per session that may start a job (`IMPLICIT_TOOLS`), from before their first wait: a job is
+        in `runs` only once its VM started it, and its call in `calls` only once it has its VM (`under_way`)."""
         self.ending: dict[str, str] = {}
         """The sessions that end for a move of their workgroup VM, each with its task (`end_begins`): no job starts for
         them any more, and the task VM does not go with their end while a job runs in it (`_held_for_jobs`)."""
@@ -5951,10 +5951,7 @@ class WorkVms:
         """The VM, which no session uses any more, stays while a job runs in it: a session of its task ends for a move
         (`ending`), or its deletion for such an end found a job (`_delete_without_job`: the row keeps why it goes,
         also over a restart of the daemon)."""
-        return (
-            vm.task_id in self.ending.values()
-            or await records.delete_reason(self.deps.db, vm.id) == "session_ended"
-        )
+        return vm.task_id in self.ending.values() or await records.delete_reason(self.deps.db, vm.id) == "session_ended"
 
     async def _delete_without_job(self, vm: WorkVm) -> bool:
         """Delete the VM of ended sessions unless a job or a call is in progress in it; False: it stays, and the slot
@@ -6854,13 +6851,13 @@ class WorkVms:
 
     def under_way(self, session_ids: Collection[str], vms: Sequence[WorkVm]) -> bool:
         """A job of this daemon runs for one of the sessions or in one of the VMs, or may start any moment: a call that
-        starts one is under way for one of them (`executing`), or a start of its own scope or a request of it is in
+        starts one is under way for one of them (`job_calls`), or a start of its own scope or a request of it is in
         flight. Without a wait, so nothing begins between this look and the next step of the caller
         (`subagents.turns.Turns`)."""
         vm_ids = {vm.id for vm in vms}
         return (
             any(run.identity.session_id in session_ids or run.workvm_id in vm_ids for run in self.runs.values())
-            or any(self.executing[one] or ("session", one) in self.starting for one in session_ids)
+            or any(self.job_calls[one] or ("session", one) in self.starting for one in session_ids)
             or any(waiter.session_id in session_ids for waiter in (*self.queue, *self.hub_calls.values()))
             or self.calls_in(vms)
         )
@@ -7335,17 +7332,17 @@ class WorkVms:
         """The result of one tool call (raises `CallFailed` for a tool error). `workvm_output` and `workvm_kill` of a
         job that ended with its VM (`lost_jobs`, a job of the caller's task) answer `not_found` with why (`JOB_ENDED`)
         instead of "no work VM" or "no such job". A call that may start a job is counted for its session from here on
-        (`executing`), and refused once the session ends for a move (`ending`)."""
+        (`job_calls`), and refused once the session ends for a move (`ending`)."""
         if tool == "workvm_status":
             return await self._status(session)
         if tool in IMPLICIT_TOOLS:
             if session.id in self.ending:
                 raise CallFailed("unavailable", SESSION_ENDING)
-            self.executing[session.id] += 1
+            self.job_calls[session.id] += 1
             try:
                 return await self._call(env, session, tool, arguments)
             finally:
-                self.executing -= Counter({session.id: 1})  # drops the entry at zero
+                self.job_calls -= Counter({session.id: 1})  # drops the entry at zero
         if tool not in ("workvm_output", "workvm_kill"):
             return await self._call(env, session, tool, arguments)
         try:

@@ -135,9 +135,9 @@ JOBS_BELOW_SQL = (
     " SELECT DISTINCT b.child::text FROM below b CROSS JOIN LATERAL"
     " (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = b.id AND j.ended_at IS NULL LIMIT 1) j"
 )
-"""The sessions among some with a job reported running at any depth below them. The chain goes down and ends at a session
-that ends or ended: whatever is below it ends with it, not with the session asked for. Each step is one probe of the
-partial index `session_parent` and each session found one of `child_jobs_running`; the lateral subqueries keep the
+"""The sessions among some with a job reported running at any depth below them. The chain goes down and ends at a
+session that ends or ended: whatever is below it ends with it, not with the session asked for. Each step is one probe of
+the partial index `session_parent` and each session found one of `child_jobs_running`; the lateral subqueries keep the
 planner from turning them into scans, as in `RESTING_SQL`."""
 
 

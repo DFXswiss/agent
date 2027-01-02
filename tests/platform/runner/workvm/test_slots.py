@@ -1081,7 +1081,7 @@ def test_no_call_starts_a_job_for_a_session_that_ends_for_a_move(world: World) -
         await asyncio.sleep(0)
         assert vms.under_way({SESSION}, []) is True
         await call
-        assert not vms.executing
+        assert not vms.job_calls
 
     world.run(body)
     assert len(world.started) == 1
@@ -1091,7 +1091,7 @@ def bare(**fields: Any) -> Any:
     """A `WorkVms` without a device: only what the look for jobs reads."""
     vms: Any = object.__new__(WorkVms)
     vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
-    vms.executing, vms.calls = Counter[str](), Counter[str]()
+    vms.job_calls, vms.calls = Counter[str](), Counter[str]()
     for name, value in fields.items():
         setattr(vms, name, value)
     return vms
@@ -1108,8 +1108,8 @@ def run_of(session_id: str, workvm_id: str) -> Any:
         ({"runs": {"j": run_of(CHILD, "wvm-other")}}, True),  # a job of the session, wherever it runs
         ({"runs": {"j": run_of(SESSION, "wvm-own")}}, True),  # a job of another session in a VM that goes
         ({"runs": {"j": run_of(SESSION, "wvm-other")}}, False),
-        ({"executing": Counter({CHILD: 1})}, True),
-        ({"executing": Counter({SESSION: 1})}, False),
+        ({"job_calls": Counter({CHILD: 1})}, True),
+        ({"job_calls": Counter({SESSION: 1})}, False),
         ({"starting": {("session", CHILD): None}}, True),
         ({"starting": {("session", SESSION): None, ("task", TASK): None}}, False),
         ({"queue": [SimpleNamespace(session_id=CHILD)]}, True),

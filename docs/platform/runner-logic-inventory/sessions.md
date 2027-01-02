@@ -1019,7 +1019,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - inputs:
   - the sessions below the child on this device (`store.below`), which end with it;
   - the state of the task's other sessions on this device: one that is `stopping` or has ended does not stay, so the task VM goes with the child (`records.staying_sessions`);
-  - the jobs of this daemon with the session and the VM of each (`WorkVms.runs`), the calls under way that may start one (`WorkVms.executing`, `calls`) and the starts and requests in flight (`WorkVms.under_way`);
+  - the jobs of this daemon with the session and the VM of each (`WorkVms.runs`), the calls under way that may start one (`WorkVms.job_calls`, `calls`) and the starts and requests in flight (`WorkVms.under_way`);
   - the work VMs the child's end would delete (`WorkVms.ending_with`) and their answer to the question for running jobs (`WorkVms.jobs_running`);
   - the hub's word that a job runs below the child on any device (`jobs_below` of the device state, ADR-093 addendum PR-5503).
 - hub knows today: the jobs the device reports for a child whose parent runs elsewhere and for the sessions below that child; not a job from before a restart of the daemon or one started without waiting, and not which work VMs an end deletes.
