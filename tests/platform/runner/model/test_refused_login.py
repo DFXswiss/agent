@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache, subscriptions
-from agent_runner.model import access, gateways, orders, refused_login, revocation, tasks
+from agent_runner.model import access, gateways, operator, orders, refused_login, revocation, tasks
 from tests.platform.kind_cases import each_kind
 
 from ..credentials.kit import make_record
@@ -151,11 +151,11 @@ def test_without_a_newer_login_the_hub_is_asked_a_few_times_only(
     async def body(scene: Scene) -> None:
         await scene.start()
         delivered = len(scene.found.credentials())
-        before = scene.context.host.clock()
         await scene.refuse()
         # at once, then every 60 s, until the refusal is 300 s old
         assert scene.reads() == 5
-        assert scene.context.host.clock() - before == revocation.WAIT_S
+        waits = scene.context.host.clock.sleeps[-5:]
+        assert (waits, sum(waits)) == ([operator.FETCH_RETRY_S] * 5, revocation.WAIT_S)
         assert len(scene.found.credentials()) == delivered
         assert scene.at_rest()
 
