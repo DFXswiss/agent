@@ -15,17 +15,22 @@ import {
   decidingResult,
   type FiringAlert,
   firingAlert,
+  type HubClock,
+  hubTime,
+  isAhead,
   isAlerting,
   isLastKnown,
   isSource,
   kindWord,
+  type Operations,
   type OperationsItem,
   stateWord,
+  steadyNow,
 } from '../../../core/platform/operations';
 import { Info } from '../../calm/Info';
 import { type Column, ROW_HIT } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
-import { CLOCK_MS, TimeLabel } from '../../calm/TimeLabel';
+import { CLOCK_MS, TimeLabel, type TimeLabelProps } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
 import { useNow } from '../../countdown/useNow';
@@ -42,13 +47,15 @@ export const COLOUR_TONE: Readonly<Record<Colour, Tone>> = {
 /** An item as it stands at the moment of the page's clock. */
 export interface OperationsRow {
   readonly item: OperationsItem;
+  /** The hub's clock, which its ages count to. */
+  readonly clock: HubClock;
   readonly colour: Colour;
   /** Its time has ended: what it says is the last known. */
   readonly old: boolean;
 }
 
-export const operationsRows = (items: readonly OperationsItem[], now: number): readonly OperationsRow[] =>
-  items.map((item) => ({ item, colour: colourAt(item, now), old: isLastKnown(item, now) }));
+export const operationsRows = ({ items, clock }: Operations, now: number): readonly OperationsRow[] =>
+  items.map((item) => ({ item, clock, colour: colourAt(item, now), old: isLastKnown(item, now) }));
 
 export const rowKey = (row: OperationsRow): string => row.item.key;
 export const rowAttributes = (row: OperationsRow) => ({
@@ -57,8 +64,28 @@ export const rowAttributes = (row: OperationsRow) => ({
   'data-colour': row.colour,
 });
 
-/** The hub's clock for the ages of an item: every time here is the hub's, and this browser's clock may be wrong. */
-const useHubNow = ({ clockAhead }: OperationsItem): number => useNow(true, CLOCK_MS) + clockAhead;
+/** How a time of the hub is shown: how long ago it was on the hub's clock, for this browser's may be wrong and may be set
+ *  while the page stands open. One the hub dated in its future has no age, so it stands as the exact time it names. */
+function useAge(at: number, clock: HubClock): Pick<TimeLabelProps, 'at' | 'now' | 'variant'> {
+  const now = hubTime(clock, useNow(true, CLOCK_MS, steadyNow));
+  return { at, now, variant: isAhead(at, now) ? 'exact' : 'relative' };
+}
+
+/** A sentence about a time of the hub, above the row's link, which covers the row (`ROW_HIT`). */
+function Since({ at, clock, ...sentence }: SinceProps) {
+  return (
+    <span className="relative z-[1]">
+      <TimeSentence {...sentence} {...useAge(at, clock)} />
+    </span>
+  );
+}
+
+interface SinceProps {
+  readonly at: number;
+  readonly clock: HubClock;
+  readonly text: (time: string) => string;
+  readonly testId: string;
+}
 
 /** The page that holds everything else of an item: a device has its own, the operations sources share theirs, and so do
  *  the alert rules. */
@@ -102,9 +129,8 @@ function ItemName({ item }: { readonly item: OperationsItem }) {
 }
 
 /** What a firing alert is about, since when it fires, and that more of its rule do than the hub lists one by one. */
-function AlertFigures({ item, alert }: { readonly item: OperationsItem; readonly alert: FiringAlert }) {
+function AlertFigures({ alert, clock }: { readonly alert: FiringAlert; readonly clock: HubClock }) {
   const { t } = useI18n();
-  const now = useHubNow(item);
   const about = subject(t, alert);
   return (
     <>
@@ -114,15 +140,12 @@ function AlertFigures({ item, alert }: { readonly item: OperationsItem; readonly
         </span>
       )}
       {alert.since !== null && (
-        // above the row's link, which covers the row (`ROW_HIT`)
-        <span className="relative z-[1]">
-          <TimeSentence
-            text={(time) => t('platform-operations.value.since', { time })}
-            at={alert.since}
-            now={now}
-            testId="platform-operations.item.since"
-          />
-        </span>
+        <Since
+          text={(time) => t('platform-operations.value.since', { time })}
+          at={alert.since}
+          clock={clock}
+          testId="platform-operations.item.since"
+        />
       )}
       {alert.more && <span data-testid="platform-operations.item.more">{t('platform-operations.value.more')}</span>}
     </>
@@ -130,9 +153,8 @@ function AlertFigures({ item, alert }: { readonly item: OperationsItem; readonly
 }
 
 /** The figures of an item the page has words for, each with the field of its `value` (08-monitoring.md section 8.2). */
-function Figures({ item }: { readonly item: OperationsItem }) {
+function Figures({ item, clock }: { readonly item: OperationsItem; readonly clock: HubClock }) {
   const { t, locale } = useI18n();
-  const now = useHubNow(item);
   const { used_percent: used, waiting, version, last_seen_at: seen, last_success_at: good } = item.value;
   const { not_judged: open, rules, elsewhere } = item.value;
   const at = typeof seen === 'string' ? Date.parse(seen) : typeof good === 'string' ? Date.parse(good) : NaN;
@@ -164,21 +186,18 @@ function Figures({ item }: { readonly item: OperationsItem }) {
       )}
       {typeof version === 'string' && <span>{t('platform-operations.value.version', { version })}</span>}
       {Number.isFinite(at) && (
-        // above the row's link, which covers the row (`ROW_HIT`)
-        <span className="relative z-[1]">
-          <TimeSentence
-            text={(time) => t(`platform-operations.value.${typeof seen === 'string' ? 'seen' : 'good'}`, { time })}
-            at={at}
-            now={now}
-            testId="platform-operations.item.last"
-          />
-        </span>
+        <Since
+          text={(time) => t(`platform-operations.value.${typeof seen === 'string' ? 'seen' : 'good'}`, { time })}
+          at={at}
+          clock={clock}
+          testId="platform-operations.item.last"
+        />
       )}
     </>
   );
 }
 
-function ItemState({ row: { item, old } }: { readonly row: OperationsRow }) {
+function ItemState({ row: { item, clock, old } }: { readonly row: OperationsRow }) {
   const { t } = useI18n();
   const alert = firingAlert(item);
   const quiet = item.kind === 'alerts' && item.state === 'ok';
@@ -190,24 +209,25 @@ function ItemState({ row: { item, old } }: { readonly row: OperationsRow }) {
       <span data-testid="platform-operations.item.state" data-state={item.state}>
         {ended ? t('platform-operations.state.unknown') : old ? t('platform-operations.state.last', { state }) : state}
       </span>
-      {alert === null ? <Figures item={item} /> : <AlertFigures item={item} alert={alert} />}
+      {alert === null ? <Figures item={item} clock={clock} /> : <AlertFigures alert={alert} clock={clock} />}
     </span>
   );
 }
 
 /** How long ago an item was measured, with the hub's exact time on demand. */
-function Age({ item }: { readonly item: OperationsItem }) {
-  const { t } = useI18n();
-  const now = useHubNow(item);
-  if (item.measuredAt === null)
-    return (
-      <span className="text-sm text-gray-600" data-testid="platform-operations.item.age">
-        {t('platform-operations.never')}
-      </span>
-    );
+function Age({ at, clock }: { readonly at: number; readonly clock: HubClock }) {
   return (
     <span className="relative z-[1]">
-      <TimeLabel at={item.measuredAt} now={now} testId="platform-operations.item.age" />
+      <TimeLabel {...useAge(at, clock)} testId="platform-operations.item.age" />
+    </span>
+  );
+}
+
+function Never() {
+  const { t } = useI18n();
+  return (
+    <span className="text-sm text-gray-600" data-testid="platform-operations.item.age">
+      {t('platform-operations.never')}
     </span>
   );
 }
@@ -245,7 +265,8 @@ export function useOperationsColumns(): readonly Column<OperationsRow>[] {
         id: 'age',
         header: t('platform-operations.column.age'),
         kind: 'time',
-        cell: ({ item }) => <Age item={item} />,
+        cell: ({ item: { measuredAt }, clock }) =>
+          measuredAt === null ? <Never /> : <Age at={measuredAt} clock={clock} />,
       },
     ],
     [t],

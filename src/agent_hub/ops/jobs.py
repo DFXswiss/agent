@@ -24,20 +24,23 @@
   newest state; each change of it is kept as the audit row `ops.log_access` (rule E-66).
 
 Every pass reads what it stores in its turn (`agent_hub.ops.store.turn`): the lock of the writers comes first, so a pass
-that had to wait stores nothing older than the row it replaces. What the timed pass of a wakeable job alone finds
-changed is logged as a defect of the event path (`agent_hub.ops.watch`).
+that had to wait stores nothing older than the row it replaces. The pass that ends the line of a source because the
+clock was set back ends the results of the sources that are dated in the future as well (`_write`). What the timed pass
+of a wakeable job alone finds changed is logged as a defect of the event path (`agent_hub.ops.watch`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.jobs import Job, wake
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, alerts, collect, sources, store
 from agent_hub.ops.watch import Reported, Watch
+from agent_hub.opssources import store as registered
 
 COLLECT_SECONDS = 15.0
 SOURCES_SECONDS = 60.0
@@ -67,14 +70,37 @@ def _wake_at(job: str, interval: float, end: datetime | None, now: datetime) -> 
             wake(job, after=left)
 
 
+def _write(
+    connection: store.Connection,
+    found: Sequence[store.Item],
+    now: datetime,
+    *,
+    owns: Collection[str],
+    set_back: bool = False,
+) -> tuple[store.Written, list[UUID]]:
+    """`store.write`, and after the clock was set back the same end for the results of the sources
+    (`agent_hub.opssources.store.withdraw`), in the one transaction: the pass that greys the line of a source greys what
+    the line follows from, so neither counts again once the clock has caught up. `set_back` says so where the items do
+    not. Also whom to tell of the results."""
+    written = store.write(connection, found, now, owns=owns)
+    ended = (set_back or written.set_back) and registered.withdraw(connection, now) > 0
+    return written, registered.readers(connection) if ended else []
+
+
+def _announce(written: store.Written, readers: Collection[UUID]) -> None:
+    """Tell the open pages what `_write` stored, after the commit: the operations page and the one of the sources."""
+    store.announce(written)
+    registered.tell(readers)
+
+
 def collect_items(context: Any) -> int:
     """One pass of `ops.collect`; how many items it found."""
     WATCHES[COLLECT_JOB].begin()
     with store.turn(context) as (connection, now):
         found = collect.items(connection, context.config, now, context.clock())
-        written = store.write(connection, found, now, owns=collect.KINDS)
+        written, readers = _write(connection, found, now, owns=collect.KINDS)
     WATCHES[COLLECT_JOB].ended(written)
-    store.announce(written)
+    _announce(written, readers)
     _wake_at(COLLECT_JOB, COLLECT_SECONDS, written.expires_at, now)
     return len(found)
 
@@ -92,10 +118,12 @@ def store_sources(context: Any) -> int:
     with store.turn(context) as (connection, now):
         hub_now = context.clock()
         live = sources.live(connection, hub_now)
-        found = [sources.source_item(source, hub_now) for source in live]
-        written = store.write(connection, found, now, owns=sources.KINDS)
+        found = [sources.source_item(source) for source in live]
+        # also a result that does not decide the line of its source
+        set_back = any(store.ahead(result["received_at"], now) for source in live for result in source["items"])
+        written, readers = _write(connection, found, now, owns=sources.KINDS, set_back=set_back)
     REPORTED.stored(live)
-    store.announce(written)
+    _announce(written, readers)
     _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), hub_now)
     return len(found)
 
@@ -105,9 +133,9 @@ def store_alerts(context: Any) -> int:
     WATCHES[ALERTS_JOB].begin()
     with store.turn(context) as (connection, now):
         found = alerts.items(connection, now)
-        written = store.write(connection, found, now, owns=alerts.KINDS)
+        written, readers = _write(connection, found, now, owns=alerts.KINDS)
     WATCHES[ALERTS_JOB].ended(written)
-    store.announce(written)
+    _announce(written, readers)
     _wake_at(ALERTS_JOB, ALERTS_SECONDS, _first_end(found), now)
     return len(found)
 
@@ -118,13 +146,13 @@ def check_log_access(context: Any) -> str:
     found = collect.log_access_item(context.config.loki, context.clock())
     with store.turn(context) as (connection, now):
         before = store.state_of(connection, found.key)
-        written = store.write(connection, [found], now, owns={collect.LOG_ACCESS})
+        written, readers = _write(connection, [found], now, owns={collect.LOG_ACCESS})
         if before != found.state and found.key not in written.kept:
             detail = {"state": found.state, "from_state": before}
             append_audit(
                 connection, AuditRow(at=now, actor_kind="hub", action=LOG_ACCESS_JOB, result="ok", detail=detail)
             )
-    store.announce(written)
+    _announce(written, readers)
     return found.state
 
 

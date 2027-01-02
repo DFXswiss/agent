@@ -64,7 +64,7 @@ export function PlatformOperationsAllScreen() {
   const narrowed = searches && search !== null;
   const columns = useOperationsColumns();
   const items = useMemo(
-    () => operationsRows(answer?.items ?? [], now).map((row): Item => ({ row, columns })),
+    () => (answer === null ? [] : operationsRows(answer, now)).map((row): Item => ({ row, columns })),
     [answer, now, columns],
   );
   const sorts = useMemo(

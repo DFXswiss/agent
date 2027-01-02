@@ -5443,6 +5443,8 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - The `value` of `live_tests` has `failed_tests` and `passed_tests`, each a list of `{name, group, duration_ms}`, where the report named single tests; a retired source comes without `passed_tests`.
   - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
   - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
+    A result that arrived more than a second in the hub's future, as after its clock was set back, is answered `outdated` and grey as well, with `as_of` as its `stale_at`.
+    The next pass of a job stores that end, so the result keeps it and stays `outdated` until a new one comes, also once the clock has caught up.
   - `changed_at` is when the state or the colour last changed; the first result after one that had ended is a change, also with the same state.
   - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
 - `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
@@ -6217,7 +6219,9 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
     `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
     An item whose `stale_at` has passed is served and ordered as grey with `changed_at` its end, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
-    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended now: the item is grey with `as_of` as its `stale_at`, the summary null.
+    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended: the item is grey, the summary null.
+    Its `stale_at` is `as_of` until the next pass of a writer stores that end, and that stored time from then on.
+    An item that follows from several times counts as dated in the future when one of them is, though its `measured_at` is the oldest.
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.

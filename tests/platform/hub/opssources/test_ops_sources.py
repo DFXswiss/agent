@@ -517,6 +517,24 @@ def test_a_result_that_ended_and_came_back_has_changed(watch: Watch, *, passed: 
     assert items(operator)["host"]["changed_at"] == back["changed_at"]
 
 
+def test_a_result_that_arrived_in_the_future_is_outdated_and_the_next_one_a_change(watch: Watch) -> None:
+    """Made at t, received at t+20, and the clock set back to t+10: only the time of the arrival is in the future."""
+    operator = admin(watch)
+    token = add(operator)["token"]
+    late = host(watch)
+    watch.hub.clock.advance(20)
+    assert send(watch, token, late).json() == {"status": "stored"}
+    assert items(operator)["host"]["colour"] == "green"
+    watch.hub.clock.advance(-10)
+    ended = items(operator)["host"]
+    now = format_time(watch.now())
+    assert (ended["state"], ended["colour"]) == ("outdated", "grey")
+    assert (ended["stale_at"], ended["changed_at"]) == (now, now)
+    assert send(watch, token, host(watch)).json() == {"status": "stored"}
+    back = items(operator)["host"]
+    assert (back["state"], back["colour"], back["changed_at"]) == ("ok", "green", now)
+
+
 def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
     watch: Watch,
     network: Network,

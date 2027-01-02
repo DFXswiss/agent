@@ -1698,8 +1698,12 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
 - `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
 - `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
+- `latest_at`: the newest of the times an item was found from, where that is not `measured_at` alone
+  - An item that follows from several times is as old as the oldest of them, and `measured_at` is that one.
+  - Only whether an item is dated in the future (§8.3) is asked of the newest; no answer of the API has the field.
 - `changed_at`: since when the item has this state and colour without a gap, as they are shown
   - A row that ended is grey since its `stale_at`, whenever a pass finds it, and keeps that begin while nothing new is measured, also as `unknown`.
+  - That holds for a measured row that was grey before its end as well: reader and writer name the end.
   - A new measurement after that begins anew, also with the state and colour of before: nobody knows what was in between.
 
 Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
@@ -1737,7 +1741,8 @@ The job `ops.sources` writes one item per live source of `hub.ops_source` from t
   So a source with a missing or an old result is grey, or worse, and never green.
 - The line is as old as the result that decided it; a green line is as old as the oldest of its results.
 - A result a reporter dated ahead of the hub's clock counts from its arrival, here too.
-  One whose arrival itself lies in the future, as after the hub's clock was set back, counts as grey (§8.3).
+  One whose arrival itself lies in the future, as after the hub's clock was set back, counts as grey and `outdated`, on the page of the sources too (§8.3).
+  The line keeps the arrival of the result that decided it, a green one the newest arrival (`latest_at`): a report may come long after its measurement.
 - A retired source loses its row with the next pass.
 - The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
 
@@ -1747,6 +1752,7 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
 - `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
   Each of these rules counts by its own row, and the line is as old as the oldest of them: a pass over one rule alone, as over the connections, never prolongs it.
+  The newest evaluation is its `latest_at`.
   It is `unknown` when the hub never evaluated and when one of these rows has ended or is dated in the future (§8.3).
   An evaluation dated up to a second after the time of the pass counts as made now, for the line and for each alert.
   It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
@@ -1768,7 +1774,9 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 - Every reader of the table applies `stale_at`.
   The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
 - A measurement dated in the future is no current one: the clock was set back after it, and nobody knows how old it is.
+  The same holds for an item of which only a part is dated in the future (`latest_at`).
   Writers and readers treat it like one that has ended, in the colour, the order and the summary, and the route gives its end as now.
+  The first pass of any writer stores that end, so later reads and passes say the same time, and a pass that finds the same measurement again tells nobody.
   Up to one second counts as the difference of two clocks (`agent_hub.ops.store.AHEAD_SECONDS`).
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
@@ -1845,16 +1853,19 @@ Where that cannot be, as for the ends of the stored rows, a value dated up to a 
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 
 After a clock was set back, the stored rows are grey and the summary is missing until the next pass, and that pass stores what it finds now.
+A row greyed so comes back only with a new measurement, also once the clock has caught up.
+A line of a source follows from stored results, so the pass that ends the line, and every pass of `ops.sources` and `ops.probe`, stores the same end at each result that arrived in the future (`agent_hub.opssources.store.withdraw`).
 What follows from other stored times lasts until the clock has caught up, and then the next pass, read or probe puts it right by itself:
 
 - The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time, so the line of the evaluation is `unknown` and the alerts are grey.
+  The rules are judged anew every minute under that time, so what counts once the clock has caught up is a new evaluation too.
   A violation that ends before the clock has caught up may never fire and is not kept; one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
 - A newer result of a source is refused for its earlier time, so its line stays grey and a failure shows late.
 - A device counts as online by a heartbeat dated in the future, as on the platform overview (§1.2).
 - The log may name a lost event although none was lost.
-- A row no pass has touched since counts again for the rest of its time once the clock reaches its measurement.
+- A row or a result that no pass has found while the clock was behind counts again for the rest of its time once the clock reaches it: nothing stored says that the clock was ever set back.
 
-These are accepted limits; none of them but the heartbeat leaves an item green.
+These are accepted limits; while the clock is behind, none of them but the heartbeat leaves an item green.
 Clocks that run more than a second apart are not provided for.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).

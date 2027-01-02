@@ -9,14 +9,15 @@ is judged here.
   (`more_series`): that is a note at the first item of the rule (`value.more`), no further alert.
 - `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". Only the rules the hub
   measures (`Rule.measure`) decide it, each by its own row, and it is as old as the oldest of these rows: one rule
-  evaluated again never makes the others look current. It is green `ok` only while the row of every measured rule
-  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows does not hold - it has ended or
-  is dated in the future -, and while there is none. It is grey `not_judged` while they hold and a measured rule has no
-  row yet or a listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no
-  history yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many
-  measured rules that are (`not_judged`, `rules`). A rule whose missing series means that all is well is stored as in
-  order by the evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires and every
-  measured rule was judged, the alerts speak for themselves and the line is absent.
+  evaluated again never makes the others look current. The newest of them goes with it (`Item.latest_at`), so the line
+  no longer holds once the clock is set back to before one of them. It is green `ok` only while the row of every
+  measured rule holds, each was judged and nothing fires. It is grey `unknown` when one of these rows does not hold - it
+  has ended or is dated in the future -, and while there is none. It is grey `not_judged` while they hold and a measured
+  rule has no row yet or a listed one that is `no_data`, for whatever reason - its figures were too old, it has no
+  series or no history yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how
+  many of how many measured rules that are (`not_judged`, `rules`). A rule whose missing series means that all is well
+  is stored as in order by the evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires
+  and every measured rule was judged, the alerts speak for themselves and the line is absent.
 - A rule without a measure in the hub is measured elsewhere, by the device or by the monitoring of the CI, and is
   `no_data` here for good. It decides nothing about the line, and the line does not hide it: `value.elsewhere` is the
   number of these rules in every state of the line. It is a note, no state.
@@ -81,13 +82,19 @@ def evaluation_item(
     oldest = min((made for made, _end in own), default=None)
     if oldest is None or not all(holds(made, end, now) for made, end in own):
         return Item(EVALUATION, EVALUATION, UNKNOWN, GREY, value=note, measured_at=oldest)
-    evaluated_at, stale_at = min(oldest, now), min(end for _made, end in own)
-    if not_judged:
-        value = {"not_judged": not_judged, "rules": len(MEASURED), **note}
-        return Item(EVALUATION, EVALUATION, NOT_JUDGED, GREY, value=value, measured_at=evaluated_at, stale_at=stale_at)
-    if firing:
+    if firing and not not_judged:
         return None
-    return Item(EVALUATION, EVALUATION, OK, GREEN, value=note, measured_at=evaluated_at, stale_at=stale_at)
+    state, colour = (NOT_JUDGED, GREY) if not_judged else (OK, GREEN)
+    return Item(
+        EVALUATION,
+        EVALUATION,
+        state,
+        colour,
+        value={"not_judged": not_judged, "rules": len(MEASURED), **note} if not_judged else note,
+        measured_at=min(oldest, now),
+        stale_at=min(end for _made, end in own),
+        latest_at=max(made for made, _end in own),
+    )
 
 
 def items(connection: Connection, now: datetime) -> list[Item]:

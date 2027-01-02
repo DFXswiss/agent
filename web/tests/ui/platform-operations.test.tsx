@@ -361,6 +361,69 @@ describe('the operations page', () => {
     expect(rows().map((row) => text(row, 'age')?.startsWith('6 min ago'))).toEqual([true, true]);
   });
 
+  it.each([
+    ['back', -3_600_000, 'red'],
+    // the page cannot tell this from a sleep of the device, so the colour ends too early, never too late
+    ['ahead', 3_600_000, 'grey'],
+  ])('keeps every age when the browser’s clock is set %s after the page loaded', async (_name, step, colour) => {
+    const w = await world();
+    const hourAgo = formatTime(NOW - 3_600_000);
+    const times = { measured_at: formatTime(NOW - 300_000), stale_at: formatTime(NOW + 600_000) };
+    const alert = { kind: 'alert', ref: 'rule-a', name: 'Rule A', state: 'firing', value: { since: hourAgo } };
+    w.client.on(ROUTE, () =>
+      answer([
+        item('a', 'red', { ...times, state: 'offline', value: { last_seen_at: hourAgo } }),
+        item('b', 'red', { ...times, ...alert }),
+      ]),
+    );
+    await open(w);
+    const ages = () => [...rows().map((row) => text(row, 'age')), text(rows()[0]!, 'last'), text(rows()[1]!, 'since')];
+    expect(ages()).toEqual(['5 min ago', '5 min ago', '1 h ago', '1 h ago']);
+    act(() => void vi.setSystemTime(NOW + step));
+    await pass(60_000);
+    expect(ages()).toEqual(['6 min ago', '6 min ago', '1 h ago', '1 h ago']);
+    expect(colours()).toEqual([colour, colour]);
+    await pass(539_999);
+    expect(colours()).toEqual([colour, colour]);
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'grey']);
+    expect(reads(w)).toHaveLength(1);
+  });
+
+  it('ends a colour that ended while the device slept, also when the read after it fails', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    await open(w);
+    vi.setSystemTime(NOW + 3_600_000); // only the browser's clock knows of the sleep
+    w.client.on(ROUTE, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(colours()).toEqual(['grey']);
+    expect(figure('green')).toHaveTextContent('–');
+  });
+
+  it('names the exact time of what the hub dated in its future, never a time to come', async () => {
+    const w = await world();
+    const future = NOW + 7_200_000;
+    const times = { measured_at: formatTime(future), stale_at: formatTime(NOW) };
+    const firing = { kind: 'alert', ref: 'rule-a', name: 'Rule A', state: 'firing' };
+    w.client.on(ROUTE, () =>
+      answer([
+        item('a', 'grey', { ...times, state: 'offline', value: { last_seen_at: times.measured_at } }),
+        item('b', 'grey', { ...times, ...firing, value: { since: times.measured_at } }),
+        item('c', 'green', { measured_at: formatTime(NOW + 1_000) }),
+      ]),
+    );
+    await open(w);
+    const exact = exactTime(future, { locale: 'en', timeZone: localTimeZone() });
+    expect(rows().map((row) => text(row, 'age'))).toEqual([exact, exact, 'now']);
+    expect([text(rows()[0]!, 'last'), text(rows()[1]!, 'since')]).toEqual([exact, exact]);
+    expect(text(rows()[0]!, 'state')).toBe('Last known: Offline');
+    expect(document.body.textContent).not.toMatch(/\bin \d/);
+  });
+
   it('is never green past the end of a measurement, also when no newer read succeeds', async () => {
     const w = await world();
     const first = answer([item('a', 'green'), item('b', 'red', { stale_at: formatTime(NOW + 600_000) })]);

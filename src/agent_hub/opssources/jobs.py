@@ -2,10 +2,11 @@
 
 `ops.probe` (every `INTERVAL_SECONDS`): reads the public health routes of every live environment
 (`agent_hub.opssources.probe`), stores the results, turns every result whose `stale_at` has passed grey
-(`store.expire`) and tells the open pages of the platform admins after the commit whenever it stored or
-turned one, also a result that says the same as before (`store.announce`). No connection and no transaction is held
-while the environments are read, so one that does not answer holds up nothing but this pass. Without a registered
-environment the pass reads nothing outside the hub.
+(`store.expire`), and every one that arrived in what is the future since the clock was set back (`store.withdraw`), and
+tells the open pages of the platform admins after the commit whenever it stored or turned one, also a result that says
+the same as before (`store.announce`). No connection and no transaction is held while the environments are read, so one
+that does not answer holds up nothing but this pass. Without a registered environment the pass reads nothing outside the
+hub.
 
 **One source never ends the pass of the others.** A read that fails with an unexpected error and results that cannot
 be stored are logged with the ID of the source and the kind of the error alone; its stored results stay and turn grey
@@ -46,7 +47,8 @@ def run(context: Any) -> bool:
     results = asyncio.run(probe.probe([str(source.origin) for source in found], context.clock)) if found else []
     stored = sum(_stored(context, source, measured) for source, measured in zip(found, results, strict=True))
     with transaction(context.pool) as connection:
-        stored += store.expire(connection, context.clock())
+        now = context.clock()
+        stored += store.withdraw(connection, now) + store.expire(connection, now)
         users = store.readers(connection) if stored else None
     store.announce(users)
     return stored > 0

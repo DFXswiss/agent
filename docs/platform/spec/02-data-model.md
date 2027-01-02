@@ -2580,6 +2580,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Kinds: `hub`, `postgres`, `tunnel`, `backup` (written by the job `ops.probe`), `host`, `log_access` and `live_tests` (written by `POST /v1/ops/reports`)
   - Notes: the newest result per source and kind, entered grey and `not_reported` with its source (same migration).
     An older measurement never replaces a newer one, and the job turns a row grey (`outdated`) once its `stale_at` has passed; the list answers it so from that moment on, so a missing or old result is never green.
+    A result whose `received_at` lies in the future, since the clock was set back, ends then: the jobs `ops.probe` and `ops.sources`, and any other writer of `ops_item` that ends the line of a source for it, store that as its `stale_at` and `changed_at`.
     History triggers `ops_report_history` and `ops_report_history_host`: replaced states, colours and values stay in `row_history`, of a `host` only a change of state, since its next report carries the figures again.
     They are selected by the ID of the source, which no organization's export selects; not exported.
     The single tests of a run that failed stand in `value`, so the history keeps them; those that passed stand in `passed_tests` (`20270101104500_ops_source_registration`), which it does not keep.
@@ -4130,9 +4131,10 @@ The backup exports none of them: a restored hub projects its audit again.
     The job `subscriptions.overview` alone writes it, every 60 s per person (`agent_hub.subscriptions.overview`); `overview` of `GET /v1/me/subscriptions/summary` shows it as it is while it is younger than five minutes and `org_ids` are still the person's organizations.
     Derived, no history, in no export; the job's first passes fill it again.
 - Table: `ops_item`
-  - Columns: `key` PK (1-128 characters), `kind`, `ref` null, `name` null (1-200 characters), `state`, `colour` in `green`, `yellow`, `red`, `grey`, `value` jsonb object, `measured_at` null, `stale_at` null, `changed_at`, `rank` smallint generated from the colour (red 0, yellow 1, grey 2, green 3); writer grants SELECT, INSERT, UPDATE, DELETE
+  - Columns: `key` PK (1-128 characters), `kind`, `ref` null, `name` null (1-200 characters), `state`, `colour` in `green`, `yellow`, `red`, `grey`, `value` jsonb object, `measured_at` null, `stale_at` null, `changed_at`, `rank` smallint generated from the colour (red 0, yellow 1, grey 2, green 3), `latest_at` null; writer grants SELECT, INSERT, UPDATE, DELETE
   - Notes: the state of every item of the operations page (hub migration `20261231113500_ops_item`, KONZEPT E-101, ADR-4753), one row per item and the row `summary` with the number of items per colour; the row contract is in [08-monitoring.md](08-monitoring.md) §8.
     A CHECK refuses a green, yellow or red row without a measurement and a later end of it, so missing data is always grey.
+    `latest_at` (hub migration `20270102165100_ops_item_latest_at`) is the newest of the times an item was found from, null where `measured_at` is the only one; it alone is compared with the clock for a date in the future.
     `kind` and `state` are bound by their form alone, so a further writer needs no migration for a new kind.
     Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `ops.sources` one row per live source of `ops_source` from `ops_report`, `ops.alerts` one row per firing series of `alert_state` and one for the evaluation itself, `GET /v1/platform/operations` and its search read it.
     Derived, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.

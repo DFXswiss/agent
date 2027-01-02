@@ -50,23 +50,25 @@ def test_every_state_of_a_source_has_a_colour() -> None:
     assert set(collect.SUBSCRIPTION_COLOURS) == {subscriptions.OK, subscriptions.WAITING}
 
 
-def result(kind: str, colour: str, state: str = "ok", *, seconds: float = 180, ahead: float = 0) -> dict[str, Any]:
-    """A result as the list of the operations sources answers it, stored now by a clock `ahead` of the hub's."""
-    end, at = FIXED_NOW + timedelta(seconds=seconds), FIXED_NOW + timedelta(seconds=ahead)
-    times = {"measured_at": format_time(at), "stale_at": format_time(end)}
+def result(
+    kind: str, colour: str, state: str = "ok", *, seconds: float = 180, measured: float = 0, received: float = 0
+) -> dict[str, Any]:
+    """A result as `sources.live` gives it, with the seconds from now to its end, its measurement and its arrival."""
+    end, at, arrived = (FIXED_NOW + timedelta(seconds=after) for after in (seconds, measured, received))
+    times = {"measured_at": format_time(at), "stale_at": format_time(end), "received_at": arrived}
     return {"kind": kind, "state": state, "colour": colour, **times}
 
 
-def of_source(*results: dict[str, Any], kind: str = "hub_env", interval: int | None = None) -> Item:
-    source = {"id": "a", "kind": kind, "name": "hub-env-a", "interval_seconds": interval, "items": list(results)}
-    return sources.source_item(source, FIXED_NOW)
+def of_source(*results: dict[str, Any], kind: str = "hub_env") -> Item:
+    return sources.source_item({"id": "a", "kind": kind, "name": "hub-env-a", "items": list(results)})
 
 
 def test_the_worst_result_decides_the_line_of_a_source() -> None:
     """Red, yellow, grey, green, and of equal ones the first; missing or old data keeps a source from being green."""
     assert set(sources.WORST_FIRST) == set(COLOURS)
     good, old = result("hub", GREEN), result("backup", GREY, "outdated")
-    never = {**result("log_access", GREY, "not_reported"), "measured_at": None, "stale_at": None}
+    unmeasured = dict.fromkeys(("measured_at", "stale_at", "received_at"))
+    never = {**result("log_access", GREY, "not_reported"), **unmeasured}
     high, full = result("host", YELLOW, "high"), result("host", RED, "full")
     for given, state, colour, deciding in (
         ([good, old, high, full], "full", RED, "host"),
@@ -78,35 +80,31 @@ def test_the_worst_result_decides_the_line_of_a_source() -> None:
         found = of_source(*given)
         assert (*shown(found), found.value) == (state, colour, {"result": deciding})
         assert (found.key, found.kind, found.ref, found.name) == ("hub_env:a", "hub_env", "a", "hub-env-a")
-    assert (of_source(good, never).measured_at, of_source(good, never).stale_at) == (None, None)
+    silent = of_source(good, never)
+    assert (silent.measured_at, silent.latest_at, silent.stale_at) == (None, None, None)
     alone = of_source(result("live_tests", RED, "failed", seconds=93_600), kind="live_tests")
     assert (*shown(alone), alone.value) == ("failed", RED, {})  # its only result needs no name
 
 
 def test_a_green_source_is_as_old_as_its_oldest_result_and_ends_with_the_first() -> None:
-    found = of_source(result("hub", GREEN), result("log_access", GREEN, seconds=600))
+    found = of_source(result("hub", GREEN), result("log_access", GREEN, seconds=600, measured=-300, received=-280))
     assert (*shown(found), found.value) == ("ok", GREEN, {})
-    # the log access counts for 15 minutes, so with 10 of them left it was measured 5 minutes ago at the latest
     assert found.measured_at == FIXED_NOW - timedelta(minutes=5)
     assert found.stale_at == FIXED_NOW + timedelta(minutes=3)
+    assert found.latest_at == FIXED_NOW  # the newest arrival, which a clock set back is compared with
 
 
-def test_a_result_from_before_the_clock_was_set_back_keeps_a_source_from_being_green() -> None:
-    """It arrived at a time that is now in the future, and a fresh result beside it does not hide that."""
-    fresh, future = result("hub", GREEN), result("backup", GREEN, seconds=7200, ahead=3600)
-    found = of_source(fresh, future)
-    assert (*shown(found), found.value) == ("ok", GREY, {"result": "backup"})
-    assert shown(of_source(future)) == ("ok", GREY)
-    near = result("hub", GREEN, seconds=180.5, ahead=0.5)  # no more than two clocks differ
-    assert shown(of_source(near)) == ("ok", GREEN)
+def test_the_line_of_a_source_has_the_arrival_of_the_result_that_decides_it() -> None:
+    """A newer result beside it says nothing about when the bad one came."""
+    found = of_source(result("hub", GREEN), result("host", RED, "full", measured=-60, received=-40))
+    assert found.measured_at == FIXED_NOW - timedelta(seconds=60)
+    assert found.latest_at == FIXED_NOW - timedelta(seconds=40)
 
 
 def test_a_reporter_whose_clock_is_ahead_never_ends_the_pass() -> None:
     """Its result counts from its arrival, so its end may lie before the time it names."""
-    found = of_source(result("host", RED, "full", ahead=300))
-    assert valid(found, 180)
-    # live tests count by their interval: three of 5 minutes
-    found = of_source(result("live_tests", GREEN, "passed", seconds=900, ahead=300), kind="live_tests", interval=300)
+    assert valid(of_source(result("host", RED, "full", measured=300)), 180)
+    found = of_source(result("live_tests", GREEN, "passed", seconds=900, measured=1000), kind="live_tests")
     assert valid(found, 900)
 
 

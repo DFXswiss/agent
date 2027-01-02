@@ -1,10 +1,10 @@
 // The items of the operations page (06-web.md section 7.8, ADR-4753): `GET /v1/platform/operations`, for platform
 // admins only. State, colour, order and the numbers per colour are the hub's; the browser counts and judges nothing
 // (E-101). A colour holds until the item's `stale_at`: from then on the item is grey here as in the hub's answer
-// (`colourAt`), so a page that stays open never shows old data green. The end of a colour is counted from the moment the
-// answer was asked for, by the hub's own clock at the answer (`as_of`): a colour never holds too long, whatever this
-// browser's clock says. The time of a measurement is shown, so it stays exactly the hub's, and its age counts on the hub's
-// clock as well (`clockAhead`).
+// (`colourAt`), so a page that stays open never shows old data green. Every time here is the hub's, and so is the time it
+// is compared with: the hub's clock at the answer (`as_of`) and what has passed in this browser since the answer was asked
+// for (`HubClock`). That is measured on the clock that only runs forward (`performance.now`), so neither a wrong clock of
+// the browser nor one that is corrected while the page stands open moves an age or an end.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -72,6 +72,33 @@ export const isSource = ({ kind }: { readonly kind: string }): boolean => SOURCE
 export const decidingResult = ({ value }: { readonly value: Readonly<Record<string, unknown>> }): string | null =>
   typeof value.result === 'string' && RESULTS.includes(value.result) ? value.result : null;
 
+/** A moment on both clocks of this browser (ms): the one that only runs forward, and the one that can be set. */
+export interface Moment {
+  readonly steady: number;
+  readonly wall: number;
+}
+
+/** The hub's clock as an answer brought it: its time at the answer (Unix ms), and when the browser asked. */
+export interface HubClock {
+  readonly asOf: number;
+  readonly asked: Moment;
+}
+
+export const steadyNow = (): number => performance.now();
+export const moment = (): Moment => ({ steady: steadyNow(), wall: Date.now() });
+
+/** The hub's time at `steady`, which every age on the page counts to; never before the answer. */
+export const hubTime = ({ asOf, asked }: HubClock, steady: number): number => asOf + Math.max(0, steady - asked.steady);
+
+/** The hub's time at `now` for the end of a colour. The steady clock may stand still while the device sleeps, so the
+ *  other one counts where it says that more time has passed: a colour may end too early then, never too late. */
+export const endTime = (clock: HubClock, now: Moment): number =>
+  Math.max(hubTime(clock, now.steady), clock.asOf + now.wall - clock.asked.wall);
+
+/** Whether the hub dated a time in its future at `now`, by more than the second two of its clocks may differ: its clock
+ *  was set back since, and the time has no age. */
+export const isAhead = (at: number, now: number): boolean => at > now + 1000;
+
 export interface OperationsItem {
   readonly key: string;
   readonly kind: string;
@@ -80,12 +107,10 @@ export interface OperationsItem {
   readonly state: string;
   readonly colour: Colour;
   readonly value: Readonly<Record<string, unknown>>;
-  /** When it was measured, as the hub dated it (Unix ms), like every other time a page shows; null while it never was. */
+  /** When it was measured, as the hub dated it (Unix ms), like every other time here; null while it never was. */
   readonly measuredAt: number | null;
-  /** Until when the colour holds, on this browser's clock (Unix ms). */
+  /** Until when the colour holds. */
   readonly staleAt: number | null;
-  /** How far the hub's clock was ahead of this browser's when the hub answered (ms): an age counts on the hub's. */
-  readonly clockAhead: number;
 }
 
 export const isAlerting = ({ kind }: { readonly kind: string }): boolean => ALERT_KINDS.includes(kind);
@@ -119,6 +144,8 @@ export interface OperationsSummary extends Readonly<Record<Colour, number>> {
 }
 
 export interface Operations {
+  /** What every time of the answer is compared with (`hubTime`, `endTime`). */
+  readonly clock: HubClock;
   readonly summary: OperationsSummary | null;
   readonly items: readonly OperationsItem[];
   /** The hub has more items than it answered. */
@@ -139,7 +166,7 @@ function timeOf(value: unknown): number {
   return Number.isFinite(at) ? at : malformed();
 }
 
-function itemOf(value: unknown, offset: number): OperationsItem {
+function itemOf(value: unknown): OperationsItem {
   if (
     !isRecord(value) ||
     !isText(value.key) ||
@@ -153,29 +180,30 @@ function itemOf(value: unknown, offset: number): OperationsItem {
     return malformed();
   const { key, kind, ref, name, state } = value;
   const measuredAt = value.measured_at === null ? null : timeOf(value.measured_at);
-  const staleAt = value.stale_at === null ? null : timeOf(value.stale_at) + offset;
+  const staleAt = value.stale_at === null ? null : timeOf(value.stale_at);
   // a colour without an end would hold for good
   const colour = staleAt === null ? 'grey' : (value.colour as Colour);
-  return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt, clockAhead: -offset };
+  return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt };
 }
 
-function summaryOf(value: unknown, offset: number): OperationsSummary | null {
+function summaryOf(value: unknown): OperationsSummary | null {
   if (value === null) return null;
   if (!isRecord(value)) return malformed();
   const { total, red, yellow, green, grey } = value;
   if (!isCount(total) || !isCount(red) || !isCount(yellow) || !isCount(green) || !isCount(grey)) return malformed();
-  return { total, red, yellow, green, grey, staleAt: timeOf(value.stale_at) + offset };
+  return { total, red, yellow, green, grey, staleAt: timeOf(value.stale_at) };
 }
 
-/** The hub's answer to a request of `askedAt` (Unix ms); a malformed one is `unavailable`. */
-export function parseOperations(body: unknown, askedAt: number): Operations {
+/** The hub's answer to a request of the moment `asked`; a malformed one is `unavailable`. */
+export function parseOperations(body: unknown, asked: Moment): Operations {
   if (!isRecord(body) || !Array.isArray(body.items) || typeof body.truncated !== 'boolean') return malformed();
-  const offset = askedAt - timeOf(body.as_of);
-  const summary = summaryOf(body.summary, offset);
-  const items = body.items.map((item: unknown) => itemOf(item, offset));
+  const clock = { asOf: timeOf(body.as_of), asked };
+  const summary = summaryOf(body.summary);
+  const items = body.items.map(itemOf);
   // the numbers hold no longer than an item they count in a colour; those of an older hub can outlive one
   const ends = items.flatMap(({ colour, staleAt }) => (colour === 'grey' || staleAt === null ? [] : [staleAt]));
   return {
+    clock,
     summary: summary && { ...summary, staleAt: Math.min(summary.staleAt, ...ends) },
     items,
     truncated: body.truncated,
@@ -229,17 +257,17 @@ export async function loadOperations(
   limit: number,
   search: OperationsSearch | null = null,
 ): Promise<Operations> {
-  const askedAt = Date.now();
+  const asked = moment();
   if (search === null) {
     const target = `/v1/platform/operations?order=${order}&limit=${limit}`;
-    return parseOperations(await context.client.request('GET', target), askedAt);
+    return parseOperations(await context.client.request('GET', target), asked);
   }
   const { text, ...codes } = search;
   const body = { q: text, order, limit, ...codes };
-  return parseOperations(await context.client.request('POST', '/v1/platform/operations/search', { body }), askedAt);
+  return parseOperations(await context.client.request('POST', '/v1/platform/operations/search', { body }), asked);
 }
 
-/** Whether what was measured no longer holds at `now`. */
+/** Whether what was measured no longer holds at `now`, like each `now` below a time of the hub (`endTime`). */
 export const isOld = ({ staleAt }: { readonly staleAt: number | null }, now: number): boolean =>
   staleAt !== null && staleAt <= now;
 

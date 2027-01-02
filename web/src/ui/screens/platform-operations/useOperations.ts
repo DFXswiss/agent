@@ -7,7 +7,9 @@
 // refuses it with `not_found`: the page then reads the list as it is and offers no search.
 import { useCallback, useEffect, useState } from 'react';
 import {
+  endTime,
   loadOperations,
+  moment,
   nextEnd,
   type Operations,
   type OperationsOrder,
@@ -23,13 +25,17 @@ interface Found {
   readonly asked: string;
   readonly answer: Operations | null;
   readonly error: string | null;
+  /** The hub's time by the clock of `answer` when it was last looked at (`endTime`), 0 without one. */
+  readonly now: number;
 }
+
+const NOTHING: Found = { asked: '', answer: null, error: null, now: 0 };
 
 export interface OperationsRead {
   readonly answer: Operations | null;
   /** The code of the newest read when it failed. */
   readonly error: string | null;
-  /** The clock the colours are shown by (Unix ms). */
+  /** The time the colours are shown by, on the hub's clock like every end of the answer (Unix ms). */
   readonly now: number;
   /** False once the hub refused the search as unknown. */
   readonly searches: boolean;
@@ -48,8 +54,7 @@ export function useOperations(
   const pulse = useStore((state) => state.platformOperations.pulse, app.store);
   const [round, setRound] = useState(0);
   const [searches, setSearches] = useState(true);
-  const [found, setFound] = useState<Found>({ asked: '', answer: null, error: null });
-  const [now, setNow] = useState(() => Date.now());
+  const [found, setFound] = useState(NOTHING);
   const reload = useCallback(() => setRound((value) => value + 1), []);
   useLiveReload(app.store, reload);
   const wanted = searches ? search : null;
@@ -58,10 +63,13 @@ export function useOperations(
   useEffect(() => {
     if (!on) return;
     let live = true;
-    const settle = (next: (before: Operations | null) => Omit<Found, 'asked'>) => {
+    const settle = (next: (before: Operations | null) => Pick<Found, 'answer' | 'error'>) => {
       if (!live) return; // a newer read is on its way
-      setNow(Date.now());
-      setFound((before) => ({ asked, ...next(before.asked === asked ? before.answer : null) }));
+      const at = moment();
+      setFound((before) => {
+        const { answer, error } = next(before.asked === asked ? before.answer : null);
+        return { asked, answer, error, now: answer === null ? 0 : endTime(answer.clock, at) };
+      });
     };
     loadOperations(app, order, limit, wanted).then(
       (answer) => settle(() => ({ answer, error: null })),
@@ -82,12 +90,16 @@ export function useOperations(
 
   const shown = on && found.asked === asked;
   const answer = shown ? found.answer : null;
-  const end = answer === null ? null : nextEnd(answer, now);
+  const end = answer === null ? null : nextEnd(answer, found.now);
   useEffect(() => {
-    if (end === null) return;
-    const timer = setTimeout(() => setNow(Math.max(end, Date.now())), end - Date.now());
+    if (answer === null || end === null) return;
+    const passed = () => {
+      const now = Math.max(end, endTime(answer.clock, moment()));
+      setFound((before) => (before.answer === answer ? { ...before, now } : before));
+    };
+    const timer = setTimeout(passed, end - endTime(answer.clock, moment()));
     return () => clearTimeout(timer);
-  }, [end]);
+  }, [answer, end]);
 
-  return { answer, error: shown ? found.error : null, now, searches, reload };
+  return { answer, error: shown ? found.error : null, now: found.now, searches, reload };
 }
