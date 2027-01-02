@@ -36,7 +36,7 @@ cause of a red one or enter a result row (the run, the cause, the repair and the
   A refusal names each broken rule.
 - When another pull request has to be merged before yours, write `after #12` into the line `Merge order` of
   `Depends on / conflicts with`: the hub holds yours by that line alone and reads no sentence elsewhere in the text.
-  One of another repository (`after owner/name#12`) holds only in a repository the organization does not list.
+  One of another repository (`after owner/name#12`) holds nothing in a core repository.
 
 ## A fork
 
