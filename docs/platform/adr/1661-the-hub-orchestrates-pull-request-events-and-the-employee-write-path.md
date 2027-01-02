@@ -161,6 +161,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   While only that proof is missing, the head waits for it until `RERUN_WAIT_SECONDS` plus `CI_WAIT_SECONDS` (25 minutes) after the start before it; then `fix_checks` follows.
   Only a check run with a known check suite counts a workflow as stopped, so two missing IDs never match.
   Since then a lost second run without a suite no longer shows in `check_details.FIRST_LOSS`, so the further start also leaves out each workflow that ran more than once (`check_details.RETRIED`).
+  Amended on 2027-01-02 (#5713): every attempt of a run counts as a run there and in `check_details.FIRST_LOSS`, and one that ended without a job does not (`checks.without_job`).
+  A workflow whose second run could not start therefore still counts as lost for the first time and gets the further start, and one that was re-run under the same run ID and lost again does not.
+  The claim of the further start asks for the proof until the end of the wait again (`live._waited_out`), so one planned before #5601 on an earlier proof waits for newer facts.
   A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
   The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.

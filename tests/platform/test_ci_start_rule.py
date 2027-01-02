@@ -161,7 +161,7 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "098fb95d146fbbe7baad2ab7dbdd29c02806a5c1a1a4c84e05e12647bf08abea",
-    "scripts/heavy_tests.py": "8d217b8cf60b3ce0b0d15f4530b4599fed7fa66dd3dc1eea808eccf81fb8b4b6",
+    "scripts/heavy_tests.py": "b8e17498f399b213636fb6798f5a25528104823ae0621078275a3a54f438b1ed",
     "scripts/last_test_results.py": "41cb61cc200f45f8cde4d04f023bd814baec8fa75c49f1a8ee1a825df47336d7",
     "scripts/list_entries.py": "958a6dd3ea246fc67ca6ed5f377f09a1b475c9b0695d6e3b8758a19576b50ae9",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",

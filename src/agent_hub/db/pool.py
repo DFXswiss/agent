@@ -1,7 +1,7 @@
 """Connection pool of the writer role and the transaction helper (02-data-model.md section 1.4).
 
 The hub process connects only as the writer (`AGENT_HUB_DATABASE`). Every pooled connection acts as its login role,
-resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UTC.
+resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, works in UTC and runs without JIT compilation.
 """
 
 from __future__ import annotations
@@ -30,6 +30,12 @@ SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_t
 them. The pool resets a connection after its borrower (`reset`) only when a statement may have changed the session:
 beside every request of the hub they took more of the process, one at a time, than the routes of a page (rule
 E-87: the pages load within their maximum)."""
+OPTIONS = "-c jit=off"
+"""The settings a connection starts with. Every return to the default (`RESET ALL`, `SET ... TO DEFAULT`) leads to them.
+
+Without JIT compilation: PostgreSQL compiles a statement again at every execution once its estimate passes
+`jit_above_cost`, and the estimates of the hub's short reads pass it with the size of the tables. The compilation then
+took most of the time of a statement that reads a few rows (ADR-1191)."""
 
 
 POOL_OWNER = "pool"
@@ -479,7 +485,7 @@ def _open(
     pool = HubPool(
         "",
         connection_class=TimedConnection if lane is None else ServedConnection,
-        kwargs=dsn.connect_kwargs() if lane is None else {**dsn.connect_kwargs(), "lane": lane},
+        kwargs={**dsn.connect_kwargs(), "options": OPTIONS, **({} if lane is None else {"lane": lane})},
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,

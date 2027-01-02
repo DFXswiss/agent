@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.pulls import metrics, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
@@ -38,7 +39,7 @@ def test_an_unknown_route_and_disordered_buckets_are_refused() -> None:
             metrics.Histogram(buckets=buckets)
 
 
-def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None:
+def test_the_process_histogram_has_every_route_and_the_bucket_of_the_default_maximum() -> None:
     assert metrics.READ_SECONDS.name == "agent_hub_pulls_read_seconds"
     assert metrics.READ_SECONDS.routes == (
         "summary",
@@ -59,7 +60,8 @@ def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None
         "github_entries",
         "notes",
     )
-    assert 0.1 in metrics.READ_SECONDS.buckets
+    assert maximum.DEFAULT_SECONDS in metrics.READ_SECONDS.buckets  # the bound the alert compares the p95 with
+    assert 0.1 in metrics.READ_SECONDS.buckets  # detail below the maximum
 
 
 def test_failed_reads_are_counted_by_code() -> None:

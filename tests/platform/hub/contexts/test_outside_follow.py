@@ -560,6 +560,95 @@ def test_a_failed_judgement_of_the_own_branch_in_the_job_is_tried_again(
     assert job.lost() == []
 
 
+def test_the_first_failure_after_a_long_lock_is_tried_again_at_once(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5598: the passes that found the row locked used up the tries of its write, so the first failure
+    after them waited for the timer."""
+    kept(ops)
+    read(ops, {**UNCHECKED, "head_ref": None})
+    job()
+    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with row_held(ops):
+        passes_over(ops, row)
+        for _try in range(len(outside_merge.RETRIES) + 1):
+            job()
+    job.retried.clear()
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the judgement of this row fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "merger_at", broken)
+        job()
+        assert job.retried == [outside_merge.RETRIES[0]]
+        with row_held(ops):  # a lock between two failures neither counts as one nor forgets the one before
+            job()
+        job()
+    assert job.retried == [outside_merge.RETRIES[0], outside_merge.RETRIES[0], outside_merge.RETRIES[1]]
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    job()
+    assert (len(job.retried), job.lost()) == (3, [])
+
+
+def test_the_next_read_judges_an_own_branch_a_stopped_process_left(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5598: the IDs of such rows are in the process alone, so they end with it."""
+    kept(ops)
+    read(ops, {**UNCHECKED, "head_ref": None})
+    job()
+    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with row_held(ops):
+        passes_over(ops, row)
+    monkeypatch.setattr(outside_merge, "OWN", outside_checks.Told())
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
+    job()
+    assert shown(ops) == ("no_checks", "person")
+    outside_merge.unchecked(context(ops, ON), row)  # after the next read
+    assert shown(ops) == ("no_checks", "hub")
+
+
+def test_a_row_that_stays_locked_hides_no_lost_event_of_another_row(ops: Ops, job: Follower) -> None:
+    """Review 2 of #5598: while one row stayed locked no pass counted as timed, so what was corrected on any other row
+    without a wake was never logged."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    copies(ops, 1)
+    job()
+    job()
+    settled = "SELECT id, by_person FROM hub.pull_record_pull ORDER BY id"
+    before = ops.desk.rows(settled)
+    [(held, _), (lost, _)] = before
+    unsettle = "UPDATE hub.pull_record_pull SET by_person = NOT by_person WHERE id = %s"
+    ops.desk.execute(unsettle, held)
+    outside_hold.wake()
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE", (held,))
+        job()
+        ops.desk.execute(unsettle, lost)  # nobody is woken
+        for _pass in range(2):
+            job()
+        assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % lost]
+    for _pass in range(2):
+        job()
+    assert ops.desk.rows(settled) == before
+    assert len(job.lost()) == 1  # the wake of the locked row came
+
+
+def test_the_rows_left_are_read_without_compiling_the_statement(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5711: compiling it took ten times as long as running it. No connection of the pool compiles one (#5733)."""
+    compiled = "SELECT %(org)s::uuid WHERE pg_catalog.current_setting('jit') = 'on'"
+    org = UUID(str(ops.desk.org))
+    monkeypatch.setattr(outside_follow, "LEFT", compiled)
+    assert outside_follow.still(ops.hub.pool, org) == frozenset()
+    with ops.hub.pool.connection() as connection:
+        assert connection.execute(compiled, {"org": org}).fetchall() == []
+
+
 def test_a_merge_blocker_ends_the_hold_also_after_a_read_that_failed(
     ops: Ops, job: Follower, frames_sent: list[str]
 ) -> None:
@@ -1002,7 +1091,7 @@ def test_a_hold_without_its_judgement_is_judged_again_without_a_build(
     assert shown(ops) == expected
     with ops.hub.pool.connection() as connection:
         left = connection.execute(outside_follow.LEFT, {"org": UUID(str(ops.desk.org))}).fetchall()
-    assert left == [(False,)]
+    assert left == []
     if off:  # the two parts are apart again: the end of the `off` hands it to the hub
         sets(ops, "inherit")
         assert shown(ops) == ("pr_text", "hub")
