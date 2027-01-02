@@ -314,7 +314,7 @@ class Assessment:
     """The light state is `failed` only because the time limit of its jobs, or a proven failure of a runner or of
     GitHub, ended them (`facts.time_limited`)."""
     light_first_loss: bool = False
-    """Each light workflow such an end stopped has no other run of the head, so none of them was started once more yet
+    """Each light workflow such an end stopped ran once on the head, so none of them was started once more yet
     (`automerge.check_details.FIRST_LOSS`); false where the facts do not say it."""
     fork_approval_allowed: bool = False
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
@@ -814,8 +814,14 @@ def _lost_later(assessment: Assessment, done: Done, now: datetime) -> datetime |
     proven, before = assessment.proven_at, done.restarted_at
     if not assessment.light_first_loss or before is None or done.restarts >= RESTARTS:
         return None
-    waited = before + timedelta(seconds=CI_WAIT_SECONDS)
+    waited = further_from(before)
     return proven if now >= waited and proven is not None and proven >= waited else None
+
+
+def further_from(before: datetime) -> datetime:
+    """Until when the facts of the further second start of a head must be proven, by the time `before` the hub carried
+    out the one before it (`_lost_later`); the claim asks the same (`live._waited_out`)."""
+    return before + timedelta(seconds=CI_WAIT_SECONDS)
 
 
 class _Want(Protocol):

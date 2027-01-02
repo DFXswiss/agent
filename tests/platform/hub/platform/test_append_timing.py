@@ -11,9 +11,12 @@ of `MAX_LOG_ENTRIES` entries of each kind, which makes the log longer with every
   end owes a rotation;
 - platform access given to as many organizations and taken again, so that each of them owes a rotation;
 - the switch `open_platform_access` turned on and off in turn;
-- certifications of users, and the role `support` for each of them;
+- certifications of users, and the role `support` for each of them and taken again, while each of the organizations has
+  a release to support;
 - at the end, on a log of more than ten thousand entries, the longest batch: as many certifications as it may hold, of
   devices whose enrollment the hub did not store, and ends of such devices up to `MAX_LOG_ENTRIES`.
+
+On each device that ends a main session works whose owner's agent is an orchestrator, so each end revokes one.
 
 Each call is measured by the hub itself, from the request to the last byte of its answer: its line `hub.request`
 (`agent_hub.http.timing`). Beside it the test prints the statements of each call by their shape, with their number and
@@ -38,13 +41,34 @@ from agent_hub.platform.routes import MAX_LOG_ENTRIES
 from agent_hub.platform.rules import MAX_CERTIFICATIONS
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
-from tests.platform.hub.platform.conftest import CAPACITY, FORMER_CAPACITY, Enrolled, Platform, new_org, new_user
+from tests.platform.hub.platform.conftest import (
+    CAPACITY,
+    FORMER_CAPACITY,
+    Enrolled,
+    Platform,
+    new_org,
+    new_user,
+    orchestrators,
+    released,
+)
 from tests.platform.hub.quiet import quiet
 
 ROUTE = "/v1/platform/log"
 STORED = 1000
 VOLUME_BATCH = 500
-SEEDED = ("hub.platform_entry", "hub.invite", "hub.audit", "hub.device", "hub.org", "hub.org_device", "hub.wg_device")
+SEEDED = (
+    "hub.platform_entry",
+    "hub.invite",
+    "hub.audit",
+    "hub.device",
+    "hub.org",
+    "hub.org_device",
+    "hub.wg_device",
+    "hub.support_release",
+    "hub.task",
+    "hub.session",
+    "hub.agent",
+)
 LINE = re.compile(
     rf"hub\.request method=POST route={ROUTE} .*status=200 ms=([0-9.]+) .*statements=(\d+) db_ms=([0-9.]+)"
 )
@@ -202,13 +226,24 @@ def test_every_batch_the_contract_allows_is_appended_within_the_maximum(
     people = [str(new_user(hub)) for _ in range(MAX_LOG_ENTRIES)]
     pub = {name: b64u_encode(secrets.token_bytes(32)) for name in ("kem", "sig")}
     calls.send(f"{len(people)} user certifications", [plat.body("user_certify", user=user, pub=pub) for user in people])
-    calls.send(
-        f"{len(people)} support grants", [plat.body("role_grant", subject=user, role="support") for user in people]
-    )
-    calls.send(f"{len(devices)} decertifications", ends(devices))
+    released(hub, orgs)
+    orchestrators(hub, orgs, devices)
+    quiet(migrated_db, *SEEDED)
+    for kind in ("role_grant", "role_revoke"):
+        calls.send(
+            f"{len(people)} support changes {kind}, {len(orgs)} organizations with a release",
+            [plat.body(kind, subject=user, role="support") for user in people],
+        )
+    due = "SELECT cardinality(joined_ids), cardinality(left_ids), cardinality(org_ids) FROM hub.support_people_due"
+    every = MAX_LOG_ENTRIES
+    assert sorted(plat.query(due)) == [(0, every, every), (every, 0, every)]
+    calls.send(f"{len(devices)} decertifications, an orchestrator on each device", ends(devices))
+    assert plat.query("SELECT state, count(*) FROM hub.agent GROUP BY state") == [("revoked", len(devices))]
     late = enrolled("last", store=False)
     others = certify(late[MAX_CERTIFICATIONS:], "last")
-    joined(hub, [new_org(hub) for _ in others], others)
+    fresh = [new_org(hub) for _ in others]
+    joined(hub, fresh, others)
+    orchestrators(hub, fresh, others)
     quiet(migrated_db, *SEEDED)
     # the longest batch on the longest log: the answer the list of the response times takes
     mixed = [*certifications(late[:MAX_CERTIFICATIONS]), *ends(others)]
