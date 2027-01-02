@@ -565,7 +565,7 @@ def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
     assert told(published) == one(checkpoints)
     [after] = page(checkpoints, state="obligation")["items"]
     assert after["person_id"] == scene.reader.id
-    assert page(checkpoints, state="obligation", person=scene.reader.id)["total"] == 1
+    assert page(checkpoints, state="obligation", person=scene.reader.id, total="true")["total"] == 1
     job(context)
     assert told(published) == []
 
