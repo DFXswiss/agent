@@ -1054,12 +1054,110 @@ def test_the_orchestrator_mark_migration_takes_over_the_sessions_of_before(runne
     assert rows == [(session,)]
 
 
+def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102005317_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
+    of a commit it had made and never pushed, and answered `git` for it. A session whose VM is gone is never checked
+    again, so its answer is corrected from the rows; one with a VM is checked again. A main session the runner ended in
+    the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace. One that ended is
+    not asked, now or later, unless its checkpoint was due already, also while its VM runs: it may have been the main
+    orchestrator, whose row is deleted. The one with a checkpoint due is of an organization the verified log calls not
+    private, so `20270102052000_former_orchestrators` leaves its request. Red before for the running VM, also with a
+    request `dropped` before."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102005317_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
+    maker, pusher = uid(), uid()  # made the commits
+    reader = uid()  # checked out the commit of the maker, which answers for it
+    cut, working = uid(), uid()  # no end of their turn was recorded
+    resting, running, waiting = uid(), uid(), uid()  # ended after their turn, the last one with a checkpoint due
+    former = uid()  # ended, and its request was dropped; the row that named it the orchestrator is deleted
+    rests = {  # the commit, its branch, whether it was recorded as pushed, the VM: what must be known afterwards
+        maker: ((own, None, True, "deleted"), (False, "git_unsaved", False)),
+        uid(): ((own, "feature", False, "deleted"), (False, "git_unsaved", False)),
+        pusher: ((pushed, None, True, "deleted"), (True, "git", False)),
+        reader: ((own, None, True, "deleted"), (True, "git", False)),
+        uid(): ((foreign, "main", True, "stopped"), (True, "git", True)),
+        cut: ((foreign, "main", True, "stopped"), (True, None, False)),
+        working: ((foreign, "main", True, "stopped"), (True, "git", False)),
+        resting: ((foreign, "main", True, "stopped"), (True, None, False)),
+        running: ((foreign, "main", True, "running"), (True, None, False)),
+        former: ((foreign, "main", True, "running"), (True, None, False)),
+        waiting: ((foreign, "main", True, "stopped"), (True, "git", True)),
+    }
+    states = {cut: "failed", working: "working", **dict.fromkeys((resting, running, waiting, former), "stopped")}
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        vms = {"stopped": "vm-00000001", "deleted": "vm-00000002", "running": "vm-00000003"}
+        for state, vm_id in vms.items():
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm_id, f"lima-{vm_id}", state),
+            )
+        for by, kind, result in (
+            (maker, "github.commit", {"commit_sha": own}),
+            (pusher, "github.commit", {"commit_sha": pushed}),
+            (pusher, "github.push", {"sha": pushed}),
+        ):
+            conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+                " VALUES (%s, %s, %s, %s, %s, 'succeeded', '{}', %s)",
+                (uid(), by, uid(), uid(), kind, json.dumps(result)),
+            )
+        for session, ((commit, branch, recorded, vm), _after) in rests.items():
+            ids = (session, uid(), uid(), uid())
+            if session == waiting:
+                genesis = {"body": {"type": "genesis", "private": False}, "sig": "x"}
+                conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (ids[2], json.dumps(genesis)))
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state) VALUES (%s, %s, %s, %s, %s, %s)",
+                (*ids, vms[vm], states.get(session, "idle")),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported, due_at)"
+                " VALUES (%s, %s, %s, %s, %s, 'git', %s, CASE WHEN %s THEN now() END)",
+                (*ids, session not in (cut, working), None if session in (cut, working) else "git", session == waiting),
+            )
+            conn.execute(
+                "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
+                " VALUES (%s, 'repos/r', %s, 'o/r', %s, '', %s)",
+                (session, commit, branch, recorded),
+            )
+        conn.execute(
+            "UPDATE runner.context_session SET checkpoint_state = 'dropped', workspace_state = NULL, last_at = now()"
+            " WHERE session_id = %s",
+            (former,),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT c.session_id::text, t.pushed, c.workspace_state, c.terminal_open, c.rest_reported"
+            " FROM runner.context_session c JOIN runner.git_tree t ON t.session_id = c.session_id"
+        ).fetchall()
+        due = conn.execute("SELECT session_id::text FROM runner.context_session WHERE due_at IS NOT NULL").fetchall()
+        # what `mark_unanswered` would ask later
+        unanswered = conn.execute(
+            "SELECT session_id::text FROM runner.context_session"
+            " WHERE checkpoint_state = 'dropped' AND workspace_state IS NULL"
+        ).fetchall()
+    assert {row[0]: row[1:4] for row in rows} == {session: after for session, (_before, after) in rests.items()}
+    assert {row[4] for row in rows} == {None}  # every one is reported again
+    assert due == [(waiting,)]
+    assert unanswered == []
+
+
 def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101234653_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
     whose VM exists is marked for a new check, and no time is changed for that; `git_unsaved` and the checkpoint's own
     state stay. One that ended is not asked for its old answer, and `20270102052000_former_orchestrators` ends what
     is left due of it: it may have been the main orchestrator, whose row is deleted. In an organization that the
-    verified log calls not private (`open_due`, `open_dropped`) none was, so the request stays as it is."""
+    verified log calls not private (`open_due`, `open_dropped`) none was, so a request that is due stays. The
+    migration `20270102005317_rest_commits` of the same update asks at once only the sessions whose answer was not taken
+    back: each other one is checked behind the report that corrects it."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -1119,16 +1217,18 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
             " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
         ).fetchall()
         times = conn.execute("SELECT DISTINCT last_at FROM runner.context_session").fetchall()
+        asked = conn.execute("SELECT session_id FROM runner.context_session WHERE terminal_open").fetchall()
+    assert {str(row[0]) for row in asked} == {unsaved, open_due}
     assert {str(row[0]): row[1:] for row in rows} == {
         resting: (None, None, "dropped", "git", 8, False, True, False),
         suspended: (None, None, "dropped", "git", 8, False, True, False),
         gone: (None, None, "git", "git", 7, False, False, False),
-        unsaved: ("git_unsaved", "git_unsaved", "git_unsaved", "git_unsaved", 7, False, False, False),
-        ended: (None, None, "git", "git", 8, False, False, True),
+        unsaved: ("git_unsaved", None, "git_unsaved", "git_unsaved", 7, False, False, False),
+        ended: (None, None, None, "git", 8, False, False, True),
         former: (None, None, None, "git", 8, False, False, True),
         due: (None, None, "git", "git", 8, False, False, True),
         open_due: (None, None, "git", "git", 7, True, False, False),
-        open_dropped: (None, None, "dropped", "git", 7, False, False, False),
+        open_dropped: (None, None, None, "git", 7, False, False, False),
     }
     assert times == [(datetime(2027, 1, 1, 12, tzinfo=UTC),)]
 
@@ -1162,7 +1262,7 @@ def _early(folder: Path, version: str) -> Path:
     """The migrations of a runner from before `version` and from before this update."""
     folder.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name < version and not path.name.startswith("20270101234653_"):
+        if path.name < version and not path.name.startswith(("20270101234653_", "20270102005317_")):
             (folder / path.name).write_bytes(path.read_bytes())
     return folder
 

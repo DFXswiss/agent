@@ -16,6 +16,9 @@ from agent_runner.contexts import gittree, rest, store
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.sessions.journal import HANDLERS
+from agent_runner.sessions.service import SessionService
+from agent_runner.sessions.stop import stop_session
 from agent_runner.store.migrate import MIGRATIONS_DIR
 from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
@@ -263,8 +266,8 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
 
 def test_each_rest_is_checked_again_only_behind_its_own_correction(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """A device with more resting sessions than one round reports: the check of a session no round has reported yet
-    would answer before the hub hears that the old answer is void. An earlier session of a task is never reported, so
-    it waits for nothing, and a check that fails again waits its hour."""
+    would answer before the hub hears that the old answer is void. So it is for an earlier session of a task too, and a
+    check that fails again waits its hour."""
     monkeypatch.setattr(rest, "LIMIT", 1)
 
     async def body(env: Any) -> None:
@@ -284,11 +287,11 @@ def test_each_rest_is_checked_again_only_behind_its_own_correction(rig: Rig, mon
             )
             await updated(conn)
         seen = []
-        for _ in range(2):
+        for _ in range(3):
             assert await rest.round(ck.contexts) == 1
             seen.append({row.session_id for row in await due_rows(ck)})
-        assert (len(seen[0] - {old}), seen[1]) == (1, {old, *sids})
-        assert old in seen[0]
+        assert [len(found) for found in seen] == [1, 2, 3]
+        assert seen[0] < seen[1] < seen[2] == {old, *sids}
         async with env.pool.connection() as conn:
             for row in await due_rows(ck):
                 await store.drop_due(conn, row.session_id, due_seq=row.due_seq, at=ck.contexts.now())
@@ -552,6 +555,203 @@ def test_a_hub_that_holds_no_task_for_a_terminal_never_hears_that_git_holds_the_
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False), ("git", False)]
         assert await attaches(ck) == [None, 0]
+
+    run(rig, body)
+
+
+def test_a_hub_hears_what_was_compared_once_it_takes_it(rig: Rig) -> None:
+    """Red before: the report did not say what stood behind its `git`, so the hub could not tell an older runner."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        for version in (rest.BOUND_API, rest.CHECKS_API):  # the hub is updated while the session rests
+            api(ck, version)
+            assert await rest.round(ck.contexts) == 1
+            assert await rest.round(ck.contexts) == 0
+        assert [item["detail"].get("checks") for item in await ck.audits(rest.ACTION)] == [None, rest.CHECKS]
+        assert await reports(ck) == [("git", False)] * 2
+
+    run(rig, body)
+
+
+async def ended(env: Any, sid: str, state: str = "stopped") -> None:
+    """The session ended after its turn."""
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+def test_an_earlier_main_session_of_the_task_is_reported_too(rig: Rig, state: str) -> None:
+    """Red before: only the newest one was, so the hub never heard of files an earlier one had left."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git_unsaved")
+        await ended(env, sid, state)
+        newest = await ck.pk.add_session(2, state="working")
+        await observe(ck, newest, state="idle", at=AT)
+        await says(ck, newest, "git")
+        assert await rest.round(ck.contexts) == 2
+        found = {item["session_id"]: item["detail"]["workspace"] for item in await ck.audits(rest.ACTION)}
+        assert found == {sid: "git_unsaved", newest: "git"}
+
+    run(rig, body)
+
+
+def test_a_checkpoint_git_held_answers_once_its_vm_is_deleted(rig: Rig) -> None:
+    """Nobody knew the file modes, so its rest was `unknown`. With the VM its files are gone and git holds what the
+    checkpoint named: the task must not stay open for ever for it. Red before: `unknown` stayed."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET workspace_state = NULL")
+        assert await rest.round(ck.contexts) == 1
+        vm = await ck.pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'deleted' WHERE id = %s", (vm.id,))
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False), ("git", False)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+@pytest.mark.parametrize("vm_state", ["running", "stopped"])
+def test_an_ended_session_without_an_answer_is_not_asked_by_the_time_of_the_device(
+    rig: Rig, state: str, vm_state: str
+) -> None:
+    """Red before for the running VM: it was asked every hour for as long as that VM ran."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 403, "forbidden")
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert await stored(ck, sid) == ("dropped", None)
+        await ended(env, sid, state)
+        vm = await ck.pk.vm()
+        await vm_runs(env, vm.id, vm_state)
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert await objects_due(ck, vm.id) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
+def test_a_terminal_gone_from_an_ended_session_asks_only_a_vm_that_runs(rig: Rig, vm_state: str, asked: bool) -> None:
+    """Red before for the stopped VM: the request stayed due, so the VM was never replaced, and nothing was reported."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with granted(ck, sid):
+            pass
+        await ended(env, sid)
+        vm = await ck.pk.vm()
+        await vm_runs(env, vm.id, vm_state)
+        assert await rest.round(ck.contexts) == 0  # the terminal is seen to be gone
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+        if asked:
+            return
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        await vm_runs(env, vm.id, "running")
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        assert await rest.round(ck.contexts) == 0
+        assert await objects_due(ck, vm.id) == []
+
+    run(rig, body)
+
+
+async def unreachable(ck: CKit) -> None:
+    """The VM's guest does not answer any more: the runner fails its sessions itself, with no record of the guest."""
+    await SessionService(ck.pk.kit.session_env, handlers=HANDLERS).vm_unreachable(await ck.pk.vm())
+
+
+@pytest.mark.parametrize("end", ["failed", "stopped"])
+def test_a_session_the_runner_ends_in_the_middle_of_its_turn_is_reported(rig: Rig, end: str) -> None:
+    """ADR-4681 section 8. Red before: only a record of the guest ended the turn, so no report was ever sent. The device
+    asks the ended session by no time of its own; the record its guest still sends later asks it."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        assert await rest.round(ck.contexts) == 1
+        await turn_start(ck, sid)
+        vm = await ck.pk.vm()
+        if end == "failed":
+            await unreachable(ck)
+        else:  # its VM does not run, so no guest says that the session stopped
+            await vm_runs(env, vm.id, "stopped")
+            assert await stop_session(ck.pk.kit.session_env, sid)
+            await vm_runs(env, vm.id, "running")
+        assert (await ck.pk.session(sid)).state == end
+        assert await rest.round(ck.contexts) == 1
+        assert await objects_due(ck, vm.id) == []  # a due request would keep a dead VM from being replaced
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        assert await rest.round(ck.contexts) == 0
+        assert await objects_due(ck, vm.id) == []
+        await observe(ck, sid, state="failed", at=AT)
+        assert [row.session_id for row in await due_rows(ck)] == [sid]
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict", cause="workspace_clean")
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("git", False), ("unknown", False), ("git", False)]
+
+    run(rig, body)
+
+
+async def vm_runs(env: Any, vm_id: str, state: str) -> None:
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (state, vm_id))
+
+
+def test_an_export_begun_before_the_runner_ended_the_turn_is_no_answer(rig: Rig) -> None:
+    """The periodic checkpoint read the workspace while the agent worked: it proves nothing of the rest."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await turn_start(ck, sid)
+        [export] = await due_rows(ck)
+        await unreachable(ck)
+        async with env.pool.connection() as conn:
+            await store.taken(conn, sid, due_seq=export.due_seq, sha256="a" * 64, workspace="git", at=ck.contexts.now())
+        assert (await stored(ck, sid))[1] is None
+        assert [row.session_id for row in await due_rows(ck)] == [sid]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+def test_a_session_that_never_worked_and_a_subagent_have_no_rest(rig: Rig, depth: int) -> None:
+    async def body(env: Any) -> None:
+        ck = (await prepared(env, state="idle"))[0]
+        api(ck, rest.CHECKS_API)
+        other = await ck.pk.add_session(2, state="working", depth=depth)
+        if depth:
+            await turn_start(ck, other)
+        await unreachable(ck)
+        assert (await ck.pk.session(other)).state == "failed"
+        assert await rest.round(ck.contexts) == 0
 
     run(rig, body)
 

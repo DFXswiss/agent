@@ -5,8 +5,9 @@ The workspace holds repositories as plain trees (`github.checkout` imports a com
 reaches GitHub through `github.commit` and `github.push`. The runner therefore knows, per repository directory, which
 commit the files came from and which blob each path had there:
 
-- `record_checkout`: the imported commit (`pushed`: GitHub has it under the ref it was resolved from); the earlier
-  rows of the directory go (the directory was replaced).
+- `record_checkout`: the imported commit (`pushed`: GitHub has it under the ref it was resolved from - not when it was
+  named by its ID and the session made it itself without a push); the earlier rows of the directory go (the directory
+  was replaced).
 - `record_commit`: a commit made from the directory, its tree = the parent's tree with the commit's entries applied -
   the parent's row, else the parent's tree as GitHub lists it (`parent_files`: the parent is the head of the branch at
   GitHub, which the runner need not have recorded - the head a merge commit's preparation took, a directory without a
@@ -15,17 +16,19 @@ commit the files came from and which blob each path had there:
   and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
 - `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
   branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
+  `record_push_under` marks the commits of the same session before it that the push brought as pushed. Each session
+  answers for its own commits alone, so it makes no difference whether another one runs on this device (E-92).
 - `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
   (`agent_runner.github.commit`).
-- `bases`: the newest pushed row of every directory of a session; `tips` adds the newest unpushed commit after it: the
-  reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
+- `bases`: the newest base (`_BASE`) of every directory of a session; `tips` adds the newest unpushed commit after it:
+  the reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
   tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
   restored session, `adopt` the bases of one restored from a checkpoint before 2026-12-12
-  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names, and `prune` drops rows untouched
-  for `KEEP_DAYS` only of sessions that ended or that the runner no longer has - never the rows of a session that has
-  not ended, however long it is idle or suspended. Should the rows of a session still be gone, its next checkpoint
-  adopts the references its newest checkpoint carried (`context_session.checkpoint_refs`,
-  `agent_runner.contexts.checkpoint`).
+  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names once they are older than a day,
+  without changing their order, and `prune` drops rows untouched for `KEEP_DAYS` only of sessions that ended or that
+  the runner no longer has - never the rows of a session that has not ended, however long it is idle or suspended.
+  Should the rows of a session still be gone, its next checkpoint adopts the references its newest checkpoint carried
+  (`context_session.checkpoint_refs`, `agent_runner.contexts.checkpoint`).
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
 `UNKNOWN` for a commit whose tree the runner could not learn. `executable` (runner migration
@@ -39,11 +42,13 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Container, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.contexts import store
 from agent_runner.github import tarsafe
 from agent_runner.sessions import records
 
@@ -77,6 +82,14 @@ class Base:
     known: bool = True
     executable: frozenset[str] | None = None
     packed_executable: bytes | None = field(default=None, compare=False, repr=False)
+    pushed: bool = True
+    """A branch at GitHub names the commit, as far as the session knows: False for one it made and never pushed
+    (`record_checkout`). Read by `bases` and `tips`; what is stored comes from the recording."""
+
+
+_BASE = "(pushed OR branch IS NULL)"
+"""The row is a state the directory was set to: a checkout or a pushed commit. A commit made from the directory names
+the branch it was made for and is not pushed; a checkout of an unpushed commit names none (`record_checkout`)."""
 
 
 def encode(files: Mapping[str, str]) -> bytes:
@@ -155,11 +168,26 @@ def checked_out(listing: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     return {path: sha for path, (mode, sha) in listing.items() if mode in REGULAR_MODES and not tarsafe.protected(path)}
 
 
+_MADE = "SELECT 1 FROM runner.git_tree WHERE session_id = %s AND commit_sha = %s AND NOT pushed LIMIT 1"
+"""The session made the commit itself and recorded no push of it."""
+
+
 async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Base) -> None:
-    """The directory was replaced by the files of `base.commit` (`github.checkout`)."""
+    """The directory was replaced by the files of `base.commit` (`github.checkout`). Checked out by its branch the
+    commit is pushed. Checked out by its ID (no branch) it is so unless the session made it itself and never pushed it:
+    that stays known, or the session would rest on a commit no branch names and call it saved (ADR-4681 section 8). For
+    a commit of another session that one answers, wherever it runs."""
+    pushed = True
+    if base.branch is None:
+        cur = await conn.execute(_MADE, (session_id, base.commit))
+        pushed = await cur.fetchone() is None
+    await _replace(conn, session_id, base, pushed=pushed)
+
+
+async def _replace(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
     tree = await _packed(base)  # before the earlier rows go
     await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s AND dir = %s", (session_id, base.dir))
-    await _insert(conn, session_id, base, tree, pushed=True)
+    await _insert(conn, session_id, base, tree, pushed=pushed)
 
 
 async def record_commit(
@@ -220,14 +248,51 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
+async def record_push_under(
+    conn: AsyncConnection[Any], session_id: str, branch: str, commits: Iterable[str], *, at: datetime
+) -> bool:
+    """`commits` are on `branch` at GitHub since a push of the session: the ones before the pushed commit that the push
+    brought. Those the session made are pushed. A commit of another session stays as it is, on this device as on
+    another one: nothing confirmed by the hub tells that session of the push yet, and it must make no difference where
+    it runs (E-92, ADR-4681 section 8).
+    The directories did not change, so each row keeps its place among those of its session: just after the base it was
+    made on, which a checkpoint of an earlier runner may have given the same time, and before any later commit. That
+    base can be an unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its
+    directory and keeps its time: moved like the commit made on it, the order of their IDs would decide which one the
+    directory stands on, and moved alone it would hide that commit, which is not saved yet. A commit nobody names here
+    stays unsaved. Returns whether a commit was marked; the session is then asked again (`store.ask_again`), and the
+    caller wakes the export loop after its commit (`saved`)."""
+    cur = await conn.execute(
+        "UPDATE runner.git_tree SET pushed = true, branch = COALESCE(branch, %s),"
+        " updated_at = updated_at + interval '1 microsecond' * CASE WHEN branch IS NULL THEN 0 ELSE 1 END"
+        " WHERE session_id = %s AND commit_sha = ANY(%s::text[]) AND NOT pushed",
+        (branch, session_id, sorted(set(commits))),
+    )
+    if not cur.rowcount:
+        return False
+    await store.ask_again(conn, [session_id], at=at)
+    return True
+
+
+def saved(context: Any) -> None:
+    """A push saved commits of its session, and the transaction that asked it again is committed: the export
+    loop runs now (`contexts.env.ContextEnv.wake`), not at its next poll. Before the commit it would find nothing due
+    and sleep until then."""
+    from agent_runner.contexts.env import existing  # noqa: PLC0415 - the area's environment imports this module
+
+    env = existing(context)
+    if env is not None:
+        env.wake.set()
+
+
 async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str) -> list[str]:
-    """The commits the workspace state of `directory` stands on, newest first (`commit.on_base`): its newest pushed
-    row - a checkout or a pushed commit, never a head of `github.rebase` - and a commit of it not pushed yet when that
-    one is newer, which was made on that row; empty while the runner recorded no pushed row of it (a session restored
+    """The commits the workspace state of `directory` stands on, newest first (`commit.on_base`): its newest base
+    (`_BASE`) - a checkout or a pushed commit, never a head of `github.rebase` - and a commit of it not pushed yet when
+    that one is newer, which was made on that row; empty while the runner recorded no base of it (a session restored
     without references)."""
     cur = await conn.execute(
-        "SELECT DISTINCT ON (pushed) commit_sha, pushed, updated_at FROM runner.git_tree"
-        " WHERE session_id = %s AND dir = %s ORDER BY pushed, updated_at DESC, commit_sha",
+        f"SELECT DISTINCT ON ({_BASE}) commit_sha, {_BASE}, updated_at FROM runner.git_tree"
+        f" WHERE session_id = %s AND dir = %s ORDER BY {_BASE}, updated_at DESC, commit_sha",
         (session_id, directory),
     )
     newest = {bool(row[1]): (str(row[0]), row[2]) for row in await cur.fetchall()}
@@ -238,14 +303,17 @@ async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str)
 
 
 async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Base]:
-    """The newest pushed row of every directory of the session, by directory (`decoded` False: `Base.packed`)."""
+    """The newest base (`_BASE`) of every directory of the session, by directory (`decoded` False: `Base.packed`)."""
     cur = await conn.execute(
-        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, executable FROM runner.git_tree"
-        " WHERE session_id = %s AND pushed ORDER BY dir, updated_at DESC, commit_sha",
+        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, executable, pushed FROM runner.git_tree"
+        f" WHERE session_id = %s AND {_BASE} ORDER BY dir, updated_at DESC, commit_sha",
         (session_id,),
     )
-    rows = await cur.fetchall()
-    return [_base(row[0], row[1], row[2], row[3], row[4], decoded=decoded, executable=row[5]) for row in rows]
+    found: list[Base] = []
+    for row in await cur.fetchall():
+        base = _base(row[0], row[1], row[2], row[3], row[4], decoded=decoded, executable=row[5])
+        found.append(base if row[6] else replace(base, pushed=False))
+    return found
 
 
 def _base(
@@ -270,11 +338,17 @@ def _base(
 
 @dataclass(frozen=True)
 class Tip:
-    """A repository directory of a session: its base (the newest pushed commit) and, when a commit made from the
-    directory after it was not pushed yet, that commit (`head`, with its tree, or `UNKNOWN`: `known`)."""
+    """A repository directory of a session: its base (the newest pushed commit, or a checkout) and, when a commit made
+    from the directory after it was not pushed yet, that commit (`head`, with its tree, or `UNKNOWN`: `known`)."""
 
     base: Base
     head: Base | None = None
+
+    @property
+    def unpushed(self) -> bool:
+        """The directory stands on a commit no branch at GitHub names: with the directory its last trace goes
+        (ADR-4681 section 8)."""
+        return self.head is not None or not self.base.pushed
 
     @property
     def tree(self) -> Mapping[str, str]:
@@ -303,13 +377,13 @@ class Tip:
 
 
 async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Tip]:
-    """Per directory of the session with a pushed commit: its base and the newest unpushed commit recorded after it
+    """Per directory of the session with a base (`_BASE`): that base and the newest unpushed commit recorded after it
     (`Tip`; the reference a checkpoint carries, `gitpart.Reference`), by directory; `decoded` False leaves the trees
     packed (`Base.packed`) for a worker process."""
     found = await bases(conn, session_id, decoded=decoded)
     cur = await conn.execute(
         "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, executable, updated_at FROM runner.git_tree"
-        " WHERE session_id = %s ORDER BY dir, updated_at DESC, pushed, commit_sha",
+        f" WHERE session_id = %s ORDER BY dir, updated_at DESC, {_BASE}, commit_sha",
         (session_id,),
     )
     newest = {row[0]: row for row in await cur.fetchall()}
@@ -337,26 +411,39 @@ async def adopt_references(
     checkpoint holds none: each directory's commit as its base and an unpushed `head` after it, so the session's next
     checkpoint names them again until it checks the repository out (`record_checkout` then replaces them). A directory
     with such a base and no tree counts every file it has as changed (`gitpart.UnsavedCount`): the restored workspace
-    starts without it. No file of it is tracked, so none is executable - known, not unknown."""
+    starts without it. No file of it is tracked, so none is executable - known, not unknown. A `head` that is the commit
+    itself says that the directory was a checkout of an unpushed commit (`checkpoint._reference`): it still is one."""
     none: frozenset[str] = frozenset()
     for directory, repo, branch, commit, head in found:
-        await record_checkout(conn, session_id, Base(directory, repo, commit, branch, {}, executable=none))
-        if head is not None:
+        detached = head == commit
+        base = Base(directory, repo, commit, None if detached else branch, {}, executable=none)
+        await _replace(conn, session_id, base, pushed=not detached)
+        if head is not None and not detached:
             ahead = Base(directory, repo, head, branch, {}, executable=none)
             await _insert(conn, session_id, ahead, await _packed(ahead), pushed=False)
 
 
 async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:
-    """Refresh the rows a checkpoint names (each tip's base and unpushed head), so `prune` never drops the reference
-    of a living session that made no git operation for `KEEP_DAYS` days. Both rows of a tip get the same time; `tips`
-    still takes the unpushed head first."""
-    pairs = [(tip.base.dir, base.commit) for tip in found for base in (tip.base, tip.head) if base is not None]
-    if not pairs:
+    """Refresh the rows of the directories a checkpoint names, so `prune` does not drop the reference of a session that
+    made no git operation for `KEEP_DAYS` days before it ended; returns how many it moved. The times also say which
+    commit a directory stands on (`tips`, `stands_on`), and a push can change them while a checkpoint runs. So only rows
+    older than a day move - all of these directories, at every checkpoint - to just over a day ago and in the order they
+    have: they stay before every newer row, and a push between the reading of `found` or of their order and this update
+    changes none of it. They stand two microseconds apart: a push can still move one of them by a single microsecond
+    (`record_push_under`), which must not give it the time of the next one. Rows an earlier runner gave the same time
+    get the order `tips` reads them in: the unpushed commit after its base."""
+    dirs = sorted({tip.base.dir for tip in found})
+    if not dirs:
         return 0
     cur = await conn.execute(
-        "UPDATE runner.git_tree SET updated_at = now() WHERE session_id = %s"
-        " AND (dir, commit_sha) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
-        (session_id, [pair[0] for pair in pairs], [pair[1] for pair in pairs]),
+        "UPDATE runner.git_tree t SET"
+        " updated_at = now() - interval '1 day 1 second' + n.place * interval '2 microseconds'"
+        f" FROM (SELECT dir, commit_sha, row_number() OVER (PARTITION BY dir ORDER BY updated_at, {_BASE} DESC,"
+        " commit_sha DESC) AS place FROM runner.git_tree WHERE session_id = %(session)s AND dir = ANY(%(dirs)s::text[])"
+        " AND updated_at < now() - interval '1 day') n"
+        " WHERE t.session_id = %(session)s AND t.dir = n.dir AND t.commit_sha = n.commit_sha"
+        " AND t.updated_at < now() - interval '1 day'",
+        {"session": session_id, "dirs": dirs},
     )
     return cur.rowcount
 

@@ -401,6 +401,8 @@ Size limits from `04-crypto.md` E8.
     It serves the search of the job `notifications.wake_steps` for the turns of subagents that ended since its last pass (ADR-4685); built concurrently, hub migration `20261231071100_step_wake_indexes`.
   - Partial index `session_main_rested` (`active_at`, `id`) WHERE `depth` = 0 AND `state` IN ('idle', 'suspended'): the resting main sessions by their newest transition.
     It serves the same search for a main session whose rest its device reported late (ADR-4685); built concurrently, hub migration `20270101031600_session_main_rested`.
+  - Partial index `session_main_vm` (`vm_id`) WHERE `depth` = 0 AND `vm_id` IS NOT NULL: the main sessions of a VM.
+    It serves the read of the tasks a deleted VM may have held open (`agent_hub.tasks.signals`, ADR-4681 section 8); built concurrently, hub migration `20270101222600_session_main_vm`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
@@ -986,15 +988,18 @@ A turn without that proof and without a case of the check counts as unchecked (`
 `session.worked_turn_seq` integer NULL (hub migration `20261231235000_session_turn_worked`) is the newest of these turn ends whose last instruction of a person asked for work (`scope` `work` of that audit).
 Only such a turn end settles an early stop of an earlier turn.
 
-What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal, attaches?}`):
+What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal, attaches?, checks?}`):
 `session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
 A report from before the session's newest `working` transition says nothing about its present rest.
 `session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
 While the first is greater, or the report names none (an older runner), the hub closes no task on it.
+`session.rest_checks` integer NULL (hub migration `20270101185100_session_rest_checks`) is what the runner compared for the newest report; NULL or less than `agent_hub.tasks.pending.CHECKS` proves nothing.
 On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
-`git` is an answer only when the file modes were compared as well.
+`git` is an answer only when the file modes were compared as well, and only while every directory stands on a pushed commit.
+`runner.git_tree.pushed` is false for a commit the session made and did not push, also when it checked it out again by its ID (runner migration `20270102005317_rest_commits` corrects the rows of before).
+A push makes it true for the pushed commit and the commits below it that the push named, in the rows of the pushing session alone, wherever the other sessions of the task run.
 For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
 Of a session that is or was the main orchestrator it is never reported: its rest is always `unknown` (`05-runner.md` §17.6).

@@ -20,6 +20,9 @@
   marks the session `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused
   resource (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's
   `get_subagent_result` names them (`subagents.retries`).
+- `turn_cut(conn, session, at=...)`: the runner itself ended the session (`fail`, `sessions.stop`), and its guest may
+  never report the end. A main session that worked rests from then on (`contexts.store.turn_cut`), so that its workspace
+  is reported (`contexts.rest`, ADR-4681 section 8).
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -109,7 +113,23 @@ async def fail(
         await session_event(conn, outbox, moved, kind="session.status", body=status, ts=at)
         if restore_failed and moved.depth == 0:
             await contexts.mark_restore_failed(conn, session_id)
+        await turn_cut(conn, moved, at=at)
     return moved
+
+
+async def turn_cut(conn: AsyncConnection[Any], session: LocalSession, *, at: str) -> None:
+    """The runner ended the session itself (module docstring). A subagent's is never reported, and one that never
+    worked changed no file."""
+    if session.depth != 0 or (session.ready_at is None and not await records.turn_of(conn, session.id)):
+        return
+    await contexts.turn_cut(
+        conn,
+        session_id=session.id,
+        task_id=session.task_id,
+        org_id=session.org_id,
+        wg_id=session.wg_id,
+        at=datetime.fromisoformat(at),
+    )
 
 
 def reports_restore(env: Any) -> bool:

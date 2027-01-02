@@ -16,6 +16,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.store.migrate import MIGRATIONS_DIR
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
@@ -34,7 +35,7 @@ from .test_checkpoint import (
     prepared,
     turn_start,
 )
-from .test_rest import api, attaches, reports, says, stored, updated
+from .test_rest import api, attaches, ended, reports, says, stored, updated
 
 
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
@@ -363,6 +364,80 @@ def test_a_terminal_on_an_orchestrator_needs_the_hold_of_the_hub(rig: Rig) -> No
         flow.context.terminal_options = options(Wire(), locate=locate, hold=hold, connect=joined(None))
         await terminal.terminal_attach(flow)  # type: ignore[arg-type]
         assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
+
+    run(rig, body)
+
+
+def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) -> None:
+    """Red before: a resting session whose request was dropped before the pairing was asked again as soon as the
+    orchestrator's row was deleted."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)
+        async with env.pool.connection() as conn:
+            await store.drop_due(conn, sid, due_seq=due.due_seq, at=ck.contexts.now())
+        assert await stored(ck, sid) == ("dropped", None)
+        await make_orchestrator(env, sid, ck.contexts.now())
+        later = ck.contexts.now() + rest.AGAIN
+        async with env.pool.connection() as conn:
+            assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
+            await orchestrator_store.forget(conn, sid)
+            assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
+        assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+def test_the_rest_commits_migration_asks_nothing_of_a_former_orchestrator(rig: Rig) -> None:
+    """An update failed, and the runner before went on with the restored store and ended the pairing of the stopped
+    session without a mark. `20270102005317_rest_commits` runs before the migration that marks such a session, and by
+    itself it asks nothing of one that ended without a due checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        vm = await ck.pk.vm()
+        [due] = await due_rows(ck)
+        now = ck.contexts.now()
+        await make_orchestrator(env, sid, now)
+        await ended(env, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            await conn.execute("DELETE FROM runner.orchestrator_session")
+            await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
+            await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
+            await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
+            await conn.execute((MIGRATIONS_DIR / "20270102005317_rest_commits.sql").read_bytes())
+        async with env.pool.connection() as conn:
+            assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == 0
+        rows = await env.rows("SELECT terminal_open FROM runner.context_session WHERE session_id = %s", sid)
+        assert rows == [(False,)]
+        assert await objects_due(ck, vm.id) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("former", [False, True])
+def test_a_push_asks_for_no_checkpoint_of_a_former_orchestrator(rig: Rig, *, former: bool) -> None:
+    """Red before: a push of the task asked an ended session with unsaved work again, also a former orchestrator."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git_unsaved")
+        vm = await ck.pk.vm()
+        now = ck.contexts.now()
+        if former:
+            await make_orchestrator(env, sid, now)
+        await ended(env, sid)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            if former:
+                await orchestrator_store.forget(conn, sid)
+            assert await store.ask_again(conn, [sid], at=now) == (0 if former else 1)
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == ([] if former else [sid])
 
     run(rig, body)
 

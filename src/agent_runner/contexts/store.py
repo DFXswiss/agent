@@ -2,11 +2,12 @@
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
   `current`, `taken`, `postpone`, `postponed`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`,
-  `working_since`: the periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest
-  checkpoint is complete, `saved_since`: whether it is complete and newer than a time,
-  `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`,
-  `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`,
-  `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`, ADR-791).
+  `turn_cut`, `unasked`, `ask_again`, `working_since`: the periodic interval counts from the start of a turn,
+  `checkpoint_holds`: whether the newest checkpoint is complete, `saved_since`: whether it is complete and newer than
+  a time, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with
+  (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
+  `restore_failures`, `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`,
+  ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs an older runner sealed (`kind` `log`, KOR-43; since the ADR-080 addendum of
@@ -120,8 +121,32 @@ _NEXT_REQUEST = "due_seq = {row}.due_seq + 1"
 earlier one clears only that one (`taken`, `drop_due`), also when the mark kept the earlier due time."""
 _THIS_REQUEST = "due_at = CASE WHEN due_seq = %s THEN NULL ELSE due_at END"
 """Clears the request whose number the take or drop read; a request marked since stays due."""
-WORKSPACE_ANSWERS = frozenset({"git", "git_unsaved"})
+SAVED, UNSAVED = "git", "git_unsaved"
+WORKSPACE_ANSWERS = frozenset({SAVED, UNSAVED})
 """The values of `context_session.workspace_state`: whether git holds the workspace of a session at rest."""
+
+
+@dataclass(frozen=True)
+class Proof:
+    """What a request for a checkpoint proves beside the contents of the files (ADR-4681 section 8). It decides the
+    answer for the session's rest alone: the checkpoint's own state, which a switch of the VM asks, stays as it is."""
+
+    modes: bool = True
+    """The file modes of every repository were compared too."""
+    unpushed: bool = False
+    """A directory stands on a commit no branch at GitHub names (`gittree.Tip.unpushed`)."""
+
+    def answer(self, workspace: str | None) -> str | None:
+        """The answer for the rest to a checkpoint or refusal that calls the workspace `workspace`: an unpushed commit
+        is unsaved work whatever the files say, and `git` without a look at the modes proves only the contents (None:
+        no answer)."""
+        if self.unpushed:
+            return UNSAVED
+        return workspace if workspace == UNSAVED or (workspace == SAVED and self.modes) else None
+
+
+PROVEN = Proof()
+
 _ANSWER = "workspace_state = COALESCE(CASE WHEN due_seq = %s THEN %s::text END, workspace_state)"
 """Keeps the answer of the request whose number the take or drop read; one without an answer leaves the earlier one of
 this rest."""
@@ -232,25 +257,88 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
     return None if row is None else int(row[0])
 
 
+async def turn_cut(
+    conn: AsyncConnection[Any], *, session_id: str, task_id: str, org_id: str, wg_id: str, at: datetime
+) -> None:
+    """The runner itself ended the main session in the middle of its turn (`sessions.events.turn_cut`), so maybe no
+    record of its guest ever says so: it rests from now on, and nothing is known of its workspace. It counts as one
+    whose request was dropped without an answer, so it is reported as unknown at once; no new request is due, which
+    would keep a VM that does not come back from being replaced. An export under way began during the turn: its request
+    gets the next number, so it is no answer for this rest, and is made again. A session that rested already stays as
+    it is."""
+    await conn.execute(
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, last_at, checkpoint_state, turn_ended)"
+        " SELECT %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::timestamptz, 'dropped', true"
+        f" WHERE {_NOT_ORCHESTRATOR.format(column='%s::uuid')}"
+        " ON CONFLICT (session_id) DO UPDATE SET turn_ended = true, rest_reported = NULL, workspace_state = NULL,"
+        f" checkpoint_state = 'dropped', last_at = EXCLUDED.last_at, {_NEXT_REQUEST.format(row='c')}"
+        " WHERE NOT c.turn_ended",
+        (session_id, task_id, org_id, wg_id, at, session_id),
+    )
+
+
+_NOT_ASKED = (
+    "EXISTS (SELECT 1 FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = c.session_id"
+    " AND s.state IN ('stopped', 'failed') AND v.state NOT IN ('running', 'deleted'))"
+)
+"""The session `c` ended and its VM does not run: nothing starts a VM for it, and a due request of it would keep the VM
+from being replaced (`vm_retire.pending`)."""
+
+
+async def unasked(conn: AsyncConnection[Any], session_id: str, *, at: datetime) -> bool:
+    """A terminal on the resting session is gone (`forget_rest`): whether the session is not asked about its workspace
+    (`_NOT_ASKED`). It then counts as one whose request was dropped without an answer, so it is reported as unknown. A
+    request that is due already stays."""
+    cur = await conn.execute(
+        "UPDATE runner.context_session c SET checkpoint_state = 'dropped', last_at = %s"
+        f" WHERE c.session_id = %s AND c.due_at IS NULL AND {_NOT_ASKED}",
+        (at, session_id),
+    )
+    return cur.rowcount > 0
+
+
+async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> int:
+    """A commit of these sessions was pushed (`gittree.record_push_under`). Of those at rest become due again the ones
+    whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
+    an export under way may have read the commits before the push, so its request gets the next number and its answer
+    counts no more (`_ANSWER`). An ended one whose VM does not run is not asked (`_NOT_ASKED`): its answer is unknown
+    until the VM is deleted. Returns how many sessions have something to do for the export loop, which the caller wakes
+    after its commit (`gittree.saved`)."""
+    if not session_ids:
+        return 0
+    resting = f"c.session_id = ANY(%s::uuid[]) AND c.turn_ended AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}"
+    later = await conn.execute(
+        "UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = %s"
+        f" WHERE {resting} AND c.due_at IS NULL AND c.workspace_state = '{UNSAVED}' AND {_NOT_ASKED}",
+        (at, session_ids),
+    )
+    asked = await conn.execute(
+        f"UPDATE runner.context_session c SET due_at = LEAST(c.due_at, %s), {_NEXT_REQUEST.format(row='c')},"
+        f" attempts = 0, next_at = NULL WHERE {resting}"
+        f" AND (c.workspace_state = '{UNSAVED}' OR c.due_at IS NOT NULL)",
+        (at, session_ids),
+    )
+    return later.rowcount + asked.rowcount
+
+
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: its end was its last request, and
-    the device makes no further one by a time of its own. Nor is one that ever was the main orchestrator
-    (`_NOT_ORCHESTRATOR`).
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: the device makes no request of it
+    by a time of its own, only for an event (`ask_again`, the end of a terminal, a late record of its guest). Nor is one
+    that ever was the main orchestrator (`_NOT_ORCHESTRATOR`).
 
     A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
-    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
-    earlier session of the task is never reported and waits for nothing. Returns how many became due."""
+    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. Every
+    main session gets such a report, also an earlier one of the task. Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
         " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
         " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
         " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
         " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
-        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
-        " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"
-        " ELSE c.last_at <= %s END"
+        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL ELSE c.last_at <= %s END"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
@@ -388,7 +476,7 @@ async def taken(
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
-    modes: bool = True,
+    proof: Proof = PROVEN,
 ) -> None:
     """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
     identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
@@ -398,9 +486,8 @@ async def taken(
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
     of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
     answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
-    the turn says nothing about its end. `modes` False: the file modes were not compared, so `git` proves only the
-    contents and is no answer for the rest (ADR-4681 section 8); the checkpoint's own state stays `git`."""
-    answer = workspace if workspace in WORKSPACE_ANSWERS and (modes or workspace != "git") else None
+    the turn says nothing about its end. What the answer is beside the state says `proof` (`Proof.answer`)."""
+    answer = proof.answer(workspace)
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"

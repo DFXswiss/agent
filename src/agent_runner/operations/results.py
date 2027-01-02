@@ -101,14 +101,13 @@ async def keep(
     wg_id: str,
     author_sig: str,
     sealed: Mapping[str, object],
-) -> bool:
-    cur = await conn.execute(
+) -> None:
+    await conn.execute(
         "INSERT INTO runner.operation_result (operation_id, event_id, org_id, wg_id, author_sig, sealed)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
         # sealed once more with the task's key: the workgroup's key alone opens no local copy (`taskseal`, ADR-776)
         (operation_id, event_id, org_id, wg_id, author_sig, Jsonb(taskseal.wrap_event(dict(sealed)))),
     )
-    return cur.rowcount == 1
 
 
 def _local(row: records.Operation) -> Outcome | None:

@@ -5,7 +5,8 @@ In the journal page's transaction, for main sessions:
 
 - `idle`, `suspended`, `stopped`, `failed`: a checkpoint becomes due (`store.mark_due`) and the export loop is woken
   (the guest keeps the directories after an end, so the export still works); the turn is marked ended
-  (`store.turn_ended`);
+  (`store.turn_ended`). A session the runner itself ended may send no such record: `sessions.events.turn_cut` marks its
+  rest, and a record that still comes asks for its checkpoint;
 - `prompt_accepted` (the guest's report of an accepted prompt, `agent_guest.prompts`, for both agent programs; the
   runner records it as `working`): when it opens a turn - the turn before ended - it starts the periodic interval
   anew (`store.working_since`): after a checkpoint that was taken, the time the session sat idle is no working time;

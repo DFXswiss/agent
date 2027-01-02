@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
@@ -856,6 +857,44 @@ def test_a_commit_is_named_by_no_operation_only_when_the_whole_history_was_read(
 def push_result(branch: str, where: str, **extra: Any) -> dict[str, Any]:
     """A `github.push` result of the contract's shape (`result_github_push`) of `branch` in the repository `where`."""
     return {"branch": branch, "sha": "a" * 40, "url": f"https://github.example/{where}/tree/{branch}", **extra}
+
+
+async def unpushed_rest(env: Any, sid: str, commit: str) -> None:
+    """The session made `commit` here with `github.commit`, never pushed it, and ended with that answer."""
+    async with env.pool.connection() as conn:
+        await gittree.record_checkout(conn, sid, gittree.Base("repos/r", REPO, "0" * 40, "main", {}))
+        assert await gittree.record_commit(
+            conn, sid, directory="repos/r", repo=REPO, branch="work", parent="0" * 40, commit=commit, entries=[]
+        )
+        await conn.execute(
+            "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+            " last_at) SELECT id, task_id, org_id, wg_id, true, 'git_unsaved', now() FROM runner.session WHERE id = %s",
+            (sid,),
+        )
+        await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+
+
+def test_the_signed_result_of_another_device_saves_no_commit_made_here(rig: Rig) -> None:
+    """ADR-4681 section 8: a device of the workgroup can sign a result of a push the hub never registered. It is kept
+    like every result and proves nothing: the commit stays unsaved, and the session is not asked again."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        await unpushed_rest(env, sid, "c" * 40)
+        checked = {"verified": True, "reason": "valid"}
+        commits = [{"sha": sha * 40, "verification": checked} for sha in "ac"]
+        remote_result(kit_, 1, succeeded(push_result("work", REPO, commits=commits)))
+        await pull(env)
+        assert await env.rows("SELECT count(*) FROM runner.operation_result") == [(1,)]
+        rows = await env.rows(
+            "SELECT t.pushed, c.due_at IS NOT NULL, c.workspace_state FROM runner.context_session c"
+            " JOIN runner.git_tree t ON t.session_id = c.session_id AND t.commit_sha = %s",
+            "c" * 40,
+        )
+        assert rows == [(False, False, "git_unsaved")]
+
+    run(rig, body)
 
 
 def ended(at: int) -> str:

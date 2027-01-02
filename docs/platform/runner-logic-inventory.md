@@ -1711,10 +1711,12 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`, `unasked`, `ask_again`, `turn_cut`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
-    For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal` and `attaches`) and the hub decides the close.
-    The device itself decides that only the newest main session of a task is reported, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
+    For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal`, `attaches` and `checks`) and the hub decides the close.
+    The device itself decides that every main session of a task is reported, also one that ended, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
+    It also decides that a push asks its own session again when it saved commits of it, and that a main session the runner ended in the middle of its turn rests without an answer.
+    A session that ended is asked only for such an event and while its VM runs, never by a time of the device.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
@@ -1723,7 +1725,7 @@ covers that.
   - Kind: retry-policy, threshold
   - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342), `mark_unanswered`; `src/agent_runner/contexts/rest.py` `AGAIN`
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
-    A resting main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
+    An idle or suspended main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium
@@ -4072,7 +4074,7 @@ covers that.
   - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace);
     the tree of a commit whose parent this device recorded none of is the parent's listing at GitHub with the commit's changes (`_record`, `checked_out`), else unknown (`record_unknown`), and a checkpoint naming an unknown tree counts nothing (`Checkpointer._trees`);
     and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended;
-    every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
+    every checkpoint refreshes the rows of the directories it names that are older than a day, in the order they have (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
   - Package: WP-11
 - ID: CT-29
   - Risk: low

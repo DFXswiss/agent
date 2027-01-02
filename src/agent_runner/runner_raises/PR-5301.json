@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner calls a workspace saved whose file modes changed (#5176) or whose commit no branch names and reports no earlier session of a task, so the hub closes none of its tasks on its reports"}

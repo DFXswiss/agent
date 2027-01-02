@@ -6,6 +6,7 @@ v1) is still restored from the device's copies, its changes waiting aside when a
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import zlib
@@ -30,7 +31,7 @@ from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import WG, session_id
 from .kit import CONVERSATION, TURN, archive, ckit, context_json, real_stage, tar_bytes
-from .test_checkpoint import due_now, guest_changes, objects
+from .test_checkpoint import due_now, due_rows, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
 
 REPO_DIR = "repos/example-org/example-repo"
@@ -249,6 +250,313 @@ def test_git_answers_for_the_rest_only_when_the_file_modes_were_compared(
             assert await workspace_state(ck, sid) == answer
             assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
         assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+CLEAN = {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
+KNOWN = frozenset({"README.md"})
+"""The executable files of the checkouts below: their modes are known, so only a commit decides the answer."""
+
+
+async def clean_session(ck: Any, n: int = 1) -> str:
+    """A session at rest whose guest finds every file as the commit has it, contents and modes."""
+    sid: str = await ck.pk.add_session(n, state="idle")
+    await guest_changes(ck, guest_features.NO_WORKSPACE.name, guest_features.TREE_MODES.name)
+    head = context_json(session_id=sid, workspace="none", workspace_files=31, unsaved=CLEAN)
+    ck.guest.archives[sid] = tar_bytes([("context.json", json.dumps(head).encode()), *_transcript()])
+    return sid
+
+
+async def checked_out(ck: Any, sid: str, commit: str = FIRST, branch: str | None = "main") -> None:
+    async with ck.pk.env.pool.connection() as conn:
+        await gittree.record_checkout(conn, sid, replace(base(commit), branch=branch, executable=KNOWN))
+
+
+async def committed(ck: Any, sid: str, *, pushed: bool) -> None:
+    """`SECOND` is made from the checkout of `FIRST` with `github.commit`, and pushed when asked."""
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(
+            conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
+            commit=SECOND, entries=[], modes=True,
+        )  # fmt: skip
+    if pushed:
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+
+
+@pytest.mark.parametrize("path", ["checkpoint", "refused"])
+@pytest.mark.parametrize(("pushed", "answer"), [(False, "git_unsaved"), (True, "git")])
+def test_a_rest_on_a_commit_no_branch_names_is_unsaved_work(rig: Rig, *, path: str, pushed: bool, answer: str) -> None:
+    """ADR-4681 section 8. Red before: no file differs from the commit, so the rest was `git`, and the close of the
+    task left no name of the commit anywhere. The checkpoint names it, so its own state stays complete."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=pushed)
+        if path == "refused":
+            ck.guest.fail["export_context"] = GuestRefused(
+                "context_export", 409, "state_conflict", cause="workspace_clean"
+            )
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
+        else:
+            await checkpoint_object(ck, sid)
+            assert await checkpoint_state(ck, sid) == "git"
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("maker", "pushed", "answer"),
+    [("itself", False, "git_unsaved"), ("itself", True, "git"), ("an earlier one", False, "git"), ("", False, "git")],
+)
+def test_a_checkout_by_id_is_unsaved_only_for_a_commit_the_session_never_pushed(
+    rig: Rig, *, maker: str, pushed: bool, answer: str
+) -> None:
+    """A detached head: the session checks out `SECOND` by its ID. Red before for one it made `itself`: every checkout
+    counted as pushed. For a commit of an earlier session of the task that one answers, and it would look no different
+    on another device (E-92). One of somebody else's commit holds no task, as in a review."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        first = await clean_session(ck)
+        sid = await clean_session(ck, 2)
+        if maker:
+            made_by = sid if maker == "itself" else first
+            await checked_out(ck, made_by)
+            await committed(ck, made_by, pushed=pushed)
+        await checked_out(ck, sid, SECOND, None)
+        await checkpoint_object(ck, sid)
+        assert await workspace_state(ck, sid) == answer
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [SECOND]
+        assert (tip.base.commit, tip.head, tip.unpushed) == (SECOND, None, answer == "git_unsaved")
+
+    run(rig, body)
+
+
+def test_a_restored_session_still_stands_on_the_commit_nobody_pushed(rig: Rig) -> None:
+    """The directory was a checkout by ID of the session's own unpushed commit: the reference, the note and the next
+    session keep that it is not pushed."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        await checked_out(ck, sid, SECOND, None)
+        object_id = await checkpoint_object(ck, sid)
+        [repo] = json.loads(entries(uploaded(ck, object_id))["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == (None, SECOND, SECOND)
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: first github.push of {SECOND} to a branch" in note
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, session_id(2))
+        assert (tip.base.commit, tip.base.branch, tip.head, tip.unpushed) == (SECOND, None, None, True)
+
+    run(rig, body)
+
+
+def test_a_push_saves_the_commits_of_its_own_session_alone(rig: Rig) -> None:
+    """The session is asked again, and answers `git`. Red before for a push of the next session of the task, which
+    released this one on the same device and never on another one, although it must make no difference (E-92)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        later = await clean_session(ck, 2)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        await checkpoint_object(ck, sid)
+        assert await workspace_state(ck, sid) == "git_unsaved"
+        async with ck.pk.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET turn_ended = true")
+            assert not await push_under(ck, conn, later, SECOND)
+            [tip] = await gittree.tips(conn, sid)
+        assert tip.unpushed
+        assert [due.session_id for due in await due_rows(ck)] == []
+        assert await workspace_state(ck, sid) == "git_unsaved"
+        async with ck.pk.env.pool.connection() as conn:
+            assert await push_under(ck, conn, sid, SECOND)
+            [tip] = await gittree.tips(conn, sid)
+        assert (tip.base.commit, tip.base.branch, tip.unpushed) == (SECOND, "feature", False)
+        [due] = await due_rows(ck)
+        assert due.session_id == sid
+        await Checkpointer(ck.contexts).take(due)
+        assert await workspace_state(ck, sid) == "git"
+
+    run(rig, body)
+
+
+async def on_a_detached_base(ck: Any, sid: str, below: str, above: str, *, days: int) -> None:
+    """The directory is a checkout by ID of `below`, a commit the task never pushed, and `above` was made on it; both
+    rows have the same time, `days` ago, as a checkpoint of an earlier runner left them."""
+    made: dict[str, Any] = {
+        "directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature", "entries": [],
+    }  # fmt: skip
+    await checked_out(ck, sid, "3" * 40)
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(conn, sid, parent="3" * 40, commit=below, **made)
+    await checked_out(ck, sid, below, None)
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(conn, sid, parent=below, commit=above, **made)
+        await conn.execute("UPDATE runner.git_tree SET updated_at = now() - make_interval(days => %s)", (days,))
+    async with ck.pk.env.pool.connection() as conn:
+        [tip] = await gittree.tips(conn, sid)
+    assert tip.head is not None
+    assert (tip.base.commit, tip.head.commit) == (below, above)
+
+
+@pytest.mark.parametrize("pushes", ["one", "the base first", "the base last"])
+@pytest.mark.parametrize(("below", "above"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_push_of_a_detached_base_and_its_commit_keeps_their_order(
+    rig: Rig, *, below: str, above: str, pushes: str
+) -> None:
+    """The directory is a checkout by ID of the task's unpushed commit `below`, `above` was made on it, and a checkpoint
+    of an earlier runner gave both rows the same time. Red before with the rising IDs, where a push that named both
+    moved both alike: the directory stood on `below` again and the clean files of `above` counted as unsaved. Red before
+    with a push of the base alone: it moved past `above`, which counted as saved while no branch named it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await on_a_detached_base(ck, sid, below, above, days=0)
+        named = {"one": [[below, above]], "the base first": [[below], [above]], "the base last": [[above], [below]]}
+        saved: set[str] = set()
+        for commits in named[pushes]:
+            async with ck.pk.env.pool.connection() as conn:
+                at = ck.contexts.now()
+                assert await gittree.record_push_under(conn, sid, "feature", commits, at=at)
+            saved.update(commits)
+            async with ck.pk.env.pool.connection() as conn:
+                [tip] = await gittree.tips(conn, sid)
+                stands = await gittree.stands_on(conn, sid, REPO_DIR)
+            assert ((tip.head or tip.base).commit, tip.unpushed) == (above, above not in saved)
+            assert stands == ([above] if above in saved else [above, below])
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("push", ["after the reading", "under way"])
+@pytest.mark.parametrize("days", [0, 2])
+@pytest.mark.parametrize(("below", "above"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_push_while_a_checkpoint_refreshes_the_rows_keeps_their_order(
+    rig: Rig, *, below: str, above: str, days: int, push: str
+) -> None:
+    """A checkpoint reads the rows, a push of the task saves them, and then the checkpoint refreshes them - or its
+    refresh waits for the push. Red before with the rising IDs: the refresh gave both the same time again, so the
+    directory stood on `below` and the clean files of `above` counted as unsaved. Rows younger than a day stay as they
+    are (`days`)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await on_a_detached_base(ck, sid, below, above, days=days)
+        pool = ck.pk.env.pool
+
+        async def refresh(found: Any) -> int:
+            async with pool.connection() as conn, conn.transaction():
+                return await gittree.touch(conn, sid, found)
+
+        async with pool.connection() as conn:
+            found = await gittree.tips(conn, sid)
+        waiting: asyncio.Task[int] | None = None
+        async with pool.connection() as conn, conn.transaction():
+            await gittree.record_push_under(conn, sid, "feature", [below, above], at=ck.contexts.now())
+            if push == "under way" and days:
+                waiting = asyncio.create_task(refresh(found))
+                await asyncio.sleep(0.2)
+                assert not waiting.done()
+        assert await (waiting or refresh(found)) == (2 if days else 0)
+        async with pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head, tip.unpushed) == (above, None, False)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [above]
+            cur = await conn.execute("SELECT bool_and(updated_at > now() - interval '25 hours') FROM runner.git_tree")
+            assert await cur.fetchone() == (True,)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("first", "second"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_checkpoint_between_the_two_saves_of_a_push_keeps_their_order(rig: Rig, *, first: str, second: str) -> None:
+    """Two unpushed commits of a branch, older than a day. A push of the second saves it, a checkpoint refreshes the
+    rows, and only then the push saves the first (`push._save_under`). Red before with the rising IDs: the refresh left
+    the rows one microsecond apart, so the first got the time of the second and the directory stood on it again."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        start_at = "3" * 40
+        await checked_out(ck, sid, start_at)
+        pool = ck.pk.env.pool
+        async with pool.connection() as conn:
+            for parent, commit in ((start_at, first), (first, second)):
+                assert await gittree.record_commit(
+                    conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=parent,
+                    commit=commit, entries=[],
+                )  # fmt: skip
+            for commit, minutes in ((start_at, 3), (first, 2), (second, 1)):
+                await conn.execute(
+                    "UPDATE runner.git_tree SET updated_at = now() - make_interval(days => 2, mins => %s)"
+                    " WHERE commit_sha = %s",
+                    (minutes, commit),
+                )
+        async with pool.connection() as conn:
+            assert await push_under(ck, conn, sid, second)
+        async with pool.connection() as conn:
+            assert await gittree.touch(conn, sid, await gittree.tips(conn, sid)) == 3
+        async with pool.connection() as conn:
+            assert await push_under(ck, conn, sid, first)
+        async with pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head, tip.unpushed) == (second, None, False)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [second]
+
+    run(rig, body)
+
+
+async def push_under(ck: Any, conn: Any, sid: str, commit: str) -> bool:
+    return await gittree.record_push_under(conn, sid, "feature", [commit], at=ck.contexts.now())
+
+
+def test_a_push_while_the_export_is_under_way_asks_the_session_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4681 section 8: the first export of the rest read the commit as unpushed, and the push ends before the
+    export does. Red before: only a session already answered `git_unsaved` was asked again, so this one then wrote an
+    answer from before the push and held its task for ever."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        first = await due_now(ck, sid)
+        async with ck.pk.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET turn_ended = true")
+        real = type(ck.guest).export_context
+        pushes = [SECOND]
+
+        async def export_context(self: Any, *args: Any, **kwargs: Any) -> Any:
+            if pushes:
+                async with ck.pk.env.pool.connection() as conn:
+                    assert await push_under(ck, conn, sid, pushes.pop())
+            return await real(self, *args, **kwargs)
+
+        monkeypatch.setattr(type(ck.guest), "export_context", export_context)
+        await Checkpointer(ck.contexts).take(first)
+        assert pushes == []
+        assert await workspace_state(ck, sid) is None  # what it read before the push is no answer
+        [due] = await due_rows(ck)
+        assert due.session_id == sid
+        await Checkpointer(ck.contexts).take(due)
+        assert await workspace_state(ck, sid) == "git"
 
     run(rig, body)
 

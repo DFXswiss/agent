@@ -1,7 +1,8 @@
 """U-HUB-attention (volume, E-02/E-19): 1 500 tasks over 20 workgroups, each with a subagent tree of depth 2 (4
 children with 2 children each), backfilled and read page by page - every page complete without duplicates, the
 counters equal the pages, the subagent counters right (ADR-076 section 4; KOR-39). Every fifth task is idle, and those
-that rest for 15 minutes have their last turn judged (ADR-4681): what that reads is measured here at this volume."""
+that rest for 15 minutes have their last turn judged (ADR-4681): what that reads is measured here at this volume. Each
+task had many main sessions before its newest one, since the proof that a close loses nothing asks every one."""
 
 from __future__ import annotations
 
@@ -28,6 +29,8 @@ TASKS = 1500
 WORKGROUPS = 20
 """The readable half holds tasks of both owners in every state, so the list `mine` of each reader has tasks."""
 CHILDREN, GRANDCHILDREN = 4, 2
+EARLIER = 12
+"""The main sessions of each task before its newest one: the proof of a close reads every one of them."""
 STATES = ("working", "idle", "failed", "closed", "scheduling")
 EXPECTED = {
     "working": ("working", "subagents"),
@@ -93,7 +96,7 @@ WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.depth = 0 AND 
 _PROOFS = """
 UPDATE hub.session s SET checked_turn_seq = CASE WHEN k.found NOT IN ('end_unchecked', 'ended_early') THEN 2 END,
   rest_seq = CASE WHEN k.found <> 'files_unknown' THEN 2 END, rest_terminal = false, rest_at = s.created_at,
-  rest_attaches = 0, rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
+  rest_attaches = 0, rest_checks = 1, rest_workspace = 'git'
 FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found) WHERE s.task_id = k.task_id AND s.depth = 0
 """
 """What the device reported of the rest of each rested task (ADR-4681 sections 7 and 8)."""
@@ -110,6 +113,34 @@ SELECT k.id, k.id, s.org_id, s.wg_id, s.task_id, s.id, 'found', 1, 'question', s
 FROM unnest(%(ids)s::uuid[], %(tasks)s::uuid[], %(found)s::text[]) AS k(id, task_id, found)
 JOIN hub.session s ON s.task_id = k.task_id AND s.depth = 0 WHERE k.found = 'ended_early'
 """
+_VM = """
+INSERT INTO hub.vm (id, device_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+VALUES (%(vm)s, %(device)s, 'stopped', 'golden-1', 4, 8192, 20, %(now)s, %(now)s)
+"""
+_EARLIER = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, vm_id, depth, state, created_at, ended_at,
+  checked_turn_seq, rest_seq, rest_workspace, rest_terminal, rest_attaches, rest_checks, rest_at)
+SELECT {V7}, m.task_id, m.org_id, m.wg_id, m.owner_id, %(vm)s, 0, 'stopped', m.created_at - e * interval '1 minute',
+  m.created_at - e * interval '1 minute' + {STEP}, 2, 2, 'git', false, 0, 1, m.created_at
+FROM hub.session m CROSS JOIN generate_series(1, %(earlier)s) e
+WHERE m.org_id = %(org)s AND m.wg_id = ANY(%(wgs)s::uuid[]) AND m.depth = 0
+""".replace("{V7}", V7).replace("{STEP}", STEP)
+"""The main sessions each task had before its newest one, on a VM that still has their files (ADR-4681 section 8)."""
+_EARLIER_TURNS = """
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
+SELECT s.id, n, CASE n WHEN 1 THEN 'working' ELSE 'idle' END, s.created_at + n * interval '10 milliseconds',
+  s.created_at + n * interval '10 milliseconds'
+FROM hub.session s CROSS JOIN generate_series(1, 2) n
+WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.vm_id = %(vm)s
+"""
+_EARLIER_UNSAVED = """
+UPDATE hub.session s SET rest_workspace = 'git_unsaved'
+FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found)
+WHERE s.task_id = k.task_id AND k.found = 'files_unsaved' AND s.depth = 0
+  AND s.created_at = (SELECT min(o.created_at) FROM hub.session o WHERE o.task_id = s.task_id AND o.depth = 0)
+"""
+"""Of a task that holds unsaved files the oldest main session does, so every session of it is read before the word is
+found. After the turns: the trigger of `tests/platform/hub/resting_sessions.py` reports every rest they add as clean."""
 
 Estate = tuple[list[str], set[str], dict[str, str]]
 """The workgroups, their tasks and what the hub finds of each rested idle task (`RESTED`)."""
@@ -129,6 +160,10 @@ def _rested(connection: Any, values: dict[str, Any], device: str) -> dict[str, s
     connection.execute(_PROOFS, judged)
     connection.execute(_LATE_CHILD, judged)
     connection.execute(_EARLY_STOPS, {**judged, "ids": [str(uuid7()) for _ in found]})
+    # last: every statement above is about the newest main session alone
+    before = {**values, **judged, "vm": "vm-0000000a", "earlier": EARLIER}
+    for statement in (_VM, _EARLIER, _EARLIER_TURNS, _EARLIER_UNSAVED):
+        connection.execute(statement, before)
     return found
 
 
@@ -230,14 +265,20 @@ def test_the_judgement_of_rested_tasks_stays_within_the_bound(
     with situation.hub.pool.connection() as connection:
 
         def waits() -> dict[UUID, str]:
-            return completion.waits_sent(connection, many, early=now, saved=True)()
+            return completion.waits_sent(connection, many, early=now, proof=completion.ALL)()
+
+        def earlier() -> dict[UUID, str]:
+            return completion.waits_sent(connection, many, proof=completion.EARLIER)()
 
         inputs = timed("inputs_50_ms", lambda: store.read_inputs_all(connection, many, now))
         kept = timed("waits_50_ms", waits)
+        # the booking of the agent's own report at the end of its turn asks the earlier main sessions alone
+        before = timed("earlier_50_ms", earlier)
         found = timed("candidates_ms", lambda: delivered.candidates(connection, now))
     assert sum(entry.inputs.end_unchecked for entry in inputs.values()) > 0
     words = {task: RESTED[rested[str(task)]][1] for task in many}
     assert kept == {task: word for task, word in words.items() if word is not None}
+    assert before == {task: word for task, word in words.items() if word == "files_unsaved"}
     assert {str(task) for task in found} == set(rested)
     record_property("load_rested", json.dumps({**figures, "candidates": len(found)}))
 
@@ -246,7 +287,7 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: Estat
     wgs, tasks, rested = estate
     _backfilled(situation)
     sessions = situation.desk.rows("SELECT count(*) FROM hub.session WHERE wg_id = ANY(%s::uuid[])", wgs)[0][0]
-    assert sessions == TASKS * (1 + CHILDREN + CHILDREN * GRANDCHILDREN)
+    assert sessions == TASKS * (1 + EARLIER + CHILDREN + CHILDREN * GRANDCHILDREN)
     scene = situation.scene
     readable = {"writer": set(wgs), "reader": set(wgs[: WORKGROUPS // 2])}
     for name, actor in (("writer", scene.writer), ("reader", scene.reader)):
