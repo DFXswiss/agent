@@ -1022,6 +1022,8 @@ class AppGitHub:
         if context == APPROVAL:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         key = (repository.key, sha, context)
+        if not repository.as_statuses and key[:2] not in self.runs.standing:
+            self.runs.unread.add(key[:2])  # the place may have made room for another one before the next poll
         place = self.runs.place(key)
         if place is None:
             raise GitHubUnavailable(AWAITED)  # the book has no room to note it: made again later
@@ -1465,7 +1467,8 @@ class AppGitHub:
         """What a poll owes the check runs of a repository, with the heads of its open pull requests (`shas`):
 
         - what the hub's record names on a commit reported on for the first time is taken up, statuses and unfinished
-          check runs (`Book.standing`, `_read_commit`);
+          check runs (`Book.standing`, `_read_commit`), again with every poll until that is done, also once no name of
+          the commit has a place any more (`Book.unread`);
         - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
           (GitHub had refused it, `forbidden`, and the hub answered since, or its creation got no answer), and a status
           that stands beside it as well (`_beside`);
@@ -1484,8 +1487,12 @@ class AppGitHub:
         if repository.as_statuses:  # every report is a status: read again once it reports check runs only
             for commit in [commit for commit in self.runs.standing if commit[0] == repository.key]:
                 del self.runs.standing[commit]
+            self.runs.unread = {commit for commit in self.runs.unread if commit[0] != repository.key}
+        for repo, sha in sorted(self.runs.unread):  # one a place had read just now gets the same answer (`_reported`)
+            if repo == repository.key and sha in shas:
+                await self._read_commit(repository, sha)
         self.runs.forget(repository.key, shas)
-        known = {key[:2] for key in self.runs.places}
+        known = {key[:2] for key in self.runs.places} | self.runs.unread
         self.partly = {commit: words for commit, words in self.partly.items() if commit in known}
         for key in [key for key in self.roomless if key[0] == repository.key and key[1] not in shas]:
             del self.roomless[key]
@@ -1520,7 +1527,8 @@ class AppGitHub:
         """Take up what the hub's record names on a commit and this controller does not know: the App's statuses
         (`partly`) and its unfinished check runs, as after a lost file. What it names is taken at once; the commit is
         done (`Book.standing`) once the hub says that nothing an earlier controller wrote is still under way
-        (`Reports.settled`). Until then, and while the hub cannot tell, a later poll asks again."""
+        (`Reports.settled`). Until then, and while the hub cannot tell, a later poll asks again (`Book.unread`)."""
+        self.runs.unread.add((repository.key, sha))
         found = await self._reported(repository, sha)
         if found is None or not found.kept:
             return
@@ -1540,6 +1548,7 @@ class AppGitHub:
         self.partly[(repository.key, sha)] = {**words, **self.partly.get((repository.key, sha), {})}
         if whole:
             self.runs.standing[(repository.key, sha)] = self.partly.pop((repository.key, sha))
+            self.runs.unread.discard((repository.key, sha))
         self.runs.save()
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:

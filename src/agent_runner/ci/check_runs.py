@@ -13,7 +13,8 @@ cannot be written no check run is created: after a restart nobody would know of 
 without the hub's word. What changes or ends a check run that stands goes out all the same. The book is bounded
 (`Book.kept`): one full of places that still need the hub or GitHub takes no new name (`Book.place`). A file that
 is missing or does not read is an empty book: what stands on the open heads is then taken from the hub's record of
-GitHub, once per commit (`Book.standing`). This module calls nothing; `ci.github` does."""
+GitHub, once per commit (`Book.standing`), and until that is done the commit is noted (`Book.unread`).
+This module calls nothing; `ci.github` does."""
 
 from __future__ import annotations
 
@@ -227,6 +228,10 @@ class Book:
     """Commit -> the newest commit status of the App per context there, for a repository that reports check runs only:
     posted before it did, or in place of a check run GitHub refused. A commit is in here once the hub's record of it was
     read while nothing was missing there; a status known from there alone has an empty description."""
+    unread: set[Commit] = field(default_factory=set)
+    """The commits whose record was not read whole yet, for the same repository. They are kept apart from the places:
+    the last place of a commit may make room for a new one before that read is done (`AppGitHub.tidy_runs`). At most the
+    commits that are followed (`forget`)."""
     text: str | None = None
     """The file as last written, None while nobody knows what it says."""
 
@@ -244,7 +249,8 @@ class Book:
         if not isinstance(data, dict):
             log("ci.check_runs_unreadable error=form")
             return book
-        entries, standing = data.get("places"), data.get("standing")
+        entries, standing, unread = data.get("places"), data.get("standing"), data.get("unread")
+        book.unread = {(one[0], one[1]) for one in (unread if isinstance(unread, list) else []) if _texts(one, 2)}
         for entry in entries if isinstance(entries, list) else []:
             place = place_of(entry)
             if place is not None:
@@ -290,6 +296,7 @@ class Book:
         used = {key[:2] for key in self.places} | {(repo, sha) for sha in shas}
         for commit in [commit for commit in self.standing if commit[0] == repo and commit not in used]:
             del self.standing[commit]
+        self.unread = {commit for commit in self.unread if commit[0] != repo or commit[1] in shas}
 
     def save(self) -> bool:
         """Write the file when the book changed; whether it says what the book says. A write that fails is logged and
@@ -300,7 +307,8 @@ class Book:
         standing = [
             [*commit, {name: word.entry() for name, word in words.items()}] for commit, words in self.standing.items()
         ]
-        data = {"places": [place.entry(key) for key, place in self.places.items()], "standing": standing}
+        places = [place.entry(key) for key, place in self.places.items()]
+        data = {"places": places, "standing": standing, "unread": sorted(self.unread)}
         text = json.dumps(data, sort_keys=True)
         if text == self.text:
             return True
