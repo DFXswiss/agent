@@ -2463,7 +2463,7 @@ def run_pass(
             finally:  # every claimed request, also one whose run failed after its end was committed
                 requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
-                if claimed[REASON] == basetake.PLACE:
-                    basewait.moved()  # it left the line: those behind it are judged at once
+                if claimed[REASON] in basetake.LINED and basetake.applies(claimed):
+                    basewait.moved()  # it may have left the line: those behind it are judged at once
                 break
     return moved

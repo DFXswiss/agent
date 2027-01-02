@@ -518,6 +518,7 @@ What existed before this decision:
   Both may then bring each other one more base merge, which the bound of three in a row limits.
   A freeze or a missing writer claims no request, so the time of several may be over at the first pass afterwards.
   They go in the order of the line as well: a later one lets go first who stood ahead of it and gets its turn only now, and its own bound is set anew.
+  It does so also for one ahead that has to wait for its facts again, for 30 minutes of that wait at most.
   The list of the merge requests names the pull request ahead, since when it is, since when this one waits and when its turn comes at the latest (`waits_behind`, [MERGE-REQUEST-PLACE.md](../../../contracts/changes/MERGE-REQUEST-PLACE.md)).
 - **Never beside other work**: not while a push or a rebase stands for a task that works on the pull request, nor while an order to fix its conflict stands ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   A task that only read the pull request or commented on it does not count.

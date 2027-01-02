@@ -541,6 +541,50 @@ def test_the_end_of_one_in_line_begins_a_pass_at_once(world_: World, woken: list
     assert basewait.EXECUTE_JOB in woken
 
 
+def test_the_end_of_one_in_line_that_waits_for_facts_begins_a_pass(world_: World, woken: list[str]) -> None:
+    second = _first_waits_for_its_facts(world_)
+    world_.step(build=False)
+    assert _ended(world_, second) == ("queued", policy.FACTS_PENDING)
+    world_.engine.refuse = ("checks",)
+    woken.clear()
+    world_.step()
+    assert _ended(world_, second) == ("refused", "assessment_failed")
+    assert basewait.EXECUTE_JOB in woken
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["its facts come", "its facts do not come"])
+def test_a_late_one_lets_an_earlier_one_go_first_that_waits_for_its_facts(world_: World, *, read: bool) -> None:
+    """After a freeze the order of the line decides, not the order in which the reader builds the facts anew."""
+    made = _line_of(world_, 2, 3, 4)
+    _freeze(world_)
+    world_.step(4 * basetake.HELD_SECONDS)
+    _freeze(world_, frozen=False)
+    world_.push("a.py")
+    world_.step(build=False)
+    assert {_ended(world_, ident) for ident in made.values()} == {("queued", policy.FACTS_PENDING)}
+    _builds(world_, 3, 4)
+    world_.step(build=False)
+    assert [call[0] for call in world_.calls] == [1]
+    for number in (3, 4):
+        assert _ended(world_, made[number]) == ("queued", basetake.PLACE)
+        assert str(_line(world_, made[number])[2]) == made[2]
+    if read:
+        world_.step()
+        assert [call[0] for call in world_.calls] == [1, 2]
+    else:
+        world_.step(basetake.HELD_SECONDS, build=False)
+        _builds(world_, 3, 4)
+        world_.step(build=False)
+        assert [call[0] for call in world_.calls] == [1, 3]
+
+
+def _builds(world: World, *numbers: int) -> None:
+    """The reader builds these pull requests alone."""
+    world.hub.clock.advance(1)
+    for number in numbers:
+        world.build(number)
+
+
 def test_a_request_that_waited_before_the_line_gets_its_place_and_bound(world_: World) -> None:
     """A row an older hub put back names neither: the next pass judges it once more and bounds its wait."""
     second, third = _three(world_)

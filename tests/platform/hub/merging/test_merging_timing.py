@@ -643,7 +643,7 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         # what goes before a claimed request (`basetake._before`): who holds the place of its base, then who stands
         # ahead of it in line, here of one that does not stand there yet; and what the waiting ones of a list wait for
         "basetake._PLACES": (basetake._PLACES, {**line, "now": now}),
-        "basetake._AHEAD": (basetake._AHEAD, {**line, "request": MEASURED_REQUEST, "since": None}),
+        "basetake._AHEAD": (basetake._AHEAD, {**line, "now": now, "request": MEASURED_REQUEST, "since": None}),
         "requests._BEHIND": (requests._BEHIND, (waiting,)),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before

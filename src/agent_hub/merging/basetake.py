@@ -26,7 +26,8 @@ the place itself waits for nobody. **Its turn comes at `place_until` at the late
 wait, and as long after the turn of each one ahead of it in line, so two of them never get their turn at once. Then the
 request passes whoever holds the place and takes its turn beside it. A freeze or a missing writer claims no request:
 then several may be late at the first pass afterwards, and they go in the order of the line as well. One that lets an
-earlier late one go first gets a new `place_until`; only those ahead of it can cause that, each once.
+earlier one go first gets a new `place_until`; only those ahead of it can cause that, and one whose facts do not come
+within `HELD_SECONDS` no more.
 
 **During a freeze or without a writer** the executor claims no request, yet a wait ends all the same: `OVERDUE` finds
 those that lasted `HELD_SECONDS` and still go on, and they end with the reason `judge` would end them with
@@ -142,6 +143,8 @@ _TIP_NOW: LiteralString = (
 listed row where the kept facts of the head saw it, and unmoved where neither says."""
 
 
+LINED = frozenset({PLACE, UNREAD, policy.FACTS_PENDING})
+"""The reasons a request stands in line with (`IN_LINE`)."""
 IN_LINE: LiteralString = (
     "hub.merge_request a JOIN hub.core_repo r ON r.org_id = a.org_id AND r.full_name = a.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = a.number"
@@ -308,15 +311,17 @@ _PLACES = (
 for and since when that one stood in line (primary key)."""
 _AHEAD = (
     "SELECT a.id, (SELECT f.facts -> '" + basestate.KEY + "' FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id"
-    " AND f.number = p.number AND f.head_sha = p.head_sha), a.reason, a.place_until FROM " + IN_LINE + ""
+    " AND f.number = p.number AND f.head_sha = p.head_sha), a.place_until, a.reason = '" + PLACE + "'"
+    " OR COALESCE(a.base_since, a.facts_since) > %(now)s::timestamptz - interval '30 minutes' FROM " + IN_LINE + ""
     " AND a.org_id = %(org)s"
     " AND a.repo = %(repo)s AND a.base = %(base)s AND a.id <> %(request)s AND (%(since)s::timestamptz IS NULL"
     " OR (a.place_since, a.id) < (%(since)s::timestamptz, %(request)s::uuid))"
     " ORDER BY a.place_since, a.id LIMIT %(limit)s"
 )
 """The requests ahead in line (`IN_LINE`) of one that stands there since `since`, every one of the base for a request
-that does not stand there yet, the first ones first, each with the kept state of its head, its reason and its
-`place_until`: among the queued requests of the base (`merge_request_queued`)."""
+that does not stand there yet, the first ones first, each with the kept state of its head, its `place_until` and
+whether a late one lets it go first: it waits with `PLACE`, or for its facts since less than `HELD_SECONDS`. Among the
+queued requests of the base (`merge_request_queued`)."""
 _SESSION = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.operation o ON o.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND (ct.source = 'title' OR ct.role = ANY(%s)) AND o.state = ANY(%s)"
@@ -486,8 +491,8 @@ def _before(
     this pull request holds the place itself. The request ahead whose state does not read holds nobody, since nothing
     says which files it changes.
 
-    A late one (`until` is over) lets go first only who stood ahead of it in line and got its turn since then, or waits
-    with `PLACE` and is claimed as well. A first wait and such a late one get the `until` of the answer."""
+    A late one (`until` is over) lets go first only who stood ahead of it in line and got its turn since then, or still
+    waits for it (`_AHEAD`). A first wait and such a late one get the `until` of the answer."""
     late = until is not None and now >= until
     keys = {"org": row[1], "repo": row[3], "base": row[5], "now": now, "limit": PLACES_READ}
     places = connection.execute(_PLACES, keys).fetchall()
@@ -501,13 +506,12 @@ def _before(
             break
     if first is not None and until is not None and not late:
         return Found(PLACE, waits_for=first)
-    line = {"org": row[1], "repo": row[3], "base": row[5], "request": row[0], "since": since, "limit": PLACES_READ}
     turns = [now]
-    for ident, kept, reason, turn in connection.execute(_AHEAD, line).fetchall():
+    for ident, kept, turn, goes in connection.execute(_AHEAD, {**keys, "request": row[0], "since": since}).fetchall():
         state = basestate.known(kept)
         if state is None or not _shares(own, state.paths):
             continue
-        if first is None and (reason == PLACE or not late):
+        if first is None and (goes or not late):
             first = ident
         turns.append(turn)  # set together with its place in line
     if first is None:
