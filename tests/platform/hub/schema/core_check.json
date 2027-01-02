@@ -14,7 +14,10 @@
     ["completed_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"],
     ["heavy", "boolean"],
-    ["read_at", "timestamp with time zone"]
+    ["read_at", "timestamp with time zone"],
+    ["counted_at", "timestamp with time zone"],
+    ["known_at", "timestamp with time zone"],
+    ["paired_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(repo_id, workflow, name, completed_at DESC) INCLUDE (started_at) WHERE ((kind = 'check_run'::text) AND (conclusion = 'success'::text) AND (started_at IS NOT NULL) AND (completed_at IS NOT NULL))"
