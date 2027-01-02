@@ -59,11 +59,15 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
         assert (pool, clock, patient, passed) == ("pool", CONTEXT.clock, True, True)
         found.append(("name", tuple(pulls)))
 
+    def wake(job: str) -> bool:
+        found.append(("wake", job))
+        return True
+
     monkeypatch.setattr(db_pool, "transaction", transaction)
     monkeypatch.setattr(ownrecord, "carry", carry)
     monkeypatch.setattr(hubdecide, "decide_finished", decide)
     monkeypatch.setattr(hubdecide, "name_waits", name)
-    monkeypatch.setattr(recorddecide, "wake", lambda job: found.append(("wake", job)) or True)
+    monkeypatch.setattr(recorddecide, "wake", wake)
     return found
 
 
