@@ -382,3 +382,15 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
 4. **The name of the file is synced before a creation goes out.**
    Its content was synced, its place in the directory was not, so a power cut could bring back the file of before, which knows of no creation.
    The controller's ledger is kept in the same way.
+5. **A commit whose record was not read whole yet is kept apart from the names** (`check-runs.json`, `unread`; it adds to point 1 of amendment 5).
+   After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
+   With a full file the first run it took up could push that name out; once the run was ended nobody asked any more, and the next unfinished run stayed for good.
+   Now each followed commit is noted until its record was read whole, and every poll asks for it, whatever became of its names.
+   The note goes with the commit, so there are never more of them than followed commits, and a commit costs the hub one question per poll as before.
+6. **When the newest unknown run ended does not matter for point 3 of amendment 5** (`cicontrol/checkruns.py`, `_FIND`).
+   The lookup still left out the runs from more than a minute before the request and then took the newest of the rest.
+   So an older red run that ended just now was taken for the lost red one under a newer green one that had ended before.
+   Now it takes the newest one first and then compares its time, its phase and its conclusion.
+
+The order of release stays the one of point 2 of amendment 3: where the App lacks the right "Checks" the hub is released before the runner.
+Neither amendment 5 nor this one adds an order of its own, and neither takes that one away.

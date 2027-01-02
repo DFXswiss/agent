@@ -491,6 +491,13 @@ SKEW = int(cireports.SKEW.total_seconds())
         ({"sent": "success"}, heard(5), True, (listed(10), listed(9, ended="success")), ("adopt", 9, None)),
         # one that fits under a newer one that ended with something else
         ({"sent": "failure"}, heard(5), True, (listed(10, ended="success"), listed(9, ended="failure")), WAIT),
+        (  # also where the newer one ended long before it was sent
+            {"sent": "failure"},
+            heard(5),
+            True,
+            (listed(10, ago=6 + SKEW, ended="success"), listed(9, ended="failure")),
+            WAIT,
+        ),
         ({"sent": "failure"}, heard(SETTLED), True, (listed(10, ended="success"), listed(9, ended="failure")), ABSENT),
         ({}, heard(5), True, (listed(11), listed(10, ended="success"), listed(9)), ("adopt", 11, None)),
         ({}, heard(5), True, (listed(10, ended="success"), listed(9)), WAIT),

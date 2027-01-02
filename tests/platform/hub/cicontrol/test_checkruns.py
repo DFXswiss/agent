@@ -701,13 +701,15 @@ def test_another_result_never_stands_for_the_one_that_was_lost(scene: Scene, the
     assert scene.github.last("agent/checks") == ("failure", "failed in 1m01s: 3 passed")
 
 
+@pytest.mark.parametrize("ago", [0, 600])
 @pytest.mark.parametrize("newer", ["success", None])
-def test_an_older_result_that_fits_is_not_taken_under_a_newer_one(scene: Scene, newer: str | None) -> None:
-    """A device's controller left a failure and a newer check run. Red on the old state: the older one was taken for the
-    lost failure, so the newer one stayed the newest of the name for good."""
+def test_an_older_result_that_fits_is_not_taken_under_a_newer_one(scene: Scene, newer: str | None, ago: int) -> None:
+    """A device's controller left a failure and a newer check run, which GitHub told of `ago` seconds before. Red on the
+    old states: the older one was taken for the lost failure, at last only where the newer one had ended long before the
+    request, so the newer one stayed the newest of the name for good."""
     del scene.github.runs[lost_failure(scene).id]  # that one never reached GitHub
     scene.left("agent/checks", ident=9000, conclusion="failure")
-    scene.left("agent/checks", ident=9001, conclusion=newer)
+    scene.left("agent/checks", ident=9001, conclusion=newer, ago=ago)
     scene.write(AGAIN_S)
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id >= 9000")[0][0] == 0
     scene.whole(SETTLED_S)
