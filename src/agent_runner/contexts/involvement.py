@@ -558,8 +558,8 @@ async def _decided(conn: Any, touch: Touch) -> bool:
 
 async def _registered(env: ContextEnv, touch: Touch, role: str) -> str:
     """The hub has the row: done, unless the adoption it was sent as was decided to be the creation meanwhile
-    (`_decided`). A creation's link the hub refused while an adoption of another task held it is due again: the hub gave
-    the session that link with this row, and the outcomes name it by the epoch and tag of its own registration."""
+    (`_decided`). A creation's link the hub refused or put off while an adoption held it is due again at once: the hub
+    gave the session that link with this row, and the outcomes name it by the epoch and tag of its own registration."""
     linked = False
     async with env.sessions.transaction() as conn:
         again = await _decided(conn, touch)

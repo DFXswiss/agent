@@ -14,8 +14,12 @@ starts none, so that no session orders its own review.
   (`can_start`). `--repo` is DFXswiss/agent unless named.
 - **The start.** `release review-start --pull <n> --type release_review|security_review` creates the review's task:
   one ordinary task with the fixed order of `agent_platform.release_review_order`, sent with `POST /v1/tasks` and
-  `release_review`, whose values are the hub's own of the state read just before. It starts in `--wg`, else in the first
-  workgroup the hub names. `--head <sha>` starts it only while that commit is the head.
+  `release_review`, whose values are the hub's own of the state read just before. It starts in `--wg`, which must be
+  a workgroup the hub names (`start_in`), else in the first one the hub names. `--head <sha>` starts it only while
+  that commit is the head.
+- **The hub's answer is checked before it is shown or sealed** (`_view`): every field of the hub's contract
+  (`contracts/api/org-release-reviews.response.json`) is there and every commit it names has the form of a commit
+  hash; any other answer is `response_invalid`, and nothing of it is shown and no task is created.
 - **Checked before anything is sent** (`asked`): the repository, the number, the type, the head and the IDs have the
   form of the hub's contract (`contracts/api/tasks-create.request.json`, `release_review`); any other is
   `invalid_argument` with `reason` the option, and the command sends nothing: neither a read of the state nor the
@@ -23,9 +27,10 @@ starts none, so that no session orders its own review.
 - **Refusals.** What the hub's state rules out is refused after that one read, before a task is sealed (`offered`);
   the hub's own refusal of the start comes with its `reason` (`REASONS`, `FORBIDDEN`, `CODES`), and `next` says what to
   do about it: the text of `errors.NEXT_FOR_REASON` for `release_review_<reason>`, because the same reason means
-  something else to another command. Only a refusal of the hub is one: a
-  hub that is not reached, answers too late, limits the rate or fails is passed on as that failure, with the task ID
-  the send used.
+  something else to another command. Only a refusal of the hub is one, and only with the HTTP status the hub gives
+  it (`STATUS`): a hub that is not reached, answers too late, limits the rate (429) or fails (5xx) is passed on as
+  that failure, whatever its body names, with the task ID the send used (`task_id`) and, for a 429 and a 5xx, the
+  step to read the state and run the command again.
 """
 
 from __future__ import annotations
@@ -52,12 +57,31 @@ PAGES_MAX = 10
 """The most pages of `GET /v1/me/release-reviews` one command reads; `cut` says that older ones follow."""
 VIEW = ("repo", "number", "open", "head_sha", "base_sha", "start_in", "reviews")
 """The fields of the hub's answer for one organization."""
+REVIEW = (
+    "type",
+    "state",
+    "can_start",
+    "findings",
+    "at",
+    "head_sha",
+    "task",
+    "record_id",
+    "from_sha",
+    "builds_on",
+)
+"""The fields of one review in that answer (`contracts/api/org-release-reviews.response.json`)."""
+BUILDS_ON = ("task_id", "head_sha")
+"""The fields of the earlier review a security review adds to."""
 REASONS = ("not_open", "stale_head", "stale_base", "exists", "records_off")
 """Why the hub refuses a start with `409 conflict` (`agent_hub.release.review_page.start`)."""
 FORBIDDEN = ("no_grant",)
 """Why the hub refuses the person with `403 forbidden`."""
 CODES = {"mode_needs_instruction": "release_review_session"}
 """The hub's refusal without a reason of its own, by its code."""
+STATUS = {"conflict": 409, "forbidden": 403, "mode_needs_instruction": 403}
+"""The HTTP status of each refusal of a start: a code is that refusal only together with its status."""
+NOT_TAKEN = "release_review_not_taken"
+"""The key of the next step after a start the hub did not take: it limited the rate (429) or failed (5xx)."""
 NOT_KEPT, NOT_OFFERED = "release_review_not_kept", "release_review_not_offered"
 """The tool's own reasons: no organization keeps the release, and the hub's state offers no start."""
 RUNS = ("running", "passed")
@@ -88,29 +112,43 @@ def _is_id(value: object) -> bool:
     return isinstance(value, str) and is_uuid7(value)
 
 
+def _is_sha(value: object) -> bool:
+    return isinstance(value, str) and SHA_RE.fullmatch(value) is not None
+
+
 def _review(item: object) -> bool:
-    if not isinstance(item, dict) or not isinstance(item.get("state"), str):
+    """Whether one review of the answer has the form of the hub's contract: every field of `REVIEW` is there, and
+    each commit it names is a commit hash."""
+    if not isinstance(item, dict) or any(name not in item for name in REVIEW):
         return False
-    start, built = item.get("from_sha"), item.get("builds_on")
+    start, built, shown = item["from_sha"], item["builds_on"], item["head_sha"]
     earlier = built is None or (
         isinstance(built, dict)
-        and (built.get("task_id") is None or _is_id(built.get("task_id")))
-        and isinstance(built.get("head_sha"), str)
+        and all(name in built for name in BUILDS_ON)
+        and (built["task_id"] is None or _is_id(built["task_id"]))
+        and _is_sha(built["head_sha"])
     )
-    return isinstance(item.get("can_start"), bool) and (start is None or isinstance(start, str)) and earlier
+    return (
+        isinstance(item["state"], str)
+        and isinstance(item["can_start"], bool)
+        and (start is None or _is_sha(start))
+        and (shown is None or _is_sha(shown))
+        and earlier
+    )
 
 
 def _view(answer: object, pull: dict[str, Any]) -> dict[str, Any]:
-    """One organization's answer, checked: exactly the pull request asked for, with both reviews in their order
-    (`response_invalid` otherwise)."""
+    """One organization's answer, checked before anything of it is shown or sealed: exactly the pull request asked
+    for, with both reviews in their order, every field of the hub's contract and every commit in the form of a commit
+    hash (`response_invalid` otherwise)."""
     if not isinstance(answer, dict) or any(name not in answer for name in VIEW):
         raise unverified("response_invalid")
     reviews, places, base = answer["reviews"], answer["start_in"], answer["base_sha"]
     whole = (
         (answer["repo"], answer["number"]) == (pull["repo"], pull["number"])
         and isinstance(answer["open"], bool)
-        and isinstance(answer["head_sha"], str)
-        and (base is None or isinstance(base, str))
+        and _is_sha(answer["head_sha"])
+        and (base is None or _is_sha(base))
         and isinstance(places, list)
         and all(_is_id(place) for place in places)
         and isinstance(reviews, list)
@@ -163,8 +201,18 @@ def _refused(reason: str, **fields: object) -> PlatformError:
 
 def refusal(error: PlatformError) -> PlatformError:
     """The hub's refusal of a start with its `reason` and, as `next`, what to do about it (module docstring); any other
-    failure as it came, so that a hub that is not reached or fails is never read as a refusal."""
-    code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    failure as it came, so that a hub that is not reached or fails is never read as a refusal.
+
+    A code is a refusal only together with its HTTP status (`STATUS`). A 429 and a 5xx are never one, whatever their
+    body names: the hub did not take the start, so the failure keeps its fields, among them the `task_id` the send
+    used, and its `next` says to read the state and run the command again."""
+    code, status = error.fields.get("hub_error"), error.fields.get("status")
+    if isinstance(status, int) and (status == 429 or status >= 500):
+        error.fields["next"] = NEXT_FOR_REASON[("hub_refused", NOT_TAKEN)]
+        return error
+    if STATUS.get(str(code)) != status:
+        return error
+    reason = error.detail.get("reason")
     known = {"conflict": REASONS, "forbidden": FORBIDDEN}.get(str(code), ())
     if reason not in known:
         reason = CODES.get(str(code))
@@ -202,8 +250,11 @@ def offered(view: dict[str, Any], kind: str, wg: str | None, head: str | None) -
         raise _refused("not_open")
     if not review["can_start"] and review["state"] in RUNS:
         raise _refused("exists", state=review["state"])
-    place = wg if wg is not None else next(iter(view["start_in"]), None)
-    if place is None:
+    places = view["start_in"]
+    # a review starts only in a workgroup the hub names, also one named with `--wg`: checked here, before a task is
+    # created and gets a device
+    place = next(iter(places), None) if wg is None else wg
+    if place is None or place not in places:
         raise _refused("no_grant")
     built = review["builds_on"]
     earlier = None if built is None else built["task_id"]

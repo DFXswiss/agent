@@ -136,6 +136,8 @@ class Shape:
 
     digest: str
     text: str
+    session: bool = field(default=False, compare=False)
+    """Whether the statement may change a setting of its session beyond its transaction (`changes_session`)."""
 
 
 OVERFLOW = Shape("overflow", "(more statement shapes than the hub keeps)")
@@ -170,8 +172,9 @@ class Owner:
     """Time of its outbound calls (`outbound_call`)."""
     outbound_calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    _turn_waits: list[TurnWait] = field(default_factory=list, repr=False)
-    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are."""
+    _turn_waits: list[TurnWait] | None = field(default=None, repr=False)
+    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are. None
+    until it waits for one, which nearly no owner does; made and changed only under `_lock`."""
 
     @property
     def name(self) -> str:
@@ -214,12 +217,25 @@ class Owner:
                 self.turn_wait_seconds += max(0.0, now - wait.since)
                 wait.since = max(wait.since, now)
 
+    def turn_wait_begun(self, wait: TurnWait) -> None:
+        """`wait` runs from now on, until `turn_wait_ended` or `turn_wait_dropped`."""
+        with self._lock:
+            if self._turn_waits is None:
+                self._turn_waits = []
+            self._turn_waits.append(wait)
+
     def turn_wait_ended(self, wait: TurnWait, now: float) -> None:
         """`wait` has its turn, or ended without one: count what of it is not counted yet. A wait ends once."""
         with self._lock:
-            if wait in self._turn_waits:
+            if self._turn_waits and wait in self._turn_waits:
                 self._turn_waits.remove(wait)
                 self.turn_wait_seconds += max(0.0, now - wait.since)
+
+    def turn_wait_dropped(self, wait: TurnWait) -> None:
+        """`wait` runs no more and what of it is not counted yet stays uncounted: its end could not be measured."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
 
 
 class TurnWait:
@@ -232,12 +248,20 @@ class TurnWait:
         self.since = since
 
     def ended(self) -> None:
-        """The wait is over; never raises (the work goes on unmeasured)."""
+        """The wait is over: with its turn, without one, or with its task, whatever ended that (`Turns.run` calls this
+        at each of them, and only the first call counts). Never raises (the work goes on unmeasured): a wait whose end
+        cannot be measured is dropped, so the request's line never counts the work behind it as waiting."""
+        owner = self.owner
+        if owner is None:
+            return
         try:
-            if self.owner is not None:
-                self.owner.turn_wait_ended(self, time.perf_counter())
+            owner.turn_wait_ended(self, time.perf_counter())
         except Exception:
             TIMINGS.failed()
+            try:
+                owner.turn_wait_dropped(self)
+            except Exception:
+                TIMINGS.failed()
 
 
 WAITS = ("pool", "thread", "outbound")
@@ -631,8 +655,7 @@ def turn_waiting() -> TurnWait:
         owner = CURRENT.get()
         wait = TurnWait(owner, time.perf_counter())
         if owner is not None:
-            with owner._lock:
-                owner._turn_waits.append(wait)
+            owner.turn_wait_begun(wait)
         return wait
     except Exception:
         TIMINGS.failed()
@@ -986,13 +1009,31 @@ def _composed_key_of(query: sql.Composable) -> object:
     return None
 
 
+_SETS = re.compile(
+    r"(?:^|;|\*/)\s*(?:SET\s+(?!(?:LOCAL|TRANSACTION|CONSTRAINTS)\b)|(?:RESET|DISCARD|DO|CALL|LISTEN|LOAD)\b|SET/\*|--)"
+    r"|^\(\w+\)$",  # a query `query_text` names by its type alone
+    re.IGNORECASE,
+)
+_CONFIG = re.compile(r"\bset_config\s*\(", re.IGNORECASE)
+_CONFIG_LOCAL = re.compile(r"\bset_config\s*\((?:[^()]|\([^()]*\))*,\s*true\s*\)", re.IGNORECASE)
+
+
+def changes_session(text: str) -> bool:
+    """Whether the statements of `text` may change a setting or the role of the session beyond their transaction: a
+    `SET` other than `SET LOCAL`, `SET TRANSACTION` and `SET CONSTRAINTS`, a `set_config` whose last argument is not
+    the word `true`, or a command or query whose work the text does not show (`DO`, `CALL`). In doubt it says
+    yes: the pool then sets the connection up again after its borrower (`agent_hub.db.pool.reset`)."""
+    return _SETS.search(text) is not None or len(_CONFIG.findall(text)) != len(_CONFIG_LOCAL.findall(text))
+
+
 def _shape(text: str) -> Shape:
     # `split` folds the spaces `_SPACE` names, in a quarter of its time: right after a restart of the hub a request
     # shapes the text of each of its statements for the first time (ADR-1191)
     folded = " ".join(_LITERALS.sub("?", text).split()) or EMPTY_STATEMENT
     digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
     # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
-    return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
+    shown = f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN]
+    return Shape(digest, shown, changes_session(text))
 
 
 def shape_of(query: object) -> Shape:
@@ -1074,6 +1115,16 @@ def command_shape(command: object) -> Shape:
     return shape
 
 
+def _note_session(connection: TimedConnection, query: Any) -> None:
+    """Note on `connection` that a statement it ran may have changed its session (`TimedConnection.altered`), also one
+    nobody could judge; never raises."""
+    try:
+        if shape_of(query).session:
+            connection.altered = True
+    except Exception:
+        connection.altered = True
+
+
 def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: Shape | None = None) -> None:
     """Add one statement (a command of the connection itself with `command`, a wait of a pipeline with `fixed`) that
     took `seconds` to the figures of its shape and owner; never raises."""
@@ -1117,6 +1168,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
+                _note_session(timed, query)
             statement_done(query, time.perf_counter() - begun)
         return self
 
@@ -1130,6 +1182,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
+                _note_session(timed, query)
             statement_done(query, time.perf_counter() - begun)
 
 
@@ -1141,6 +1194,9 @@ class TimedConnection(psycopg.Connection[Any]):
     `test_timing.test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait` when a pipeline no longer waits
     through `wait`."""
 
+    altered = False
+    """Whether a statement since the pool last set the session up may have changed it (`changes_session`): only then the
+    pool sets it up again before it lends the connection to the next borrower (`agent_hub.db.pool.reset`)."""
     inside_statement = 0
     """How many statements of a `TimedCursor` or timed waits of a pipeline run on the connection now: a command sent
     inside one is timed as part of it (the `BEGIN` psycopg sends before a statement outside a transaction, the commands

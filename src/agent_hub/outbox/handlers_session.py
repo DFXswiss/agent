@@ -16,7 +16,9 @@ runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 The steps of a start may come ahead of the queue (`agent_hub.outbox.ahead`). The one that comes second - from the queue,
 or from such a push whose answer was lost - is found among the session's transitions and changes nothing: neither the
 state nor the VM or the jobs. It is answered `replayed` (`ItemContext.taken`), or `ok` while the session is still in the
-state of the step.
+state of the step. One thing it still brings: the VM of an open session that has none (`_fill_vm`). A VM from the pool
+belongs to no workgroup at the hub until its own `vm_state` comes with the queue, so a `vm_ready` ahead of that item
+cannot name it, and the copy behind the item can.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
@@ -24,6 +26,10 @@ ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name 
 (`agent_hub.capacity.rebalance.prepare_after_turn`), and for a `stopped` or `failed` the
 room of the next session of a session a move released (`prompts.move_plan`), so the transition only re-reads the
 bookings under its locks.
+
+A transition of a push leaves the derivation of its task to the push (`ItemContext.owes`), which derives the tasks of
+its transitions together (`agent_hub.outbox.process`, rule 3b); one that ends the session, or whose `idle` may ask for a
+move, derives it itself (`apply`, `later`).
 """
 
 from __future__ import annotations
@@ -37,12 +43,31 @@ from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
-from agent_hub.sessions import prompts
+from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
 
 AFTER_TURN = "after_turn"
 MOVE = "move"
+SET_VM = (
+    "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
+    " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
+)
+FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
+"""`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
+copy of a step cannot bring a former one back."""
+
+
+def session_of(raw: RawItem) -> UUID | None:
+    """The session a `session_transition` names, as its unchecked body says; None for every other item and for a
+    `session_id` that is none."""
+    given = raw.body.get("session_id")
+    if raw.item_kind != "session_transition" or not isinstance(given, str):
+        return None
+    try:
+        return UUID(given)
+    except ValueError:
+        return None
 
 
 def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
@@ -51,22 +76,21 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
     locked by then): the rooms its session transitions need (module
     docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
     not a transition - also a `session_id` or `state` that is no string, which the body is not checked for yet - is
-    skipped here and left to its handler's check (`request_invalid` for that item only)."""
-    for raw in items:
-        if raw.item_kind != "session_transition":
+    skipped here and left to its handler's check (`request_invalid` for that item only). The sessions are read once for
+    all items, with the task of each (`push.tasks`)."""
+    steps = [(session, raw.body.get("state")) for raw in items if (session := session_of(raw)) is not None]
+    if not steps:
+        return
+    push.tasks = dict(
+        push.connection.execute(
+            "SELECT id, task_id FROM hub.session WHERE id = ANY(%b::uuid[]) AND device_id = %s",
+            (sorted({session for session, _state in steps}), push.device),
+        ).fetchall()
+    )
+    for session, state in steps:
+        if session not in push.tasks or not isinstance(state, str) or (state != "idle" and state not in FINAL):
             continue
-        given, state = raw.body.get("session_id"), raw.body.get("state")
-        if not isinstance(given, str) or not isinstance(state, str) or (state != "idle" and state not in FINAL):
-            continue
-        try:
-            session_id = str(UUID(given))
-        except ValueError:
-            continue
-        own = push.connection.execute(
-            "SELECT 1 FROM hub.session WHERE id = %s AND device_id = %s", (session_id, push.device)
-        ).fetchone()
-        if own is None:
-            continue
+        session_id = str(session)
         if state == "idle":
             push.rooms[(AFTER_TURN, session_id)] = rebalance.prepare_after_turn(
                 push.connection, session_id, push.now, online=push.online_seconds
@@ -74,6 +98,15 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
         else:
             # the end of a session a move released: the room of its next session
             push.rooms[(MOVE, session_id)] = prompts.move_plan(push.connection, session_id, push.now)
+
+
+def _fill_vm(item: ItemContext, body: SessionTransitionBody) -> None:
+    """Give an open session that has no VM the one the second copy of a step names, and show it (`FILL_VM`)."""
+    if body.vm_id is None:
+        return
+    filled = item.connection.execute(FILL_VM, (body.vm_id, body.session_id, item.device, body.vm_id)).fetchone()
+    if filled is not None:
+        item.effects.org_frame(filled[0], "session", rows.session_frame(item.connection, body.session_id))
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
@@ -101,22 +134,21 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         move_plan=planned,
         clock=item.push.clock,
         ahead=item.push.ahead,
+        later=item.push.settling,
     )
-    if applied.taken:
-        item.taken = True  # everything it reports was stored when it came first
+    item.owes = None if applied.owes is None else (applied.owes, body.state, applied.turn)
+    if applied.taken or applied.repeated:
+        # stored when it came first; `repeated`: the session is still there, `ok`. Its VM and jobs may have changed
+        # since, so they stay
+        item.taken = applied.taken
+        _fill_vm(item, body)
         return
-    if applied.repeated:
-        return  # the same, but the session is still there: `ok`; its VM and jobs may have changed since, so they stay
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
     if body.vm_id is not None:
-        item.connection.execute(
-            "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
-            " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))",
-            (body.vm_id, body.session_id, item.device, body.vm_id),
-        )
+        item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:

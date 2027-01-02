@@ -338,6 +338,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me',
   'read.me.agents',
   'read.me.approval_passkeys',
+  'read.me.attention.organizations',
   'read.me.attention.summary',
   'read.me.audit',
   'read.me.bundles.recovery',

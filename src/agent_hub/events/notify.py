@@ -31,9 +31,10 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
   filters by the scopes and watched sessions of each browser, HUB-07);
 - the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author, only
   for a kind of `HINTED_KINDS`, the kinds a device acts on when it pulls them (ADR-1191, ADR-820: the hub decides what
-  it hints). An event of another kind wakes no pull of a current runner: no device consumes it. A runner that names
-  its kinds passes it with its next pull (a hinted one or its period) by the scope's head, without receiving it; the
-  next pull of an older one still returns it.
+  it hints). An event of another kind wakes no pull of a current runner: no device consumes it, or the device that
+  needs it fetches it by its name (`FETCHED_KINDS`; its next pull returns it as well). A runner that names its kinds
+  passes one it does not consume with its next pull (a hinted one or its period) by the scope's head, without
+  receiving it; the next pull of an older one still returns it.
   Its `events` hint carries the internal field `UNCONSUMED` (`agent_hub.stream.publish`): the process holding the
   device's socket removes it and sends the hint only to a runner that did not announce
   `agent_hub.device.features.SELF_PULL`: such a runner waits for any pull to settle a remote subagent, so it keeps
@@ -90,15 +91,22 @@ HINTED_KINDS = frozenset(
         "task.agent_name",
         "settings.workgroup",
         "settings.skills",
-        "operation.params",
-        "operation.result",
     }
 )
 """The kinds the device hint `events` announces: the kinds of the runner's consumers
-(`agent_runner/<area>/consumers.py`, discovered by `agent_runner.inbox.dispatch.consumers`). Every other kind only
-moves a device's cursor, so its hint would wake a pull nobody needs (ADR-1191). A new consumer kind of the runner is
-added here in the same change (`tests/platform/hub/events/test_hinted_kinds.py` fails without it); a kind leaves
-only once no supported runner consumes it."""
+(`agent_runner/<area>/consumers.py`, discovered by `agent_runner.inbox.dispatch.consumers`) but those of
+`FETCHED_KINDS`. Every other kind only moves a device's cursor, so its hint would wake a pull nobody needs (ADR-1191).
+A new consumer kind of the runner is added here or there in the same change
+(`tests/platform/hub/events/test_hinted_kinds.py` fails without it); a kind leaves only once no supported runner
+consumes it, or once every reader of a runner fetches it by its name."""
+FETCHED_KINDS = frozenset({"operation.params", "operation.result"})
+"""The kinds a runner consumes and the hub does not hint (ADR-1191): whoever on a device needs such an event knows its
+operation and fetches exactly that event, also above the device's cursor (`agent_runner.inbox.pull.Inbox.fetch` with
+`ahead`). These are the request of a subagent placed on the device and a further instruction to it
+(`agent_runner.subagents.remote`; the device's state lists them and has its own hint), and the result of an operation
+of another device (`agent_runner.operations.results.fetch_named`). Nearly every operation writes both, each of use to
+a device or two at most, and a hint for each woke a pull of every device of the workgroup. The next pull of a device,
+hinted or its period, still hands them to its consumers."""
 
 
 @dataclass(frozen=True)
@@ -211,7 +219,7 @@ def _announce(item: StoredEvent) -> None:
     if item.kind not in watched.KINDS:  # device pulls never return watched kinds
         hinted: dict[str, object] = {"scope_id": item.scope_id, "scope_seq": item.scope_seq}
         if item.kind not in HINTED_KINDS:
-            # a kind no device consumes: marked, so it reaches only runners without `wait.self_pull` (docstring)
+            # no device waits for a hint of it: marked, so it reaches only runners without `wait.self_pull` (docstring)
             hinted[UNCONSUMED] = True
         for device in sorted(item.devices):
             publish(Audience("device", UUID(device)), "events", hinted)
