@@ -321,6 +321,57 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   code - nothing to do, the next `VACUUM` of the database makes up for it.
 - Why not `pg_repack`: ADR-111 §1.
 
+### The event table without the long lock
+
+```sh
+export AGENT_HUB_OWNER_DATABASE=… AGENT_HUB_DATA_VOLUME_DIR=…
+agent-hub storage-swap              # copy, check and exchange hub.event beside the running hub
+agent-hub storage-swap --check-old  # compare the exchanged table with the new one
+agent-hub storage-swap --drop-old   # compare, then remove the exchanged table: only now the space is free
+agent-hub storage-swap --abort      # remove what an interrupted run left
+```
+
+- It writes the same fresh copy as `VACUUM FULL`, but the hub reads and appends meanwhile (`agent_hub.storage.swap`).
+- **Left out of the copy** is what the retention `hub.prune_events_onward` removes up to one place in the order the events were stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+  The exchange moves the retention's place `hub.event_expiry_cursor` there and books these events in `hub.event_pruned`, all in one transaction.
+  The command has no rule of its own; **without that place in the database it leaves out nothing**, so the table shrinks only by the space it does not use.
+  `rows` and `swapped` name their number as `left_out`; the exchanged table still holds them until `--drop-old`, which removes them for good.
+- **Room:** up to the size of `hub.event` with its indexes, until `--drop-old`.
+  The command measures the free space of `AGENT_HUB_DATA_VOLUME_DIR`, a directory on the volume of the database (section 7), and starts only when that size and 10 GiB are free.
+  Without the variable, or when the directory cannot be measured, it does not start (exit 2).
+- **Run it at a quiet time, after the nightly backup, and run `--drop-old` before the next one.**
+  A dump of the whole database holds the second copy too, and a backup that runs during the exchange keeps its lock on `hub.event`, so the command gives up after its attempts.
+  Run no `storage-cleanup --class` for events between the exchange and `--drop-old`: the comparison knows only the rules of the retention.
+- **Load:** the copy competes with the hub for the disk, so after every piece of work it rests at least as long as the piece took, and long enough that the server writes at most `--megabytes-per-second` (default 16, log and indexes included).
+  It also looks at the disk itself: while a tiny commit takes longer than 50 ms it does nothing more, for up to half a minute at a time.
+  Without these limits it saturated the disk of the trial, and single appends took up to 16.7 s.
+  `--pause-ms` adds a fixed rest after every batch; raise it, or lower the limit, when the monitoring shows slow requests during the copy.
+- **Duration:** about 145 seconds per GB of `hub.event` with its indexes at the default limit (measured on 12 GB), so 40 GB take about 1 hour 40 minutes (estimated); waiting for a vacuum comes on top.
+  This is computed from the trial; the steps `rows`, `index` and `check` show the progress of the real run.
+- **Locks:** the table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
+  A lock that is not granted within `--lock-timeout-ms` (default and maximum 150) is given up and asked for again a second later, up to `--attempts` times (default 60).
+  An attempt takes at most twice that time, its work included, so no request of the hub, read or append, waits longer than 300 ms for it.
+  An attempt first looks up to five seconds for a moment in which nobody uses the table, and takes the lock only if it has it at once; no request waits for that.
+  Without such a moment it waits for the lock like everybody, within the same bound.
+  The step `busy` names as `text` why an attempt ended, and the message of a run that gives up names the last reason.
+  An attempt also ends when a read could miss an event in the new table, because it began before the last one was copied; the next attempt follows.
+- **One run at a time:** a second `storage-swap`, and `--abort` or `--drop-old` beside a run, end at once (exit 1) and change nothing.
+- **A vacuum of the table is awaited and never ended**, for up to `--vacuum-wait-minutes` (default 360).
+  The finished copy and its log stay and follow the table; no request of the hub waits meanwhile.
+  The step `vacuum` names the worker and how long the run has waited, once a minute.
+- Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
+- The output is one JSON line per step; `swapped` names as `waited` how long a request may have waited for the exchange, in seconds.
+- **Exit 1** names the reason on stderr; `hub.event` is as it was and the copy is removed again.
+  When the message goes on with `not removed`, for example because a backup still reads the table, it names what is left: the copy, its trigger and its log.
+  Then run `--abort` as soon as that reader is gone, because the copy takes its space and every event is noted in the growing log until then.
+  A process that was killed leaves them without a message: run `--abort` as well; it says `"removed":false` when nothing was left.
+- **`--drop-old` cannot be undone, so it compares the two tables first** and refuses while they disagree (exit 1, the old table stays).
+  Every event of the old table must be in the new one or be one the retention's rules name.
+  In every scope the events of the new table and those booked as removed must be all positions from 1 to the newest.
+  `compare` names the scopes, the events of both tables, `gone_by_rule`, and `newest_gone`, the scopes whose newest event is among these.
+  Before it, open an old and a new task in the browser: both show their messages, and a new message arrives in a running task.
+- After `swapped` the old table is only a second copy: new events are in `hub.event` alone, so never move it back.
+
 ## 5. The growth alert
 
 - `AGENT_HUB_TEXTFILE_DIR=<the node_exporter textfile directory>`: the job `storage.textfile` writes `agent_hub.prom`

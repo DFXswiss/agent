@@ -6,10 +6,16 @@
   classes named with `--class`, as the owner (`AGENT_HUB_OWNER_DATABASE`); `--measure` prints the read-only figures.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
+- `agent-hub storage-swap [--abort | --check-old | --drop-old] [--pause-ms N] [--megabytes-per-second N]
+  [--lock-timeout-ms N] [--attempts N] [--vacuum-wait-minutes N]`: rewrite
+  `hub.event` beside the running hub and exchange the two with a short lock
+  (`agent_hub.storage.swap`), as the owner; `AGENT_HUB_DATA_VOLUME_DIR` names the volume whose free space it measures.
 
-Exit codes: 0 done, 1 `storage-reclaim` skipped a table or `storage-cleanup --apply` a class (its lock timed out; run
-it again), 2 configuration error (the message names the variable, never its value; also `--apply` without `--class`),
-3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
+Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names what
+is left and `--abort` when the copy could not be removed) or the old table stays, `storage-reclaim` skipped a table or
+`storage-cleanup --apply` a class (its lock timed out; run it again), 2 configuration error (the message names the
+variable, never its value; also `--apply` without `--class`), 3 the database cannot be reached within
+`CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -27,7 +34,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
-from agent_hub.storage import classes, cleanup, measure, reclaim
+from agent_hub.storage import classes, cleanup, measure, reclaim, swap, textfile
 
 EXIT_SKIPPED = 1
 EXIT_CONFIG = 2
@@ -38,6 +45,12 @@ CLOCK = [system_clock]
 HIGHEST_BATCH = 100_000
 HIGHEST_PAUSE_MS = 60_000
 HIGHEST_LOCK_TIMEOUT_MS = 600_000
+HIGHEST_SWAP_LOCK_TIMEOUT_MS = swap.DEFAULT_LOCK_TIMEOUT_MS
+"""Only a shorter one can be chosen: an attempt takes twice as long, and a request may wait for it (ADR-1191)."""
+HIGHEST_ATTEMPTS = 1_000
+HIGHEST_MEGABYTES_PER_SECOND = 1_000
+HIGHEST_VACUUM_WAIT_MINUTES = 24 * 60
+VOLUME_VARIABLE = "AGENT_HUB_DATA_VOLUME_DIR"
 
 
 def _count(highest: int, lowest: int = 1) -> Any:
@@ -101,18 +114,67 @@ def cleanup_command(args: argparse.Namespace) -> int:
         pool.close()
 
 
-def reclaim_command(args: argparse.Namespace) -> int:
-    """Vacuum the tables as the owner (module docstring)."""
+def _owner_connection() -> psycopg.Connection[Any] | int:
+    """An autocommit connection of the owner, or the exit code after the message that says why there is none."""
     try:
         owner = read_connection_string(os.environ, OWNER_VARIABLE)
     except ConnectionStringError:
         print(f"agent-hub: {OWNER_VARIABLE} must be the owner's connection string", file=sys.stderr)
         return EXIT_CONFIG
     try:
-        connection = owner.connect(autocommit=True)
+        return owner.connect(autocommit=True)
     except psycopg.OperationalError:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
+
+
+def swap_command(args: argparse.Namespace) -> int:
+    """Rewrite `hub.event` and exchange it, compare or remove the exchanged table, or remove what an earlier run left
+    (module docstring). No copy starts without the measured free space of the database's volume."""
+    named = os.environ.get(VOLUME_VARIABLE)
+    volume = textfile.volume(Path(named)) if named else None
+    if volume is None and not (args.abort or args.check_old or args.drop_old):
+        print(f"agent-hub: {VOLUME_VARIABLE} must name a directory on the volume of the database", file=sys.stderr)
+        return EXIT_CONFIG
+    holder = _owner_connection()
+    if isinstance(holder, int):
+        return holder
+    with holder:
+        worker = _owner_connection()
+        if isinstance(worker, int):
+            return worker
+        with worker:
+            settings = swap.Settings(
+                pause_ms=args.pause_ms,
+                lock_timeout_ms=args.lock_timeout_ms,
+                attempts=args.attempts,
+                vacuum_wait_seconds=args.vacuum_wait_minutes * 60,
+                megabytes_per_second=args.megabytes_per_second,
+            )
+            run = swap.Swap(holder, worker, sys.stdout, settings)
+            try:
+                if args.abort:
+                    swap.abort(run)
+                elif args.check_old:
+                    swap.check_old(run)
+                elif args.drop_old:
+                    swap.drop_old(run)
+                elif volume is not None:
+                    swap.swap(run, volume.free)
+            except (swap.SwapError, swap.Busy) as error:
+                print(f"agent-hub: {error}", file=sys.stderr)
+                return EXIT_SKIPPED
+            except psycopg.Error as error:
+                print(f"agent-hub: the database ended the run: {type(error).__name__}", file=sys.stderr)
+                return EXIT_SKIPPED
+    return 0
+
+
+def reclaim_command(args: argparse.Namespace) -> int:
+    """Vacuum the tables as the owner (module docstring)."""
+    connection = _owner_connection()
+    if isinstance(connection, int):
+        return connection
     with connection:
         skipped = reclaim.reclaim(
             connection,
@@ -125,7 +187,7 @@ def reclaim_command(args: argparse.Namespace) -> int:
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
-    """Add `storage-cleanup` and `storage-reclaim`."""
+    """Add `storage-cleanup`, `storage-reclaim` and `storage-swap`."""
     parser = subparsers.add_parser(
         "storage-cleanup", help="measure the classes of rows that are no real data; remove a class only with --apply"
     )
@@ -167,3 +229,41 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
         help="skip a table whose lock is not granted within this time",
     )
     vacuum.set_defaults(handler=reclaim_command)
+    exchange = subparsers.add_parser(
+        "storage-swap",
+        help="rewrite hub.event beside the running hub and exchange it with a short lock (owner role,"
+        " AGENT_HUB_OWNER_DATABASE)",
+    )
+    way = exchange.add_mutually_exclusive_group()
+    way.add_argument("--abort", action="store_true", help="remove what an interrupted run left, never hub.event")
+    way.add_argument("--check-old", action="store_true", help="compare the exchanged table with the new one")
+    way.add_argument(
+        "--drop-old",
+        action="store_true",
+        help="compare like --check-old, then remove the exchanged table and give its space back",
+    )
+    exchange.add_argument(
+        "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=swap.DEFAULT_PAUSE_MS, help="pause between page ranges"
+    )
+    exchange.add_argument(
+        "--megabytes-per-second",
+        type=_count(HIGHEST_MEGABYTES_PER_SECOND),
+        default=swap.DEFAULT_MEGABYTES_PER_SECOND,
+        help="what the server may write into its log per second while the copy is made; less is gentler to the hub",
+    )
+    exchange.add_argument(
+        "--lock-timeout-ms",
+        type=_count(HIGHEST_SWAP_LOCK_TIMEOUT_MS),
+        default=swap.DEFAULT_LOCK_TIMEOUT_MS,
+        help="give an attempt up when a lock is not granted within this time",
+    )
+    exchange.add_argument(
+        "--attempts", type=_count(HIGHEST_ATTEMPTS), default=swap.DEFAULT_ATTEMPTS, help="attempts to get the locks"
+    )
+    exchange.add_argument(
+        "--vacuum-wait-minutes",
+        type=_count(HIGHEST_VACUUM_WAIT_MINUTES, 0),
+        default=swap.DEFAULT_VACUUM_WAIT_SECONDS // 60,
+        help="how long to wait, with the copy kept, for a vacuum of the table",
+    )
+    exchange.set_defaults(handler=swap_command)

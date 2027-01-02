@@ -149,6 +149,18 @@ deleted, E-66).
   while `pg_repack` needs a server extension installed by a superuser and a client of the server's exact version.
   `--plain` (`VACUUM` without `FULL`) takes no exclusive lock and needs no extra disk; the space is then reused by the
   table instead of given back.
+- **The event table without the long lock.**
+  `hub.event` holds tens of GB, so its `VACUUM FULL` would stop the hub for most of an hour.
+  `agent-hub storage-swap` writes the fresh copy beside the running hub, compares every row and exchanges the two tables with a short lock ([runbook](../runbooks/hub-storage.md) section 4).
+  Events that the retention `hub.prune_events_onward` removes up to one place ([ADR-3022](3022-what-the-hub-stops-keeping.md)) are not copied but booked in `hub.event_pruned`, so no space is left to reclaim again.
+  The exchange moves the retention's place `hub.event_expiry_cursor` there in the same transaction, after it has checked that everything the rules name before it is gone; a database without that place loses nothing by the copy.
+  The exchange asks for its exclusive lock at once and never reaches it over a weaker one: PostgreSQL would end an append that had read the table before (`deadlock detected`).
+  A vacuum of the table is awaited with the finished copy kept, and never ended, because ending it would only make it start again on a table that needs it.
+  The copy writes at most 16 MB per second into the server's log, because an unlimited one makes the hub's own commits wait for the disk.
+  The old table is compared with the new one before it is dropped, because that step cannot be undone.
+  It needs no server extension, because the rows of `hub.event` are never updated: a trigger that notes the keys of appended and deleted rows is enough to keep the copy complete.
+  The exchange moves both tables between schemas, so the names of the table, its indexes, its constraints and its triggers stay.
+  It waits for snapshots older than the copy, because a `REPEATABLE READ` transaction would miss rows in the new table.
 
 ### 2. No terminal recording is kept (part 2, rule E-46)
 The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.*
