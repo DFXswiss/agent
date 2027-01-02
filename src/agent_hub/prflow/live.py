@@ -581,8 +581,10 @@ ADR-2842): it passes by itself, so the write is never refused for good."""
 PLATFORM_CI = "platform_ci"
 """The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
 (`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
-PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
-"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"})
+"""The writes that start a workflow again (`GitHubWriter.write`), and the approval of a fork's held runs, which releases
+runs no runner takes there; the planner plans none of them for such a repository, and an approval planned before it
+stopped to (#5132) is refused here before any request (Review 2 of #5132). A cancellation starts none."""
 
 
 def _answered_head(answer: object) -> str | None:
@@ -664,7 +666,7 @@ class GitHubWriter:
         manual = light.manual_retry(write.repo) and not own
         if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
-        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        # nor for a repository whose light checks the platform runs itself: no GitHub run of it is started or approved
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
             raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)

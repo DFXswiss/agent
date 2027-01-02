@@ -311,6 +311,7 @@ A person starts both reviews, the release review and the security review, on the
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, and nothing starts by itself.
   The person's agent with full access, connected by the person or the hosted orchestrator, starts one like the person and with the person's grant ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+  The agent tool's `release review-start --pull --type` is that start: it reads the state, sends the same task with the hub's values and the same fixed order as the button, and `release reviews --pull` shows the state (`agent_platform.release_reviews`).
   The agent of a session starts none (`403 mode_needs_instruction`), so that no session orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
@@ -1028,6 +1029,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again at a new head and every half hour.
   A closed row is read again every half hour too, so a pull request that reopens or a repository the installation reaches since is seen; such a row is never busy, and after a week without a change it is read only once it changes again (migration `20261224133446_pull_record_pull_recheck`).
+  A merged row is read again after a change, and every minute while a merge request of the hub waits for the merge commit no read named yet, for at most half an hour after the row last changed.
   Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
   The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
@@ -1102,9 +1104,12 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Unlike a core pull request, an auto-merge class a pull request declares is never confirmed by its records outside the core repositories, so the assessment is that of a core pull request without a confirmed class, not exactly the same.
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
-  The page names that reason right after the read, and the read that finds a check takes it back.
-  Where a review record is what finished the head, the page names it right after that record: each record wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
-  A record that names a merge blocker ends that hold the same way.
+  The page names that reason right after the read, and a read that finds a check or a draft takes it back, also while GitHub still computes the mergeability.
+  Where a review record is what finished the head, the page names it right after that record: each record, also one carried over, wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
+  A record that names a merge blocker ends that hold the same way, also after a read that failed (#5393).
+  The first check run or commit status GitHub's webhook names at such a head ends it at once as well: the same job writes the checks of the row as `pending`, and the next read, due within a minute, names how they end (`outside_checks`, `outside_merge.appeared`, #5393).
+  A read that began before that check and ends after it may show the hold again until that next read.
+  A start of the light checks by the hub after its last read ends the hold too, until the next read (`outside_merge._STARTED`).
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
@@ -1131,6 +1136,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Only a read of GitHub that names the row's head counts; one that failed or names another head changes no hold while its cause stands.
   Right after the commit of a write that changed a hold the hub sends the live frame `pulls` (`agent_hub.records.outside_hold`), and an open page shows the new hold at once, without a click.
   The reason names the first open condition and does not say who merges in the end (`outside_merge.merger`): a person does for a release base, a head the hub asked for before, a pull request the hub cannot confirm as an admin's, one in no class while the class counts, a pair of branches off the profile's path, a fork, a base outside `auto_merge.bases` and a protected path, whatever else is open.
+  A head without any check has no build, so the page cannot tell a protected path or, with a trusted guard file, a base outside `auto_merge.bases` there: it names the hub until green checks bring the build, which names the person (#5393).
   A person also does while a link of the pull request is set `off`.
   Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
   A setting that ends holds writes only these, and the job does the rest.

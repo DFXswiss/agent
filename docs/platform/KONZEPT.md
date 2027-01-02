@@ -5003,6 +5003,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A pull request never changes rules documents together with files that are no rules documents.
   4. **One release per pull request.**
      Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
+     Since 2027-01-02 that is an active admin, on the platform, of the organization the repository belongs to, or a person whose GitHub account is an admin of the repository ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), addendum).
      The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
   5. **No general release.**
      No setting, grant or release of a task, a repository, a base or a period covers such a pull request.

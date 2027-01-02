@@ -351,7 +351,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected agent with full access, runs `agent-platform wg settings publish --wg <wg_id>`; the hub takes its "
         "constraints from nobody else. Everybody else with write access to the workgroup, and their connected agent "
         "with full access alike, saves the settings once more, which publishes them (`agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else)."
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else). While "
+        "`merge_constraints` is `disputed`, the hub takes no publication for that save from anybody: then the person "
+        "who made it saves the settings once more as well."
     ),
     ("constraints_unpublished", "constraints_mismatch"): (
         "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
@@ -1280,8 +1282,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
         "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
         "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
-        "request for it at least five minutes after the last push through the platform and the hub still takes a "
-        "record of that review; the command then starts the checks."
+        "request for it at least five minutes after the last push through the platform, that read is newer than "
+        "everything the hub has seen of the pull request, and the hub still takes a record of that review; the "
+        "command then starts the checks. Where the hub saw the earlier head again meanwhile, the session reads the "
+        "pull request once more and gives the same record again."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
@@ -1298,6 +1302,47 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A start of this head waits for the CI controller already; nothing was started. It is taken on the "
         "controller's next poll or expires within an hour, and then the command may be run again. "
         "Where this answer has a `wg_id`, `agent-platform pr ci-starts <pull> --wg <wg_id>` shows the start."
+    ),
+    ("hub_refused", "release_review_session"): (
+        "An agent acting as a session of a task starts no review of a release, so that no session orders its own "
+        "review; nothing was started. The user, their local agent or their hosted orchestrator starts it with this "
+        "command."
+    ),
+    ("hub_refused", "release_review_no_grant"): (
+        "You have no live grant to merge this repository into `main` in a workgroup you write in, or not in the one "
+        "named; nothing was started. `agent-platform merge grants --wg <wg_id>` shows the grants; an admin of the "
+        "organization gives one with `agent-platform merge grant-set`. Then run the command again."
+    ),
+    ("hub_refused", "release_review_not_kept"): (
+        "The hub keeps no such release pull request `staging` -> `main` of a listed, coordinated repository in an "
+        "organization of yours; nothing was started. Check `--pull`, `--repo` and `--org`."
+    ),
+    ("hub_refused", "release_review_not_open"): (
+        "The pull request is not open, or the hub does not know its head as the repository's own yet; nothing was "
+        "started. `agent-platform release reviews --pull <n>` shows what the hub keeps."
+    ),
+    ("hub_refused", "release_review_stale_head"): (
+        "The pull request has another head than the one named; nothing was started. Read the state again with "
+        "`agent-platform release reviews --pull <n>` and start the review of the present head."
+    ),
+    ("hub_refused", "release_review_stale_base"): (
+        "The tip of `main`, the range or the earlier review changed between the read and the start; nothing was "
+        "started. Run the command again: it reads the hub's values anew."
+    ),
+    ("hub_refused", "release_review_exists"): (
+        "A review of this type runs at this head or has passed; no second one was started. "
+        "`agent-platform release reviews --pull <n>` shows it. A review that stopped without a result counts as "
+        "unfinished after a quarter of an hour and is then replaced by a new start."
+    ),
+    ("hub_refused", "release_review_records_off"): (
+        "The hub takes no release records, so a review could not record its result; nothing was started. An operator "
+        "of the platform turns the records on."
+    ),
+    ("hub_refused", "release_review_not_offered"): (
+        "The hub offers no start of this review now: it does not know the tip of `main` or the head as the "
+        "repository's own yet, takes no release records, or does not name you the earlier review the new one adds "
+        "to; nothing was sent. `agent-platform release reviews --pull <n>` shows the state; run the command again "
+        "when `can_start` is true."
     ),
     ("hub_refused", "ci_start_session"): (
         "An agent acting as a session of a task starts no checks here; nothing was started. A session runs ended "

@@ -716,7 +716,7 @@ describe('row variants', () => {
     frame(kept);
     expect(item(A)).toHaveAttribute('data-source', 'hub');
     // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
-    frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
+    frame({ ...kept, checked_at: '2026-12-05T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-conflict', 'clean');
     expect(hubReads(t)).toHaveLength(0);
@@ -724,7 +724,7 @@ describe('row variants', () => {
     const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
     expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
     // a newer kept state the hub does not call current is read again in the background, as an unread row is
-    frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
+    frame({ ...kept, state: 'merged', checked_at: '2026-12-05T10:00:00.000Z', current: false });
     await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
   });
@@ -745,7 +745,7 @@ describe('row variants', () => {
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with a newer kept state: merged in the meantime
-    watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
+    watch = { ...kept, state: 'merged', checked_at: '2026-12-05T09:00:00.000Z' };
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
@@ -1453,7 +1453,7 @@ describe('an end the live channel brings to a row held as open', () => {
     }
     const state = () => screen.getByTestId(VIEWS[view]).dataset.state;
     await waitFor(() => expect(state()).toBe('open'));
-    const later = '2026-11-25T09:00:00.000Z';
+    const later = '2026-12-05T09:00:00.000Z';
     return {
       t,
       state,
