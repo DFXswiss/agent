@@ -16,6 +16,15 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_size_bytes` | gauge | - (only with `AGENT_HUB_DATA_VOLUME_DIR`) |
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
+| `agent_hub_blob_store_volume_size_bytes`, `_free_bytes` | gauge | - (the file system of `AGENT_HUB_BLOB_STORE_DIR`) |
+| `agent_hub_blob_store_read_failures_total` | counter | `kind` (reads whose bytes were missing or damaged, ADR-5846) |
+| `agent_hub_blob_store_orphans_set_aside_total`, `_orphans_removed_total` | counter | `kind` (files without a row) |
+| `agent_hub_blob_store_orphan_bytes_removed_total`, `_temporary_removed_total` | counter | `kind` |
+| `agent_hub_blob_store_recalled_total` | counter | `kind` (values set aside that were taken back for their row) |
+| `agent_hub_blob_store_missing`, `_wrong_size` | gauge | `kind` (rows without their bytes, last round of the check) |
+| `agent_hub_blob_store_rows_in_store`, `_bytes_in_store` | gauge | `kind` (from the rows, last round of the check) |
+| `agent_hub_blob_store_rows_in_column`, `_bytes_in_column` | gauge | `kind` (bytes still in the database) |
+| `agent_hub_blob_store_files`, `_file_bytes`, `_orphan_files` | gauge | `kind` (last round of the sweep) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
 | `agent_hub_github_deliveries_refused_total` | counter | `reason` (`intake.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
@@ -215,6 +224,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import delivery, health
+from agent_hub.storage import blobs
 from agent_hub.storage.sizes import Sizes, measure
 from agent_hub.webhooks.store import SKIP_REASONS, Measure
 from agent_hub.webhooks.store import measure as webhook_measure
@@ -439,6 +449,25 @@ def _holds(found: Holds | None) -> list[str]:
     ]
 
 
+def store_lines(directory: Path | None) -> list[str]:
+    """The lines of the hub's store of large bytes (ADR-5846): the size and free bytes of its file system and what the
+    sweep and the check found per kind (`blobs.FIGURES`); none in a process without a store."""
+    if directory is None:
+        return []
+    found, lines = volume(directory), blobs.FIGURES.lines()
+    if found is None:
+        return lines
+    return [
+        "# HELP agent_hub_blob_store_volume_size_bytes Size of the file system that holds the hub's blob store.",
+        "# TYPE agent_hub_blob_store_volume_size_bytes gauge",
+        f"agent_hub_blob_store_volume_size_bytes {found.size}",
+        "# HELP agent_hub_blob_store_volume_free_bytes Free bytes of that file system for an unprivileged writer.",
+        "# TYPE agent_hub_blob_store_volume_free_bytes gauge",
+        f"agent_hub_blob_store_volume_free_bytes {found.free}",
+        *lines,
+    ]
+
+
 def render(
     sizes: Sizes,
     active: int,
@@ -464,6 +493,7 @@ def render(
     passes: Sequence[str] = (),
     decisions: Sequence[str] = (),
     lanes: Sequence[str] = (),
+    store: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
@@ -472,8 +502,8 @@ def render(
     ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
     `agent_hub.outbox.parts`), the led pull requests that stand still (`standstill`,
     `agent_hub.coordinator.standstill`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`), the
-    ages of the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) and the late decisions of starts and accesses
-    (`decisions`) at Unix time `wall`."""
+    ages of the lane jobs' work (`lanes`, `agent_hub.mirror.figures`), the hub's store of large bytes (`store`,
+    `store_lines`) and the late decisions of starts and accesses (`decisions`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -491,6 +521,7 @@ def render(
         "# TYPE agent_hub_database_bytes_per_active_task gauge",
         f"agent_hub_database_bytes_per_active_task {sizes.database // max(active, 1)}",
         *_volume_lines(data),
+        *store,
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *delivery.lines(prompt_waits or {}),
@@ -547,8 +578,10 @@ def write(
     *,
     hooks: frozenset[str] = frozenset(),
     expected: frozenset[str] = frozenset(),
+    store_dir: Path | None = None,
 ) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`, `hooks` the
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`, `store_dir`
+    `AGENT_HUB_BLOB_STORE_DIR`, `hooks` the
     webhooks the ledger compares now and `expected` those it should compare (`agent_hub.deliveryledger.ledger`
     `current_hooks`, `expected_hooks`). The longest
     durations of requests and statements are those since the copy behind the file written before: the copy taken here
@@ -579,6 +612,7 @@ def write(
             wall,
             webhook_measure(connection, now),
             data=volume(data_dir),
+            store=store_lines(store_dir),
             start_failures=health.failures(connection, now),
             prompt_waits=delivery.STATE.worst(now),
             operations_waiting=waiting.lines(waiting.by_device(connection, now)),

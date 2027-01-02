@@ -12,6 +12,10 @@
 - `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task and the data
   volume's size and free bytes for the host's node_exporter (`agent_hub.storage.textfile`), only while
   `AGENT_HUB_TEXTFILE_DIR` is set.
+- `storage.blob_sweep` and `storage.blob_check` (every minute; ADR-5846, `agent_hub.storage.blob_check`): one bounded
+  pass per kind of the hub's store of large bytes. The sweep sets files aside that no row names and removes them a day
+  later; the check reports rows whose bytes are missing. Both do nothing in a process without a store
+  (`AGENT_HUB_BLOB_STORE_DIR`); their positions live in the process (`_SWEEPS`, `_CHECKS`).
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from datetime import timedelta
 from typing import Any
 
 from agent_hub.jobs import Job
-from agent_hub.storage import archive, contexts, expired, textfile
+from agent_hub.storage import archive, blob_check, blobs, contexts, expired, textfile
 from agent_hub.storage.counts import Pruned
 
 LOG = logging.getLogger("agent_hub.storage")
@@ -31,6 +35,9 @@ RETENTION_BATCH = 500
 ARCHIVE_INTERVAL_SECONDS = 600.0
 EVENT_INTERVAL_SECONDS = 60.0
 TEXTFILE_INTERVAL_SECONDS = 60.0
+BLOB_INTERVAL_SECONDS = 60.0
+_SWEEPS: dict[str, blob_check.Sweep] = {}
+_CHECKS: dict[str, blob_check.Check] = {}
 
 
 def context_retention(context: Any) -> Pruned:
@@ -70,9 +77,39 @@ def write_textfile(context: Any) -> bool:
     hooks, expected = ledger.current_hooks(context.config), ledger.expected_hooks(context.config)
     with context.pool.connection() as connection:
         textfile.write(
-            connection, directory, time.time(), context.config.data_volume_dir, hooks=hooks, expected=expected
+            connection,
+            directory,
+            time.time(),
+            context.config.data_volume_dir,
+            hooks=hooks,
+            expected=expected,
+            store_dir=context.config.blob_store_dir,
         )
     return True
+
+
+def blob_sweep(context: Any) -> int:
+    """One pass of `storage.blob_sweep` per kind (module docstring); the names it judged."""
+    root = context.config.blob_store_dir
+    if root is None:
+        return 0
+    store, now = blobs.DirectoryStore(root), time.time()
+    return sum(
+        blob_check.sweep(context.pool, store, kind, _SWEEPS.setdefault(kind.name, blob_check.Sweep()), now)
+        for kind in blobs.KINDS.values()
+    )
+
+
+def check_blobs(context: Any) -> int:
+    """One pass of `storage.blob_check` per kind (module docstring); the rows it read."""
+    root = context.config.blob_store_dir
+    if root is None:
+        return 0
+    store = blobs.DirectoryStore(root)
+    return sum(
+        blob_check.check(context.pool, store, kind, _CHECKS.setdefault(kind.name, blob_check.Check()))
+        for kind in blobs.KINDS.values()
+    )
 
 
 JOBS = (
@@ -80,4 +117,6 @@ JOBS = (
     Job("storage.context_archive", ARCHIVE_INTERVAL_SECONDS, context_archive, initial_delay_seconds=180.0),
     Job("storage.event_retention", EVENT_INTERVAL_SECONDS, event_retention, initial_delay_seconds=90.0),
     Job("storage.textfile", TEXTFILE_INTERVAL_SECONDS, write_textfile, initial_delay_seconds=30.0),
+    Job("storage.blob_sweep", BLOB_INTERVAL_SECONDS, blob_sweep, initial_delay_seconds=150.0),
+    Job("storage.blob_check", BLOB_INTERVAL_SECONDS, check_blobs, initial_delay_seconds=45.0),
 )
