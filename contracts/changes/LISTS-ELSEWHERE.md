@@ -10,7 +10,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 
 ## Hub
 - The numbers and the total are stored per person, situation and organization (KONZEPT E-101, migration `20270102011540_attention_org_total`) and counted by the job `attention.organizations` after the commit of every change.
-- `of=done` is counted while the hub answers: its day begins at the local midnight of the browser, which the hub does not know before (KONZEPT part D).
+- `of=done` is counted while the hub answers, an open deviation from KONZEPT E-101 (part D): its day begins at the local midnight of the browser, which the hub does not store.
 - The order is the newest organization first; there is none by name, which the hub holds only sealed.
 - A malformed or missing parameter is `400 request_invalid` with its pointer.
 - The migration `20270101060020_list_totals_lock_order` takes the locks of this release's migrations together, before the first of them holds one.

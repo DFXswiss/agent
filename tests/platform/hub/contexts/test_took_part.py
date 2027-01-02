@@ -253,8 +253,8 @@ def test_only_several_places_with_more_tasks_than_are_merged_give_no_number(
     ops: Ops,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """KONZEPT E-101: the number of one place is stored, however large it is; that of several is the exception. Red on
-    the state before, which counted the tasks of one place too and gave up behind the bound."""
+    """KONZEPT E-101: the number of one place is stored, however large it is; that of several is an open deviation.
+    Red on the state before, which counted the tasks of one place too and gave up behind the bound."""
     monkeypatch.setattr(took_part, "PARTS_MAX", 3)
     tasks = []
     for minute in range(5):

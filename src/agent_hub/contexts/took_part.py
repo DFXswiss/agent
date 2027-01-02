@@ -3,8 +3,8 @@
 `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement` with `before` or `limit`; without
 them both answer as before (`agent_hub.contexts.involvement`, `agent_hub.contexts.who`).
 
-A pull request has a tag under each key epoch of a workgroup, and the hub cannot read which tags belong together
-(04-crypto.md section 4.11). So the list is that of all places one request names: a task that took part under several
+A pull request has a tag under each key epoch of a workgroup, and the hub cannot see from the tags which belong together
+(`agent_hub.contexts.same`). So the list is that of all places one request names: a task that took part under several
 epochs is one entry and counts once, which no sum of the answers of single tags could say.
 
 - **Order:** the time a task last took part (its newest involvement row, or its link), newest first, then its ID. A
@@ -16,11 +16,11 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   with that time, `hub.pr_part_total` the number of them, both kept by the triggers of the rows and the links at the
   commit of every change. Of one place, or when only one of the named places has tasks, a page is a range of the index
   `pr_task_part_order` in either direction, and `total` the stored number, however large it is.
-- **Several places with tasks** are the documented exception to E-101 (KONZEPT part D): only the request says which tags
-  are one pull request, which the hub must not learn (04-crypto.md section 4.11), so no stored number could count a task
-  under two of them once. The stored parts of these places are merged while the request is answered, in their stored
-  order and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the list holds the tasks of the
-  parts that were read, the first ones of its order.
+- **Several places with tasks** are an open deviation from E-101 (KONZEPT part D): devices and clients already name tags
+  that are one pull request (`agent_hub.contexts.same`), but no order and number per pull request is stored from that
+  yet. The stored parts of these places are merged while the request is answered, in their stored order and at most
+  `PARTS_MAX` of them. With more, `total` is null, never a number, and the list holds the tasks of the parts that were
+  read, the first ones of its order.
 - **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
   changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of

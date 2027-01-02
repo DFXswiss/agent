@@ -24,10 +24,10 @@ own mark for the next step. `LOCK` lets one process count at a time.
 - A pass that fails or finds another process counting looks again after `AGAIN_SECONDS`. `NET_SECONDS` is only the
   safety net: marks that a pass finds with no wake are logged as a defect of the event path (`LOST`).
 
-**Finished today** (`of=done`) is counted while the hub answers, the documented exception to E-101 (KONZEPT part D):
-its day begins at the local midnight of the browser that asks, which the hub does not know before, so no stored number
-could be the one the page shows. The count is that of `closed_since` of the summary, so the tile and this list agree,
-and it reads the closed tasks of at most `DONE_MAX`."""
+**Finished today** (`of=done`) is counted while the hub answers, an open deviation from E-101 (KONZEPT part D): its day
+begins at the local midnight of the browser that asks, which the hub does not store. The count is that
+of `closed_since` of the summary, so the tile and this list agree, and it reads the closed tasks of at most
+`DONE_MAX`."""
 
 from __future__ import annotations
 

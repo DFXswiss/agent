@@ -1570,7 +1570,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/me/attention/organizations` **(new, LISTS-ELSEWHERE)**
   - Right: user (active memberships and readable workgroups only)
   - Request → Response: `?of=&without=&since=&before=&limit=` → `{rows:[{org_id,tasks}],total,next_before}`: the caller's organizations other than `without` with at least one task of `of`, each with their number, newest organization first as in `GET /v1/me`; `limit` default 10, max 10;
-    `of` (required) is a situation of the open tasks (the names behind `open_` of the summary, such as `answer` or `no_agent`), `open` for all open tasks (`open_total`), or `done` for the closed ones since `since` (`closed_since`); `without` (required) is the organization the page shows itself;
+    `of` (required) is a situation of the open tasks (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `unknown`, `pending` or `working`), `open` for all open tasks (`open_total`), or `done` for the closed ones since `since` (`closed_since`); `without` (required) is the organization the page shows itself;
     `total` is how many organizations these are, the same on every page, and null while the hub has not counted them or for a `without` the caller is no member of.
     The numbers and the total are stored and counted outside the request after every change (KONZEPT E-101, job `attention.organizations`), and the frame `attention_orgs` (§5) tells the person's open pages;
     only those of `of=done` are counted while the hub answers, because its day begins at the browser's local midnight: `since` is allowed only there, at most two days back (else `400 request_invalid` at `/since`), default the last 24 h.

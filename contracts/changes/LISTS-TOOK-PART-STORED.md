@@ -9,7 +9,7 @@ Change of the values, not of the form, of `GET /v1/workgroups/{wg}/pr-involvemen
 
 ## Hub
 - One row per tag and task with the time it last took part, and one number per tag, both written by the triggers of the involvement rows and the links at the commit of a change (KONZEPT E-101, migration `20270102011538_pr_task_part`).
-- Merging several tags stays a documented exception (KONZEPT part D): only the request says which tags are one pull request, which the hub must not learn.
+- Merging several tags while the hub answers is an open deviation from KONZEPT E-101 (part D): devices already name tags that are one pull request, but no order and number per pull request is stored from that yet.
 
 ## Compatibility
 - No field, parameter or error changes.
