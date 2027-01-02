@@ -7,10 +7,16 @@
   ],
   "indexes": ["(person_id) WHERE (org_id IS NULL)"],
   "writer": ["SELECT", "DELETE"],
+  "triggers": [
+    ["attention_org_due_done", "A", ["row", "insert"], "attention_org_done_mark"]
+  ],
   "notes": {
     "writer": [
       "only the owner's trigger function inserts a mark, and the job attention.organizations removes it with its count",
       "(KONZEPT E-101, migration 20270102011540_attention_org_total)"
+    ],
+    "triggers": [
+      "a mark that moves a closed task or a right is a mark of the finished tasks too (migration 20270102100020_attention_org_done)"
     ]
   }
 }

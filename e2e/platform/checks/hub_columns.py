@@ -524,6 +524,7 @@ attention_org_total: attention | person_id:uuid of:code org_id:uuid tasks:number
 attention_org_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
 attention_org_day: attention | person_id:uuid since:time asked_at:time counted:flag
 attention_org_done: attention | person_id:uuid since:time org_id:uuid tasks:number others:number
+attention_org_done_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code

@@ -1543,6 +1543,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the tasks closed since such a start per person and organization, counted from task_attention, org_member"
             " and wg_access by the job attention.organizations (20270102100020_attention_org_done)",
         ),
+        "attention_org_done_due": (
+            "3c",
+            "the marks of these numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102100020_attention_org_done)",
+        ),
         "pr_task_part": (
             "3c",
             "the tasks that took part in a pull request with their newest time, written by the triggers of"

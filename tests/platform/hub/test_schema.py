@@ -399,8 +399,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # which totals of the releases a change moves (KONZEPT E-101, migration 20270101203000_release_total)
             ("release_total_mark",),
             # which numbers of the organizations of a person a change moves (KONZEPT E-101, migration
-            # 20270102011540_attention_org_total)
+            # 20270102011540_attention_org_total; its finished ones, migration 20270102100020_attention_org_done)
             ("attention_org_mark",),
+            ("attention_org_done_mark",),
             # the tasks that took part in a pull request and their number (KONZEPT E-101, migration
             # 20270102011538_pr_task_part)
             ("pr_task_part_keep",),
@@ -914,6 +915,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
         "attention_org_mark",  # migration 20270102011540_attention_org_total
+        "attention_org_done_mark",  # migration 20270102100020_attention_org_done
         "pr_task_part_keep",  # migration 20270102011538_pr_task_part
         "pr_same_settle",  # migration 20270102100010_pr_same_part
         "pr_same_keep",

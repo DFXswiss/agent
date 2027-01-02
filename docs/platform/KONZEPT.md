@@ -5773,6 +5773,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
+    The number of finished tasks of the other organizations ("Finished today", `of=done` of `GET /v1/me/attention/organizations`) does not lie in the database before the first request with a start of the day: the day begins at the local midnight of the browser, which the hub learns only from the request.
+    The first request of a person with a start stores it and answers no number; the job `attention.organizations` counts it once outside the request, the frame `attention_orgs` brings it, and every later request reads the stored number.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-101](#e-101) The former pull request pages while `pulls_one_page` is off
   - Gebauter Stand heute: The pages that stand only while the feature is off still compute in the client, because the hub stores no order, filter or total for the reads they use ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 15):

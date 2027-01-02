@@ -170,16 +170,19 @@ def assert_releases_marked(target: HubDatabase) -> None:
 
 def assert_organizations_marked(target: HubDatabase) -> None:
     """The triggers of the restored tables mark every restored member, so the job `attention.organizations` counts all
-    their organizations (migration `20270102011540_attention_org_total`)."""
+    their organizations (migration `20270102011540_attention_org_total`), also their finished tasks (migration
+    `20270102100020_attention_org_done`)."""
     with target.admin() as connection:
         marks = connection.execute("SELECT person_id FROM hub.attention_org_due").fetchall()
+        done = connection.execute("SELECT person_id FROM hub.attention_org_done_due").fetchall()
         members = connection.execute(
             "SELECT principal_id FROM hub.org_member WHERE removed_seq IS NULL AND role IN ('admin', 'member')"
         ).fetchall()
-    assert set() != set(members) <= set(marks)
+    assert set() != set(members) <= set(marks) & set(done)
 
 
 MARKED_EXCLUDED = {
+    "attention_org_done_due": assert_organizations_marked,
     "attention_org_due": assert_organizations_marked,
     "list_total_due": assert_lists_marked,
     "release_total_due": assert_releases_marked,

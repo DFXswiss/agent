@@ -97,6 +97,7 @@ NOT_PROJECTED = frozenset(
         "alert_state",
         "attention_org_day",
         "attention_org_done",
+        "attention_org_done_due",
         "attention_org_due",
         "attention_org_total",
         "audit_count_closed",
@@ -180,8 +181,8 @@ Nor are those of the releases `release_total` and their marks `release_total_due
 `release.totals`, migration `20270101203000_release_total`).
 Nor are the numbers of the organizations `attention_org_total` and their marks `attention_org_due`, for the same reason
 (the job `attention.organizations`, migration `20270102011540_attention_org_total`), nor the starts of a day a person's
-browsers named `attention_org_day` and their numbers `attention_org_done` (the same job, migration
-`20270102100020_attention_org_done`).
+browsers named `attention_org_day`, their numbers `attention_org_done` and the marks of these `attention_org_done_due`
+(the same job, migration `20270102100020_attention_org_done`).
 Nor are the tasks that took part in a pull request `pr_task_part` and their number `pr_part_total`: the triggers of
 `pr_involvement` and `pr_link` keep them as their owner (migration `20270102011538_pr_task_part`), and no rebuilder
 writes the two. The same holds for the tags devices named as one pull request `pr_same_tag` and the tasks and the number

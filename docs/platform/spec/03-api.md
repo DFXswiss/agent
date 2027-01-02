@@ -1579,8 +1579,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `total` is how many organizations these are, the same on every page, and null while the hub has not counted them or for a `without` the caller is no member of.
     From a change of the caller's memberships or accesses until the hub counted it, `rows` is empty and `total` null.
     The numbers and the total are stored and counted outside the request after every change (KONZEPT E-101, job `attention.organizations`), and the frame `attention_orgs` (§5) tells the person's open pages;
-    `since` is allowed only with `of=done`, at most two days back (else `400 request_invalid` at `/since`), default the full hour 24 h ago: the browser names its local midnight.
-    The first request with a start answers an empty `rows` and `total` null and has the hub count it; the frame follows with the count, and from then on the numbers of this start are kept like the others.
+    `since` is allowed only with `of=done`, at most two days back and, for a clock that is ahead, at most one hour after now (else `400 request_invalid` at `/since`), default the full hour 24 h ago: the browser names its local midnight, which the hub learns only from the request.
+    So the numbers of a start do not lie in the database before the first request with it (KONZEPT part D, E-101): that request answers an empty `rows` and `total` null and has the hub count the start once outside the request;
+    the frame follows with the count, and every later request reads the stored numbers, which are kept like the others.
     Read log `read.me.attention.organizations`
 - Endpoint: `GET /v1/me/open-steps` **(new, ADR-2911)**
   - Right: user (rows of readable workgroups only)

@@ -1473,6 +1473,10 @@ EXCLUDED: Mapping[str, str] = {
         "the tasks closed since such a start per person and organization (same migration), derived from the records,"
         " the memberships and the accesses: the job attention.organizations counts them once the start is named again"
     ),
+    "attention_org_done_due": (
+        "the persons and workgroups whose numbers since such a start wait for that job (same migration): a restore's"
+        " triggers mark them"
+    ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
     ),

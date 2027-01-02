@@ -32,13 +32,19 @@ change stores meanwhile; rows, total and mark are read in one statement, so of o
   `SPACING_SECONDS`: that process may have read its marks before the one this pass came for. `NET_SECONDS` is only the
   safety net: marks that a pass finds with no wake are logged as a defect of the event path (`LOST`).
 
-**Finished today** (`of=done`, migration `20270102100020_attention_org_done`) is stored like the other numbers, in
-`hub.attention_org_done`, per start of the day: its day begins at the local midnight of the browser that asks.
-`hub.attention_org_day` holds the starts a person's browsers named. A request with a start that is not there stores it,
-wakes the job with its commit and answers no row and no total; the job counts the start and tells the person. Every
-mark that moves a closed task or a right counts the starts it concerns again. The count is that of `closed_since` of the
-summary, so the tile and this list agree. A start is at most `DONE_MAX` old, and a person has at most `DAYS_KEPT`, the
-ones named last: the job removes the others."""
+**Finished today** (`of=done`, migration `20270102100020_attention_org_done`) is stored per start of the day, in
+`hub.attention_org_done`: its day begins at the local midnight of the browser that asks, which the hub learns only from
+the request. `hub.attention_org_day` holds the starts a person's browsers named. The first request with a start stores
+it, wakes the job with its commit and answers no row and no total; the job counts the start once, outside the request,
+and tells the person, and every later request reads the stored number. That first count is what remains open of E-101
+(KONZEPT, part D). The count is that of `closed_since` of the summary, so the tile and this list agree. A start is at
+most `DONE_MAX` old and at most `DONE_AHEAD` ahead, for a browser whose clock is, and a person has at most `DAYS_KEPT`
+counted ones, those named last: the job removes the others.
+
+Its marks are its own, `hub.attention_org_done_due`: a trigger copies each mark that moves a closed task or a right. The
+hub code before that migration runs beside this one during a rollout and removes the marks it counted, without these
+numbers. So `_days` reads and settles only this queue and the open numbers only the other one, and a page waits for the
+person's mark in the queue of its numbers."""
 
 from __future__ import annotations
 
@@ -75,7 +81,7 @@ LOST = "attention.organizations: the timed pass found %d mark(s), no event woke 
 LOCK = 742182206
 """The advisory lock of the counting process (transaction-scoped, tried and never waited for)."""
 MARKS_MAX = 1000
-"""The marks one step reads and removes."""
+"""The marks one step reads and removes of each queue."""
 ORGS_MAX = 20
 """The organizations one statement counts, so that every statement stays within its maximum (ADR-1191)."""
 OPEN = "open"
@@ -86,6 +92,8 @@ LISTED = (*COUNTED, DONE)
 PAGE_MAX = 10
 DONE_MAX = timedelta(days=2)
 """How far back "Finished today" reaches at most: a local day began at most a day and its change of the clock ago."""
+DONE_AHEAD = timedelta(hours=1)
+"""How far ahead of the hub's clock a start may be: a day began already, but the browser's clock may be ahead."""
 DAYS_KEPT = 8
 """The starts of a day a person has at most: one or two for each time zone their browsers stand in."""
 DAYS_MAX = 20
@@ -96,7 +104,12 @@ SORTS = (NEWEST, MOST)
 TASKS_MOST = 2**31 - 1
 """The largest number of tasks a row holds."""
 _MEMBER: LiteralString = " AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
-_MARKS: LiteralString = "SELECT id, person_id, org_id, closed_wg FROM hub.attention_org_due ORDER BY id LIMIT %s"
+_MARKS: LiteralString = "SELECT id, person_id, org_id FROM hub.attention_org_due ORDER BY id LIMIT %s"
+_DONE_MARKS: LiteralString = (
+    "SELECT id, person_id, org_id, closed_wg FROM hub.attention_org_done_due ORDER BY id LIMIT %s"
+)
+_SETTLED: LiteralString = "DELETE FROM hub.attention_org_due WHERE id = ANY(%s::bigint[])"
+_DONE_SETTLED: LiteralString = "DELETE FROM hub.attention_org_done_due WHERE id = ANY(%s::bigint[])"
 _ORGS: LiteralString = (
     "SELECT m.org_id FROM hub.org_member m WHERE (%(all)s OR m.principal_id = ANY(%(persons)s::uuid[]))"
     + _MEMBER
@@ -151,16 +164,15 @@ _OTHERS: LiteralString = (
     " WHERE t.person_id = k.person_id AND t.of = k.of AND t.org_id = k.org_id AND t.others <> k.others"
 )
 """How many other organizations of the persons have tasks, from the numbers just stored."""
-_WAITS: LiteralString = (
-    "EXISTS (SELECT 1 FROM hub.attention_org_due d WHERE d.org_id IS NULL"
-    " AND (d.person_id = %(person)s OR d.person_id IS NULL))"
-)
-"""The rights of the person changed and no count holds the change yet, or everybody waits for the first count."""
+_WAITS: LiteralString = " d WHERE d.org_id IS NULL AND (d.person_id = %(person)s OR d.person_id IS NULL))"
+"""The marks of a queue for the person or for everybody: the rights of the person changed and no count of its numbers
+holds the change yet, or everybody waits for the first count."""
 _WAITING: LiteralString = (
-    "SELECT DISTINCT person_id FROM hub.attention_org_due WHERE org_id IS NULL AND person_id IS NOT NULL"
+    "SELECT person_id FROM hub.attention_org_due WHERE org_id IS NULL AND person_id IS NOT NULL"
+    " UNION SELECT person_id FROM hub.attention_org_done_due WHERE org_id IS NULL AND person_id IS NOT NULL"
 )
-"""The persons whose rights changed since the marks of a step were read. The step tells them nothing: it may have read
-their accesses before the change and the tasks after it. The step that counts their mark tells them."""
+"""The persons whose rights changed since the marks of a step were read, of either queue. The step tells them nothing:
+it may have read their accesses before the change and the tasks after it. The step that counts their mark tells them."""
 _ORDERS: dict[str, tuple[LiteralString, LiteralString, LiteralString]] = {
     NEWEST: ("(o.created_at, o.id) < (%(at)s, %(id)s::uuid)", "", ""),
     MOST: (
@@ -177,13 +189,18 @@ _DAY: LiteralString = (
 )
 
 
-def _paged(table: LiteralString, key: LiteralString, start: LiteralString, sort: str) -> LiteralString:
-    """A page of the stored rows of `table` and the stored total, of one snapshot (module docstring, "No number outlives
-    a right"), with whether the start of the day asked for is stored (`known`)."""
+def _paged(
+    table: LiteralString, queue: LiteralString, key: LiteralString, start: LiteralString, sort: str
+) -> LiteralString:
+    """A page of the stored rows of `table`, whose marks stand in `queue`, and the stored total, of one snapshot (module
+    docstring, "No number outlives a right"), with whether the start of the day asked for is stored (`known`)."""
     behind, first, listed = _ORDERS[sort]
     return (
         "WITH start AS MATERIALIZED (" + start + "),"
-        " waits AS MATERIALIZED (SELECT NOT s.counted OR " + _WAITS + " AS yes, s.known FROM start s),"
+        " waits AS MATERIALIZED (SELECT NOT s.counted OR EXISTS (SELECT 1 FROM "
+        + queue
+        + _WAITS
+        + " AS yes, s.known FROM start s),"
         " page AS (SELECT o.id, o.created_at, t.tasks FROM " + table + " t JOIN hub.org o ON o.id = t.org_id"
         " JOIN hub.org_member m ON m.org_id = t.org_id AND m.principal_id = t.person_id"
         + _MEMBER
@@ -199,8 +216,13 @@ def _paged(table: LiteralString, key: LiteralString, start: LiteralString, sort:
     )
 
 
-_PAGES = {sort: _paged("hub.attention_org_total", "t.of = %(of)s", _KNOWN, sort) for sort in SORTS}
-_DONE_PAGES = {sort: _paged("hub.attention_org_done", "t.since = %(since)s", _DAY, sort) for sort in SORTS}
+_PAGES = {
+    sort: _paged("hub.attention_org_total", "hub.attention_org_due", "t.of = %(of)s", _KNOWN, sort) for sort in SORTS
+}
+_DONE_PAGES = {
+    sort: _paged("hub.attention_org_done", "hub.attention_org_done_due", "t.since = %(since)s", _DAY, sort)
+    for sort in SORTS
+}
 _ASK: LiteralString = (
     "INSERT INTO hub.attention_org_day (person_id, since, asked_at) VALUES (%s, %s, clock_timestamp())"
     " ON CONFLICT (person_id, since) DO NOTHING"
@@ -290,11 +312,22 @@ _PASSES = _Passes()
 
 @dataclass
 class Counted:
-    """What one step did: the marks it settled, the starts of a day it counted first and the persons it told."""
+    """What one step did: the marks it settled of the open numbers and of "Finished today", the starts of a day it
+    counted first and the persons it told."""
 
     marks: int = 0
+    done_marks: int = 0
     starts: int = 0
     persons: set[UUID] = field(default_factory=set)
+
+    @property
+    def settled(self) -> int:
+        return self.marks + self.done_marks + self.starts
+
+    @property
+    def full(self) -> bool:
+        """It read as much as a step may of one of them, so there may be more."""
+        return self.marks >= MARKS_MAX or self.done_marks >= MARKS_MAX or self.starts >= DAYS_MAX
 
 
 def _numbers(
@@ -351,25 +384,51 @@ def _count_days(connection: Connection, starts: Sequence[Start], orgs: list[UUID
     return moved
 
 
-def _days(
-    connection: Connection, fresh: list[Start], persons: list[UUID] | None, closed: dict[UUID, set[UUID]]
-) -> set[UUID]:
-    """Count the starts nobody counted yet (`fresh`), those of `persons` (None: of everybody), whose rights changed, and
-    those of the readers of the workgroups `closed`, by organization; the persons to tell."""
-    everybody = persons is None
-    righted = connection.execute(_DAYS, (everybody, persons or [])).fetchall() if everybody or persons else []
+Mark = tuple[int, UUID | None, UUID | None, UUID | None]
+
+
+def _days(connection: Connection, now: datetime, fresh: list[Start], marks: list[Mark]) -> set[UUID]:
+    """Count the starts nobody counted yet (`fresh`), those of the persons whose rights changed, or of everybody, and
+    those of the readers of the workgroups whose closed tasks moved, and settle their `marks`; the persons to tell."""
+    persons = sorted({person for _id, person, _org, _closed in marks if person is not None})
+    everybody = any(person is None and org is None for _id, person, org, _closed in marks)
+    closed = [(org, wg) for _id, _person, org, wg in marks if org is not None and wg is not None]
+    righted = connection.execute(_DAYS, (everybody, persons)).fetchall() if everybody or persons else []
     whole = [*fresh, *((row[0], row[1]) for row in righted)]
     told = _count_days(connection, whole, None) | {person for person, _since in fresh}
-    wgs = sorted({wg for of_org in closed.values() for wg in of_org})
-    if wgs and not everybody:
+    if closed and not everybody:
+        wgs = sorted({wg for _org, wg in closed})
         reading = [(row[0], row[1]) for row in connection.execute(_DAYS_READING, (wgs,)).fetchall()]
         done = set(whole)
-        told |= _count_days(connection, [start for start in reading if start not in done], sorted(closed))
+        part = [start for start in reading if start not in done]
+        told |= _count_days(connection, part, sorted({org for org, _wg in closed}))
     if fresh:
+        # a start named since the step began may be one too many, and only an uncounted start says so
+        connection.execute(_FORGET, (now - DONE_MAX, DAYS_KEPT))
         connection.execute(
             _DAY_COUNTED, {"persons": [person for person, _ in fresh], "sinces": [since for _, since in fresh]}
         )
-    return told
+    if marks:
+        connection.execute(_DONE_SETTLED, ([mark[0] for mark in marks],))
+    return told.union(persons)
+
+
+def _open(connection: Connection, marks: list[tuple[int, UUID | None, UUID | None]]) -> set[UUID]:
+    """Count the open tasks of the organizations the `marks` name, and settle these; the persons to tell."""
+    persons = sorted({person for _id, person, _org in marks if person is not None})
+    everybody = any(person is None and org is None for _id, person, org in marks)
+    orgs = {org for _id, _person, org in marks if org is not None}
+    if persons or everybody:
+        orgs |= {row[0] for row in connection.execute(_ORGS, {"all": everybody, "persons": persons})}
+    moved: set[UUID] = set()
+    ordered = sorted(orgs)
+    for start in range(0, len(ordered), ORGS_MAX):
+        moved |= _count(connection, ordered[start : start + ORGS_MAX])
+    if moved:
+        connection.execute(_OTHERS, (sorted(moved),))
+    if marks:
+        connection.execute(_SETTLED, ([mark[0] for mark in marks],))
+    return moved.union(persons)
 
 
 def step(connection: Connection, now: datetime) -> Counted | None:
@@ -381,30 +440,15 @@ def step(connection: Connection, now: datetime) -> Counted | None:
     if not locked[0]:
         return None
     connection.execute(_FORGET, (now - DONE_MAX, DAYS_KEPT))
-    marks = connection.execute(_MARKS, (MARKS_MAX,)).fetchall()
+    marks = [(row[0], row[1], row[2]) for row in connection.execute(_MARKS, (MARKS_MAX,)).fetchall()]
+    done = [(row[0], row[1], row[2], row[3]) for row in connection.execute(_DONE_MARKS, (MARKS_MAX,)).fetchall()]
     fresh = [(row[0], row[1]) for row in connection.execute(_FRESH, (DAYS_MAX,)).fetchall()]
-    if not marks and not fresh:
+    if not marks and not done and not fresh:
         return Counted()
     # compiling a statement over many rows would take longer than running it (ADR-1191)
     connection.execute("SET LOCAL jit = off")
-    persons = sorted({person for _id, person, _org, _closed in marks if person is not None})
-    everybody = any(person is None and org is None for _id, person, org, _closed in marks)
-    orgs = {org for _id, _person, org, _closed in marks if org is not None}
-    if persons or everybody:
-        orgs |= {row[0] for row in connection.execute(_ORGS, {"all": everybody, "persons": persons})}
-    closed: dict[UUID, set[UUID]] = {}
-    for _id, _person, org, wg in marks:
-        if wg is not None:
-            closed.setdefault(org, set()).add(wg)
-    moved: set[UUID] = set()
-    ordered = sorted(orgs)
-    for start in range(0, len(ordered), ORGS_MAX):
-        moved |= _count(connection, ordered[start : start + ORGS_MAX])
-    if moved:
-        connection.execute(_OTHERS, (sorted(moved),))
-    counted = Counted(len(marks), len(fresh), {*persons, *moved})
-    counted.persons |= _days(connection, fresh, None if everybody else persons, closed)
-    connection.execute("DELETE FROM hub.attention_org_due WHERE id = ANY(%s::bigint[])", ([row[0] for row in marks],))
+    counted = Counted(len(marks), len(done), len(fresh))
+    counted.persons = _open(connection, marks) | _days(connection, now, fresh, done)
     counted.persons -= {row[0] for row in connection.execute(_WAITING)}
     if counted.persons:
         # a commit that notifies holds the server's one lock of these commits until it ends (ADR-1191): it waits for no
@@ -417,7 +461,7 @@ def step(connection: Connection, now: datetime) -> Counted | None:
 
 def drain(context: Any) -> int:
     """One pass of the job: count every marked organization and every new start of a day, and tell the open pages of the
-    persons it moved (module docstring); the number of marks and starts it settled."""
+    persons it moved (module docstring); the number of marks of both queues and starts it settled."""
     timed = _PASSES.begin()
     next_pass(JOB, AGAIN_SECONDS)  # holds only for a pass that does not come through: the last call of a pass counts
     settled = 0
@@ -427,8 +471,8 @@ def drain(context: Any) -> int:
         if counted is None:
             next_pass(JOB, SPACING_SECONDS)
             return settled
-        settled += counted.marks + counted.starts
-        if counted.marks < MARKS_MAX and counted.starts < DAYS_MAX:
+        settled += counted.settled
+        if not counted.full:
             break
     next_pass(JOB, NET_SECONDS)
     _PASSES.ended(settled if timed else 0)
@@ -493,15 +537,15 @@ def asked(
     now: datetime,
 ) -> Asked:
     """The parameters of a request; `400 request_invalid` with the pointer of a malformed or missing one, and of `since`
-    where it stands beside another situation or reaches back further than `DONE_MAX`. Without it the day begins at the
-    full hour a day ago, a start that stays one for an hour."""
+    where it stands beside another situation, reaches back further than `DONE_MAX` or lies more than `DONE_AHEAD` ahead.
+    Without it the day begins at the full hour a day ago, a start that stays one for an hour."""
     if of not in LISTED:
         raise _invalid("of")
     try:
         left_out = _uuid(without or "")
     except ValueError:
         raise _invalid("without") from None
-    if since is not None and (of != DONE or since < now - DONE_MAX):
+    if since is not None and (of != DONE or not now - DONE_MAX <= since <= now + DONE_AHEAD):
         raise _invalid("since")
     if limit is not None and limit not in {str(number) for number in range(1, PAGE_MAX + 1)}:
         raise _invalid("limit")

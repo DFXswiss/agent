@@ -11,7 +11,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 ## Hub
 - The numbers and the total are stored per person, situation and organization (KONZEPT E-101, migration `20270102011540_attention_org_total`) and counted by the job `attention.organizations` after the commit of every change.
 - After a change of the person's memberships or accesses `rows` is empty and `total` null until the job counted it.
-- `of=done` was counted while the hub answered until [LISTS-FOLLOW-UP](LISTS-FOLLOW-UP.md), which stores it like the others.
+- `of=done` was counted while the hub answered until [LISTS-FOLLOW-UP](LISTS-FOLLOW-UP.md), which stores it per start of the day, from the first request with this start on.
 - The order is the newest organization first, since LISTS-FOLLOW-UP also the most tasks first; there is none by name, which the hub holds only sealed.
 - A malformed or missing parameter is `400 request_invalid` with its pointer.
 - The migration `20270101060010_list_totals_lock_order` takes the locks of this release's migrations together, before the first of them holds one.

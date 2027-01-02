@@ -3,7 +3,7 @@
 numbers, that the job counts them and tells the persons, that no count hides a later change
 (`agent_hub.attention.organizations`), and that a commit reaches the open page within a second (CONTRIBUTING E-105),
 also when the process that counted it ends with its commit. The starts of a day are stored and counted in the same way
-(migration `20270102100020_attention_org_done`).
+(migration `20270102100020_attention_org_done`), with marks the hub code before it does not remove.
 
 Red on the old state: the hub knew no such route and no such table; then it counted the closed tasks while it answered,
 knew no order by the number, and sent the frame only after the commit of the count."""
@@ -35,6 +35,7 @@ from tests.platform.hub.orgs.support import Actor, new_id
 
 STEM = "20270102011540_attention_org_total"
 PATH = "/v1/me/attention/organizations"
+DONE_DUE = "attention_org_done_due"
 KEPT = "SELECT person_id, of, org_id, tasks, others FROM hub.attention_org_total ORDER BY 1, 2, 3"
 FIELD = {**{name: f"open_{name}" for name in SITUATIONS}, "open": "open_total", "done": "closed_since"}
 
@@ -70,9 +71,31 @@ def starts(situation: Situation, actor: Actor) -> list[tuple[datetime, bool]]:
     return [(since, counted) for since, counted in situation.desk.rows(query, actor.id)]
 
 
-def marks(situation: Situation) -> set[tuple[str | None, str | None, str | None]]:
-    rows = situation.desk.rows("SELECT person_id::text, org_id::text, closed_wg::text FROM hub.attention_org_due")
+Mark = tuple[str | None, str | None, str | None]
+
+
+def marks(situation: Situation, queue: str = "attention_org_due") -> set[Mark]:
+    rows = situation.desk.rows(f"SELECT person_id::text, org_id::text, closed_wg::text FROM hub.{queue}")
     return {(person, org, closed_wg) for person, org, closed_wg in rows}
+
+
+def of_done(found: set[Mark]) -> set[Mark]:
+    """The marks that move a closed task or a right, so "Finished today" too."""
+    return {(person, org, closed_wg) for person, org, closed_wg in found if org is None or closed_wg is not None}
+
+
+def old_step(situation: Situation) -> None:
+    """What the job of the hub code before migration `20270102100020_attention_org_done` does beside this one during a
+    rollout: it removes the marks it counted and counts no start of a day."""
+    assert marks(situation)
+    situation.desk.execute("DELETE FROM hub.attention_org_due")
+
+
+def migrate(situation: Situation, owner: psycopg.Connection[Any], stem: str) -> None:
+    [(role,)] = situation.desk.rows("SELECT current_user")
+    text = files("agent_hub.db").joinpath("migrations", f"{stem}.sql").read_text(encoding="utf-8")
+    with owner.transaction():
+        owner.execute(text.replace("{writer}", f'"{role}"'))
 
 
 @pytest.fixture
@@ -257,6 +280,7 @@ def _cursor(key: str) -> str:
         ({"since": "today", "of": "done"}, "/since"),
         ({"since": "2099-01-01T00:00:00.000Z"}, "/since"),
         ({"since": "2000-01-01T00:00:00.000Z", "of": "done"}, "/since"),
+        ({"since": "2099-01-01T00:00:00.000Z", "of": "done"}, "/since"),
         ({"sort": "name"}, "/sort"),
         # a cursor belongs to its order
         ({"before": _cursor("3.{}"), "sort": "newest"}, "/before"),
@@ -272,8 +296,19 @@ def test_a_malformed_request_is_refused(situation: Situation, query: dict[str, s
     assert (response.status_code, response.json().get("detail")) == (400, {"pointers": [pointer]})
 
 
+def test_a_start_of_the_day_lies_at_most_an_hour_ahead(situation: Situation) -> None:
+    """A browser whose clock is ahead names its midnight before the hub's clock reaches it."""
+    writer, latest = situation.scene.writer, situation.hub.clock() + organizations.DONE_AHEAD
+    assert ask(writer, "done", situation.desk.org, since=format_time(latest))["total"] is None
+    later = {"of": "done", "without": situation.desk.org, "since": format_time(latest + timedelta(milliseconds=1))}
+    response = writer.browser.get(PATH, params=later)
+    assert (response.status_code, response.json().get("detail")) == (400, {"pointers": ["/since"]})
+    assert len(starts(situation, writer)) == 1
+
+
 PERSON, ORG, CLOSED = ("writer", None, None), (None, "org", None), (None, "org", "wg")
 QUESTION = " WHERE org_id = %(org)s AND reason = 'question'"
+CLOSED_TASK = " WHERE org_id = %(org)s AND reason = 'closed'"
 
 
 @pytest.mark.parametrize(
@@ -290,6 +325,8 @@ QUESTION = " WHERE org_id = %(org)s AND reason = 'question'"
         ("UPDATE hub.task_attention SET category = 'working', reason = 'working'" + QUESTION, {ORG}, False, ([], 0)),
         ("UPDATE hub.task_attention SET category = 'done', reason = 'closed'" + QUESTION, {CLOSED}, False, ([], 0)),
         ("UPDATE hub.task_attention SET since = now(), seq = seq + 1" + QUESTION, set(), False, ([2], 1)),
+        ("UPDATE hub.task_attention SET since = now()" + CLOSED_TASK, {CLOSED}, False, ([2], 1)),
+        ("UPDATE hub.task_attention SET since = since, seq = seq + 1" + CLOSED_TASK, set(), False, ([2], 1)),
         ("DELETE FROM hub.task_attention" + QUESTION, {ORG}, True, ([], 0)),
     ],
 )
@@ -300,7 +337,7 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
     owner: psycopg.Connection[Any],
     *,
     statement: str,
-    expected: set[tuple[str | None, str | None, str | None]],
+    expected: set[Mark],
     wakes_with_commit: bool,
     after: tuple[list[int], int],
 ) -> None:
@@ -315,8 +352,10 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
         # other jobs have triggers on these tables too
         woken = [item.payload for item in listener.notifies(timeout=0.2) if item.payload == organizations.JOB]
     assert woken == ([organizations.JOB] if wakes_with_commit else [])
-    assert marks(situation) == {tuple(ids.get(name or "") for name in mark) for mark in expected}
+    left = {(ids.get(person or ""), ids.get(org or ""), ids.get(closed or "")) for person, org, closed in expected}
+    assert (marks(situation), marks(situation, DONE_DUE)) == (left, of_done(left))
     settle(situation)
+    assert (marks(situation), marks(situation, DONE_DUE)) == (set(), set())
     found, total = numbers(writer, "answer", desk.org)
     assert ([tasks for _org, tasks in found], total) == after
     # what the job stored is what a count over everybody finds
@@ -380,6 +419,45 @@ def test_no_stored_number_is_answered_from_a_change_of_rights_until_its_count(
         assert numbers(writer, "answer", desk.org) == ([], None)
         settle(situation)
         assert numbers(writer, "answer", desk.org) == ([], 0)
+
+
+def test_marks_the_hub_code_before_removed_still_count_for_finished_today(
+    situation: Situation, newer: str, heard: Heard
+) -> None:
+    """Red while both numbers had one queue: that code's step took the mark away, and the person kept reading the number
+    of the tasks they may no longer read."""
+    desk, writer = situation.desk, situation.scene.writer
+    [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
+    assert finished(situation, writer, desk.org) == ([(newer, 1)], 1)
+    heard.persons()
+    close = "UPDATE hub.task_attention SET category = 'done', reason = 'closed', since = %s"
+    desk.execute(close + " WHERE org_id = %s AND reason = 'question'", situation.hub.clock(), newer)
+    old_step(situation)
+    assert settle(situation) == 2  # one mark per task, of this queue alone
+    assert (heard.persons(), numbers(writer, "done", desk.org)) == ({str(writer.id)}, ([(newer, 3)], 1))
+    desk.execute("UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s", wg)
+    old_step(situation)
+    assert numbers(writer, "done", desk.org) == ([], None)
+    assert settle(situation) == 1
+    assert (heard.persons(), numbers(writer, "done", desk.org)) == ({str(writer.id)}, ([], 0))
+
+
+def test_each_number_waits_for_the_marks_of_its_own_queue(situation: Situation, newer: str) -> None:
+    desk, writer = situation.desk, situation.scene.writer
+    finished(situation, writer, desk.org)
+    desk.execute("UPDATE hub.wg_access SET revoked_seq = 99 WHERE user_id = %s", writer.id)
+    desk.execute(f"DELETE FROM hub.{DONE_DUE}")
+    assert numbers(writer, "answer", desk.org) == ([], None)
+    assert numbers(writer, "done", desk.org) == ([(newer, 1)], 1)
+
+
+def test_a_closed_task_whose_beginning_alone_changes_is_counted_again(situation: Situation, newer: str) -> None:
+    desk, writer = situation.desk, situation.scene.writer
+    assert finished(situation, writer, desk.org) == ([(newer, 1)], 1)
+    earlier = "UPDATE hub.task_attention SET since = since - interval '3 days' WHERE org_id = %s AND reason = 'closed'"
+    desk.execute(earlier, newer)
+    settle(situation)
+    assert numbers(writer, "done", desk.org) == ([], 0)
 
 
 def test_a_stored_record_wakes_the_job_after_its_commit(situation: Situation) -> None:
@@ -509,6 +587,24 @@ def test_a_person_whose_rights_change_between_the_reads_of_a_count_is_told_by_th
     assert numbers(writer, "answer", desk.org) == ([], 0)
 
 
+def test_a_start_named_while_a_step_runs_leaves_nobody_with_too_many(situation: Situation) -> None:
+    writer, desk, now = situation.scene.writer, situation.desk.org, situation.hub.clock()
+    days = [now - timedelta(hours=hour) for hour in range(organizations.DAYS_KEPT + 1, 0, -1)]
+    for since in days[:-1]:
+        ask(writer, "done", desk, since=format_time(since))
+    settle(situation)
+    assert starts(situation, writer) == [(since, True) for since in days[:-1]]
+
+    def named() -> None:
+        ask(writer, "done", desk, since=format_time(days[-1]))
+
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        used: Any = Before(connection, organizations._FRESH, named)
+        counted = organizations.step(used, situation.hub.clock())
+    assert counted is not None
+    assert (counted.starts, starts(situation, writer)) == (1, [(since, True) for since in days[1:]])
+
+
 async def _until(condition: Callable[[], object]) -> None:
     """Wait for `condition`, within the second every event has (CONTRIBUTING E-105)."""
     async with asyncio.timeout(1):
@@ -624,11 +720,22 @@ def test_many_marks_and_organizations_are_counted_in_steps(
 ) -> None:
     monkeypatch.setattr(organizations, "MARKS_MAX", 2)
     monkeypatch.setattr(organizations, "ORGS_MAX", 1)
-    newer = _scene(situation)
-    [(waiting,)] = situation.desk.rows("SELECT count(*) FROM hub.attention_org_due")
-    assert waiting > 2
-    assert settle(situation) == waiting
-    assert numbers(situation.scene.writer, "answer", str(situation.desk.org)) == ([(newer, 2)], 1)
+    newer, writer, desk = _scene(situation), situation.scene.writer, situation.desk
+
+    def waiting(queue: str) -> int:
+        [(count,)] = desk.rows(f"SELECT count(*) FROM hub.{queue}")
+        assert count > 2
+        return int(count)
+
+    expected = waiting("attention_org_due") + waiting(DONE_DUE)
+    assert settle(situation) == expected
+    assert numbers(writer, "answer", str(desk.org)) == ([(newer, 2)], 1)
+    for revoked in (99, None, 99):
+        desk.execute("UPDATE hub.wg_access SET revoked_seq = %s WHERE user_id = %s", revoked, writer.id)
+    old_step(situation)
+    expected = waiting(DONE_DUE)
+    assert settle(situation) == expected
+    assert marks(situation, DONE_DUE) == set()
 
 
 def test_the_migration_marks_everybody_and_the_first_pass_counts(
@@ -639,10 +746,28 @@ def test_the_migration_marks_everybody_and_the_first_pass_counts(
     assert kept
     owner.execute("DROP FUNCTION hub.attention_org_mark() CASCADE")
     owner.execute("DROP TABLE hub.attention_org_total, hub.attention_org_due")
-    [(role,)] = desk.rows("SELECT current_user")
-    text = files("agent_hub.db").joinpath("migrations", f"{STEM}.sql").read_text(encoding="utf-8")
-    with owner.transaction():
-        owner.execute(text.replace("{writer}", f'"{role}"'))
+    migrate(situation, owner, STEM)
     assert (marks(situation), numbers(writer, "answer", desk.org)) == ({(None, None, None)}, ([], None))
     settle(situation)
     assert (desk.rows(KEPT), numbers(writer, "answer", desk.org)) == (kept, ([(newer, 2)], 1))
+
+
+def test_the_migration_of_finished_today_takes_over_the_marks_that_stand(
+    situation: Situation, newer: str, owner: psycopg.Connection[Any]
+) -> None:
+    desk, writer = situation.desk, situation.scene.writer
+    [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
+    owner.execute("DROP FUNCTION hub.attention_org_done_mark() CASCADE")
+    owner.execute("DROP TRIGGER task_attention_org_since ON hub.task_attention")
+    owner.execute("DROP TABLE hub.attention_org_done, hub.attention_org_day, hub.attention_org_done_due")
+    desk.execute("UPDATE hub.task_attention SET reason = 'approval' WHERE org_id = %s AND reason = 'question'", newer)
+    desk.execute("UPDATE hub.task_attention SET reason = 'idle' WHERE org_id = %s AND reason = 'closed'", newer)
+    desk.execute("UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s", wg)
+    stood = {(None, newer, None), (None, newer, str(wg)), (str(writer.id), None, None)}
+    assert marks(situation) == stood
+    migrate(situation, owner, "20270102100020_attention_org_done")
+    assert (marks(situation), marks(situation, DONE_DUE)) == (stood, of_done(stood))
+    old_step(situation)
+    assert numbers(writer, "done", desk.org) == ([], None)
+    settle(situation)
+    assert (numbers(writer, "done", desk.org), marks(situation, DONE_DUE)) == (([], 0), set())

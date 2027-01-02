@@ -78,14 +78,14 @@ def test_the_other_organizations_stay_below_the_maximum(
     values |= {"wgs": WORKGROUPS, "tasks": TASKS, "large": LARGE}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
-    # the marks of the seed stand for what the migration leaves: one of everybody
-    owner.execute("TRUNCATE hub.attention_org_due")
+    # the marks of the seed stand for what the migrations leave: one of everybody in each queue
+    owner.execute("TRUNCATE hub.attention_org_due, hub.attention_org_done_due")
     owner.execute("INSERT INTO hub.attention_org_due DEFAULT VALUES")
-    quiet(migrated_db, *SEEDED, "hub.attention_org_due")
+    quiet(migrated_db, *SEEDED, "hub.attention_org_due", "hub.attention_org_done_due")
     kept = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", kept)
     drain = timing.owned("job", organizations.JOB, organizations.drain)
-    assert drain(hub.app.state.hub) == 1
+    assert drain(hub.app.state.hub) == 2
     quiet(migrated_db, "hub.attention_org_total")
     for _ in range(5):  # a task of the largest organization moved, as between two passes of a busy hub
         owner.execute(
