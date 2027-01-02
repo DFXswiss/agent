@@ -141,7 +141,8 @@ def test_the_work_of_an_online_device_ends_with_its_reason(two: Desk, world: Wor
     assert (answer["sessions"], answer["vms"]) == (1, vms)
     assert sweep(two) == 0
     assert mains(two, task) == [(lost, "stopped", "device_failed", device.id, None)]
-    shown = two.scene.writer.browser.get(f"/v1/tasks/{task}").json()["sessions"]
+    entries = two.scene.writer.browser.get(f"/v1/tasks/{task}").json()["sessions"]
+    shown = [entry["session"] for entry in entries]
     assert [(item["session_id"], item["state"], item["state_reason"]) for item in shown] == [
         (lost, "stopped", "device_failed")
     ]

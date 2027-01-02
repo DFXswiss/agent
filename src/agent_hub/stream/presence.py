@@ -63,10 +63,10 @@ Every change of the online state (the one by `end` alone as `device.retired`) or
 commit as the internal signal `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through
 `agent_hub.signals`; the scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose
 measurement gives the device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the
-heartbeat is recorded) announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
-connection that takes the place of another one while the device is still online changes no online state; it may store
-another runner version, host name or hardware name, so it is announced as `device.renewed` (`device_id`), which the
-operations page follows (ADR-4753). A
+heartbeat is recorded) announces `device.capacity` as well, also when the capacity did not change: the device became
+eligible by it. A connection that takes the place of another one while the device is still online changes no online
+state; it may store another runner version, host name or hardware name, so it is announced as `device.renewed`
+(`device_id`), which the operations page follows (ADR-4753). A
 heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release)
 announces `device.presence` as a connect does (`Heartbeat.returned`): for everything that reads the device row the
 device is back by it, and the tasks that depend on the device follow by that event and not by an interval (ADR-4581,
