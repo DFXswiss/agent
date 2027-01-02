@@ -615,6 +615,47 @@ def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) ->
     assert judge(app).reason == "own_change"
 
 
+def test_a_clean_merge_of_a_file_both_sides_changed_keeps_the_review(app: App) -> None:
+    """Git merged develop by itself where blank lines alone stand between the two changes, in a file of any kind: a
+    review, and the hub's own merge, stand at the new head. A line by hand in it ends both."""
+    old, own, new, conflict = MERGES["a paragraph above and one below"]
+    assert not conflict
+    merged = "one\n\nown\n\ntwo\n\nbase\n\nthree\n\n"
+    app.compared(HEAD, MAIN, file(patch=PATCH.replace(" a", " base")))
+    held(app, old, own, new, merged)
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    assert automatic(app)
+    held(app, old, own, new, merged + "by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert not automatic(app)
+    held(app, old, own, old.replace("one\n", "one\n\nbase\n"), merged)  # a conflict, resolved for both
+    assert judge(app).reason == "own_change"
+
+
+def test_a_change_develop_made_as_well_keeps_the_review_of_the_rest(app: App) -> None:
+    """Of the two reviewed files the new head changes one alone, because develop holds the change of the other."""
+    app.compared(OTHER, OLD_BASE, file(), file("src/b.py"))
+    app.compared(HEAD, MAIN, file("src/b.py"))
+    held(app, CODE, OWN, OWN, OWN)
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    assert automatic(app)
+    held(app, CODE, OWN, MERGED, MERGED)  # develop changed more of it
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    theirs = CODE.replace("four", "four base")
+    held(app, CODE, OWN, theirs, theirs)  # the merge dropped the reviewed change
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert not automatic(app)
+
+
+def test_a_renamed_file_develop_changed_keeps_the_review(app: App) -> None:
+    for sha, base in ((OTHER, OLD_BASE), (HEAD, MAIN)):
+        app.compared(sha, base, moved("src/b.py", "src/a.py"))
+    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/b.py", OTHER, "1"), ("src/a.py", MAIN, "3"), ("src/b.py", HEAD, "3"))
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    app.blobs(("src/b.py", HEAD, "4"))
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
 def test_a_patch_cut_inside_its_last_line_proves_nothing(app: App) -> None:
     """Both patches end in the middle of the last added line, so they are the same and hold every line GitHub counts;
     the rest of that line is another one at the new head."""
@@ -733,7 +774,7 @@ def test_all_files_of_a_comparison_share_its_steps(app: App, monkeypatch: pytest
             app.content(name, ref, text)
             app.blobs((name, ref, str(at)))
     work = own_change.budget()
-    assert own_change.automatic(CODE, OWN, CODE + "x\n", OWN + "x\n", work)
+    assert own_change.clean(CODE, OWN, CODE + "x\n", OWN + "x\n", work)
     each = own_change.MAX_TOTAL_WORK - work[0]
     assert each > 0
     for most, proof in ((6 * each, "patch"), (6 * each - 1, None)):

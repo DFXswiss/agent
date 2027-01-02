@@ -357,7 +357,8 @@ def test_a_rename_only_one_change_names_hides_no_path() -> None:
     before, after = [code(name="x.md")], [File("x.md", "renamed", "important.py")]
     first, second = own_change.plain(before, after), own_change.plain(after, before)
     assert second == (File("important.py", "removed", moved=True), File("x.md", "added"))
-    assert own_change.common(first, second) == (File("x.md", own_change.OPEN),)
+    asked = tuple(File(name, own_change.OPEN) for name in ("x.md", "important.py"))
+    assert own_change.common(first, second) == asked
     assert difference(list(first), list(second), places("1", "2", None, "3")).changed == ("important.py",)
     # the same rename in both is one file, another one is two
     both = File("b.py", "renamed", "a.py", CODE)
@@ -555,6 +556,7 @@ def test_every_question_ends_within_its_steps(monkeypatch: pytest.MonkeyPatch) -
         "certain": lambda total: own_change.certain(file, old, new, found, total),
         "placed": lambda total: own_change.placed(file, old, new, total),
         "automatic": lambda total: own_change.automatic(old, own, base, "top\n" + own, total),
+        "clean": lambda total: own_change.clean(old, own, base, "top\n" + own, total),
         "conflicted": lambda total: own_change.conflicted(old, own, old.replace("b7\n", "base\n"), total),
         "attributes": lambda total: own_change.merged_by_default(code(name="a.md"), named, total),
     }
@@ -709,4 +711,99 @@ def test_a_conflict_resolves_a_markdown_file_alone() -> None:
     for name in ("a.md", "a.py"):
         assert own_change.resolved(code(name=name), clean, NEW) == own_change.AUTOMATIC
         assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n"), NEW) is None
-    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean, NEW) is None
+    renamed = code(None, "b.py", "renamed", "a.py")
+    assert own_change.resolved(renamed, clean, NEW) == own_change.AUTOMATIC  # Git follows the file to its new name
+    assert own_change.resolved(renamed, (*clean[:3], clean[3] + "by hand\n"), NEW) is None
+
+
+# ----------------------------------------------------------------------------------------- the clean merge Git makes
+
+
+@pytest.mark.parametrize("name", [name for name, merge in MERGES.items() if not merge[3]])
+def test_a_clean_merge_between_repeated_lines_is_git_s_own(name: str) -> None:
+    """No line between the two changes stands only once, so `automatic` cannot tell; Git's merge holds both sides."""
+    merged = {
+        "paragraphs beside each other": "one\n\ntwo base\n\nown\n\nthree own\n\nbase\n\n",
+        "a paragraph above and one below": "one\n\nown\n\ntwo\n\nbase\n\nthree\n\n",
+    }[name]
+    old, own, new, _conflict = MERGES[name]
+    assert own_change.clean(old, own, new, merged)
+    assert own_change.clean(old, new, own, merged)
+    for head in (merged + "by hand\n", merged[:-1], merged.replace("one", "ONE"), own, new, old, ""):
+        assert not own_change.clean(old, own, new, head)
+
+
+def test_a_clean_merge_has_no_bound_of_changed_lines() -> None:
+    more = "new\n" * (own_change.MAX_EDITS + 1)
+    assert not own_change.automatic(BEFORE, MINE, BEFORE + more, MINE + more)
+    assert own_change.clean(BEFORE, MINE, BEFORE + more, MINE + more)
+    assert not own_change.clean(BEFORE, MINE, BEFORE + more, MINE + more + "by hand\n")
+
+
+def test_a_conflict_or_a_binary_text_is_no_clean_merge() -> None:
+    theirs = BEFORE.replace("two", "two base")
+    for head in (MINE, theirs, BEFORE, MINE.replace("two own", "two own\ntwo base"), ""):
+        assert not own_change.clean(BEFORE, MINE, theirs, head)
+    apart = BEFORE.replace("four", "four base")
+    merged = MINE.replace("four", "four base")
+    assert own_change.clean(BEFORE, MINE, apart, merged)
+    old, own, new, head = (text + "\0\n" for text in (BEFORE, MINE, apart, merged))
+    assert not own_change.clean(old, own, new, head)
+
+
+def test_the_same_change_on_both_sides_leaves_nothing_of_it() -> None:
+    """Only the reviewed head names the file: the new one holds it as the base branch does."""
+    assert difference([code()], [], places("1", "2", "2", "2")) == Difference((), (), ())
+    assert difference([code(status="added")], [], places(None, "2", "2", "2")) == Difference((), (), ())
+    assert difference([code(status="removed")], [], places("1", None, None, None)) == Difference((), (), ())
+    # the base branch made more of it: only the merge of the texts says whether that holds the reviewed change
+    [asked] = difference([code()], [], places("1", "2", "3", "3")).merged
+    both = MINE.replace("four", "four base")
+    assert own_change.resolved(asked, (BEFORE, MINE, both, both), NEW) == own_change.AUTOMATIC
+    dropped = BEFORE.replace("four", "four base")
+    assert own_change.resolved(asked, (BEFORE, MINE, dropped, dropped), NEW) is None
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        places("1", "2", "1", "1"),  # the merge dropped it, and the base branch never changed the file
+        places("1", "2", "3", "1"),  # both are gone
+        places("1", "2", None, None),  # the base branch removed the file
+        places("1", None, "3", "3"),  # the pull request had removed it
+        places(None, "2", "3", "3"),  # both added it
+    ],
+)
+def test_a_change_the_new_head_lost_is_another_change(found: Entries) -> None:
+    assert difference([code()], [], found).changed == ("src/a.py",)
+    assert difference([], [code()], places("1", "1", "1", "2")).changed == ("src/a.py",)
+
+
+def test_a_mode_the_same_on_both_sides_or_of_one_side_is_their_merge() -> None:
+    def judged(*modes: str) -> tuple[str, ...]:
+        one, two, three, four = ((mode, str(at)) for at, mode in enumerate(modes))
+        return difference([code()], [code()], (one, two, three, four)).changed
+
+    for modes in (
+        (FILE, FILE, PROGRAM, PROGRAM),
+        (FILE, PROGRAM, FILE, PROGRAM),
+        (FILE, PROGRAM, PROGRAM, PROGRAM),
+        (PROGRAM, FILE, PROGRAM, FILE),
+    ):
+        assert judged(*modes) == ()
+    for modes in (
+        (FILE, FILE, PROGRAM, FILE),
+        (FILE, PROGRAM, FILE, FILE),
+        (FILE, PROGRAM, PROGRAM, FILE),
+        (FILE, FILE, FILE, PROGRAM),
+    ):
+        assert judged(*modes) == ("src/a.py",)
+
+
+def test_a_renamed_file_takes_the_change_of_the_base_in() -> None:
+    pure = code(None, "b.py", "renamed", "a.py")
+    assert difference([pure], [pure], places("1", "1", "3", "3")) == Difference((), (), ())
+    for lost in (places("1", "1", "3", "1"), places("1", "1", "3", "4"), places("1", "2", "3", "4")):
+        assert difference([pure], [pure], lost).changed == ("b.py",)
+    before, after = (code(patch, "b.py", "renamed", "a.py") for patch in (CODE, CODE.replace(" d", " other")))
+    assert difference([before], [after], NEW) == Difference((), (), (), (after,))
