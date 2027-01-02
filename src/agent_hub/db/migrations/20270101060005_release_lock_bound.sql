@@ -1,6 +1,9 @@
--- 20270101060010_release_lock_bound: the locks of the pending migrations are awaited for one time together (ADR-1517)
+-- 20270101060005_release_lock_bound: the locks of the pending migrations are awaited for one time together (ADR-1517)
 -- requires: 0001_hub
+-- requires: 0019_session_context
+-- requires: 0021_task_attention
 -- requires: 0057_task_modes
+-- requires: 0081_pr_involvement
 -- requires: 20261214110324_core_pulls
 -- requires: 20261215213012_core_pull_facts
 -- requires: 20261217195912_pull_overview
@@ -21,7 +24,9 @@
 -- had. That step ran on databases that follow develop and is never changed, so this one comes before it and takes the
 -- same tables in the same order, each only for what is left of one time for all of them: the run's own lock timeout, or
 -- 60 seconds without one. It also takes `github_delivery_relay`, which 20270102070000_github_delivery_installation
--- changes. The next steps have their locks already and wait for nobody.
+-- changes, and `pr_involvement`, `pr_link` and `task_attention`, which the stored lists of #5541 change: the first step
+-- has to hold every table of the release, in whichever order the two are merged. The next steps have their locks
+-- already and wait for nobody.
 --
 -- The version is earlier than the time this file was written, on purpose: the locks help only before the first of these
 -- migrations. Where they have run already, this one runs as a late migration and holds the tables for a moment
@@ -39,7 +44,7 @@ BEGIN
     'access_candidate', 'access_pending', 'core_branch_place', 'core_pull', 'core_pull_facts',
     'core_pull_merge_release', 'core_pull_order', 'core_pull_overview', 'core_pull_wait', 'core_repo',
     'device_request', 'github_delivery_relay', 'installation_reach', 'merge_grant', 'merge_request', 'org_member',
-    'pull_record_pull', 'rules_release', 'task_mode', 'wg', 'wg_access'
+    'pr_involvement', 'pr_link', 'pull_record_pull', 'rules_release', 'task_attention', 'task_mode', 'wg', 'wg_access'
   ] LOOP
     PERFORM pg_catalog.set_config('lock_timeout',
       GREATEST(1, CEIL(EXTRACT(EPOCH FROM last_try - clock_timestamp()) * 1000))::bigint::text || 'ms', true);
@@ -52,8 +57,8 @@ BEGIN
         hub.core_pull_overview, hub.core_pull_wait, hub.device_request, hub.github_delivery_relay,
         hub.installation_reach, hub.merge_request, hub.rules_release, hub.task_mode
         IN ACCESS EXCLUSIVE MODE NOWAIT;
-      LOCK TABLE hub.core_pull_facts, hub.core_repo, hub.merge_grant, hub.org_member, hub.pull_record_pull, hub.wg,
-        hub.wg_access
+      LOCK TABLE hub.core_pull_facts, hub.core_repo, hub.merge_grant, hub.org_member, hub.pr_involvement, hub.pr_link,
+        hub.pull_record_pull, hub.task_attention, hub.wg, hub.wg_access
         IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       LOCK TABLE hub.access_candidate, hub.access_pending IN SHARE MODE NOWAIT;
       EXIT;
