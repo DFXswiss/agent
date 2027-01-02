@@ -48,9 +48,13 @@ _DEVICE = " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %
 RESOLVE = f"SELECT {_COLUMNS}{_DEVICE}"
 """The one statement of the key lookup of every device request (`resolve_device`); `d.kind` is read in it for
 the device state's section `guest_links` (ML-06), so that section needs no statement of its own."""
-RESOLVE_AND_RECORD = f"WITH recorded AS ({nonces.INSERT}) SELECT {_COLUMNS}, EXISTS (SELECT 1 FROM recorded){_DEVICE}"
-"""`RESOLVE` and the nonce (`http.nonces.INSERT`) in one statement, for a request whose signature the gate verified with
-the key it knows (`_again`); the last column is whether the nonce was new."""
+RESOLVE_AND_RECORD = (
+    f"WITH device AS (SELECT {_COLUMNS}{_DEVICE} AND d.sig_pub = %s), recorded AS ({nonces.INSERT_FOR_DEVICE})"
+    " SELECT device.*, EXISTS (SELECT 1 FROM recorded) FROM device"
+)
+"""`RESOLVE` and the nonce in one statement, for a request whose signature the gate verified with the key it knows
+(`_again`); the last column is whether the nonce was new. It answers and records nothing unless the device still has
+that key, so only a signature that counts now uses up a nonce, as with the checks one by one."""
 
 
 def key_id_of(device_id: UUID | str) -> str:
@@ -75,15 +79,14 @@ def _again(
     key_id: str, sig_pub: bytes, context: KeyContext, nonce: str, now: datetime
 ) -> tuple[ResolvedKey, bool] | None:
     """`ResolvedKey.again` of a device: its row as it is now, so a revoked device is refused at once, and the nonce, in
-    one round trip on one connection in place of two (ADR-1191). None when the device is gone or was certified anew
-    with another key than `sig_pub`, with which the gate verified."""
+    one round trip on one connection in place of two (ADR-1191). None, and no nonce recorded, when the device is gone
+    or was certified anew with another key than `sig_pub`, with which the gate verified."""
     device_id = UUID(hex=key_id[len(DEVICE_PREFIX) :])
     signals.bind(context)
     with single(context.pool) as connection:
-        row = connection.execute(RESOLVE_AND_RECORD, (*nonces.parameters(key_id, nonce, now), device_id)).fetchone()
-    if row is None or bytes(row[1]) != sig_pub:
-        return None
-    return _resolved(key_id, device_id, row[:-1]), row[-1]
+        given = (device_id, sig_pub, *nonces.parameters(key_id, nonce, now))
+        row = connection.execute(RESOLVE_AND_RECORD, given).fetchone()
+    return None if row is None else (_resolved(key_id, device_id, row[:-1]), row[-1])
 
 
 def _resolved(key_id: str, device_id: UUID, row: tuple[Any, ...]) -> ResolvedKey:

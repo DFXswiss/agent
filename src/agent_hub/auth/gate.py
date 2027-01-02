@@ -163,7 +163,7 @@ def _verify(context: KeyContext, scope: Scope, signed: SignedHeaders, body: byte
 
 def _verify_known(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes) -> ResolvedKey | None:
     """The checks for a key that verified before (module docstring): the key as it is now, None when the request has to
-    go through them one by one - which then refuse it before they come to the nonce, if this recorded it already."""
+    go through them one by one; then this recorded no nonce."""
     known = _KNOWN.get(signed.key_id)
     if known is None or known.again is None:
         return None
