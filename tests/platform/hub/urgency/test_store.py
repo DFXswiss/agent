@@ -584,9 +584,9 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
 
 def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys: Keys) -> None:
     """ADR-1148 section 6 point 5, in the lock order of every writer today (`taskstate.lock_tasks_sent`: the lock of the
-    audit chain, then the task rows): a transaction that audited first and then begins a hold, and another that begins a hold in the same organization
-    meanwhile, both finish - the decision writes no row shared across tasks, so the second only waits for the audit
-    chain until the first commits, and neither waits beyond a short `lock_timeout`."""
+    audit chain, then the task rows): a transaction that audited first and then begins a hold, and another that begins
+    a hold in the same organization meanwhile, both finish - the decision writes no row shared across tasks, so the
+    second only waits for the audit chain until the first commits, and neither waits beyond a short `lock_timeout`."""
     first_task, first = started(keys)
     second_task, second = started(keys)
     audited = threading.Event()
