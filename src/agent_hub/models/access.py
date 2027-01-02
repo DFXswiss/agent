@@ -224,11 +224,12 @@ that runs on a subscription keeps it while it
 stays eligible (`Scope.keep`, ADR-818 section 6: no running work is interrupted); every start, child session, retry,
 end of a wait and move is a new choice. One transaction-scoped advisory
 lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, and an order on a
-subscription nothing was compared for is recorded under it as well (`decide`), so a second start
-waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
-lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit rows hold, so the
-order of the two never differs between two transactions; the placement of a waiting session takes it after the placement
-lock and never the audit lock (`agent_hub.scheduler.occupancy`, "Lock order", ADR-2964).
+subscription or an own API key nothing was compared for is recorded under it as well (`decide`), so a second start
+waits for the first and counts it, and so does the choice of the program of a task that starts
+(`agent_hub.agents.choice`), which takes the same lock; no network call and no file work happens under it. It is always
+taken after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit
+rows hold, so the order of the two never differs between two transactions; the placement of a waiting session takes it
+after the placement lock and never the audit lock (`agent_hub.scheduler.occupancy`, "Lock order", ADR-2964).
 """
 
 from __future__ import annotations
@@ -1449,9 +1450,11 @@ def _marked(
     return refused() | (asked.refused() if own and asked is not None else {}), unproven
 
 
-def _lock_placements(connection: Connection, shared: dict[Any, Any] | None) -> None:
+def lock_placements(connection: Connection, shared: dict[Any, Any] | None = None) -> None:
     """The two advisory locks a decision among several subscriptions holds until its commit (`pool`), always in this
-    order; the placement of a waiting session takes the second alone (`audit.chain.without_audit_lock`). In a pass of
+    order; the placement of a waiting session takes the second alone (`audit.chain.without_audit_lock`). The choice of
+    the program of a task that starts takes them too (`agent_hub.agents.choice`), so it and a placement count what the
+    other one assigned. In a pass of
     `decide_again` (`shared`) the transaction holds both after its first decision: taking them again would change
     nothing."""
     if shared is not None and shared.get("locked"):
@@ -1478,7 +1481,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     the decision, so the two locks are taken in one order everywhere and no two placements can wait for each other.
     Without `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
     if locked:
-        _lock_placements(connection, scope.shared)
+        lock_placements(connection, scope.shared)
     found = candidates(connection, scope)
     # only a session that runs on the subscription keeps it (no forced interruption); a session that waits on one does
     # not run on it, so the end of its wait is a new choice
@@ -2385,7 +2388,7 @@ class Reader:
             return marked
         if self.locked:
             # before the count: what another decision places meanwhile is counted (`pool` takes the same locks later)
-            _lock_placements(self.connection, None if facts.verified is None else facts.verified.shared)
+            lock_placements(self.connection, None if facts.verified is None else facts.verified.shared)
             self.placing = True
         placements = own_used(self.connection, facts)
         return replace(marked, rank=share(marked.free, placements), placements=placements)
@@ -2731,9 +2734,10 @@ def decide(
     found: list[Notification] = []
     if judged.changed:
         former = reader.former(current)
-        if order.kind == "subscription" and not reader.compared():
-            # nothing was compared for this order, so no lock is held yet: the next choice waits for it and counts it
-            _lock_placements(connection, None if facts.verified is None else facts.verified.shared)
+        if order.kind in ("subscription", "api_key") and not reader.compared():
+            # nothing was compared for this order, so no lock is held yet: the next choice waits for it and counts it,
+            # that of a new task between own API keys as well (`agents.choice`)
+            lock_placements(connection, None if facts.verified is None else facts.verified.shared)
         record(
             connection,
             facts,

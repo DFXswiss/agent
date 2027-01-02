@@ -87,11 +87,6 @@ class Turns[K: Hashable]:
         with self._lock:
             return dict(self._left)
 
-    def refused(self, key: K) -> int:
-        """How often the step was refused."""
-        with self._lock:
-            return self._left.get(key, 0)
-
     def clear(self) -> None:
         with self._lock:
             self._left.clear()
@@ -174,7 +169,7 @@ class Round[K: Hashable]:
         every other failure is raised, and the step is not left over: the job's next pass finds what is due.
         A step that `repeats` under one key while there is work (the fold's) keeps its longer wait after a success,
         until `done`: a lock that was busy for one step is busy for the next."""
-        tries = self._turns.refused(key)
+        tries = self._turns.left().get(key, 0)
         wait_ms = WAITS_MS[min(tries, len(WAITS_MS) - 1)]
         began = monotonic()
         counts = wait_ms > WAITS_MS[0] and not repeats

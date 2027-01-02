@@ -282,7 +282,8 @@ A formula of its own for the choice would be a second figure.
   `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement.
   A second start waits
   for the first and then counts it.
-  An order for a subscription that needed no comparison is recorded under the same lock, and the creation of a task that chooses a program holds a lock of its own until the task is stored (`choice.CHOICE_LOCK`).
+  An order for a subscription or an own API key that needed no comparison is recorded under the same lock.
+  The creation of a task that chooses a program holds it too, from its choice until the task is stored, so a creation and a placement at the same time count each other (#5737).
   No network call and no file work happens under the lock.
   It is always taken
   after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`): the transactions that place a session
@@ -1013,9 +1014,6 @@ Each is applied in its simplest reading until the owner decides otherwise.
    limit that holds and is not older than the order (`limits.undecided`): the decision that follows a reported
    observation or refusal is made after its push and may fail, and for a session on an own subscription, an own API
    key or DFX access nothing else would make it.
-   Amended 2027-01-02 by #5736: of the subagents that rest on their access without a wait, each pass looks at one of each group with the same owner, organization, device and access, and at the whole group when the order of that one would change.
-   Such an access ends for the whole group at once, so its end is found within 60 s as before; each of these subagents is looked at within 15 minutes, and every 60 s once it works.
-   A stored further subscription asks of these subagents only those on that record.
    The job first looks at each session without any lock
    (`access.changes`) and decides under the locks only for a session whose order would change, with the platform
    log verified once per pass - most sessions keep their order, and a pass must not hold up the placements.

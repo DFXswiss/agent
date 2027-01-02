@@ -6,9 +6,9 @@ handover sealed to the agent, the return code and the typed forms of a code, and
 (rule E-27, KOR-62) the registration and recovery texts with their signatures, and for the agent's own identity
 (ADR-082) the delegation certificate and the user's anchor sealed to the agent, and for the main orchestrator on
 platform hardware the device's signature over the session's keys and the owner's signature over the sealed handover,
-all with fixed keys, nonces and HPKE ephemeral keys. Negative vectors
-name an operation of `OPS` (this module), its arguments and the expected error code; the generator refuses a vector
-whose code differs.
+and the statement an agent with full access signs for an act (ADR-4880), all with fixed keys, nonces and HPKE
+ephemeral keys. Negative vectors name an operation of `OPS` (this module), its arguments and the expected error code;
+the generator refuses a vector whose code differs.
 """
 
 from __future__ import annotations
@@ -94,6 +94,9 @@ OPS["verify_cert"] = lambda a: agent.verify_cert(
     gen=a["gen"],
     versions=tuple(a.get("versions", agent.CERT_VERSIONS)),
 )
+OPS["cert_access"] = lambda a: agent.cert_access(
+    _b(a["signer"]), a["cert"], agent_id=a["agent_id"], pub=a["pub"], user_id=a["user_id"], gen=a["gen"]
+)
 OPS["verify_account"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _account_text(a))
 OPS["verify_recover"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _recover_text(a))
 OPS["verify_orchestrator_key"] = lambda a: agent.verify_text(
@@ -102,6 +105,22 @@ OPS["verify_orchestrator_key"] = lambda a: agent.verify_text(
 OPS["verify_orchestrator_handover"] = lambda a: agent.verify_text(
     _b(a["signer"]), a["signature"], agent.orchestrator_handover_text(a["ct"], a["pairing_id"], a["session_id"])
 )
+
+
+def _act_text(a: Json) -> bytes:
+    return agent.act_text(
+        act=a["act"],
+        agent_id=a["agent_id"],
+        challenge=_b(a["challenge"]),
+        content=_b(a["content"]),
+        expires=a["expires"],
+        person=a["person"],
+        target=a["target"],
+    )
+
+
+OPS["verify_act"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _act_text(a))
+OPS["act_target"] = lambda a: agent.act_target(a["org"], a["name"])
 
 
 def negative(name: str, op: str, args: Json, error: str) -> Json:
@@ -255,6 +274,14 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
     replacing = agent.CERT_VERSION_REPLACING
     old_text = agent.cert_text(AGENT_ID, bot.public(), user, gen, replacing)
     old_cert = agent.sign_cert(alice.sig, AGENT_ID, bot.public(), user, gen, version=replacing)
+    version = agent.CERT_VERSION_ACCESS
+    kinds = {
+        access: (
+            agent.cert_text(AGENT_ID, bot.public(), user, gen, version, access),
+            agent.sign_cert(alice.sig, AGENT_ID, bot.public(), user, gen, version=version, access=access),
+        )
+        for access in agent.ACCESS
+    }
     nonce, ephemeral = fixed("agent-user-nonce", 12), fixed("agent-user-eph")
     sealed = agent.seal_user(
         bot.kem_public(),
@@ -291,6 +318,11 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
         | {"cert": cert, "v": agent.CERT_VERSION},
         # ADR-432: the form of ADR-082, still verified (in a log only where its entry permits it)
         "cert_replacing": {"text": b64u_encode(old_text), "cert": old_cert, "v": replacing},
+        # ADR-4880: the form that names the kind of access, one per kind
+        "cert_access": [
+            {"access": access, "text": b64u_encode(named_text), "cert": named, "v": agent.CERT_VERSION_ACCESS}
+            for access, (named_text, named) in kinds.items()
+        ],
         "user_anchor": {
             "info": b64u_encode(info),
             "plaintext": agent.user_plaintext(pub, cert).decode(),
@@ -317,6 +349,20 @@ def build_own_identity(bot: keys.Identity, alice: keys.Identity, user: str, secr
             "cert_current_as_replacing", "verify_cert", {**certified, "versions": [replacing]}, "signature_invalid"
         ),
         negative("cert_unknown_version", "verify_cert", {**certified, "versions": [3]}, "header_invalid"),
+        # a form that names a kind never passes for one that names none, and nobody but the user signs a kind
+        negative("cert_access_as_plain", "verify_cert", {**certified, "cert": kinds["full"][1]}, SIG),
+        negative(
+            "cert_access_other_agent",
+            "cert_access",
+            {**certified, "cert": kinds["full"][1], "agent_id": OTHER_AGENT},
+            SIG,
+        ),
+        negative(
+            "cert_access_by_agent_key",
+            "cert_access",
+            {**certified, "cert": kinds["full"][1], "signer": bot.public()["sig"]},
+            SIG,
+        ),
         negative(
             "user_anchor_without_secret",
             "open_user",
@@ -388,6 +434,51 @@ def build_orchestrator(bot: keys.Identity, alice: keys.Identity, sealed: str) ->
     return section, invalid
 
 
+def build_act(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json, list[Json]]:
+    """The statement an agent with full access signs with its own key for an act (ADR-4880), and its negatives: it
+    holds for exactly one act, target, content, person, agent, challenge and end. `in_org` is the target of an act that
+    belongs to an organization."""
+    act: Json = {
+        "act": "example_act",
+        "agent_id": AGENT_ID,
+        "challenge": b64u_encode(fixed("agent-act-challenge")),
+        "content": b64u_encode(fixed("agent-act-content")),
+        "expires": "2026-12-31T12:05:00.000Z",
+        "person": user,
+        "target": "example/target:1",
+    }
+    text = _act_text(act)
+    signed = {**act, "signer": bot.public()["sig"], "signature": agent.sign_text(bot.sig, text)}
+    other = b64u_encode(fixed("agent-act-other"))
+    changes: list[tuple[str, Json, str]] = [
+        ("other_act", {"act": "another_act"}, SIG),
+        ("other_target", {"target": "example/target:2"}, SIG),
+        ("other_content", {"content": other}, SIG),
+        ("other_challenge", {"challenge": other}, SIG),
+        ("later_end", {"expires": "2026-12-31T12:06:00.000Z"}, SIG),
+        ("other_person", {"person": ACTORS["bob"]}, SIG),
+        ("other_agent", {"agent_id": OTHER_AGENT}, SIG),
+        ("under_the_persons_key", {"signer": alice.public()["sig"]}, SIG),
+        ("name_malformed", {"act": "Example act"}, "header_invalid"),
+        ("target_malformed", {"target": "a b"}, "header_invalid"),
+        ("content_short", {"content": b64u_encode(fixed("x", 16))}, "header_invalid"),
+        ("challenge_short", {"challenge": b64u_encode(fixed("x", 16))}, "header_invalid"),
+        ("end_malformed", {"expires": "2026-12-31T12:05:00Z"}, "header_invalid"),
+    ]
+    invalid = [negative("act_" + name, "verify_act", {**signed, **change}, error) for name, change, error in changes]
+    # the target of an act that belongs to an organization names it
+    placed: Json = {"org": fixed_id("agent-act/org"), "name": "example/target:1"}
+    in_org = {**placed, "target": agent.act_target(placed["org"], placed["name"])}
+    malformed: list[tuple[str, Json]] = [
+        ("org_malformed", {"org": "x"}),
+        ("name_malformed", {"name": "a b"}),
+        ("name_long", {"name": "a" * 220}),
+    ]
+    for name, change in malformed:
+        invalid.append(negative("org_target_" + name, "act_target", {**placed, **change}, "header_invalid"))
+    return {**signed, "text": b64u_encode(text), "in_org": in_org}, invalid
+
+
 def build_agent() -> Json:
     """Every format of 11-agent-access.md section 3."""
     bot, alice, user = identity("agent"), identity("alice"), ACTORS["alice"]
@@ -416,9 +507,11 @@ def build_agent() -> Json:
     own, own_invalid = build_own_account(bot, alice, user)
     own_identity, own_identity_invalid = build_own_identity(bot, alice, user, secret)
     orchestrator, orchestrator_invalid = build_orchestrator(bot, alice, remote["handover"]["sealed"])
+    act, act_invalid = build_act(bot, alice, user)
     return {
         "about": "Delegated agent access of 11-agent-access.md section 3 (ADR-056, remote pairing ADR-067, account "
-        "of an agent alone KOR-62, own identity of the agent and the orchestrator on platform hardware ADR-082).",
+        "of an agent alone KOR-62, own identity of the agent and the orchestrator on platform hardware ADR-082, "
+        "kind of access and the agent's own proof of an act ADR-4880).",
         "agent": {"id": AGENT_ID, "kem_sk": agent_sk, "sig_sk": b64u_encode(fixed("agent/sig")), **bot.public()},
         "user": {"id": user, "kem_sk": alice_sk, **alice.public()},
         "fingerprint": agent.fingerprint(kem_pub, sig_pub),
@@ -446,6 +539,7 @@ def build_agent() -> Json:
         "own_account": own,
         "own_identity": own_identity,
         "orchestrator": orchestrator,
+        "act": act,
         "invalid": [
             negative(
                 "pop_other_pairing",
@@ -499,6 +593,7 @@ def build_agent() -> Json:
             *own_invalid,
             *own_identity_invalid,
             *orchestrator_invalid,
+            *act_invalid,
         ],
     }
 

@@ -12,9 +12,8 @@ module names the sessions of each occasion:
 - `task_sessions(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live
   sessions;
 - `credential_sessions(...)` - a record of an owner's model access was stored (a new record or a new version) or
-  removed: the owner's live sessions (an own record serves nobody else) - for a further subscription without the
-  subagents that rest on another access (`_RESTS`): every renewal of a login stores the record, and the review looks
-  at them in its time -, and for a further subscription the sessions on that
+  removed: the
+  owner's live sessions (an own record serves nobody else), and for a further subscription the sessions on that
   record and - because a record that works again or a new one may serve them - the sessions that wait or have no
   access in an organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to
   `review`) - with the switch `admin_private_accesses` also in an admin's private organization served for such an
@@ -43,11 +42,7 @@ module names the sessions of each occasion:
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
-  device's key eligibility, which no single write announces. A subagent that rests on its access without a wait uses
-  no subscription until it works again, and most live sessions are such subagents: a pass looks at one of each group
-  whose access ends together, at all of a group when the order of that one would change, and at each of them within
-  `RESTING_SECONDS` (`Resting`); once one works it is looked at in every pass again. The review looks at
-  every live session without an access as
+  device's key eligibility, which no single write announces. It looks at every live session without an access as
   well: what left it without one - a limit without a release time, a refusal of its runner, a record that does not
   open - ends without an event that names the session. It also asks for the sessions whose order names an
   access with a limit that is not older than the order (`limits.undecided`): the decision that follows a reported
@@ -75,10 +70,8 @@ go to `notices`, which the caller publishes after its commit.
 from __future__ import annotations
 
 import logging
-import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
-from secrets import randbits
 from typing import Any
 from uuid import UUID
 
@@ -111,8 +104,6 @@ PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
-RESTING_SECONDS = 900.0
-"""How often the review looks at a subagent that rests on its access without a wait (`Resting`)."""
 REVIEWED: turns.Turns[UUID] = turns.Turns("models.access_review")
 """The sessions of the review another transaction's lock left over (`agent_hub.jobs.turns`)."""
 TOLD: turns.Turns[UUID] = turns.Turns("models.access_review")
@@ -146,25 +137,12 @@ _WITHOUT_ORGS = (
 )
 """The live sessions without an access in some organizations and of some owners, and the organizations that have
 one."""
-_RESTS = (
-    "s.depth > 0 AND s.state IN ('idle', 'suspended') AND s.wait_until IS NULL AND s.retry_wait_until IS NULL"
-    " AND a.wait IS NULL AND a.kind IS NOT NULL"
-)
-"""A subagent whose turn ended, that nothing continues by itself and whose order names an access without a wait. A main
-session is none of them: the hold by urgency is judged for it in every pass (ADR-1148 section 4)."""
-_OF_OWNER_BUT_RESTING = _ORDERED + "s.owner_id = %s AND NOT (" + _RESTS + ") ORDER BY s.id"
-"""The owner's live sessions with an order but the resting subagents (`credential_sessions`)."""
-_GROUP = "s.owner_id::text, s.org_id::text, s.device_id::text, s.bound_family, a.kind, a.source, a.key"
-"""What decides whether an access ends without an event (module docstring, `review`): the release of the subscription
-for the organization, the memberships of its owner and the session's, and the eligibility of the device's key."""
 _DUE = (
-    "SELECT s.id, " + _RESTS + ", " + _GROUP + " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND ((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
+    _ORDERED + "((a.wait IS NOT NULL AND (a.wait->>'until')::timestamptz <= %s)"
     " OR (a.applied AND a.source IN ('shared', 'file')) OR a.kind IS NULL) ORDER BY s.id"
 )
 """The live sessions whose wait has ended, those on a subscription of the organization and those without an access
-(only live sessions: the answer is bounded by the sessions the devices run), each with whether it rests (`_RESTS`)
-and its group (`_GROUP`)."""
+(only live sessions: the answer is bounded by the sessions the devices run)."""
 _RENEWED = (
     "SELECT s.id, s.task_id, s.device_id, s.model_id FROM hub.session s JOIN hub.session_access a"
     " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.owner_id = %s AND s.state NOT IN ('stopped', 'failed')"
@@ -252,7 +230,7 @@ def credential_sessions(
     key here, in the caller's transaction, before any of the sessions is decided."""
     bound.bind(config)
     # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
-    found = set(_sessions(connection, _OF_OWNER if record is None else _OF_OWNER_BUT_RESTING, owner))
+    found = set(_sessions(connection, _OF_OWNER, owner))
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))
@@ -361,61 +339,6 @@ def unserved(
     return sorted(found)
 
 
-Group = tuple[str | None, ...]
-"""What the resting subagents (`_RESTS`) share whose access ends together (`_GROUP`)."""
-
-
-class Resting:
-    """Which resting subagents (`_RESTS`) a pass looks at. An access that ends without an event ends for a whole `Group`
-    at once, so a pass looks at one of each group at least, and at the others of it when the order of that one would
-    change (`review`): such an end is found as soon as if every one was looked at. Of a large group it takes the share
-    that covers all of it within `RESTING_SECONDS`, the longest not looked at first. One whose look failed or was not
-    reached is looked at in every pass until it succeeds, besides that share, so it takes the place of no other. Kept
-    in the process only: after a restart each group is looked at in the first pass as in any other, and the order
-    within it begins at random."""
-
-    def __init__(self) -> None:
-        self._looked: dict[UUID, tuple[datetime, int]] = {}
-        """When each was looked at, or first seen here, and its place among those of the same time."""
-        self._owed: set[UUID] = set()
-
-    def due(self, groups: Mapping[Group, Sequence[UUID]], now: datetime) -> list[UUID]:
-        """The ones this pass looks at of `groups` (every resting subagent now)."""
-        resting = [session for members in groups.values() for session in members]
-        self._looked = {session: self._looked.get(session) or (now, randbits(32)) for session in resting}
-        self._owed.intersection_update(resting)
-        found = sorted(self._owed)
-        for members in groups.values():
-            others = sorted((session for session in members if session not in self._owed), key=self._looked.__getitem__)
-            found.extend(others[: math.ceil(len(others) * REVIEW_SECONDS / RESTING_SECONDS)])
-        self.owe(found)
-        return found
-
-    def owe(self, sessions: Iterable[UUID]) -> None:
-        """The pass is about to look at the sessions: each stays due until it did (`looked`)."""
-        self._owed.update(sessions)
-
-    def looked(self, session: UUID, now: datetime) -> None:
-        """The pass found at `now` looked at the session."""
-        self._owed.discard(session)
-        self._looked[session] = (now, randbits(32))
-
-
-RESTING = Resting()
-
-
-def _due(connection: Connection, now: datetime) -> tuple[list[UUID], dict[UUID, Sequence[UUID]]]:
-    """The sessions a pass looks at, by ID, and each resting subagent with its whole group."""
-    every, groups = set(limits.undecided(connection, now)), dict[Group, list[UUID]]()
-    for session, rests, *shared in connection.execute(_DUE, (now,)).fetchall():
-        if rests:
-            groups.setdefault(tuple(shared), []).append(UUID(str(session)))
-        else:
-            every.add(UUID(str(session)))
-    every.update(RESTING.due(groups, now))
-    return sorted(every), {session: members for members in groups.values() for session in members}
-
-
 def review(context: Any) -> int:
     """One pass of the periodic job (module docstring); the sessions looked at."""
     bound.bind(context.config)
@@ -423,24 +346,21 @@ def review(context: Any) -> int:
     with context.pool.connection() as connection:
         with connection.transaction():
             now = context.clock()
-            due, groups = _due(connection, now)
+            due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
         looks = Looks(verified, now)
         with REVIEWED.round() as pass_:
-            _review_all(context, connection, pass_.turns(due), pass_, looks)
-            # the access of one resting subagent ended: the others of its group are looked at in this pass
-            ended = sorted({member for session in looks.changed for member in groups.get(session, ())}.difference(due))
-            RESTING.owe(ended)
-            verified.holds.expect(ended)
-            _review_all(context, connection, pass_.turns(ended, whole=False), pass_, looks)
+            for session in pass_.turns(due):
+                with pass_.step(session) as wait_ms:
+                    _review_session(context, connection, session, looks, wait_ms)
         with connection.transaction():
             orgs = waiting_orgs(connection)
         with TOLD.round() as pass_:
             for org in pass_.turns(orgs):
                 with pass_.step(org) as wait_ms:
                     _review_outage(context, connection, org, verified, wait_ms)
-    return len(due) + len(ended)
+    return len(due)
 
 
 class Looks:
@@ -452,8 +372,6 @@ class Looks:
     def __init__(self, verified: access.Pass, now: datetime) -> None:
         self.verified = verified
         self.now = now
-        self.changed: set[UUID] = set()
-        """The sessions whose order would change."""
         self._reads: dict[Any, Any] = {}
         """As `access.Pass.shared` holds them for a decision."""
 
@@ -461,33 +379,20 @@ class Looks:
         """`access.changes` of one session."""
         self.verified.shared = self._reads
         try:
-            changed = access.changes(connection, session, self.now, self.verified)
+            return access.changes(connection, session, self.now, self.verified)
         finally:
             self.verified.shared = None
-        if changed:
-            self.changed.add(session)
-        return changed
 
 
-def _review_all(
-    context: Any, connection: Connection, sessions: Iterable[UUID], pass_: turns.Round[UUID], looks: Looks
-) -> None:
-    """Look at `sessions` in the steps of the pass; one that failed or was not reached stays due (`Resting`)."""
-    for session in sessions:
-        with pass_.step(session) as wait_ms:
-            if _review_session(context, connection, session, looks, wait_ms):
-                RESTING.looked(session, looks.now)
-
-
-def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> bool:
-    """Decide one session of the review again when its order would change (`looks`). False when that failed: a failure
-    is logged and stops no other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
+def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> None:
+    """Decide one session of the review again when its order would change (`looks`); a failure is logged and stops no
+    other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
     effects, notices = Effects(), list[Notification]()
     try:
         with connection.transaction():
             # a look without locks first: a session whose order stays holds up no placement
             if not looks.change(connection, session):
-                return True
+                return
         with connection.transaction():
             turns.bound(connection, wait_ms)
             access.decide_again(
@@ -505,10 +410,9 @@ def _review_session(context: Any, connection: Connection, session: UUID, looks: 
         raise
     except Exception as error:
         LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
-        return False
+        return
     effects.flush()
     publish_rows(notices, context.pool)
-    return True
 
 
 def _review_outage(context: Any, connection: Connection, org: UUID, verified: access.Pass, wait_ms: int) -> None:

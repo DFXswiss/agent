@@ -53,6 +53,7 @@ REASONS = frozenset(
         "mergeable",  # GitHub answered UNKNOWN: the merge state is read again later
         "issues",  # `issues`: the count of open issues
         "reconcile",  # the reconciliation found a difference
+        "outdated",  # an answer may be older than a known result: the head is read again later (`Reader._ask_again`)
     }
 )
 DEFAULT_BOUND = 10_000

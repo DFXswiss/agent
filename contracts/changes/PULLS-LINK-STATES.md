@@ -149,7 +149,7 @@ Every change of a field is additive, so a client of before reads every answer: h
 - The states, the figures and the job are those of `agent_hub.contexts.linkstates`; the job works out every link that has not ended and writes only what changed.
 - A changed input of a link that has not ended shows after the next pass of the job, and so does a closed pull request that was opened again.
   PULLS-LINKS-FRAME.md, "What begins a pass", names the events that begin this pass at once; every other input follows at the pass of the interval.
-  What else changes of an ended link without a member's request (its kept watch state, the person of its task) follows within the job's walk over the ended links, 1,000 of them in a pass.
+  What else changes of an ended link without a member's request (its kept watch state, the person of its task) follows within the job's walk over the ended links, 1,000 of them a minute at most.
 - The rows and the figures of one answer agree: whoever writes the one writes the other in the same transaction.
 - A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
   When a removed link stood for its pull request, one of the links left does from then on.
