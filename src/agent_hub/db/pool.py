@@ -25,9 +25,7 @@ from agent_hub.db.statements import keep_statements
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
 LOG = logging.getLogger("agent_hub.db")
-SESSION: LiteralString = (
-    "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'; SET jit = off"
-)
+SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'; SET jit = off"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
 them. The pool resets a connection after its borrower (`reset`) only when a statement may have changed the session:
 beside every request of the hub they took more of the process, one at a time, than the routes of a page (rule
