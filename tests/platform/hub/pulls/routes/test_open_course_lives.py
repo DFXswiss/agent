@@ -10,12 +10,14 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
-from agent_hub.pulls import frames, lives
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import course, frames, lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives, with_older
@@ -243,6 +245,75 @@ def test_a_failure_or_a_hold_after_a_failure_that_asked_later_changes_nothing(
     story.later(lives.RETRY.total_seconds())
     assert story.read() == 0
     assert (state(story, CORE)[2], len(told)) == ("not_installed", 2)
+
+
+@pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
+@pytest.mark.parametrize(
+    "ends",
+    [None, covered_reader.Refused("not_installed"), GitHubAppError("throttled")],
+    ids=["answer of the former one", "failure", "hold"],
+)
+def test_a_read_from_before_another_repository_took_the_name_delays_no_read(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Any, failed: bool
+) -> None:
+    """The new repository is read at once, and a later failure stays said until then."""
+    assert story.read() == 2
+    story.due(CORE)
+    repo, kept = story.repos[CORE], list[Any]()
+    rows = "SELECT * FROM hub.pull_life_repo ORDER BY repo_id"
+
+    async def meanwhile(other: lives.Reader) -> None:
+        if failed:
+            story.github.errors[CORE] = "FORBIDDEN"
+            assert await other.run(story.context) == 0
+            story.github.errors.clear()
+        story.desk.hub.clock.advance(1)
+        story.github.repos[CORE].github_id = 9999
+        story.seed.run("UPDATE hub.core_repo SET github_id = 9999 WHERE id = %(repo)s", {"repo": repo})
+        with transaction(story.context.pool) as connection:
+            lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], story.desk.hub.clock())
+        kept[:] = story.desk.fleet.rows(rows)
+
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    assert story.desk.fleet.rows(rows) == kept
+    assert state(story, CORE) == (False, 0, "forbidden" if failed else None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
+
+
+@pytest.mark.parametrize(
+    ("ends", "code", "wait"),
+    [
+        (covered_reader.Refused("forbidden"), "forbidden", lives.RETRY.total_seconds()),
+        (GitHubAppError("throttled"), None, 0.0),
+    ],
+    ids=["failure", "hold"],
+)
+def test_a_reopening_noted_during_a_read_that_does_not_succeed_is_found_by_the_next_try(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception, code: str | None, wait: float
+) -> None:
+    """The failure keeps its pause, and until the next try the hub's own row says since when it is open again."""
+    story.complete()
+    story.later(60)
+    story.due(CORE)
+    began = story.desk.hub.clock()
+    past = next(past for past in story.pasts if past.kept and not past.is_open and past.repo == CORE)
+    found: list[Past] = []
+
+    async def meanwhile(_other: lives.Reader) -> None:
+        found.append(story.change(past, opened=True))
+        course.run_job(story.context)
+        assert stored(story, found[0]) == (found[0].opened, found[0].closed)
+
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    passed = (story.desk.hub.clock() - began).total_seconds()
+    assert state(story, CORE) == (True, wait - passed, code)
+    story.later(max(wait - passed, 0.0))
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
+    assert stored(story, found[0]) == (found[0].opened, found[0].closed)
 
 
 def test_an_answer_without_an_end_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
