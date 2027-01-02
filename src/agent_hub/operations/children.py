@@ -193,7 +193,7 @@ def create_child(
     # parent's device chooses nothing, so a wait for it would change nothing (`occupancy`, "Lock order")
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
-    # the VM the device runs the child in (rule E-110), a running session VM of its workgroup and program first, its
+    # the VM the device runs the child in (rule E-113), a running session VM of its workgroup and program first, its
     # parent's before the others (ADR-3028); the registration holds the global audit lock, which every writer of a named
     # VM holds
     program = combination.program if combination is not None else sessionvms.program_of(connection, task.id)

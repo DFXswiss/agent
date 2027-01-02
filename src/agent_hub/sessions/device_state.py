@@ -111,7 +111,7 @@
     repositories whose responsible task it is, read in one statement driven from the open pull requests), which the
     runner hands to every start and resume of the session, so a session on a new VM is not told to open a pull request
     its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
-- per session `vm {id, create}` (rule E-110, ADR-5880): the VM the device runs the session in, for a start, a start set
+- per session `vm {id, create}` (rule E-113, ADR-5880): the VM the device runs the session in, for a start, a start set
   up again, a resume, a subagent and a terminal alike: the one the hub named (`hub.session.named_vm_id`,
   `agent_hub.scheduler.vmnames`), or the VM an operator chose while the session has none yet. `create` is null for a VM
   that exists and holds the size and the image of a new one, which the device makes under this ID unless it has it. Null
@@ -546,7 +546,7 @@ def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
 
 
 def _vm_order(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any] | None:
-    """`vm`, the VM the device runs the session in and no other (module docstring, rule E-110): an operator's choice
+    """`vm`, the VM the device runs the session in and no other (module docstring, rule E-113): an operator's choice
     while the session has no VM yet - not in a test workgroup, where the task has a VM of its own -, else the one the
     hub named."""
     if pinned and row[10] is not None and row[31] is None and not row[18]:
@@ -636,8 +636,8 @@ SESSIONS_SQL = (
     " AND v.state = 'running' AND s.vm_id IS NULL),"
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
     " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-    # the VM the hub named (`_vm_order`), none that is deleted or another device's or workgroup's, the one the session is
-    # on, whether the named one exists, and the RAM budget of the device, from which the size of a new one follows
+    # the VM the hub named (`_vm_order`), none that is deleted or another device's or workgroup's, the one the session
+    # is on, whether the named one exists, and the RAM budget of the device, from which the size of a new one follows
     f" {vmnames.ordered_sql('COALESCE(s.named_vm_id, s.vm_id)')}, s.vm_id, EXISTS (SELECT 1 FROM hub.vm v"
     " WHERE v.id = COALESCE(s.named_vm_id, s.vm_id) AND v.state <> 'deleted'),"
     " (SELECT (dv.capacity->>'vm_memory_budget_mib')::bigint FROM hub.device dv WHERE dv.id = s.device_id)"

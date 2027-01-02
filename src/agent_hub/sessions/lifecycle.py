@@ -63,7 +63,7 @@ def place(
     carries the task's `task_usage`)."""
     reason = None
     if isinstance(decision, Placement):
-        # the VM the device runs it in (rule E-110); `joins`: a running one of its workgroup and program (ADR-3028)
+        # the VM the device runs it in (rule E-113); `joins`: a running one of its workgroup and program (ADR-3028)
         program = sessionvms.program_of(connection, task.id, session_id)
         vm = vmnames.name(connection, task.wg_id, decision.device_id, program, now, task_id=task.id)
         connection.execute(

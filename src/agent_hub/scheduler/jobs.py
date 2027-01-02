@@ -17,7 +17,7 @@ audit lock (ADR-2964); what appends audit rows comes after them and runs also wh
   placed right after they are created (signal `sessions.waiting`).
 - The next VM of the open sessions whose named VM is deleted, replaced or foreign is named on the same thread
   (`agent_hub.scheduler.signals.follow_vms_later`): those the signal of the device's report did not reach, and those of
-  the time before the hub named VMs (rule E-110).
+  the time before the hub named VMs (rule E-113).
 - While the hub switch `child_anywhere` is off, the next batch of first children left waiting from a time it was on is
   ended, and while it is on those that waited longer than `agent_hub.sessions.child_retry.OVERDUE`
   (`agent_hub.scheduler.reschedule.end_leftovers`): a pass of its own that logs and passes over a leftover that fails.

@@ -1,6 +1,6 @@
 # ADR-5880 – contract change (the hub names the VM of every session)
 
-Additive contract change (ADR-027 section 3) of step 3 of ADR-5880, rule E-110: a device chooses no VM, the order names it.
+Additive contract change (ADR-027 section 3) of step 3 of ADR-5880, rule E-113: a device chooses no VM, the order names it.
 One new audit action, no new route, no new error code.
 Hub migrations `20270102163000_session_named_vm` and `20270102163001_session_named_vm_indexes`.
 

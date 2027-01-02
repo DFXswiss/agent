@@ -164,7 +164,7 @@ def test_a_device_that_chooses_vms_names_the_vm_of_each_session(outbox: Outbox) 
 
 
 def _named(outbox: Outbox, session: str) -> str | None:
-    """The VM the hub names for the session (`hub.session.named_vm_id`, rule E-110)."""
+    """The VM the hub names for the session (`hub.session.named_vm_id`, rule E-113)."""
     rows = outbox.desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)
     return None if rows[0][0] is None else str(rows[0][0])
 

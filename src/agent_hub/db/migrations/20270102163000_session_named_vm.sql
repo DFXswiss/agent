@@ -1,4 +1,4 @@
--- 20270102163000_session_named_vm: The VM the hub names for every session it places (ADR-5880, rule E-110)
+-- 20270102163000_session_named_vm: The VM the hub names for every session it places (ADR-5880, rule E-113)
 -- requires: 20261226193304_session_join_vm
 --
 -- A device chooses no VM any more: the hub names one in every order that starts or continues a session

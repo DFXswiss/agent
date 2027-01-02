@@ -12,7 +12,7 @@ a device) sets `session.vm_id` unless that VM is known as another device's or an
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
 its device and workgroup (`handlers_vm.link_session_vm`). That VM is a report of what the device did, never an order: a
 runner that announced `vm.named` confirms the VM the hub ordered with it, and another one is a defect the hub shows
-(`_reported`, rule E-110); a runner before that chose the VM itself, and the hub accepts its report.
+(`_reported`, rule E-113); a runner before that chose the VM itself, and the hub accepts its report.
 `wait_until` and `dfx_choice` (KOR-50) are stored with a
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
 runs on another device than its parent (`agent_hub.operations.remote.jobs`).
@@ -91,7 +91,7 @@ subqueries read the session as it was before the statement."""
 SET_VM = _REPORTED + _ANSWER
 """The VM the device reports for the session: a fact after the event, no order. The order is `hub.session.named_vm_id`:
 
-- a runner that announced `vm.named` only confirms it, so another VM in its report never changes it (rule E-110). While
+- a runner that announced `vm.named` only confirms it, so another VM in its report never changes it (rule E-113). While
   the session has no VM the device state orders the one an operator chose (`_CHOSEN`): the first report stores that one
   as the order, whichever VM it names, and is compared with it. Any other `task.placement_vm_id` is no order;
 - a runner before ADR-5880 chooses the VM itself, and the hub's name follows its report;

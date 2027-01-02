@@ -1,4 +1,4 @@
-"""The VM the hub names for every session it places (rule E-110, ADR-5880 step 3; 03-api.md section 6.1).
+"""The VM the hub names for every session it places (rule E-113, ADR-5880 step 3; 03-api.md section 6.1).
 
 A device chooses no VM: the order that starts or continues a session names it (`sessions[].vm` of the device state,
 `child_vm` of a registration's answer). `name` decides it with the session's device, under the lock its caller places

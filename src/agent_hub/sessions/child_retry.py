@@ -745,7 +745,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
     vm = None
     if device is not None:
-        # the VM the device runs the attempt in (rule E-110), by the refused child's program, or its task's for a
+        # the VM the device runs the attempt in (rule E-113), by the refused child's program, or its task's for a
         # fallback and for an ordinary child of the task
         own = plan.refused if fallback is None and not ordinary else None
         program = sessionvms.program_of(connection, task.id, own) if first is None else first.program
@@ -1049,7 +1049,7 @@ def place(
     (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
     program = sessionvms.program_of(connection, task.id, session_id)
-    vm = vmnames.name(connection, task.wg_id, device, program, now, task_id=task.id)  # the VM it runs in (rule E-110)
+    vm = vmnames.name(connection, task.wg_id, device, program, now, task_id=task.id)  # the VM it runs in (rule E-113)
     # why it waited (`state_reason`) ends with the wait
     connection.execute(
         "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s, named_vm_id = %s, state_reason = NULL"

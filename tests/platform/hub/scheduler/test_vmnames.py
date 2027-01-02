@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (rule E-110, ADR-5880): the hub names the VM of every session it places, and the next one when that
+"""U-HUB-scheduler (rule E-113, ADR-5880): the hub names the VM of every session it places, and the next one when that
 VM goes away. A device only carries it out."""
 
 from __future__ import annotations

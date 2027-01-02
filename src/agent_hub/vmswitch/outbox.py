@@ -1,8 +1,9 @@
 """Outbox handler extension of the switch area (ADR-027 section 4 `<area>/outbox.py:HANDLERS`, ADR-093 section 3): after
 the base handler of `vm_state` stored the VM row (and refused a VM of another device), the switch status and the
 successor of a switched VM are stored (`service.apply_report`). When the VM is deleted or replaced and the hub named it
-for open sessions, the scheduler's thread names their next VM after the answer (`agent_hub.scheduler.vmnames.follow_all`,
-rule E-110) and wakes the device for it: the push takes no lock for that and only asks whether there is such a session."""
+for open sessions, the scheduler's thread names their next VM after the answer
+(`agent_hub.scheduler.vmnames.follow_all`, rule E-113) and wakes the device for it: the push takes no lock for that and
+only asks whether there is such a session."""
 
 from __future__ import annotations
 

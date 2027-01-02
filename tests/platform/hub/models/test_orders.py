@@ -863,7 +863,7 @@ def test_the_registration_names_the_size_of_the_childs_vm_only_to_a_runner_that_
 
 
 def test_the_registration_names_the_childs_vm_only_to_a_runner_that_reads_it(keys: Keys) -> None:
-    """Rule E-110: a child starts before the next device state lists it, so the answer names its VM as `child_vm` in the
+    """Rule E-113: a child starts before the next device state lists it, so the answer names its VM as `child_vm` in the
     form of `sessions[].vm` - only to a runner that announced `vm.named`, whose parser takes the field."""
     ops = keys.bill.meter.ops
     parent = _session(keys)

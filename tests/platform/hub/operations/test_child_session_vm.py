@@ -53,7 +53,7 @@ def _row(ops: Ops, child: str) -> tuple[Any, ...]:
 
 
 def _name(ops: Ops, child: str) -> str | None:
-    """The VM the hub named for the child (`hub.session.named_vm_id`, rule E-110)."""
+    """The VM the hub named for the child (`hub.session.named_vm_id`, rule E-113)."""
     [(found,)] = ops.desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", child)
     return None if found is None else str(found)
 

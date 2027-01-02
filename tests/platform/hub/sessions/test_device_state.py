@@ -63,7 +63,7 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "model_consent": False,
             # the size of the workgroup's session VM in packages (13-work-vm.md section 2)
             "vm_cpus": 4,
-            # the VM the hub names (rule E-110): a new one, which the device makes under this ID
+            # the VM the hub names (rule E-113): a new one, which the device makes under this ID
             "vm": {
                 "id": desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)[0][0],
                 "create": {"cpus": 4, "memory_mib": 8192, "disk_gib": 60, "image": "session"},
@@ -451,7 +451,7 @@ def test_the_vm_the_hub_named_is_the_preference_until_the_sessions_vm_is_known(w
 
 
 def test_every_entry_names_the_vm_the_device_runs_the_session_in(world: World, fleet: Fleet) -> None:
-    """Rule E-110: a start, a resume and a subagent name one VM each - a new one with its size and image, the same one
+    """Rule E-113: a start, a resume and a subagent name one VM each - a new one with its size and image, the same one
     without them once the device made it, an operator's choice until the session has a VM - and null only without a
     decision of the hub."""
     desk = org_desk(world)

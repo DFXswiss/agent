@@ -785,7 +785,7 @@
                 ]
               },
               "vm": {
-                "description": "rule E-110 (ADR-5880): the VM the device runs this session in, for a start, a start set up again, a resume, a subagent and a terminal; the device takes this VM and no other. Null: the hub has no decision, and the device refuses the order (decision_missing sessions.vm). Absent from an older hub",
+                "description": "rule E-113 (ADR-5880): the VM the device runs this session in, for a start, a start set up again, a resume, a subagent and a terminal; the device takes this VM and no other. Null: the hub has no decision, and the device refuses the order (decision_missing sessions.vm). Absent from an older hub",
                 "anyOf": [
                   {
                     "type": "object",
