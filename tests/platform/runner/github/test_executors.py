@@ -457,7 +457,9 @@ def test_delete_branch_passes_the_refusal_of_github_on_unchanged(store_dsn: str,
 
     async def body(env: Env) -> None:
         topic = github.repo()["refs"]["refs/heads/topic"]
-        github.double.world.repo("octo-org", "hello").branch_rules["topic"] = [{"type": "deletion"}]
+        found = github.double.world.repo("octo-org", "hello")
+        assert found is not None
+        found.branch_rules["topic"] = [{"type": "deletion"}]
         refused = await fails(env, "github.delete_branch", delete_params("topic", topic))
         assert (refused.code, refused.retryable) == ("upstream_error", False)
         assert refused.message is not None

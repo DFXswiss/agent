@@ -1746,10 +1746,7 @@ class _Handler(DoubleHandler):
         if repo.refs.get(command.ref) != (None if command.creates else command.old):
             return "failed to update ref"
         if command.deletes:
-            if self._deletion_ruled(repo, command.ref):
-                return DELETION_DECLINED
-            self._drop_ref(repo, command.ref)
-            return None
+            return self._deleted(repo, command.ref)
         if repo.objects.kind(command.new) != "commit":
             return "missing necessary objects"
         moved = command.ref.startswith("refs/heads/") and not command.creates
@@ -1762,6 +1759,13 @@ class _Handler(DoubleHandler):
             return "refusing to allow a GitHub App to create or update workflow without `workflows` permission"
         repo.refs[command.ref] = command.new
         repo.pushed = int(self.double.clock())
+        return None
+
+    def _deleted(self, repo: Repo, ref: str) -> str | None:
+        """Carry the deletion of a ref out; None, or why a rule of the repository refuses it."""
+        if self._deletion_ruled(repo, ref):
+            return DELETION_DECLINED
+        self._drop_ref(repo, ref)
         return None
 
     def _git_writes(self, call: Call) -> Repo:
