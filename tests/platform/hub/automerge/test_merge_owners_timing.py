@@ -425,6 +425,23 @@ def default_line_of(
     measured["hub.core_head_chain, after a doubt rolled back"] = every_call(after_a_doubt)
 
 
+def ruled(owner: psycopg.Connection[Any], org: str) -> None:
+    """A rule for admins' pull requests of every repository."""
+    owner.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+        " SELECT org_id, lower(full_name), 'develop', 'review1', 'admins', now() FROM hub.core_repo WHERE org_id = %s"
+        " ON CONFLICT (org_id, repo, base) DO NOTHING",
+        (org,),
+    )
+
+
+def uncreated(owner: psycopg.Connection[Any], org: str) -> None:
+    """No task of the seed created its pull request."""
+    owner.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+    owner.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE org_id = %s AND role = 'created'", (org,))
+    owner.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+
+
 def candidates(
     owner: psycopg.Connection[Any],
     hub: Any,
@@ -450,17 +467,10 @@ def candidates(
         "after_repo": hubdecide.FINISHED_START[0],
         "after_number": hubdecide.FINISHED_START[1],
     }
-    owner.execute(
-        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
-        " SELECT org_id, lower(full_name), 'develop', 'review1', 'admins', now() FROM hub.core_repo WHERE org_id = %s"
-        " ON CONFLICT (org_id, repo, base) DO NOTHING",
-        (org,),
-    )
+    ruled(owner, org)
     for case in ("created by the owner's tasks", "no creating task (owners.HEAD_OWN)"):
         if case.startswith("no creating task"):
-            owner.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
-            owner.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE org_id = %s AND role = 'created'", (org,))
-            owner.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+            uncreated(owner, org)
         quiet(database, "hub.core_merge_rule", "hub.core_pull_task")
         statements = (
             ("hubdecide._FINISHED_PULLS", hubdecide._FINISHED_PULLS),
@@ -506,8 +516,8 @@ def sites(
     no creating task, so `owners.ADMIN_OR_OWNER` asks the way of each pull request (after `candidates`): the decision's
     row (`evaluation.decide.row_statement`) and the merge policy's (`mergepolicy.engine.row_statement`) under both
     switches each, the facts of the pull request flow (`prflow.facts`), the device's review facts
-    (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`), a page of the replay of the decisions (`evaluation.replay.DECISIONS`)
-    and the first statement of the attention's pull requests of 100 tasks (`attention.pulls.lacks_sent`)."""
+    (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`) and the first statement of the attention's pull requests of 100 tasks
+    (`attention.pulls.lacks_sent`)."""
     repo, number, _built = one
     owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX, "now": now})
     owner.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %s", (org,))
@@ -534,7 +544,6 @@ def sites(
         )
     ]
     reviews = {"org": org, "name": name, "head": head, "number": number, "same": device_reviews.SAME_HEAD}
-    page = {"repo": UUID(int=0), "number": 0, "since": now - timedelta(days=30), "limit": replay.PAGE}
     with hub.pool.connection() as connection:
         found = connection.execute(
             "SELECT hub.core_head_chain(%s, (SELECT head FROM hub.core_pull WHERE repo_id = %s AND number = %s), %s)",
@@ -565,7 +574,6 @@ def sites(
             ("prflow.facts._FACTS_RECORDED", prflow_facts._FACTS_RECORDED, (repo, number)),
             ("device_reviews.BY_NUMBER", device_reviews.BY_NUMBER, reviews),
             ("device_reviews.BY_HEAD", device_reviews.BY_HEAD, reviews),
-            ("replay.DECISIONS, a page", replay.DECISIONS, page),
         ]
         for label, sql, params in statements:
             print("rows", label, len(connection.execute(sql, params).fetchall()))
@@ -708,7 +716,8 @@ def test_the_statements_of_the_merge_owners_are_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every statement of the module docstring but the selections of `unlinked`
-    (`test_the_selections_of_the_merge_owners_are_measured`) and the line of the default branch
+    (`test_the_selections_of_the_merge_owners_are_measured`), the replay of the decisions
+    (`test_the_pages_of_the_replay_are_measured`) and the line of the default branch
     (`test_the_statements_of_the_default_line_are_measured`)."""
     hub, scene_, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
     measured: dict[str, list[float]] = {}
@@ -762,6 +771,53 @@ def test_the_statements_of_the_merge_owners_are_measured(
         measured["unlinked.ROW, a week without GitHub"] = every_call(
             lambda c=connection, p=params: c.execute(unlinked.ROW, p)
         )
+    report(measured)
+
+
+DECIDED = f"""
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, facts_built_at, source_changed_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.number %% 4 = 0 THEN 'merge' ELSE 'wait' END,
+  CASE WHEN p.number %% 4 = 0 THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, '{engine.VERSION}',
+  %(now)s, %(now)s, p.changed_at
+FROM hub.core_pull p WHERE p.org_id = %(org)s
+"""
+"""The stored decision of every pull request, which `SEED` leaves to the route's own test: the replay reads these."""
+REPLAY_CALLS = 40
+"""The calls of a page of the replay in each state, every one measured: each reads `replay.PAGE` rows."""
+
+
+@pytest.mark.timing
+def test_the_pages_of_the_replay_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page of the replay of the decisions (`evaluation.replay.DECISIONS`), full in every call and the first call
+    measured like the others (to-do of #5480): `mergerules.FACT` of each row asks the rules of its repository, which
+    has none at first, and with one the owner's way of each pull request, by its creating task and without one. A test
+    of its own, so that each stays well within pytest's limit of 180 seconds."""
+    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    closed(owner, migrated_db, org, now)
+    owner.execute(DECIDED, {"org": org, "now": now})
+    quiet(migrated_db, "hub.core_pull_decision")
+    page = {"repo": UUID(int=0), "number": 0, "since": now - timedelta(days=30), "limit": replay.PAGE}
+    measured: dict[str, list[float]] = {}
+    for case in ("without a rule", "with a rule of each repository", "with a rule and no creating task"):
+        if case == "with a rule of each repository":
+            ruled(owner, org)
+        elif case == "with a rule and no creating task":
+            uncreated(owner, org)
+        quiet(migrated_db, "hub.core_merge_rule", "hub.core_pull_task")
+        durations = []
+        with hub.pool.connection() as connection:
+            for _ in range(REPLAY_CALLS):
+                started = time.perf_counter()
+                rows = connection.execute(replay.DECISIONS, page).fetchall()
+                durations.append(time.perf_counter() - started)
+                assert len(rows) == replay.PAGE, case
+        measured[f"replay.DECISIONS, a page {case}"] = durations
     report(measured)
 
 

@@ -986,6 +986,25 @@ On the device, `runner.context_session.rest_reported` (runner migration `2026123
 `git` is an answer only when the file modes were compared as well.
 For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
+Runner migration `20270101234653_rest_modes_proof` cleared every stored `git` once, because it may have come from contents alone.
+It marked each resting session it took the answer from (`recheck` boolean NOT NULL default false): the workspace is checked again once the corrected report `unknown` is queued, and the mark ends with that request or with the next turn.
+Runner migration `20270102052000_former_orchestrators` marked in `runner.orchestrator_session` the sessions that may have been the orchestrator before `20270102034527_orchestrator_session` kept that mark, so no checkpoint of them is asked for.
+No stored time tells whether a session ended before or after the mark came, since the clock of a device can be set back or forward.
+The migration compares the transactions that wrote the row of the session and the row of `20270102034527` in `runner.schema_version` (`xmin`).
+It can meet these kinds of sessions; "before" and "after" mean that order, whatever `ended_at` says:
+
+- A subagent (`depth` above 0): no mark, its due checkpoint stays; only a main session can be the orchestrator.
+- A main session that has not ended: no mark, its due checkpoint stays; if it is the orchestrator, its row of `runner.orchestrator` gave it the mark.
+- A session with a mark, from its row of `runner.orchestrator` when the mark came or from its pairing since: it keeps the mark, and what is due ends.
+- Ended before, in a private organization on a platform device: it gets the mark, and what is due ends, because nothing tells it from a former orchestrator.
+- Ended before, in an organization whose verified log this device does not hold (`runner.log_entry`): the same.
+- Ended before, in an organization whose verified log says that it is not private: no mark, its due checkpoint stays.
+- Ended before, on a device of an organization itself, which the keys of the source `package` in `runner.scope_key` tell: no mark, its due checkpoint stays.
+- Ended before, and its row was written again after the mark came: no mark, its due checkpoint stays as on the runner before, because the order proves nothing any more.
+- Ended after, without a mark: no mark, its due checkpoint stays; it is an ordinary session.
+  One exception: an orchestrator whose takeover the guest answered but whose answer was lost before the mark came has none either, as on the runner before.
+
+A request of an ended session that was dropped is never made again, by the runner before or by this one, so the migration changes none of an unmarked session.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
@@ -3190,7 +3209,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_at` alone.
   - Since migration `20261224111500_pull_record_pull_light`, behind the same switch, all NULL without a default: `light_head` text (CHECK a full SHA) and `light_at` timestamptz, both or none (CHECK `pull_record_pull_light`), the start of the light checks a clean Review 1 record of the head asked for.
     `light_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): what the job `records.outside_light` made of it.
-    With the outcome `done`, `light_at` becomes the time the start was sent or, when later, that of a read which began before it, whichever of the two commits first: no read up to then tells the checks of the start.
+    With the outcome `done`, `light_at` becomes the time the start was sent or, when later, that of the read the row keeps by then, also of one that began after the start; a read written after the outcome moves it on only when it began before it.
+    No read up to `light_at` tells the checks of the start.
     `read_due_at` timestamptz: the time the hub's last read named for the next one, a minute while the row is busy, else half an hour (`agent_hub.records.outside_read`, "The read budget").
     Partial index `pull_record_pull_light_due` (`light_at`, `id`) of the starts without an outcome.
     `pull_record_pull_due` is made anew as (`org_id`, `read_due_at` NULLS FIRST, `id`) of the rows open or unread, with `pull_record_pull_changed` (`org_id`, `read_at`, `id`) of the rows whose `updated_at` or `head_at` is after `read_at`, and `pull_record_pull_compare` (`ready_at`, `id`) of the Readies GitHub answered without their head once a later read named facts (`ready_outcome` `compare`).
