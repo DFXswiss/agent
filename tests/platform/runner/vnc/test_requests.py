@@ -17,7 +17,7 @@ from websockets.exceptions import ConnectionClosed
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.login.container import DockerError, login_screen
 from agent_runner.mac.screen import MacScreen
-from agent_runner.requests.service import EXPIRY_S
+from agent_runner.requests.service import EXPIRY_S, RequestClosed
 from agent_runner.vnc import requests as vnc_requests
 from agent_runner.vnc.requests import VncOptions, WsSocket, target, vnc_open
 from agent_runner.vnc.screens import screens_for
@@ -401,6 +401,82 @@ def test_without_a_client_the_offer_ends_or_the_pairing_times_out() -> None:
 
     run(main)
     assert final(flow)["reason"] == "unpaired"
+
+
+def test_the_owners_agent_joins_the_screen_its_person_opened() -> None:
+    """ADR-5429: while the person's screen is offered, the follow-up `{join: true}` of the owner's agent is answered
+    with the offer itself after the hub was asked once more, and the agent's client end is the one the device serves;
+    the answer is not final and neither key nor password reaches the log."""
+    server, wire = VncServer(), Wire()
+    flow = FakeFlow({"kind": "login", "id": LOGIN})
+    flow.context.vnc_options = opts(wire)
+    asked: list[Any] = []
+
+    async def act(socket: Any, tunnel: Tunnel) -> Any:
+        assert tunnel.open(await socket.recv()) == b"RFB 003.008\n"
+        await socket.send(tunnel.seal(b""))
+
+    async def agent(offered: dict[str, Any]) -> Any:
+        asked.append(flow.follow_up({"join": True}))
+        for _ in range(500):
+            if flow.answered:
+                break
+            await asyncio.sleep(0.01)
+        follow_up, body, done = flow.answered[0]
+        assert (follow_up, body, done) == (asked[0], offered, False)
+        return await _client(wire, flow, act)(body)  # the key of the answer opens the tunnel's records
+
+    assert _reason(flow, server, agent) == "closed"
+    assert flow.confirmed == asked
+    assert "runner.vnc joined by=agent" in flow.log()
+    assert flow.answered[0][1]["password"] not in flow.log()
+    assert flow.answered[0][1]["key"] not in flow.log()
+    assert [action for action, _ in wire.audits] == ["vnc.connect", "vnc.close"]
+
+
+@pytest.mark.parametrize(
+    ("requester", "body", "closed", "answer", "line"),
+    [
+        # a screen an agent opened is that agent's alone (ADR-106 section 3b)
+        ("alice-agent", {"join": True}, None, {"step": "failed", "code": "forbidden"}, "join_refused reason=forbidden"),
+        # a follow-up that asks for anything else
+        ("alice", {"join": False}, None, {"step": "failed", "code": "forbidden"}, "join_refused reason=forbidden"),
+        ("alice", {"kind": "login", "id": LOGIN}, None, {"step": "failed", "code": "forbidden"}, "join_refused"),
+        ("alice", {"join": True, "x": 1}, None, {"step": "failed", "code": "forbidden"}, "join_refused"),
+        # the hub no longer serves the follow-up: its agent was revoked since, or the request was altered or replayed
+        ("alice", {"join": True}, RequestClosed("forbidden"), None, "join_refused reason=closed"),
+        # the hub could not be reached: nobody was refused, the one who asked hears that the answer is missing
+        (
+            "alice",
+            {"join": True},
+            RequestClosed("hub_unreachable"),
+            {"step": "failed", "code": "upstream_error"},
+            "join_unanswered reason=hub_unreachable",
+        ),
+    ],
+)
+def test_a_follow_up_that_may_not_join_gets_no_key(
+    requester: str, body: dict[str, Any], closed: Exception | None, answer: dict[str, Any] | None, line: str
+) -> None:
+    flow = FakeFlow({"kind": "login", "id": LOGIN}, requester=requester, gone=closed)
+    flow.context.vnc_options = opts()
+
+    async def asks(offered: dict[str, Any]) -> None:
+        flow.follow_up(body)
+        for _ in range(500):
+            if line in flow.log():
+                break
+            await asyncio.sleep(0.01)
+        offer = screens_for(flow.context).find("login", LOGIN, "alice")
+        assert offer is not None
+        screens_for(flow.context).withdraw(offer)
+
+    assert _reason(flow, VncServer(), asks) == "ended"
+    assert [(found, done) for _to, found, done in flow.answered] == ([] if answer is None else [(answer, False)])
+    assert all("key" not in found for _to, found, _done in flow.answered)
+    assert line in flow.log()
+    assert ("join_refused" in flow.log()) is line.startswith("join_refused")
+    assert "runner.vnc joined" not in flow.log()
 
 
 def test_the_requests_time_and_an_unreachable_hub_end_the_connection() -> None:

@@ -53,9 +53,11 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import fullaccess
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import event
+from agent_hub.crypto.agent import ACCESS_FULL
 from agent_hub.crypto.encoding import b64u_decode, format_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -347,14 +349,27 @@ def serves(connection: Connection, user: UUID, wg: UUID) -> bool:
     return released(connection, user, wg) and owner_only(connection, wg, user)
 
 
-def require_personal(connection: Connection, user: UUID, agent: UUID) -> None:
-    """The agent is the user's personal agent tool - an agent paired to no platform session (`hub.agent.session_id`
-    null) - else `403 forbidden` with `personal_agent_only` (`routes` module docstring)."""
+PERSONAL_ONLY = {"reason": "personal_agent_only"}
+
+
+def personal(connection: Connection, user: UUID, agent: UUID) -> bool | None:
+    """Whether the agent is the user's personal agent tool - an agent paired to no platform session
+    (`hub.agent.session_id` null); None for an agent that is not the user's."""
     row = connection.execute(
         "SELECT session_id IS NULL FROM hub.agent WHERE id = %s AND user_id = %s", (agent, user)
     ).fetchone()
-    if row is None or row[0] is not True:
-        raise HubError("forbidden", detail={"reason": "personal_agent_only"})
+    return None if row is None else row[0] is True
+
+
+def require_owners(connection: Connection, user: UUID, agent: UUID) -> bool:
+    """The agent may set and serve the user's bridge: the user's personal agent tool (True), or the user's hosted
+    orchestrator, which has full access (False: the caller completes the act with `agent_hub.agents.ownact.acted` after
+    its writes, ADR-5429 and ADR-5552). Every other agent paired to a session is `403 forbidden` with
+    `personal_agent_only`, before anything is written (`routes` module docstring)."""
+    found = personal(connection, user, agent)
+    if found is None or (not found and fullaccess.kind_of(connection, agent) != ACCESS_FULL):
+        raise HubError("forbidden", detail=PERSONAL_ONLY)
+    return found
 
 
 def _seen(found: Bridge | None) -> str:

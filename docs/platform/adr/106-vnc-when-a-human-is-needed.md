@@ -7,6 +7,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): the screen of a login is the same for `program.login`.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 3a and 3b are superseded where they keep the pass to a screen, joining a screen or opening one for the person against their own agent with full access, the hosted orchestrator included.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D1 to D3).
+Amended by [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md): the person's agent with full access takes the pass to a screen the person opened and joins it (sections 2 and 3 there); opening a screen from the hosted orchestrator is open work, not yet opened (ADR-4749 section 4, D3).
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

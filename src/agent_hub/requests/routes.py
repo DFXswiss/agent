@@ -61,7 +61,7 @@ from agent_hub.pulls import told
 from agent_hub.release import review
 from agent_hub.requests import device_list, places, purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
-from agent_hub.vnc.routes import require_computer
+from agent_hub.vnc.routes import require_computer, screen_key
 
 router = HubRouter()
 UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -242,7 +242,9 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             return created, []
         # an agent sent a device request (e.g. connect GitHub): the user is told (KOR-24)
         target = created.row.device_id
-        return created, account_change(connection, user, "device_request", now, target=target)
+        notices = account_change(connection, user, "device_request", now, target=target)
+        # the key of a screen the person opened: only the person's agent with full access asks for it (ADR-5429)
+        return created, [*notices, *screen_key(connection, principal, created.row, now)]
 
     created, notices = await _in_transaction(context, work)
     await publish_rows_async(context, notices)
