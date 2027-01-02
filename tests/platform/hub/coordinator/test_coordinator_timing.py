@@ -276,7 +276,7 @@ def _rows(ops: Ops) -> None:
 
 
 @pytest.mark.timing
-def test_the_listing_of_jobs_for_the_rows_stays_below_100_ms(
+def test_the_listing_of_jobs_for_the_rows_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The listing reads the kept facts of every job for the rows of the heavy runs once more (`store._ROWS_NOW`,
@@ -865,9 +865,10 @@ INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at
 SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + n, md5('led-' || n)::uuid, 'title', now()
   FROM generate_series(1, %(count)s) n;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
-SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now()
+SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now() - interval '1 hour'
   FROM generate_series(1, {JOBS}) n
 """
+"""The links of the measured pull request are older than its own task's, so that task stays the responsible one."""
 
 
 def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tuple[datetime, machine.State]:
@@ -895,17 +896,18 @@ def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tup
 
 
 @pytest.mark.timing
-def test_the_way_back_stays_below_100_ms(
+def test_the_way_back_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
     (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
     `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), whether it leads
-    it for another task (`openpulls.store._held`), and what a noted task that left the mode makes due: the pull requests
+    it for another task (`openpulls.store._held`), whether a session still works on the conflict job of a task that left
+    the mode (`store.still_fixing`), and what a noted task that left the mode makes due: the pull requests
     to tell of (`openpulls.store.owed`) and the tasks that share one (`jobs._NOTED_TASKS`). Each in every one of `CALLS`
     calls: beside `ENROLLED` tasks of workgroups that lead, each with a driver state of `KEPT` other pull requests,
     `JOBS` of them with the measured pull request too."""
-    task, _session_id = ops.session()
+    task, session = ops.session()
     repo = _pull(ops, task)
     now, state = _led_beside(ops, migrated_db, task, repo)
     pool, task_id = ops.hub.pool, UUID(task)
@@ -914,7 +916,7 @@ def test_the_way_back_stays_below_100_ms(
     monkeypatch.setattr(withdraw, "wake", lambda *_args, **_options: None)
 
     def page() -> None:
-        assert list(withdraw._pages(context)) == [task_id]
+        assert list(withdraw._pages(context)) == [(task_id, UUID(ops.desk.wg))]
 
     def switched() -> None:
         assert withdraw._switch_off(context, task_id, Effects())
@@ -951,6 +953,10 @@ def test_the_way_back_stays_below_100_ms(
         with transaction(pool) as connection:
             assert len(connection.execute(jobs._NOTED_TASKS, noted).fetchall()) == JOBS
 
+    def fixing() -> None:
+        with transaction(pool) as connection:
+            assert store.still_fixing(connection, pulled.pull_id, now)
+
     def unchanged() -> None:
         return None
 
@@ -962,8 +968,18 @@ def test_the_way_back_stays_below_100_ms(
             ("store._awaited", awaited, unchanged),
         )
     )
+    given = machine.Order(
+        id=UUID(uuid7()),
+        kind=machine.CONFLICT,
+        head=HEAD,
+        at=store.in_ms(now),
+        delivered_at=store.in_ms(now),
+        session_id=UUID(session),
+        leads=True,
+    )
+    job = machine.State(step=machine.CONFLICT, repo=REPO, number=NUMBER, head=HEAD, since=given.at, order=given)
     ops.desk.execute(
-        "UPDATE hub.task_mode SET state = 'off', driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task
+        "UPDATE hub.task_mode SET state = 'off', driver_state = %s WHERE task_id = %s", Jsonb(job.json(now)), task
     )
     ops.desk.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", task, repo)
     with transaction(pool) as connection:
@@ -972,6 +988,7 @@ def test_the_way_back_stays_below_100_ms(
         (
             ("openpulls._left_by_hub", left, unchanged),
             ("openpulls._held", held, unchanged),
+            ("store.still_fixing", fixing, unchanged),
             ("openpulls.owed", owed, unchanged),
             ("jobs._NOTED_TASKS (a task that left the mode)", sharing, unchanged),
         )

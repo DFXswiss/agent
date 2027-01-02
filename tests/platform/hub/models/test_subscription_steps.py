@@ -14,16 +14,20 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
 from tests.platform.hub.models.steps_support import RECORD_STEPS, drained
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _further as _subscription
 from tests.platform.hub.models.test_subscription_history import _further, _reading
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.kind_cases import each_kind
 
 Steps = dict[tuple[int, int], tuple[int, float | None, float | None]]
 
@@ -175,6 +179,54 @@ def test_a_reading_writes_its_steps_in_the_transaction_that_keeps_it(keys: Keys)
     meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
     assert _table(meter, record, writer.id) == {}
     assert _newest_table(meter) == []
+
+
+@each_kind()
+@pytest.mark.parametrize("own", [True, False], ids=["own", "further"])
+@pytest.mark.parametrize("unavailable", [False, True], ids=["readable", "refused"])
+def test_a_first_reading_dated_at_the_earliest_time_is_kept_and_the_next_item_is_handled(
+    keys: Keys, subscription_kind: str, *, own: bool, unavailable: bool
+) -> None:
+    """The time of a reading is the device's word, and the earliest one a body can name is a valid one. No step is that
+    many steps older, so each length keeps every step (`steps.kept_from`): the reading is the subscription's first
+    sample with its one step per length, and the device's next item, in the same push, is handled. A reading of now then
+    leaves the steps its lengths keep. Red before: the oldest kept step of that time failed, so the item was never kept
+    and its part of the outbox failed again at every retry."""
+    keys.kind = subscription_kind
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    other = _subscription(keys, writer.id)
+    if own:
+        meter.subscribe(writer)
+        [(record,)] = meter.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    else:
+        record = _subscription(keys, writer.id)
+    meter.desk.online(meter.low)
+    named = meter.named if own else {**meter.named, "subscription_id": record}
+    earliest = {"owner_id": writer.id, "fetched_at": "0001-01-01T00:00:00.000Z", **named}
+    earliest |= {"unavailable": True} if unavailable else {"windows": [window("five_hour", 40)]}
+    following = {**meter.quota_body(writer.id, window("five_hour", 30)), **meter.named, "subscription_id": other}
+    items = [item(meter.next_seq(meter.low), "quota", body) for body in (earliest, following)]
+    found = meter.outbox.statuses(*items, device=meter.low)
+    assert [(status, error) for _seq, status, error in found] == [("ok", None)] * 2
+    first = {(length, steps.EARLIEST) for length in steps.STEPS}
+    table = _table(meter, record, writer.id)
+    assert set(table) == first
+    assert {at for at, _general, _fable in table.values()} == {steps.EARLIEST}
+    assert table == _reference(meter, record, writer.id)
+    assert _table(meter, other, writer.id) == _reference(meter, other, writer.id) != {}
+    assert _newest_table(meter) == _newest_expected(meter)
+    # the subscription's next reading: the steps before it that its lengths keep hold the first one
+    now = {**meter.quota_body(writer.id, window("five_hour", 50)), **named}
+    assert meter.status("quota", now, meter.low) == ("ok", None)
+    drained(keys.hub)
+    newest = parse_time(now["fetched_at"])
+    table = _table(meter, record, writer.id)
+    _within_kept(table, newest)
+    assert len(table) == sum(steps.KEPT.values())
+    for length in steps.STEPS:
+        held = [at for (step, _ts), (at, _general, _fable) in sorted(table.items()) if step == length]
+        assert held == [steps.EARLIEST] * (steps.KEPT[length] - 1) + [summary.ms_of(newest)]
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 def test_a_late_sample_rewrites_exactly_the_steps_it_is_the_newest_before(keys: Keys) -> None:

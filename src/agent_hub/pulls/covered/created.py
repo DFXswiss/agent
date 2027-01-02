@@ -184,37 +184,62 @@ _ANEW: LiteralString = (
     "due_at = %(now)s, reconciled_at = NULL, incomplete_since = NULL, read_error = NULL, read_failure = NULL"
 )
 KEEP_REPO: LiteralString = (
-    _NEW_REPO + " ORDER BY v.org_id, v.name ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE"
+    _NEW_REPO + ' ORDER BY v.org_id, v.name COLLATE "C" ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE'
     " SET state = EXCLUDED.state, only_created = EXCLUDED.only_created, " + _ANEW + " WHERE c.state = 'retired'"
 )
 """The repository of a new row; one that is no longer retired starts anew, and any other keeps its state. `home` is the
-organization the reader reads for (`agent_hub.github_access.scope_of`): in any other one nothing is ever read."""
+organization the reader reads for (`agent_hub.github_access.scope_of`): in any other one nothing is ever read.
+
+It takes the row of each repository of the batch, in the order of the names, and holds it to the end of the batch's
+transaction. The rows exist by then: the batch added those of new names in a transaction of its own before
+(`_step`, `KEEP_NEW_REPO`).
+
+The order of the names is that of their bytes (`COLLATE "C"`) in every statement that takes or writes several rows of
+repositories, here and in `repos`: it is the order in which the program sorts the names of a chunk (`sorted`), whatever
+collation the database has. Two writers that went by two orders could each hold a row the other waits for."""
 KEEP_NEW_REPO: LiteralString = (
     _NEW_REPO + " WHERE NOT EXISTS (SELECT 1 FROM hub.covered_repo x WHERE x.org_id = v.org_id"
-    " AND x.full_name = v.name) ORDER BY v.org_id, v.name ON CONFLICT ON CONSTRAINT covered_repo_name DO NOTHING"
+    ' AND x.full_name = v.name) ORDER BY v.org_id, v.name COLLATE "C"'
+    " ON CONFLICT ON CONSTRAINT covered_repo_name DO NOTHING"
 )
-"""The same for a request (`keep`, `POST /v1/device/pr-involvement` of a release pull request), which must wait for no
-job (ADR-1191): it adds the row of a repository the hub has none of and takes no lock of a row that exists. The
+"""The row of a repository the hub has none of; it takes no lock of a row that exists.
+
+A request (`keep`, `POST /v1/device/pr-involvement` of a release pull request) must wait for no job (ADR-1191). The
 reader and the job `pulls.covered_repos` hold the row of a repository for a whole write transaction (`store.hold`,
 `repos.HELD`), and `KEEP_REPO` would wait behind each of them. A retired repository that got such a pull request is
-brought back by the job, which the request wakes (`REVIVED`)."""
+brought back by the job, which the request wakes (`REVIVED`).
+
+The jobs add the row of a new name with this statement too, in a transaction that does nothing after it (`_step`,
+and `repos.add` and `repos.add_seen` with their own). A row that is added and not committed yet makes every other
+writer of the same name wait for the end of that transaction, a request too: the database cannot tell it whether the
+name is taken before. So no transaction that goes on to take other rows, and may wait for them, adds the row of a
+repository."""
 KEPT_WINDOW = timedelta(hours=1)
 """How long after a request kept a pull request in a retired repository the job brings that repository back."""
+_HELD: LiteralString = "WITH held AS MATERIALIZED (SELECT c.id{more} FROM hub.covered_repo c WHERE "
+_IN_ORDER: LiteralString = ' ORDER BY c.org_id, c.full_name COLLATE "C" FOR NO KEY UPDATE OF c) '
+"""Around the condition of a statement that writes the rows of several repositories: it takes the rows it is to write
+first, in the order of their names (`KEEP_REPO`), and writes those it holds (`held`). An update alone takes the rows as
+it finds them, in no order: it could hold the row of a later name and wait for an earlier one, which a writer that
+goes by the names holds while it waits for the later one. A row another writer changed meanwhile is looked at again
+under its lock, as an update does."""
 REVIVED: LiteralString = (
-    "UPDATE hub.covered_repo c SET state = "
-    + _STATE.format(v="c", name="full_name")
-    + ", only_created = "
-    + _UNHOOKED.format(v="c", name="full_name")
-    + ", "
-    + _ANEW
-    + " WHERE c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
+    _HELD.format(more="") + "c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
     " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND ((p.read_at IS NULL AND p.asked_at IS NULL"
     " AND p.created_at > %(since)s) OR (p.due_at > %(since)s AND p.due_at <= %(now)s"
     " AND (p.asked_at IS NULL OR p.asked_at < p.due_at - make_interval(secs => %(again)s)))))"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id AND r.unlisted_at IS NULL"
     " AND (r.full_name = c.full_name OR r.github_id = c.github_id))"
     " AND NOT EXISTS (SELECT 1 FROM hub.covered_repo n WHERE n.org_id = c.org_id AND n.github_id = c.github_id"
-    " AND n.state <> 'retired') RETURNING c.id"
+    " AND n.state <> 'retired')"
+    + _IN_ORDER
+    + "UPDATE hub.covered_repo c SET state = "
+    + _STATE.format(v="c", name="full_name")
+    + ", only_created = "
+    + _UNHOOKED.format(v="c", name="full_name")
+    + ", "
+    + _ANEW
+    + " FROM held WHERE c.id = held.id RETURNING c.id"
 )
 """A retired repository in which a request kept a pull request within `KEPT_WINDOW` that GitHub was never asked for
 (`KEEP_NEW_REPO`) starts anew, as `KEEP_REPO` makes it for the job's own walks: with the state and the flag of a new
@@ -262,10 +287,10 @@ Nothing is written under a row that is no longer of the repository the registrat
 with what `KNOWN` answered of it). In the job's walks `KEEP_REPO` holds the row of each repository of the batch from
 its own statement to the end of the transaction, so no other repository takes the name between this comparison and the
 commit, and whoever gives the name away afterwards ends this row with the others (`store.OTHER`). A request holds no
-row of a repository and waits for none (ADR-1191): its comparison is that of this statement's own read. A writer
-that gives the name away while the request's transaction is still open does not see the request's row and does not
-end it; that request registered its pull request while GitHub had given the name away already, so the row is one of
-the repository that has the name."""
+row of a repository and waits for none (ADR-1191): its comparison is that of this statement's own read. That is the
+limit of the request path (ADR-4518): a writer that gives the name away while the request's transaction is still open
+does not see the request's row and does not end it. The row stays under the name as one the platform created, and no
+later pass ends it for that reason."""
 UNREADY: LiteralString = (
     "UPDATE hub.covered_pull p SET mergeable_current = false, merge_ready = false, changed_at = %(now)s"
     " FROM hub.covered_repo c WHERE c.id = p.repo_id AND p.platform AND p.state = 'open' AND p.merge_ready"
@@ -288,16 +313,36 @@ ENDED: LiteralString = (
 another repository took it is one of the pull request of that number there, and its outcome ends nothing here
 (`store.SINCE`)."""
 RETIRED: LiteralString = (
-    "UPDATE hub.covered_repo c SET state = 'retired' WHERE c.only_created AND c.state <> 'retired' AND NOT EXISTS"
+    _HELD.format(more="") + "c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
     " AND p.state = 'open')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.covered_repo o JOIN hub.covered_pull q ON q.org_id = o.org_id"
+    " AND q.repo_id = o.id AND q.platform AND q.state = 'open' WHERE o.org_id = c.org_id"
+    " AND o.github_id = c.github_id AND o.id <> c.id)"
+    + _IN_ORDER
+    + "UPDATE hub.covered_repo u SET state = 'retired' FROM held WHERE u.id = held.id"
+)
+"""A repository of which the hub keeps only what the platform created, and whose last such pull request ended, is
+retired.
+
+Not while another row of the same repository, by GitHub's ID, still holds an open pull request the platform created:
+GitHub renamed the repository, the job `pulls.covered_repos` added the row of the new name in a transaction of its own
+(`repos.add`) and moves the pull requests to it in a later one (`repos.settle`, `settle_moved`). Between the two, a
+minute where the later one fails, the new row has no pull request yet, and a pass of this job would retire a
+repository whose pull requests are open. A row without GitHub's ID is no such row: it is compared with none."""
+_OWN: LiteralString = (
+    "(c.org_id <> %(home)s::uuid AND EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_app a"
+    " ON a.identity_id = k.id WHERE k.owner_id = c.org_id AND k.owner_kind = 'org' AND k.kind = 'github'"
+    " AND a.installation_id IS NOT NULL))"
 )
 READERLESS: LiteralString = (
-    "UPDATE hub.covered_repo u SET read_failure = CASE WHEN f.own THEN 'not_configured' END FROM (SELECT c.id,"
-    " c.org_id <> %(home)s::uuid AND EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_app a"
-    " ON a.identity_id = k.id WHERE k.owner_id = c.org_id AND k.owner_kind = 'org' AND k.kind = 'github'"
-    " AND a.installation_id IS NOT NULL) AS own FROM hub.covered_repo c WHERE c.state = 'not_installed') f"
-    " WHERE u.id = f.id AND f.own <> (u.read_failure IS NOT DISTINCT FROM 'not_configured')"
+    _HELD.format(more=", " + _OWN + " AS own")
+    + "c.state = 'not_installed' AND "
+    + _OWN
+    + " <> (c.read_failure IS NOT DISTINCT FROM 'not_configured')"
+    + _IN_ORDER
+    + "UPDATE hub.covered_repo u SET read_failure = CASE WHEN held.own THEN 'not_configured' END FROM held"
+    " WHERE u.id = held.id"
 )
 """Of the repositories no installation of this hub reaches: whether their organization named an installation of its own
 (`agent_hub.github.identities`). This hub reads with the installations of one organization, so it has no reader for that
@@ -362,9 +407,18 @@ def _take(
     *,
     head: str | None = None,
 ) -> list[UUID]:
-    """Take the pull requests `found` in; their rows. Each is its organization, repository, number, the time of the
-    registration the new row shows, and the time the registration is of (`KNOWN`, `fresh`). `home` as in `KEEP_REPO`;
-    `head` is that of the one pull request of `keep`."""
+    """Take the pull requests `found` in, in one transaction; their rows. Each is its organization, repository,
+    number, the time of the registration the new row shows, and the time the registration is of (`KNOWN`, `fresh`).
+    `home` as in `KEEP_REPO`; `head` is that of the one pull request of `keep`."""
+    pulls = _asked(connection, found, now, head)
+    # a request (`keep`, the only caller with a head) waits for no holder of a repository's row
+    return _write(connection, pulls, now, home, KEEP_REPO if head is None else KEEP_NEW_REPO)
+
+
+def _asked(
+    connection: Any, found: Collection[tuple[UUID, str, int, datetime, datetime]], now: datetime, head: str | None
+) -> list[dict[str, Any]]:
+    """Those of `found` (`_take`) the hub still has to take in (`KNOWN`), as the rows `_write` writes."""
     once: dict[tuple[UUID, str, int], tuple[datetime, datetime]] = {}
     for org, repo, number, at, fresh in found:  # several registrations of one pull request: the newest one decides
         known = once.get((org, repo, number))
@@ -396,12 +450,24 @@ def _take(
         }
         for (org, name, number), (repo, at, fresh, seen, ident, taken) in first.items()
     ]
-    pulls = [{**pull, "head": head} for pull in named]
+    return [{**pull, "head": head} for pull in named]
+
+
+def _repos_of(pulls: Collection[Mapping[str, Any]], now: datetime, home: str | None) -> dict[str, Any]:
+    """What `KEEP_REPO` and `KEEP_NEW_REPO` are asked with: the repositories of these pull requests, each once."""
     names = {(pull["org_id"], pull["name"]): {**pull, "id": new_id(now)} for pull in pulls}
-    # a request (`keep`, the only caller with a head) waits for no holder of a repository's row
-    repo_rows = KEEP_REPO if head is None else KEEP_NEW_REPO
-    connection.execute(repo_rows, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
-    values = {"rows": Jsonb(pulls), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}
+    return {"rows": Jsonb(list(names.values())), "now": now, "home": home}
+
+
+def _write(
+    connection: Any, pulls: Collection[Mapping[str, Any]], now: datetime, home: str | None, repo_rows: LiteralString
+) -> list[UUID]:
+    """Write the rows of the pull requests `pulls` (`_asked`) and of their repositories (`repo_rows`); the rows of the
+    pull requests it wrote."""
+    if not pulls:
+        return []
+    connection.execute(repo_rows, _repos_of(pulls, now, home))
+    values = {"rows": Jsonb(list(pulls)), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}
     ids = [cast(UUID, row[0]) for row in connection.execute(KEEP_PULL, values).fetchall()]
     if ids:
         connection.execute(store.TASKS, {"ids": ids})
@@ -413,10 +479,23 @@ def _floor(at: datetime) -> UUID:
     return UUID(int=int(at.timestamp() * 1000) << 80)
 
 
-def _step(connection: Any, walk: Walk, now: datetime, home: str | None) -> tuple[list[UUID], Walk, bool]:
-    """One batch of a walk: the pull requests it took in, where the walk stands then, and whether more wait."""
-    rows = connection.execute(walk.statement, {"at": walk.at, "id": walk.ident, "limit": BATCH}).fetchall()
-    done = _take(connection, [tuple(row[2:]) for row in rows if row[2] is not None], now, home)
+def _step(pool: Any, walk: Walk, now: datetime, home: str | None) -> tuple[list[UUID], Walk, bool]:
+    """One batch of a walk: the pull requests it took in, where the walk stands then, and whether more wait.
+
+    Two transactions. The first reads the batch and adds the rows of the repositories the hub has none of, and ends
+    with that (`KEEP_NEW_REPO`): it takes no row that exists, so it waits for no holder of one, and a request that
+    registers a pull request of such a repository at the same time waits for this statement alone. The second takes
+    the rows of all repositories of the batch, which exist now, and writes the pull requests; it may wait for a
+    holder of one of them, and no writer of another name waits for it meanwhile."""
+    done: list[UUID] = []
+    with transaction(pool) as connection:
+        rows = connection.execute(walk.statement, {"at": walk.at, "id": walk.ident, "limit": BATCH}).fetchall()
+        pulls = _asked(connection, [tuple(row[2:]) for row in rows if row[2] is not None], now, None)
+        if pulls:
+            connection.execute(KEEP_NEW_REPO, _repos_of(pulls, now, home))
+    if pulls:
+        with transaction(pool) as connection:
+            done = _write(connection, pulls, now, home, KEEP_REPO)
     if len(rows) == BATCH:
         return done, replace(walk, at=rows[-1][0], ident=rows[-1][1]), True
     behind = now - OVERLAP
@@ -469,8 +548,7 @@ def _pass(context: Any, now: datetime, home: str | None, found: _Found) -> None:
     for place, start in enumerate(starts):
         walk = start
         for _batch in range(BATCHES):
-            with transaction(context.pool) as connection:
-                done, walk, more = _step(connection, walk, now, home)
+            done, walk, more = _step(context.pool, walk, now, home)
             found.taken += done
             found.late += done if start.caught_up else []
             walks[place] = walk
@@ -481,13 +559,17 @@ def _pass(context: Any, now: datetime, home: str | None, found: _Found) -> None:
         connection.execute(UNREADY, {"now": now, "stale": STALE_SECONDS})
         ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
     found.late += ended if settled else []
-    # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`)
+    # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`).
+    # And one for each of the three statements: each takes its rows in the order of the names, the three together
+    # would not, so one transaction could hold a later name of the first while the second waits for an earlier one
     with transaction(context.pool) as connection:
         back = [cast(UUID, row[0]) for row in connection.execute(REVIVED, revived_by(now, home)).fetchall()]
-        connection.execute(RETIRED)
-        if home is not None:
-            connection.execute(READERLESS, {"home": home})
     found.back += back if settled else []
+    with transaction(context.pool) as connection:
+        connection.execute(RETIRED)
+    if home is not None:
+        with transaction(context.pool) as connection:
+            connection.execute(READERLESS, {"home": home})
     if found.taken or back:
         wake_job(READ_JOB)
 

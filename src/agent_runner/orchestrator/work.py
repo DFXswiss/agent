@@ -213,6 +213,7 @@ async def _registered(env: OrchestratorEnv, session_id: str, pairing_id: str) ->
     """The row of the session's pairing registered at the hub, or one whose registration may have reached it."""
     async with env.sessions.transaction() as conn:
         await store.register(conn, session_id, pairing_id, env.now())
+    env.marked()
 
 
 def _handover_of(view: Mapping[str, Any], session: LocalSession, pairing_id: str) -> tuple[str, str] | None:

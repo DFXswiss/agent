@@ -3,6 +3,7 @@ and enters its row. The commands of these tests are real processes in a small re
 
 from __future__ import annotations
 
+import csv
 import fcntl
 import functools
 import hashlib
@@ -68,6 +69,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repository:
     monkeypatch.setattr(tempfile, "tempdir", None)
     made = Repository(tmp_path / "repository", tmp_path)
     made.write("tests/test_a.py", TESTS)
+    made.write("scripts/leave_out.py", (ROOT / "scripts" / "leave_out.py").read_text(encoding="utf-8"))
     made.write("pytest.ini", "[pytest]\nmarkers =\n    timing: a time bound\n")
     made.definition["kinds"][0]["commands"] = [PYTEST % ("not timing", "results"), PYTEST % ("timing", "timing")]
     made.definition["kinds"][1]["commands"] = ["VITEST_RESULTS={out}/results.json npx vitest run {paths}"]
@@ -117,6 +119,42 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
     assert call(repository, "run", ONE, GROUP) == 1
     assert {name: run.result for name, run in rows(repository).items()} == {ONE: "fail", GROUP: "pass"}
     assert len(capfd.readouterr().out.splitlines()) == 2
+
+
+@pytest.mark.parametrize("workers", ["", "-n 2 "])
+@pytest.mark.parametrize(
+    ("red", "result"),
+    [
+        ("group", {ONE: "pass", GROUP: "fail"}),
+        ("generated", {ONE: "fail", GROUP: "pass"}),
+        ("longer", {ONE: "fail", GROUP: "pass"}),
+        ("case", {ONE: "pass", GROUP: "fail"}),
+        ("sibling", {ONE: "fail", GROUP: "pass"}),
+        ("sibling class", {ONE: "fail", GROUP: "pass"}),
+    ],
+)
+def test_each_test_of_a_shared_file_runs_in_one_run(
+    repository: Repository, workers: str, red: str, result: dict[str, str]
+) -> None:
+    """`GROUP` names a class and a test of the file and `ONE` has the rest: also a test that only a call makes, which no
+    list of the source knows, a class whose name begins like the other run's, and a test or class whose name holds `::`
+    and so reads like a child of the other run's."""
+    repository.definition["runs"][1]["paths"].append("tests/test_a.py::test_named")
+    commands = repository.definition["kinds"][0]["commands"]
+    repository.definition["kinds"][0]["commands"] = [
+        command.replace("-m pytest ", f"-m pytest {workers}") for command in commands
+    ]
+    repository.save()
+    source = TESTS.replace("test_two(self): ...", f"test_two(self): assert {red != 'group'}")
+    source += f"class TestGroupOfOthers:\n    def test_three(self): assert {red != 'longer'}\n"
+    source += f"def made():\n    assert {red != 'generated'}\nglobals()['test_generated'] = made\n"
+    source += f"@pytest.mark.parametrize('value', ['a::b'])\ndef test_named(value): assert {red != 'case'}\n"
+    source += f"def beside():\n    assert {red != 'sibling'}\nglobals()['test_named::extra'] = beside\n"
+    source += f"def inside(self):\n    assert {red != 'sibling class'}\n"
+    source += "globals()['TestGroup::extra'] = type('Extra', (), {'test_inside': inside})\n"
+    repository.write("tests/test_a.py", source)
+    assert call(repository, "run", ONE, GROUP) == 1
+    assert {name: run.result for name, run in rows(repository).items()} == result
 
 
 @pytest.mark.parametrize(("value", "code", "result"), [("0", 0, "pass"), ("1", 1, "fail")])
@@ -989,6 +1027,41 @@ def test_the_history_of_develop_is_fetched_at_once(
     found = due.results.times.held_by(ask, Path(RESULTS), due.results.entries.TESTS, develop, asked)
     assert found == {(ONE, "2026-12-24T10:03:00Z")}
     assert trace.read_text("utf-8").count("built-in: git fetch") == 1
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["", "01234567-89ab-7cde-8f01-23456789abcd", "506.2 ms: SELECT a FROM b", '506.2 ms: SELECT a, "b" FROM c'],
+    ids=["no reason", "a task", "an overrun", "a quoted overrun"],
+)
+@pytest.mark.parametrize("marked", ["with random characters", "with the mark alone"])
+def test_a_run_of_develop_is_found_in_an_entry_whatever_its_first_field_says(
+    repository: Repository, why: str, marked: str
+) -> None:
+    """The line of an ignored row names its task or its overrun after the mark, quoted where that has a comma. Red on
+    the old state with each of the three reasons: the search took the mark alone for the first field, so a branch that
+    only ignored such a row had the failure of develop counted as its own run. The mark stands alone in an entry from
+    before the random characters, and has them behind it since."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.commit()
+    run = due.results.Run("2026-12-24T10:03:00Z", "1.000", "4", "fail", "2026-12-25T00:00:00Z")
+    due.results.save(file, due.results.held(file) | {ONE: run}, NOW, {ONE: why})
+    [(entry, text)] = due.results.entries.held(file).items()
+    if marked == "with the mark alone":
+        text = re.sub(rf'^("?{entry[-12:-4]})[0-9a-f]*', r"\1", text)
+        (due.results.entries.folder(file) / entry).write_text(text, encoding="utf-8")
+    [first, *_values, name] = next(csv.reader(io.StringIO(text), strict=True))
+    assert (first.partition(" ")[2], name) == (why, ONE)
+    # the mark with its random characters, or the 8 characters of the mark
+    assert (len(first.partition(" ")[0]) >= 64) is (marked == "with random characters")
+    assert first.partition(" ")[0] == entry[-12:-4] or marked == "with random characters"
+    assert text.startswith('"') is ("," in why)
+    develop = repository.commit()
+    ask = functools.partial(due.git, repository.root)
+    asked = {(ONE, "2026-12-24T10:03:00Z"), (ONE, "2026-12-24T10:04:00Z"), (UNITS, "2026-12-24T10:03:00Z")}
+    found = due.results.times.held_by(ask, Path(RESULTS), due.results.entries.TESTS, develop, asked)
+    assert found == {(ONE, "2026-12-24T10:03:00Z")}
 
 
 def test_an_entry_that_is_no_text_holds_the_branch_only_until_it_is_removed(

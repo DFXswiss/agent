@@ -156,6 +156,14 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   That one follows only while no lost workflow was started once more yet (`check_details.FIRST_LOSS`), by facts proven until `runs.KNOWN_AFTER` after the start before it; so each light run is started once more at most.
   Amended on 2027-01-02: it also waits until `CI_WAIT_SECONDS` after the start before it, as the recovery of a start without a run does, since the run of that start may show late.
   A workflow that start brought no run of by then, as after one GitHub refused, gets the further one too: nothing ran, so it is no second retry.
+  Amended on 2027-01-02 (#5601): the facts of the further start must be proven until the end of that wait, no longer only until `runs.KNOWN_AFTER`.
+  Before, a run that began within the wait and whose webhook came late was missing in the facts, and its workflow was started twice.
+  While only that proof is missing, the head waits for it until `RERUN_WAIT_SECONDS` plus `CI_WAIT_SECONDS` (25 minutes) after the start before it; then `fix_checks` follows.
+  Only a check run with a known check suite counts a workflow as stopped, so two missing IDs never match.
+  Since then a lost second run without a suite no longer shows in `check_details.FIRST_LOSS`, so the further start also leaves out each workflow that ran more than once (`check_details.RETRIED`).
+  Amended on 2027-01-02 (#5713): every attempt of a run counts as a run there and in `check_details.FIRST_LOSS`, and one that ended without a job does not (`checks.without_job`).
+  A workflow whose second run could not start therefore still counts as lost for the first time and gets the further start, and one that was re-run under the same run ID and lost again does not.
+  The claim of the further start asks for the proof until the end of the wait again (`live._waited_out`), so one planned before #5601 on an earlier proof waits for newer facts.
   A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
   The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
@@ -573,6 +581,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
     Since #4916 a `ci_rerun` keeps the IDs of the runs the triage named when it was planned (detail `runs`, `plan.RERUNS`), and only those are asked for.
+    A re-run of more than 40 runs (`plan.RERUNS_LIMIT`) keeps no ID at all, never a part of them.
+    The comparison then asks for every red run that re-run could select, as for one recorded without IDs.
     Another red run, such as the failure of an older head, counts only where an attempt of it followed, since the hub also takes one the triage named only at the claim.
     Before, the comparison asked for every red run, although the hub re-runs only the named ones since #4882; a re-run recorded without IDs is still judged so.
     Where the triage named only later attempts the list is empty, and the re-run asks for no run.

@@ -4,18 +4,23 @@ sequential scan.
 
 - The search of the comparison of the job `operations.expire` (`jobs._lagging`), once per pass over the tasks that
   work, wait or are unknown and those with a running operation, in pages of `jobs.PAGE`: each statement of a page
-  (`jobs.ACTIVE_SQL`, then the derivation of its tasks, `taskstate.outdated`), row `WORK taskstate.lagging`.
+  (`jobs.ACTIVE_SQL`, then the derivation of its tasks, `taskstate.outdated`), row `WORK taskstate.lagging`. The read of
+  a page is measured for the first page and for the one after a task, each in its first call and repeated, with the
+  plan for its values and with the generic one.
 - `sessions.signals.DEVICE_TASKS`, the read of the subscriber of `device.presence` and `device.retired`: row
   `WORK taskstate.device_tasks`.
 - The time a batch of ten tasks holds the global audit lock while their states are derived again (`settle_all`, ten
   times `refresh_task` with the task's frame and attention record): row `WORK taskstate.settle_batch`. Every audited
-  writer of the hub waits for that time.
+  writer of the hub waits for that time. The comparison itself sizes its parts by `jobs.HOLD_SECONDS`, up
+  to ten tasks (`test_first_pass_timing.py` measures them).
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
-tasks without one, the sessions of `WOKEN` of them on the device and being woken for the end of a step; `HISTORY` ended
-sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over; for the last
-figure `OPEN` open waits of one task (`_with_open_waits`).
+tasks without one, `GONE` of them with a session on one of `RETIRED` retired devices, the sessions of `WOKEN` of them on
+the device and being woken for the end of a step; `EMPTY` further retired devices and `IN_USE` further devices in use,
+all without a session; `HISTORY` ended sessions that were once placed on the same device;
+`ROWS` ended operations; `PINGS` pings that are over; for the last figure `OPEN` open waits of one task
+(`_with_open_waits`).
 
 The statements read the running operations by the partial index `operation_task_running`, the read of a device
 also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
@@ -56,7 +61,7 @@ TRIES = 20
 RUNNING = 300
 """Tasks with a running operation of a resting session on the measured device."""
 LAGGING = 60
-"""Those of them stored `idle` although they work: six batches of the comparison."""
+"""Those of them stored `idle` although they work: six batches of ten."""
 RESTING = 20_000
 """Resting tasks without a running operation, which the search must never walk."""
 HISTORY = 50_000
@@ -68,6 +73,14 @@ OPEN = 1_000
 open operation, so the derivation reads them all."""
 WOKEN = 200
 """Further resting tasks whose session on the measured device is being woken for the end of a step (ADR-4685)."""
+RETIRED = 20
+GONE = 1_000
+"""Retired devices and the open sessions that rested on them, all stored as ended: each pass reads them and derives
+none of their tasks."""
+EMPTY = 300
+IN_USE = 2_000
+"""Further retired devices, each of which a read of a page looks up although it has no open session, and further devices
+in use, which it passes over."""
 PINGS = 200_000
 """Pings of the ended sessions of that history: all delivered but every hundredth, which the hub gave up."""
 SEEDED = ("hub.task", "hub.session", "hub.operation", "hub.device", "hub.session_ping")
@@ -146,6 +159,27 @@ _DEVICE = (
 )
 
 
+_RETIRED = (
+    "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch, capacity,"
+    " updated_at, retired_at, retired_by, retire_reason)"
+    " SELECT md5('gone-device-' || n)::uuid, 'platform', sha256(('gk' || n)::bytea), sha256(('gs' || n)::bytea),"
+    " 'removed', %(now)s, '0.1.0', 'macos', 'arm64', '{}'::jsonb, %(now)s, %(now)s, %(owner)s, 'broken'"
+    " FROM generate_series(0, %(retired)s + %(empty)s - 1) AS n"
+)
+_IN_USE = (
+    "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch, capacity,"
+    " updated_at) SELECT md5('used-device-' || n)::uuid, 'platform', sha256(('uk' || n)::bytea),"
+    " sha256(('us' || n)::bytea), 'active', %(now)s, '0.1.0', 'macos', 'arm64', '{}'::jsonb, %(now)s"
+    " FROM generate_series(1, %(in_use)s) AS n"
+)
+_ON_RETIRED = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at,"
+    " meaning) SELECT md5('gone-' || n)::uuid, md5('task-' || %(mains)s + n)::uuid, %(org)s, %(wg)s, %(owner)s,"
+    " md5('gone-device-' || n %% %(retired)s)::uuid, 0, 'idle', %(now)s, %(now)s,"
+    """ '{"kind": "end", "cause": null, "since": null}'::jsonb FROM generate_series(1, %(gone)s) AS n"""
+)
+
+
 def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
     """An organization with the volume of the module docstring; the measured device, which is online, and another
     device without a session."""
@@ -166,9 +200,16 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
             "lagging": LAGGING,
             "mains": RUNNING + WOKEN,
             "tasks": RUNNING + RESTING + 1,
+            "retired": RETIRED,
+            "gone": GONE,
+            "empty": EMPTY,
+            "in_use": IN_USE,
         }
         admin.execute(_TASKS, {**values, **counts})
         admin.execute(_MAINS, {**values, **counts})
+        admin.execute(_RETIRED, {**values, **counts})
+        admin.execute(_IN_USE, {**values, **counts})
+        admin.execute(_ON_RETIRED, {**values, **counts})
         admin.execute(_WAKES, {**values, **counts})
         admin.execute(_PINGS, {**values, "history": HISTORY, "pings": PINGS})
         admin.execute(_RUNNING, {**values, **counts})
@@ -221,12 +262,17 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
-FIRST_PAGE = {"after": None, "page": jobs.PAGE}
+def _page(connection: psycopg.Connection[Any], after: UUID | None = None) -> list[UUID]:
+    """The page of the tasks the comparison derives after the task `after`, the first one without it, read as the job
+    reads it."""
+    return jobs._active(connection, after)
 
 
-def _page(connection: psycopg.Connection[Any], *, prepare: bool = False) -> list[UUID]:
-    """The first page of the tasks the comparison derives."""
-    return [row[0] for row in connection.execute(jobs.ACTIVE_SQL, FIRST_PAGE, prepare=prepare).fetchall()]
+def _first_call(connection: psycopg.Connection[Any], after: UUID | None = None) -> tuple[float, list[UUID]]:
+    """The seconds of one read of a page, and the page."""
+    started = time.perf_counter()
+    page = _page(connection, after)
+    return time.perf_counter() - started, page
 
 
 def _outdated(connection: psycopg.Connection[Any], page: list[UUID]) -> list[UUID]:
@@ -245,6 +291,30 @@ def _device_tasks(connection: psycopg.Connection[Any], device: UUID, *, prepare:
 
 def _plan(connection: psycopg.Connection[Any], query: str, values: Any) -> str:
     return "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN (ANALYZE) {query}", values).fetchall())
+
+
+def _check_plans(connection: psycopg.Connection[Any], device: UUID, other: UUID, middle: UUID) -> None:
+    """The plans of the read of a page, the first one and the one after the task `middle`, and of the read of a device,
+    `device` and `other` without a session: none walks a table that grows with the hub's history."""
+    plans = {
+        "ACTIVE_SQL": _plan(connection, jobs.ACTIVE_SQL, {"after": None, "page": jobs.PAGE}),
+        "ACTIVE_SQL (after a task)": _plan(connection, jobs.ACTIVE_SQL, {"after": middle, "page": jobs.PAGE}),
+        "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, {"device": device}),
+        "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, {"device": other}),
+    }
+    for name, plan in plans.items():
+        assert not [scan for scan in SCANNED if scan in plan], plan
+        assert "operation_task_running" in plan, plan  # it starts from the running operations
+        # and the read of a device from the open wakes, never from the pings of the hub's history
+        active = name.startswith("ACTIVE_SQL")
+        assert active or "session_ping_due" in plan, plan
+        # the waits and the skipped meanings of resting tasks by their own index, never from every live session
+        assert not active or "session_unsettled" in plan, plan
+        # the sessions of the retired devices by the open ones of each device
+        assert not active or "session_device_open" in plan, plan
+        # never from the sessions the device ever had; a device without a session has none to walk, and there the
+        # planner may read the empty range of `session_device` first
+        assert name.endswith("(no session)") or "session_device " not in plan, plan
 
 
 def _hold(pool: Pool, batch: list[UUID]) -> float:
@@ -272,41 +342,38 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
     assert jobs.BATCH == session_signals.BATCH == 10
     with hub_pool.connection() as connection:
         connection.autocommit = True
-        plans = {
-            "ACTIVE_SQL": _plan(connection, jobs.ACTIVE_SQL, FIRST_PAGE),
-            "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, {"device": device}),
-            "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, {"device": other}),
-        }
-        for name, plan in plans.items():
-            assert not [scan for scan in SCANNED if scan in plan], plan
-            assert "operation_task_running" in plan, plan  # it starts from the running operations
-            # and the read of a device from the open wakes, never from the pings of the hub's history
-            assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
-            # the waits and the skipped meanings of resting tasks by their own index, never from every live session
-            assert name != "ACTIVE_SQL" or "session_unsettled" in plan, plan
-            # never from the sessions the device ever had; a device without a session has none to walk, and there the
-            # planner may read the empty range of `session_device` first
-            assert name.endswith("(no session)") or "session_device " not in plan, plan
+        # before any other statement of the test reads these tables: what the first calls of a connection take
+        lagging["a page, first call"], page = _first_call(connection)
+        middle = page[-1]  # the job goes on after the last task of a page
+        lagging["the page after a task, first call"], later = _first_call(connection, middle)
+        assert len(page) == len(later) == jobs.PAGE
+        assert max(page) < min(later)
+        _check_plans(connection, device, other, middle)
         # what the statements find
         found = _lagging(hub_pool)
         assert len(found) == LAGGING
         assert found == sorted(found)
-        page = _page(connection)
-        assert len(page) == jobs.PAGE
         assert len(_device_tasks(connection, device)) == RUNNING + WOKEN
         assert _device_tasks(connection, other) == []
+        ((gone,),) = connection.execute("SELECT md5('gone-device-0')::uuid").fetchall()
+        assert _device_tasks(connection, gone) == []  # its sessions are stored as ended
         lagging["a page"] = _slowest(partial(_page, connection))
+        lagging["the page after a task"] = _slowest(partial(_page, connection, middle))
         lagging["the derivation of a page"] = _slowest(partial(_outdated, connection, page))
         of_device["the device"] = _slowest(partial(_device_tasks, connection, device))
         of_device["a device without a session"] = _slowest(partial(_device_tasks, connection, other))
+        of_device["a retired device"] = _slowest(partial(_device_tasks, connection, gone))
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            lagging["a page, generic"] = _slowest(partial(_page, connection, prepare=True))
+            # the calls before prepared the statement, so the setting holds for it
+            lagging["a page, generic"] = _slowest(partial(_page, connection))
+            lagging["the page after a task, generic"] = _slowest(partial(_page, connection, middle))
+            assert (_page(connection), _page(connection, middle)) == (page, later)  # the plan changes no answer
             lagging["the derivation of a page, generic"] = _slowest(partial(_outdated, connection, page))
             of_device["the device, generic"] = _slowest(partial(_device_tasks, connection, device, prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")
-        # the batches of the comparison, each under the audit lock, until nothing lags any more
+        # batches of ten, each under the audit lock, until nothing lags any more
         stored = "SELECT count(*) FROM hub.task WHERE state = 'working'"
         assert connection.execute(stored).fetchall() == [(RUNNING - LAGGING,)]
         for start in range(0, LAGGING, jobs.BATCH):

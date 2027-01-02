@@ -741,6 +741,8 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,,50
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,,500,
 
+POST /v1/device/sign-in-places,0,0,,500,
+
 GET /v1/device/state,2.3,2026-12-27T09:54:31.071Z,,500,
 
 GET /v1/device/subscription-addresses,0,0,,500,
@@ -874,6 +876,8 @@ POST /v1/me/approval-passkeys/register/begin,7.9,2026-12-27T02:26:05.352Z,,500,
 POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,,500,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,,500,
+
+GET /v1/me/attention/organizations,0,0,,500,
 
 GET /v1/me/attention/summary,2.7,2026-12-27T07:14:56.498Z,,500,
 
@@ -1807,7 +1811,15 @@ WORK coordinator.standstill,0,0,,500,
 
 WORK core_heads.routes_beside_holders,0,0,,500,
 
+WORK covered.created_job,0,0,,500,
+
+WORK covered.pass_beside_requests,0,0,,500,
+
 WORK covered.release_kept,0,0,,500,
+
+WORK covered.release_request,0,0,,500,
+
+WORK covered.statements_at_size,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
 
@@ -1915,6 +1927,8 @@ WORK ops.sources,0,0,,500,
 
 WORK opssources.probe,0,0,,500,
 
+WORK outbox.workvm_contested,0,0,,500,
+
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
@@ -1945,6 +1959,8 @@ WORK pulls.open_history,0,0,,500,
 
 WORK pulls.red_notices,0,0,,500,
 
+WORK pulls_done.candidates,0,0,,500,
+
 WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
@@ -1963,11 +1979,19 @@ WORK step_wake.missed,0,0,,500,
 
 WORK store.executed,0,0,,500,
 
+WORK stream.heartbeat,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
+
+WORK supervision_todos.candidates,0,0,,500,
+
+WORK support.tell_people,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
+
+WORK taskstate.first_pass,0,0,,500,
 
 WORK taskstate.lagging,0,0,,500,
 

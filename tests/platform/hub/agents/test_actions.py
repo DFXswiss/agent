@@ -142,10 +142,10 @@ def test_a_count_that_fails_after_the_commit_never_fails_the_request(
     hub = browser.hub
     account, agent = account_agent(browser)
 
-    def broken(_connection: object, _user: object) -> tuple[int, int]:
+    def broken(_connection: object, _users: object) -> dict[uuid.UUID, tuple[int, int]]:
         raise psycopg.OperationalError("the database went away")
 
-    monkeypatch.setattr(store, "counted", broken)  # the count `publish_rows` reads after the commit
+    monkeypatch.setattr(store, "counted_of", broken)  # the count `publish_rows` reads after the commit
     second = secrets.token_bytes(16)
     with hub.pool.connection() as connection:
         connection.execute(

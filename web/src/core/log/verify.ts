@@ -38,6 +38,10 @@
 //    entry's `sig` is then made by the agent's key. A certificate of the current form (`v: 2`) is valid only with
 //    `alongside`, one of the form of ADR-082 (`v: 1`) in both forms. An entry the agent writes itself (`by ==
 //    subject`, or the `agent` member) with `alongside` needs a `gen` above that of every agent of the user in the log.
+//    The kind of access (ADR-4880): an entry with `alongside` may state `access` (`full` or `session`); `cert` must
+//    then be the certificate of that kind (`v: 3`), which is valid in no other entry. `agent_access {subject, access}`,
+//    signed by the user's own key, states or changes the kind of an active agent (`log_rights` for anybody else,
+//    `log_agent` for the kind it already has); an agent that comes back needs the kind its user signed last.
 //    Every right of an agent author resolves through `OrgState.acting`; "self" rules (leaving, self-demotion) compare
 //    `acting(by)` with the subject. `remove` of a user removes all its active agents at the same `seq`.
 //    Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the
@@ -74,7 +78,7 @@ import {
   succeeds,
 } from './entries';
 import type { PlatformState } from './platform';
-import { CERT_VERSION_REPLACING, CERT_VERSIONS, verifyCert } from '../crypto/agent';
+import { type AgentAccess, CERT_VERSION_REPLACING, CERT_VERSIONS, certNames, verifyCert } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import type { AgentMember } from './entries';
 import {
@@ -128,6 +132,8 @@ interface NewAgent {
   readonly cert: string;
   /** ADR-432: added next to the user's other agents. */
   readonly alongside: boolean;
+  /** ADR-4880: the kind of access the entry states, null for none. */
+  readonly access: AgentAccess | null;
   /** The entry is written by the agent itself (`agent_add` with `by == subject`, or the `agent` member). */
   readonly byAgent: boolean;
 }
@@ -135,16 +141,15 @@ interface NewAgent {
 const memberOf = (body: Body): AgentMember | undefined => body.agent as AgentMember | undefined;
 
 /** The certificate holds: the current form (`v: 2`, ADR-432) only where the agent is added `alongside`, the form of
- *  ADR-082 (`v: 1`) in either form of the entry. */
-const certValid = (userSig: string, agent: NewAgent): Promise<boolean> =>
-  succeeds(() =>
-    verifyCert(
-      b64uDecode(userSig),
-      agent.cert,
-      { ...agent, agent: agent.id },
-      agent.alongside ? CERT_VERSIONS : [CERT_VERSION_REPLACING],
-    ),
-  );
+ *  ADR-082 (`v: 1`) in either form of the entry. An entry that states a kind of access (ADR-4880) needs the certificate
+ *  of exactly that kind (`v: 3`), and such a certificate is valid only there, so no entry can hide or change the kind
+ *  the user signed. */
+function certValid(userSig: string, agent: NewAgent): Promise<boolean> {
+  const fields = { ...agent, agent: agent.id };
+  if (agent.access !== null) return certNames(b64uDecode(userSig), agent.cert, fields, agent.access);
+  const versions = agent.alongside ? CERT_VERSIONS : [CERT_VERSION_REPLACING];
+  return succeeds(() => verifyCert(b64uDecode(userSig), agent.cert, fields, versions));
+}
 
 /**
  * L5 of a new agent (`log_agent`) and the state with it: the user is an active user member, the subject is new (or
@@ -163,7 +168,9 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
       former.removedWithUser &&
       former.gen === agent.gen &&
       former.kem === agent.pub.kem &&
-      former.sig === agent.pub.sig);
+      former.sig === agent.pub.sig &&
+      // the kind its user last signed stays (ADR-4880): an older certificate of another kind never brings it back
+      ((former.access ?? null) === null || former.access === agent.access));
   const others = state.agentsOf(agent.user).filter((other) => other.id !== agent.id);
   const ordered =
     agent.alongside && !agent.byAgent
@@ -190,6 +197,7 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
     // an agent that comes back keeps the mark of its first entry: one added in the older form superseded the agents
     // below it, and its return `alongside` does not take that back (ADR-432 section 1, `revokedAgents`)
     alongside: agent.alongside && (former === undefined || former.alongside),
+    access: agent.access,
   });
   const after = state.with({ principals });
   const owed = new Set(replaced.flatMap((found) => [...requiredSet(state, after, found.id)]));
@@ -213,6 +221,7 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     gen: body.gen as number,
     cert: body.cert as string,
     alongside: body.alongside === true,
+    access: (body.access as AgentAccess | undefined) ?? null,
     byAgent: body.by === body.subject,
   };
   return addAgent(state, agent, seq);
@@ -244,8 +253,23 @@ const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({
   cert: member.cert,
   user: body.subject as string,
   alongside: member.alongside === true,
+  access: member.access ?? null,
   byAgent: true, // the agent's key signs the entry
 });
+
+/**
+ * `agent_access {subject, access}` (ADR-4880): the user states the kind of access of its active agent, for one added
+ * before the certificate named it, or to change it. Only the user's own key writes it: an agent never sets the kind of
+ * itself or of another agent, and an admin never that of a member's agent (`log_rights`). A kind the agent already has
+ * is `log_agent`.
+ */
+function agentAccess(state: OrgState, body: Body): OrgState {
+  const found = state.member(body.subject as string);
+  if (found === null || found.kind !== AGENT || found.parent !== body.by) fail('log_rights');
+  const access = body.access as AgentAccess;
+  if (found.access === access) fail('log_agent');
+  return state.with({ principals: withEntry(state.principals, found.id, { ...found, access }) });
+}
 
 async function genesis(body: Body, entry: Body, founder: string): Promise<OrgState> {
   const pub = body.pub as { kem: string; sig: string };
@@ -713,6 +737,7 @@ const OTHERS: Record<string, Transition> = {
   support_grant: (state, body, seq) => supportGrant(state, body, seq),
   support_revoke: (state, body) => supportRevoke(state, body),
   trust: (state, body) => trust(state, body),
+  agent_access: (state, body) => agentAccess(state, body),
 };
 
 function applyType(state: OrgState, body: Body, seq: number, ctx: Context): OrgState | Promise<OrgState> {

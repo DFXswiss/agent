@@ -6,6 +6,8 @@ Every function runs in the caller's transaction. States: `registered`, `handed_o
 claim in the session's VM (`moves`, ADR-320 section 4); a new registration clears them. `confirmed_vm_id`, `held_vm_id`
 and `held_since` (migration `orchestrator_gate`) are the VM in which this device last found or put the claim, and since
 when the session's prompts are held in another one (`gate`); a new registration clears them as well.
+`runner.orchestrator_session` (migration `20270102034527_orchestrator_session`) names every session that is or was the
+main orchestrator, for good (`mark`).
 """
 
 from __future__ import annotations
@@ -43,8 +45,35 @@ async def get(conn: AsyncConnection[Any], session_id: str) -> Pairing | None:
     return None if row is None else pairing(row)
 
 
+async def mark(conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
+    """The session becomes the main orchestrator: it keeps this mark for good, also once its row is gone (`forget`), so
+    nothing that arrives late asks for a checkpoint of it (05-runner.md section 17.6). A checkpoint under way is not
+    stored (`contexts.store.storable`, which waits for the row written first here), and its answer about the workspace
+    does not count (the next `due_seq`): a turn of the orchestrator may change files after it was read, and the end of
+    that turn makes no request. A request still due ends here, since a session whose takeover failed has no row that
+    `forget` would end it with; one marked at the same moment, which cannot see this mark yet, is passed over by all who
+    wait for a request (`contexts.store.NEVER_TAKEN`). Its VM and its task stay on this device while it has not ended
+    (`contexts.store.checkpoint_holds`).
+
+    A main session that was never due for a checkpoint gets its row here, since nothing makes one later: the ends of its
+    turns are noted in it, and `contexts.rest` reports them. A session this device does not know gets none."""
+    await conn.execute(
+        "INSERT INTO runner.context_session AS c (session_id, task_id, org_id, wg_id, turn_ended)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state IN ('idle', 'suspended', 'stopped', 'failed')"
+        " FROM runner.session s WHERE s.id = %s AND s.depth = 0"
+        " ON CONFLICT (session_id) DO UPDATE SET due_at = NULL, due_seq = c.due_seq + 1",
+        (session_id,),
+    )
+    await conn.execute(
+        "INSERT INTO runner.orchestrator_session (session_id, marked_at) VALUES (%s, %s)"
+        " ON CONFLICT (session_id) DO NOTHING",
+        (session_id, at),
+    )
+
+
 async def register(conn: AsyncConnection[Any], session_id: str, pairing_id: str, at: datetime) -> None:
     """The session's keys are registered at the hub as `pairing_id` (a new registration replaces the pairing)."""
+    await mark(conn, session_id, at)
     await conn.execute(
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
         " VALUES (%s, %s, 'registered', %s)"
@@ -191,8 +220,9 @@ async def parked_of(conn: AsyncConnection[Any], pairing_id: str) -> Pairing | No
 async def move(conn: AsyncConnection[Any], parked: Pairing, session_id: str, at: datetime) -> None:
     """The parked row goes over to the new session `session_id` (`moves.adopt`): the old row and its kept state are
     deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim. The old
-    session is never checkpointed afterwards either (`forget`)."""
+    session is never checkpointed afterwards either (`mark`)."""
     await forget(conn, parked.session_id)
+    await mark(conn, session_id, at)
     await conn.execute(
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at, handed_over_at)"
         " VALUES (%s, %s, 'handed_over', %s, %s)",
@@ -218,9 +248,10 @@ async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
     """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken) and with
     a terminal noted as open from before the pairing: its end would ask for a checkpoint (`contexts.rest`). What was
-    known of the workspace before that terminal holds no more."""
+    known of the workspace before that terminal holds no more. A checkpoint still under way answers nothing either (the
+    next `due_seq`): it may have read the files before the person or the orchestrator changed them."""
     await conn.execute(
-        "UPDATE runner.context_session SET due_at = NULL, terminal_open = false,"
+        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1, terminal_open = false,"
         " workspace_state = CASE WHEN NOT terminal_open THEN workspace_state END,"
         " rest_reported = CASE WHEN NOT terminal_open THEN rest_reported END"
         " WHERE session_id = %s AND (due_at IS NOT NULL OR terminal_open)",

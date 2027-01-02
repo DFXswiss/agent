@@ -36,6 +36,12 @@
         "outcome_at": {
           "type": "null",
           "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+        },
+        "opened_as": {
+          "$ref": "#/$defs/opened_as"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -81,6 +87,12 @@
         "outcome_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
+        },
+        "opened_as": {
+          "$ref": "#/$defs/opened_as"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -119,6 +131,13 @@
         "outcome_at": {
           "type": "null",
           "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+        },
+        "opened_as": {
+          "type": "null",
+          "description": "contracts/changes/PR-LINK-OPENED-AS.md: no session made this link"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -132,5 +151,20 @@
       ],
       "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "opened_as": {
+      "description": "contracts/changes/PR-LINK-OPENED-AS.md: how the link's session came to the pull request by the hub's rows of it: it created it, adopted it, or only worked on it; null without such a row, absent from an older hub",
+      "enum": [
+        "created",
+        "adopted",
+        "worked",
+        null
+      ]
+    },
+    "opened_as_by_id": {
+      "description": "contracts/changes/PR-LINK-OPENED-AS.md: this hub regards GitHub's ID of the pull request for opened_as, so its answer outweighs one without this field; absent from an older hub",
+      "const": true
+    }
+  }
 }
