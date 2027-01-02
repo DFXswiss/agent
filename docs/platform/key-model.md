@@ -1527,6 +1527,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-111](KONZEPT.md#e-111)
+  - Bearing on the key model: No large data stays in a database ([ADR-5855](adr/5855-no-large-data-in-a-database.md)): a rule on where content, history and series lie, not on keys.
+    The rule orders no change of a seal: the store holds what the database held, and the record moves no data itself.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
