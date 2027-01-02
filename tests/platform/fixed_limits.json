@@ -320,6 +320,13 @@
   "src/agent_hub/attachments/store.py": {
    "MAX_OBJECT_CT_BYTES": "size"
   },
+  "src/agent_hub/attention/organizations.py": {
+   "DONE_MAX": "time",
+   "MARKS_MAX": "page",
+   "ORGS_MAX": "page",
+   "PAGE_MAX": "page",
+   "limit": "page"
+  },
   "src/agent_hub/attention/read.py": {
    "LIST_MAX": "page",
    "TOTAL_MAX": "page"
@@ -1916,6 +1923,9 @@
   },
   "src/agent_hub/redrepair/__init__.py": {
    "NOTES_MAX": "size"
+  },
+  "src/agent_hub/redrepair/jobs.py": {
+   "BATCHES_MAX": "rate"
   },
   "src/agent_hub/redrepair/orders.py": {
    "BEHIND_MAX": "answer"
@@ -4485,6 +4495,13 @@
    "/properties/refused/maxItems": "answer",
    "/properties/stored/maxItems": "answer"
   },
+  "contracts/api/device-sign-in-places.request.json": {
+   "/properties/memory_available_mib/anyOf/0/maximum": "integer",
+   "/properties/sign_ins/maxItems": "answer"
+  },
+  "contracts/api/device-sign-in-places.response.json": {
+   "/properties/places/maxItems": "answer"
+  },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/assigned/maxItems": "answer",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
@@ -4782,6 +4799,9 @@
    "/properties/agents/items/properties/gen/anyOf/0/maximum": "integer",
    "/properties/agents/maxItems": "answer",
    "/properties/total/maximum": "integer"
+  },
+  "contracts/api/me-attention-organizations.response.json": {
+   "/properties/rows/maxItems": "page"
   },
   "contracts/api/me-audit.response.json": {
    "/properties/rows/maxItems": "answer",

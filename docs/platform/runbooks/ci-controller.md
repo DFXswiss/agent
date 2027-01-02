@@ -848,7 +848,7 @@ To switch off, remove the repository's entry (no new `agent/ci`; a head that alr
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
 - Every check of a repository's `.agent/ci.json` names its kind: `"kind": "light"` (format, lint, types, build, unit
-  tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
+  tests without a service, database, browser or Docker build, in a run of at most 3 minutes, ADR-3816) or `"kind": "heavy"`
   (everything else; a check without `kind` is heavy).
   A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.

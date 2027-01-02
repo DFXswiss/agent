@@ -53,6 +53,8 @@ touches that is not renewed or did not pass fails it on develop, staging and mai
 `scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
 fails the run (ADR-3427). So does `scripts/page_times.py --touched`: a change of the held pages or of the list of the
 page times fails the run while a row of that list is due or over its bound and not ignored (ADR-3753).
+`scripts/ci_workflow_table.py check` fails the run for an error of the CI workflow table and a limit of it the change
+itself brings; what develop already has is an open defect it names (ADR-3816).
 """
 
 from __future__ import annotations
@@ -94,6 +96,7 @@ TOUCHED_GUARDS = {
     "heavy test runs": ("scripts/due_tests.py", "check"),
     "inventory entries": ("scripts/inventory_additions.py",),
     "page times": ("scripts/page_times.py", "--touched"),
+    "CI workflow table": ("scripts/ci_workflow_table.py", "check", "--base", "origin/develop"),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})

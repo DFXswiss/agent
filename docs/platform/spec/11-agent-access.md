@@ -109,7 +109,12 @@ A session pairing's claim deadline is the confirmation + 120 s.
     Opening needs the agent's private key **and** `r`
 - Item: Certificate **(ADR-082)**
   - Definition: `cert = b64u(Ed25519_user(P‖"agent-cert\0"‖canonical({"agent","gen","pub":{kem,sig},"user","v"})))`; `gen` ≥ 1 counted by the hub per user (one more than every earlier agent of the user); checked by every reader under the user's key from its verified log.
-    `v` is 2 for every certificate issued since ADR-432 (the hub accepts only it for a new pairing); in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms
+    `v` is 2 for every certificate issued since ADR-432; for a new pairing the hub accepts `v: 2`, or `v: 3` with exactly the kind of access it gives the agent; in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms.
+    A `v: 3` certificate ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) also carries `access` (`full` or `session`) in its text; hub, runner, web client and tool read it, and no page issues it yet.
+    A certificate of an older form names no kind, and nobody reads that as `full`
+- Item: Act of an agent **(ADR-4880)**
+  - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target","v"}))`; `v` is 1; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`).
+    The target of an act that belongs to an organization is `<org>/<name>` (`act_target`), so its signature holds in no other organization
 - Item: Sealed user anchor **(ADR-082)**
   - Definition: as the sealed identity, with `info = P‖"agent-user\0"‖ids` and the plaintext `canonical({"cert","kem","sig"})` (the user's public keys and the certificate): `user_ct`.
     The agent trusts its user's keys only from it, so a hub that does not know `r` cannot swap the user
@@ -372,6 +377,7 @@ at once, that what it has already read stays with it and that the other orchestr
 `DELETE /v1/me/agents/{id}`; "Disconnect all agents" → `DELETE /v1/me/agents` (→ `{revoked: n}`).
 An agent may revoke
 agents of its user too (also itself).
+In the same transaction the sealed device requests the agent signed become `failed` (`key_revoked`), and its challenges and its proven acts nobody acted on yet are void (ADR-4880).
 The agent's next request is answered `401 key_revoked`; the agent tool deletes
 its local state and reports `agent_revoked` with the next step "pair again".
 A new pairing revokes nobody (ADR-432);
@@ -554,6 +560,7 @@ The hashed row JSON contains `agent_id` only when it is set (old
 hashes stay valid).
 `GET /v1/orgs/{org}/audit` returns `agent_id` when set; the web client shows "by agent <name>"
 (name from the user's own sealed labels, else "by agent").
+An act that an agent proved with its own key ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) writes `agent.proof` for each step (`issued`, `signed`, `acted`) with `proof: agent_key`, the agent and the act; it is never recorded as a gesture of the person.
 
 ## 8. Agent tool `agent-platform` (repository `agent`)
 
@@ -800,6 +807,7 @@ commands and options as `agent-platform <group> --help` lists them):
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
     `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
+    while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
     the KAS login of `credentials set-kas`, else `invalid_argument` `kas_missing`, on the organization's path `org_kas_login_missing`;
@@ -1450,7 +1458,8 @@ replaced, identity-bundle slot replaced, agent revoked, role or access changed o
 written or deleted, admin or platform invitation created, device request sent – and every finished recovery creates
 a notification `agent.account_change` (`org_id` null, `ref` = `<action>:<acting agent>:<target>`) for the user, and so
 does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067) and a
-further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6); the
+further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6) and an act an agent
+proved with its own key (`agent_act:<acting agent>:<act>:<target>`, ADR-4880); the
 list returns these rows only to clients that ask with `?account=1` (old web clients never see the new kind).
 Account
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
@@ -2071,6 +2080,10 @@ WHERE state IN ('confirmed', 'active') AND EXISTS (SELECT 1 FROM hub.agent b WHE
 ('confirmed', 'active') AND (coalesce(b.gen, 0), b.id) > (coalesce(a.gen, 0), a.id)))`), then recreate it (the unique
 index on `(user_id, gen)` may stay); a log that holds an `alongside` entry is unreadable for an older runner or web
 client, so a rollback behind ADR-432 is only safe for organizations without such an entry.
+
+The kind of access of an agent ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) is rolled out readers first: hub, web client, runners (they announce `log.agent_access`) and the agent tool read the certificate `v: 3` and the entry `agent_access`, and nothing issues them yet.
+Until every active device of an organization announces the feature, the hub refuses a batch with a kind of access (`409 peer_outdated`).
+Migration `20261231210000_agent_proof.sql` adds the table `hub.agent_proof`; the previous hub ignores it.
 
 The web client is delivered by the hub itself (`agent_hub/static_routes.py`, `06-web.md` §10.1: the build is part of
 the hub release; `index.html` is revalidated on every load, assets are content-hashed and integrity-checked), so a new
