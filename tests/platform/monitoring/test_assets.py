@@ -203,6 +203,7 @@ SPEC_RULES = {
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
+    "agent-runner-outbox-backlog": "15m",  # ADR-062: a conflict the hub answers too slowly holds the outbox
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
@@ -460,6 +461,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-outbox-backlog") == "max by (server) (agent_runner_device_outbox_backlog)"
+    assert evaluator("agent-runner-outbox-backlog") == {"type": "gt", "params": [50]}
     assert expr("agent-runner-workvm-steps-failing") == (
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
