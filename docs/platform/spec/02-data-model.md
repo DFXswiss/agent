@@ -1341,6 +1341,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: (`repo_id` → `core_repo`, `name` (a branch, at most 255 bytes)) PK, `org_id`, `moved` bigint (above 0), `moved_at` (the hub's time of that move)
   - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
   - Notes: the newest move of each branch of a core repository, listed or not (hub migration `20261231205000_core_base_move`, `agent_hub.pulls.moves`).
+    `20270102001000_core_base_move_repo` adds the foreign key, because it locks `core_repo` and so has to run after the lock step of its release.
     `moved` counts up over all branches of a repository, given under the lock of its heads, so it never goes back when a branch does.
     A delivered push writes it, also while the repository is not listed, and so does a head the reconciliation finds elsewhere.
     A read of the reader compares with it whether a branch moved after it asked GitHub.

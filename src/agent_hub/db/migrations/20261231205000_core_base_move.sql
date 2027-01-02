@@ -11,9 +11,12 @@
 -- A branch without a row has not moved since this migration: no row is written here. The hub does not delete (E-66):
 -- the writer holds no DELETE, and both columns only say how often a branch moved, so a change of them keeps no version
 -- (bump columns). `core_base_move_newest` serves the largest number of a repository.
+--
+-- `repo_id` gets its foreign key in 20270102001000_core_base_move_repo: it locks `core_repo`, and this migration runs
+-- before the step that takes all tables of its release together (20270101060100_release_tables_lock_order).
 
 CREATE TABLE hub.core_base_move (
-  repo_id   uuid        NOT NULL REFERENCES hub.core_repo (id),
+  repo_id   uuid        NOT NULL,
   name      text        NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 255),
   org_id    uuid        NOT NULL,
   moved     bigint      NOT NULL CHECK (moved > 0),
