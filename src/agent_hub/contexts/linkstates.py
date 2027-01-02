@@ -3,10 +3,10 @@ PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 
 The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state`,
 `hub.pr_link_figure` and `hub.pr_link_task_total`; the lists of `agent_hub.contexts.store` select and sort these rows
-and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge with
-what holds it where it cannot say so itself, the obligation, and `fork` for an open pull request whose checks the hub
-does not start), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
-figure it is counted in.
+and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge
+with what holds it where it cannot say so itself, the obligation, and `fork` for an open pull request whose checks the
+hub does not start), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts
+the figure it is counted in.
 
 **The state of a pull request** (`_state_of`), of all its links together (`agent_hub.contexts.same`, one root), the
 first that applies:

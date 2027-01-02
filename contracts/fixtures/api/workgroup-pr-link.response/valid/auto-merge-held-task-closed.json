@@ -1,7 +1,7 @@
 {
   "task_id": "01930033-0000-7000-8000-000000000004",
-  "session_id": null,
-  "linked_by": "01930033-0000-7000-8000-000000000008",
+  "session_id": "01930033-0000-7000-8000-000000000005",
+  "linked_by": null,
   "sealed": null,
   "created_at": "2026-11-24T12:00:00.000Z",
   "outcome": null,
@@ -9,7 +9,7 @@
   "watch": null,
   "auto_merge": {
     "setting": "inherit",
-    "conditions": null,
+    "conditions": {"github_approvals": 0, "checks": [], "quiet_minutes": 0},
     "effective": false,
     "state": null,
     "reason": null,

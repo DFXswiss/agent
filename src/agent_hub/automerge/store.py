@@ -3016,8 +3016,8 @@ _TAKE_BACK_NAMED = (
     )
     + ")"
     " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s,"
-    " set_via = 'person' FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
-    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo CROSS JOIN LATERAL "
+    " set_via = 'person' FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull"
+    " JOIN hub.core_repo tr ON tr.org_id = pull.org_id AND tr.full_name = pull.repo CROSS JOIN LATERAL "
     + merge_requests.settings_of("tr.id", "pull.number")
     + " tl WHERE tl.setting = 'off' AND tl.wg_id = %(wg)s"
     " UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"

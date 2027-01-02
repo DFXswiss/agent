@@ -1265,8 +1265,8 @@ def states(
     """What the job `contexts.link_states` stored of each link `(epoch, tag)` of the workgroup, as a row shows it
     (contracts/changes/PULLS-LINK-STATES.md): `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`,
     `watch`, `untold`, `auto_merge` (with `auto_merge_held` where something holds it) and `obligation`, with `by_person`
-    also `person_id`. Nothing is worked out or compared with a clock. A link the job has not looked at yet has no `auto_merge` and no `person_id`, and `watch`,
-    `untold` and `obligation` are null."""
+    also `person_id`. Nothing is worked out or compared with a clock. A link the job has not looked at yet has no
+    `auto_merge` and no `person_id`, and `watch`, `untold` and `obligation` are null."""
     found = connection.execute(_STATES, (wg_id, [key[0] for key in keys], [key[1] for key in keys])).fetchall()
     return {
         (row[0], row[1]): {

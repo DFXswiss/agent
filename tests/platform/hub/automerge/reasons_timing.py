@@ -229,24 +229,6 @@ def prepare(
 
         return call
 
-    def rules() -> Callable[[], Any]:
-        """The head changes only rules documents: its first report decides on fresh facts, every later one on facts that
-        are only too old, which keep the reason (`store._holds_rules`) after the read of the head's release."""
-        only = Jsonb({"heavy_rows_v2": "success", **kept, "checks": "success", "rules_files": "only"})
-        ages = itertools.chain([timedelta(0)], itertools.repeat(timedelta(days=1)))
-
-        def call() -> Any:
-            hub.clock.advance(1)
-            owner.execute(
-                "UPDATE hub.core_pull_facts SET facts = %(facts)s, head_sha = %(head)s, built_at = %(at)s"
-                " WHERE number = %(number)s AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
-                {"facts": only, "head": head, "at": hub.clock() - next(ages), "number": NUMBER, "repo": REPO},
-            )
-            answer = ok(device.post(TARGET, json=sent, extensions=NOT_CONTRACT))["items"][0]["auto_merge"]
-            assert (answer["state"], answer["reason"]) == ("waiting", "rules_release"), answer
-
-        return call
-
     # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
     owner.execute(
         "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
@@ -263,7 +245,7 @@ def prepare(
         "POST /v1/device/pr-watch (no facts)": report(False),
         "POST /v1/device/pr-watch (facts)": report(True),
         "POST /v1/device/pr-watch (no facts and facts in turn)": report(),
-        "POST /v1/device/pr-watch (rules documents, facts too old)": rules(),
+        "POST /v1/device/pr-watch (rules documents, facts too old)": rules(checkpoints, owner, head, kept),
         f"POST /v1/device/pr-watch ({len(many['items'])} candidates)": report(True, many),
         "GET /v1/workgroups/{wg}/pr-links": lambda: ok(reader.get(links, extensions=NOT_CONTRACT)),
         "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200": lambda: ok(
@@ -273,6 +255,30 @@ def prepare(
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge": flip,
     }
     return timer, routes
+
+
+def rules(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], head: str, kept: dict[str, Any]
+) -> Callable[[], Any]:
+    """A report of the measured link whose head changes only rules documents: the first one decides on fresh facts,
+    every later one on facts that are only too old, which keep the reason (`store._holds_rules`) after the read of the
+    head's release."""
+    device, clock = checkpoints.client(), checkpoints.outbox.hub.clock
+    sent = {"items": [merge_item(None)]}
+    only = Jsonb({"heavy_rows_v2": "success", **kept, "checks": "success", "rules_files": "only"})
+    ages = itertools.chain([timedelta(0)], itertools.repeat(timedelta(days=1)))
+
+    def call() -> Any:
+        clock.advance(1)
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = %(facts)s, head_sha = %(head)s, built_at = %(at)s"
+            " WHERE number = %(number)s AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
+            {"facts": only, "head": head, "at": clock() - next(ages), "number": NUMBER, "repo": REPO},
+        )
+        answer = ok(device.post(TARGET, json=sent, extensions=NOT_CONTRACT))["items"][0]["auto_merge"]
+        assert (answer["state"], answer["reason"]) == ("waiting", "rules_release"), answer
+
+    return call
 
 
 CANDIDATES = 50

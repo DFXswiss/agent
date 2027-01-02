@@ -655,8 +655,8 @@ def test_an_ended_link_names_nothing_that_holds_it(checkpoints: Checkpoints) -> 
 
 
 def test_what_holds_a_link_is_left_out_where_its_row_moved_since(checkpoints: Checkpoints) -> None:
-    """Between the statements of the job another transaction may take the `off` back or open the task again: the field is
-    left out, never guessed. The stop of an older head is no last reason."""
+    """Between the statements of the job another transaction may take the `off` back or open the task again: the field
+    is left out, never guessed. The stop of an older head is no last reason."""
     task = covered(checkpoints)
     assert setting(checkpoints, "off")[0] == 200
     place = (1, TAG)

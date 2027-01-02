@@ -252,6 +252,11 @@ def timed(call: Any) -> list[float]:
     return durations
 
 
+def whose(named: dict[tuple[int, str], dict[str, Any]]) -> set[str]:
+    """Whose link holds each of the links that name one (`holding.shown`)."""
+    return {row["auto_merge_held"]["link"] for row in named.values() if "auto_merge_held" in row}
+
+
 @pytest.mark.timing
 def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -298,8 +303,7 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
             lambda: store.views(connection, UUID(str(scene.wg)), shown)
         )
         # every link of the batch is open, a part of them held by an `off` of their own or of another link
-        named = holding.shown(connection, UUID(str(scene.wg)), shown)
-        assert {"own", "other"} <= {row["auto_merge_held"]["link"] for row in named.values() if "auto_merge_held" in row}
+        assert {"own", "other"} <= whose(holding.shown(connection, UUID(str(scene.wg)), shown))
         measured["what holds the auto-merge of a batch of open links"] = timed(
             lambda: holding.shown(connection, UUID(str(scene.wg)), shown)
         )

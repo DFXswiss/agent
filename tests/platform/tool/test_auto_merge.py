@@ -336,8 +336,8 @@ def test_valid_held() -> None:
         (
             SET_OFF,
             {"task": TASK, "pull": PULL, "name": "Alice"},
-            " - this link was set off by Alice on 2027-01-02 00:51 UTC; the last reason before was guard; a person takes"
-            f" it back with: {TAKE_BACK}",
+            " - this link was set off by Alice on 2027-01-02 00:51 UTC; the last reason before was guard; a person"
+            f" takes it back with: {TAKE_BACK}",
         ),
         (
             {**SET_OFF, "link": "other", "via": "session", "reason": None},

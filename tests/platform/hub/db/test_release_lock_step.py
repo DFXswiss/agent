@@ -1,8 +1,8 @@
 """MIG-01 for the migrations 20270101060002_auto_merge_setting_lock_order, 20270101060005_core_check_lock_order,
 20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
 20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
-20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before and beside a rebuild, and neither waits for the other."""
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ a new migration belongs into `PENDING`, also one whose number is below `NEWEST`.
 PENDING = frozenset(
     {
         "auto_merge_setting_lock_order",
+        "pr_link_auto_merge_via",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
@@ -59,12 +60,11 @@ PENDING = frozenset(
         "attention_org_total",
         "support_people_due",
         "core_check_counted_at",
-        "pr_link_auto_merge_via",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
 left out, and none is named by its number, which an open pull request can still change."""
-EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
+EARLIER = frozenset({"agent_proof", "core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
 WRITTEN = (
     ("pr_link", "pr_involvement"),

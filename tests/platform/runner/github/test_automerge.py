@@ -1607,8 +1607,8 @@ def test_an_outcome_whose_tell_names_no_head_is_told_without_it(sha: Any) -> Non
 
 @pytest.mark.parametrize(("sha", "named"), [(HEAD, f" --head {HEAD}"), (None, ""), ("not a sha", "")])
 def test_the_release_of_rules_documents_is_named_with_its_command(sha: Any, named: str) -> None:
-    """An admin of the repository releases exactly the head (ADR-4767): the notice names the one command that does it, with
-    the head where the hub names it, and still says that no session gives the release."""
+    """An admin of the repository releases exactly the head (ADR-4767): the notice names the one command that does it,
+    with the head where the hub names it, and still says that no session gives the release."""
     tell = {"event": "waiting", "reason": "rules_release", "code": None, "head_key": HEAD_KEY, "head_sha": sha}
     text = automerge.tell_text(tell, REPO, 5)
     assert text is not None

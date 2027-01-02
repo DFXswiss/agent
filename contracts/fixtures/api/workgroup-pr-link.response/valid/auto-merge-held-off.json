@@ -9,7 +9,7 @@
   "watch": null,
   "auto_merge": {
     "setting": "off",
-    "conditions": null,
+    "conditions": {"github_approvals": 0, "checks": [], "quiet_minutes": 0},
     "effective": false,
     "state": null,
     "reason": null,

@@ -1,13 +1,13 @@
-"""What holds auto-merge of a link whose `auto_merge` cannot say it (contracts/changes/PR-LINK-HELD.md, ADR-695, addendum
-of 2027-01-02): the field `auto_merge_held` of a link's answer.
+"""What holds auto-merge of a link whose `auto_merge` cannot say it (contracts/changes/PR-LINK-HELD.md, ADR-695,
+addendum of 2027-01-02): the field `auto_merge_held` of a link's answer.
 
-`store.view` shows neither a state nor a reason for a link nothing wants any more, so a pull request that a setting `off`
-held said nothing of who set it. Beside that unchanged view stands, by the first rule that applies (`held_of`):
+`store.view` shows neither a state nor a reason for a link nothing wants any more, so a pull request that a setting
+`off` held said nothing of who set it. Beside that unchanged view stands, by the first rule that applies (`held_of`):
 
-1. `off` - a link of the pull request is set `off`, this one or another one (`store.PULL_OFF`): whose link it is (`link`:
-   `own`, `other` of the same workgroup, `other_workgroup`), who set it (`by`), when (`at`) and whether that person did
-   it or a session acting for them (`via`, null for a setting of before the column). `task_id` is the task of that link,
-   null for one of another workgroup, of which a reader learns no ID.
+1. `off` - a link of the pull request is set `off`, this one or another one (`store.PULL_OFF`): whose link it is
+   (`link`: `own`, `other` of the same workgroup, `other_workgroup`), who set it (`by`), when (`at`) and whether that
+   person did it or a session acting for them (`via`, null for a setting of before the column). `task_id` is the task
+   of that link, null for one of another workgroup, of which a reader learns no ID.
 2. `task_closed` - the link's task is closed, since `at`.
 3. `rules_release` - the head waits for the release of its rules documents (ADR-4767): `head_sha`, so that a client can
    name the command with the exact head.
@@ -84,8 +84,8 @@ def held_of(
     holders: dict[Place, tuple[Any, ...]],
     closed: dict[UUID, Any],
 ) -> Held | None:
-    """What holds the link (module docstring), None where its view says it. `holders` and `closed` hold what was read for
-    the links of each rule; None as well for a link whose row another transaction changed since."""
+    """What holds the link (module docstring), None where its view says it. `holders` and `closed` hold what was read
+    for the links of each rule; None as well for a link whose row another transaction changed since."""
     kind = _kind(link, view)
     if kind == rulesrelease.RELEASE:
         head = None if link.state is None else link.state.head_sha
@@ -107,9 +107,9 @@ def held_of(
 
 
 def shown(connection: Connection, wg: UUID, keys: Iterable[Place]) -> dict[Place, dict[str, Any]]:
-    """`auto_merge` of each link `(epoch, tag)` of the workgroup that exists, and `auto_merge_held` where something holds
-    it that `auto_merge` does not say: the statement of `store.views`, and one more for the links set `off` and one for
-    those of a closed task, only where there are any."""
+    """`auto_merge` of each link `(epoch, tag)` of the workgroup that exists, and `auto_merge_held` where something
+    holds it that `auto_merge` does not say: the statement of `store.views`, and one more for the links set `off` and
+    one for those of a closed task, only where there are any."""
     found = store.links(connection, ((str(wg), epoch, tag) for epoch, tag in keys))
     views = {(epoch, tag): (link, store.view(link)) for (_wg, epoch, tag), link in found.items()}
     kinds = {place: _kind(link, view) for place, (link, view) in views.items()}

@@ -19,7 +19,7 @@
       "age": null,
       "auto_merge": {
         "setting": "inherit",
-        "conditions": null,
+        "conditions": {"github_approvals": 0, "checks": [], "quiet_minutes": 0},
         "effective": true,
         "state": "waiting",
         "reason": "rules_release",
