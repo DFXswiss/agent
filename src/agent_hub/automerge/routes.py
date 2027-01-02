@@ -235,6 +235,7 @@ def _put_rule(
         body.repair_ignores,
         verified_rows=body.verified_rows,
         database_notice=body.database_notice,
+        merge_result=body.merge_result,
     )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)

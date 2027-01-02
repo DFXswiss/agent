@@ -33,6 +33,9 @@ export interface MergeRule {
   /** Whether the hub judges the database change notice of a pull request into this base itself (ADR-3826,
    *  amendment of 2026-12-28). */
   readonly databaseNotice: boolean;
+  /** Whether the light checks run on the merge result before the hub merges one of its own requests into this base
+   *  (ADR-1660 section 4). */
+  readonly mergeResult: boolean;
 }
 
 export interface StoredRule extends MergeRule {
@@ -64,6 +67,7 @@ function rule(value: unknown): StoredRule {
     typeof value.repair_ignores !== 'boolean' ||
     typeof value.verified_rows !== 'boolean' ||
     typeof value.database_notice !== 'boolean' ||
+    typeof value.merge_result !== 'boolean' ||
     typeof value.set_at !== 'string'
   )
     invalid();
@@ -75,6 +79,7 @@ function rule(value: unknown): StoredRule {
     repairIgnores: value.repair_ignores,
     verifiedRows: value.verified_rows,
     databaseNotice: value.database_notice,
+    mergeResult: value.merge_result,
     setAt: value.set_at,
   };
 }
@@ -101,6 +106,7 @@ export async function saveMergeRule(context: TasksContext, org: string, value: M
     repair_ignores: value.repairIgnores,
     verified_rows: value.verifiedRows,
     database_notice: value.databaseNotice,
+    merge_result: value.mergeResult,
   };
   return answer(await context.client.request('PUT', path(org), { body }));
 }

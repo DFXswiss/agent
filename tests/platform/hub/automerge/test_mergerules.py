@@ -46,6 +46,7 @@ MIGRATION = MIGRATIONS / "20261227090552_core_merge_rule.sql"
 VERIFIED_ROWS = MIGRATIONS / "20261228083000_merge_rule_verified_rows.sql"
 RELEASE_GATE = MIGRATIONS / "20261227185500_core_merge_rule_release_gate.sql"
 GATES_OF_THE_CONSTANT = MIGRATIONS / "20261227235950_release_gates_of_the_constant.sql"
+MERGE_RESULT = MIGRATIONS / "20270102130500_merge_rule_merge_result.sql"
 
 
 def seeding_of(migration: Path) -> str:
@@ -139,6 +140,7 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     values |= {"before_repair_ignores": False, "repair_ignores": False}
     values |= {"before_verified_rows": False, "verified_rows": False}
     values |= {"before_database_notice": False, "database_notice": False}
+    values |= {"before_merge_result": False, "merge_result": False}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]
     context = desk.hub.app.state.hub
@@ -226,6 +228,30 @@ def test_an_admin_says_where_the_hub_judges_the_database_change_notice(checkpoin
     assert (status, body["error"]) == (400, "request_invalid")
 
 
+def test_an_admin_says_where_the_light_checks_run_on_the_merge_result(checkpoints: Checkpoints) -> None:
+    """ADR-1660 section 4: a field of the rule like `database_notice` - false without a row, kept by a save that does
+    not name it, audited with the value before and after and enough for a row of its own beside the default. Who reads
+    it is in `tests/platform/hub/merging/test_mergecheck.py`."""
+    seed_of(checkpoints).repo(AGENT)
+
+    def values() -> tuple[bool, bool]:
+        detail = audited(checkpoints)[-1][1]
+        return detail["before_merge_result"], detail["merge_result"]
+
+    status, answer = put(checkpoints, merge_after="both", merge_result=True)
+    assert (status, [rule["merge_result"] for rule in answer["rules"]]) == (200, [True])
+    assert [rule["database_notice"] for rule in answer["rules"]] == [False]
+    assert values() == (False, True)
+    assert put(checkpoints, database_notice=True)[1]["rules"][0]["merge_result"] is True  # not named: as stored
+    assert values() == (True, True)
+    assert put(checkpoints, merge_result=True)[0] == 200
+    assert len(audited(checkpoints)) == 2  # unchanged
+    assert put(checkpoints, merge_result=False)[1]["rules"][0]["merge_result"] is False
+    assert values() == (True, False)
+    status, body = put(checkpoints, refused=True, merge_result=None)
+    assert (status, body["error"]) == (400, "request_invalid")
+
+
 def test_an_admin_says_which_repository_owes_the_verdict_on_its_rows(checkpoints: Checkpoints) -> None:
     """ADR-3478, amendment of 2026-12-28: a field of the rule like `repair_ignores`, which it leaves alone, but one
     rule with it holds for the whole repository, since the verdict belongs to a head whatever its base."""
@@ -291,6 +317,10 @@ def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(
         ({"base": "main", "merge_after": "release_gate", "verified_rows": True}, "/verified_rows"),
         ({"base": "main", "merge_after": "both", "database_notice": True}, "/database_notice"),
         ({"base": "main", "merge_after": "release_gate", "database_notice": True}, "/database_notice"),
+        ({"base": "main", "merge_after": "both", "merge_result": True}, "/merge_result"),
+        ({"base": "main", "merge_after": "release_gate", "merge_result": True}, "/merge_result"),
+        ({"base": "staging", "merge_after": "both", "merge_result": True}, "/base"),
+        ({"repo": OTHER, "merge_result": True}, "/merge_result"),  # no light workflow the hub starts
         ({"repo": "example-org/unknown"}, "/repo"),
         ({"repo": "example-org/overview-only"}, "/repo"),
         ({"repo": "example-org/gone"}, "/repo"),
@@ -305,6 +335,7 @@ def test_a_rule_that_cannot_hold_is_refused_at_its_field(
     seed.repo("example-org/overview-only", coordinated=False)
     seed.repo("example-org/gone", unlisted_at=seed.now)
     seed.repo("example-org/elsewhere", org=seed.id())
+    seed.repo(OTHER)
     refused = (400, {"error": "params_invalid", "detail": {"pointers": [pointer]}})
     assert put(checkpoints, refused=True, **changes) == refused
     assert (stored(checkpoints), audited(checkpoints)) == ([], [])
@@ -453,6 +484,7 @@ def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_it
     detail |= {"merge_after": "review1", "pulls": "all", "repair_ignores": False}
     detail |= {"before_verified_rows": False, "verified_rows": False}
     detail |= {"before_database_notice": False, "database_notice": False}
+    detail |= {"before_merge_result": False, "merge_result": False}
     assert audited(checkpoints) == [(admin, {"repository": AGENT, "base": "develop", **detail})]
     assert desk.rows(waiting, mergerules.AUDIT) == [(0,)]
 
@@ -502,6 +534,7 @@ def test_an_admin_sets_the_release_gate_of_main_and_takes_it_back(checkpoints: C
     change |= {"before_repair_ignores": False, "repair_ignores": False}
     change |= {"before_verified_rows": False, "verified_rows": False}
     change |= {"before_database_notice": False, "database_notice": False}
+    change |= {"before_merge_result": False, "merge_result": False}
     set_, back = {"merge_after": "release_gate"}, {"merge_after": "both"}
     assert audited(checkpoints)[-1][1] == {**change, "before_merge_after": "both", **set_}
     assert put(checkpoints, **{**gate, **back})[0] == 200
@@ -691,6 +724,41 @@ def test_the_migration_has_the_hub_judge_the_notice_where_the_code_did(checkpoin
     desk.execute("UPDATE hub.core_merge_rule SET set_by = %s WHERE repo = %s", admin, api)
     desk.execute(statement)
     assert desk.rows(rule, api) == [("review1", True, admin, at)]
+    assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(3,)]
+
+
+def test_the_migration_checks_the_merge_result_where_the_code_did(checkpoints: Checkpoints) -> None:
+    """20270102130500: `develop` of the hub's own repository, for the organization that coordinates it; a rule that
+    exists keeps its other values (its row before stays in the history), and no other repository or base gets it. Where
+    it changes the flag the rule names no admin (`set_by` NULL); a rule with the flag set stays as it is."""
+    seed, desk = seed_of(checkpoints), checkpoints.outbox.desk
+    for repo in (AGENT, OTHER):
+        seed.repo(repo)
+    seed.repo(AGENT, org=seed.id(), coordinated=False)
+    for repo, base in ((AGENT, "next"), (OTHER, "develop")):
+        merge_rule(desk, repo, base=base)
+    statement = seeding_of(MERGE_RESULT)
+    desk.execute(statement)
+    found = desk.rows("SELECT repo, base, merge_after, pulls FROM hub.core_merge_rule WHERE merge_result")
+    assert found == [(AGENT, "develop", "both", "all")]
+    rule = (
+        "SELECT merge_after, merge_result, set_by::text, set_at FROM hub.core_merge_rule"
+        " WHERE repo = %s AND base = 'develop'"
+    )
+    admin = str(checkpoints.scene.admin.id)
+    desk.execute(
+        "UPDATE hub.core_merge_rule SET merge_after = 'review1', merge_result = false, set_by = %s,"
+        " set_at = now() - interval '1 day' WHERE repo = %s AND base = 'develop'",
+        admin, AGENT,
+    )  # fmt: skip
+    [(_after, _result, _by, before)] = desk.rows(rule, AGENT)
+    desk.execute(statement)
+    [(after, result, by, at)] = desk.rows(rule, AGENT)
+    assert (after, result, by) == ("review1", True, None)
+    assert at > before
+    desk.execute("UPDATE hub.core_merge_rule SET set_by = %s WHERE repo = %s AND base = 'develop'", admin, AGENT)
+    desk.execute(statement)
+    assert desk.rows(rule, AGENT) == [("review1", True, admin, at)]
     assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(3,)]
 
 

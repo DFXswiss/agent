@@ -342,6 +342,8 @@
     "merge.reason.link_conditions": "error",
     "merge.reason.link_opened": "error",
     "merge.reason.merge_blockers": "error",
+    "merge.reason.merge_check": "state",
+    "merge.reason.merge_check_red": "error",
     "merge.reason.merge_criteria": "error",
     "merge.reason.merge_method": "error",
     "merge.reason.merge_unconfirmed": "state",

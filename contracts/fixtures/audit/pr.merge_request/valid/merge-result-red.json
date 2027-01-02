@@ -1,0 +1,8 @@
+{
+  "event": "refused",
+  "origin": "auto_merge",
+  "state": "refused",
+  "reason": "merge_check_red",
+  "attempts": 0,
+  "check_run": 20714400123
+}

@@ -248,7 +248,7 @@ def _asked(ops: Ops, reason: str, state: str = "queued") -> None:
     )
 
 
-@pytest.mark.parametrize("reason", ["base_taking", "base_place", "base_session", "base_unread"])
+@pytest.mark.parametrize("reason", ["base_taking", "base_place", "base_session", "base_unread", "merge_check"])
 def test_a_pull_request_the_hub_takes_the_base_into_starts_no_session(
     ops: Ops, published: MemoryPublisher, reason: str
 ) -> None:

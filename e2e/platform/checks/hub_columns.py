@@ -688,7 +688,7 @@ coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:
 core_base_move: corepulls | repo_id:uuid name:clear org_id:uuid moved:number moved_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
-  light_since:time delivered_pushes:number
+  light_since:time delivered_pushes:number merge_check:json
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes green_kinds:codes
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
@@ -725,7 +725,7 @@ core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
   maximum:number
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
-  repair_ignores:flag verified_rows:flag database_notice:flag
+  repair_ignores:flag verified_rows:flag database_notice:flag merge_result:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
   state:code base:clear head:clear head_sha:code merged_by:clear created_at:time updated_at:time merged_at:time
   closed_at:time review_decision:code mergeable:code mergeable_head_sha:code mergeable_base_sha:code

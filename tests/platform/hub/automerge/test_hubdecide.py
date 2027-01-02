@@ -420,13 +420,13 @@ def test_a_reader_pass_that_builds_finished_facts_hands_the_merge_over_at_once(
     assert hub_rows(checkpoints) == [("ordered", "hub", None, None)]
 
 
-@pytest.mark.parametrize("common", [[], ["src/app.py"]], ids=["merged", "the base is taken in"])
+@pytest.mark.parametrize("behind", [False, True], ids=["merged", "the base is taken in"])
 def test_a_review_record_that_arrives_last_brings_the_pull_request_to_its_end(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, common: list[str]
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, behind: bool
 ) -> None:
     """ADR-1660 section 4: everything else held already, so no event follows the record. The record alone makes the
     facts due (`core_review_changed`), the build's pass orders the merge, and the executor writes it, or takes the base
-    in first where the base changed a file of the pull request."""
+    in first where the head is behind."""
     scene, engine = Scene(checkpoints, monkeypatch), Engine()
     monkeypatch.setattr(review_columns, "_BOUND", [True])
     kept(checkpoints)
@@ -434,7 +434,8 @@ def test_a_review_record_that_arrives_last_brings_the_pull_request_to_its_end(
     policy.set_hand_over(True)
     desk, repo = checkpoints.outbox.desk, str(scene.repo.id)
     desk.execute("UPDATE hub.core_pull SET ci = 'success', author = 'dfx-agent[bot]' WHERE repo_id = %s", repo)
-    state = {"tip": "d" * 40, "merge_base": "e" * 40, "common": common, "total": len(common), "paths": ["src/app.py"]}
+    state = {"tip": "d" * 40, "merge_base": ("e" if behind else "d") * 40, "common": [], "total": 0}
+    state |= {"paths": ["src/app.py"]}
     state |= {"parents": ["e" * 40], "verified": True, "by_app": False}
     late = built({**BUILT, "review1": "missing", "review2": "missing", basestate.KEY: state})
     scene.run(late)
@@ -453,8 +454,8 @@ def test_a_review_record_that_arrives_last_brings_the_pull_request_to_its_end(
     writer = Writer()
     executor.run_pass(desk.hub.pool, desk.hub.clock, assessor=engine, writer=writer)
     [(ended, reason, head)] = desk.rows("SELECT state, reason, head_sha FROM hub.merge_request")
-    assert (ended, reason) == (("queued", basetake.TAKING) if common else ("merged", None))
-    assert (calls, [call[1] for call in writer.calls]) == (([head], []) if common else ([], [head]))
+    assert (ended, reason) == (("queued", basetake.TAKING) if behind else ("merged", None))
+    assert (calls, [call[1] for call in writer.calls]) == (([head], []) if behind else ([], [head]))
 
 
 def test_a_build_is_finished_only_without_draft_and_with_both_reviews_clean() -> None:

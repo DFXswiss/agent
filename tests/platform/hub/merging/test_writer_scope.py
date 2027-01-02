@@ -26,7 +26,7 @@ from agent_hub import github_access
 from agent_hub.db.pool import open_pool
 from agent_hub.dfx_app.tokens import HubTokens
 from agent_hub.features import MERGE_EXECUTOR, Switches
-from agent_hub.merging import basetake, executor, jobs, policy
+from agent_hub.merging import basetake, executor, jobs, mergecheck, policy
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import sync
@@ -108,6 +108,7 @@ def test_the_shared_provider_writes_in_the_scope_of_its_own_installation(
     merger = policy.writer()
     assert isinstance(merger, AppWriter)
     assert basetake.SENDER[0] is not None  # the shared provider also takes the base into a head (ADR-1660 section 4)
+    assert mergecheck.BUILDER[0] is not None  # and builds the merge results the light checks see
     scope = jobs._Wired.scope
     assert scope is not None
     assert scope.known

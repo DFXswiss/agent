@@ -191,6 +191,9 @@ The App stays the organization's, and the provider goes on serving one organizat
     It needs `workflows` because a base merge brings the workflow files the base changed; its token is never kept, as that of `merge.workflows`.
     The client sends `PUT pulls/{n}/update-branch` with exactly `expected_head_sha` and nothing else (`agent_hub.dfx_app.base_take`), so it merges no pull request and moves no base.
     It refuses the call without a check of its caller (`authorization_missing`), and runs that check once the token is there, right before the send (`provider.CHECKED`).
+    Amended on 2027-01-02 (#5748): `merge.check` (coordinator), metadata at read, contents and workflows at write, builds the merge result of finished pull requests for the light checks (ADR-1660 section 4, "The merge result is checked").
+    It needs `workflows` because a member may change a workflow file.
+    The client deletes and creates the one branch `merge-check/<base>` and merges commits into it (`agent_hub.dfx_app.merge_check`); every other branch and every other body is refused, and none is moved by force.
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.
@@ -202,7 +205,8 @@ The App stays the organization's, and the provider goes on serving one organizat
   Amended on 2026-12-30 (ADR-4550): with `ci.checks` the role `coordinator` also writes the results of the hub's own CI controller, which the merge counts, under the names that controller reports and no other.
   No other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
-  The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
+  Amended on 2027-01-02 (#5748): `merge.check` is an exception too, for the hub's branch `merge-check/<base>` alone.
+  The first exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
   Amended on 2026-12-31 (#4596): to finish what an earlier client began without a read of GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)), a client may also name the commit and the pull request the hub kept of it.
   It moves the branch only to this commit, changes the text only of this pull request and only after GitHub answered that the branch is at the commit, and sends nothing else for them.
   Amended on 2026-12-31 (#4631): the caller's word is not enough for that.

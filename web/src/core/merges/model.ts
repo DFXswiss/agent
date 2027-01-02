@@ -109,6 +109,9 @@ export const REASONS = [
   'base_occupied',
   'base_unsent',
   'base_lost',
+  // ADR-1660 section 4: the light checks of the merge result, the wait and then the end
+  'merge_check',
+  'merge_check_red',
   // ADR-1821: the release of DFXswiss/agent into main
   'release_approval_required',
   'release_unapproved',

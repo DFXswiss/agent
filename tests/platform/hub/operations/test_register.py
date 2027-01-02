@@ -610,6 +610,7 @@ CORE_SETTINGS = {
         "repair_ignores",
         "verified_rows",
         "database_notice",
+        "merge_result",
     ),
     # ADR-1153, amendment of 2026-12-30 (migration `20261230231200_merge_release`): one pull request an admin released
     # to merge after Review 1, by its number, with who set it and when, and which pull request it was given to

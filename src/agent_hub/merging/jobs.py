@@ -41,7 +41,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import shared
 from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
-from agent_hub.merging import base_writer, basetake, executor, policy
+from agent_hub.merging import base_writer, basetake, check_writer, executor, mergecheck, policy
 from agent_hub.merging.github_writer import AppWriter
 from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.release import gate as release_gate
@@ -153,6 +153,8 @@ def wire(context: Any) -> bool:
     policy.configure(assessor=policy.current(), writer_=writer)
     # only the shared provider has the operation that writes a head; the other source shows `base_unwritable`
     basetake.SENDER[0] = base_writer.sender(shared.current, scope) if source == SHARED else None
+    # nor does it build a merge result: there the rule of the base merge holds alone
+    mergecheck.BUILDER[0] = check_writer.builder(shared.current, scope) if source == SHARED else None
     _Wired.scope = scope
     LOG.info("merging.execute wired %s", label)
     return True
@@ -180,4 +182,15 @@ def execute(context: Any) -> int:
     return moved
 
 
-JOBS = (Job(EXECUTE_JOB, INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS, wakeable=True),)
+def check(context: Any) -> int:
+    """One pass of the check of the merge results (`mergecheck.run_pass`), a job of its own because building a group
+    takes as long as GitHub needs for its merges; 0 while the feature is off or before `execute` wired the builder."""
+    if not context.config.features.enabled(MERGE_EXECUTOR):
+        return 0
+    return mergecheck.run_pass(context.pool, context.clock)
+
+
+JOBS = (
+    Job(EXECUTE_JOB, INTERVAL_SECONDS, execute, initial_delay_seconds=DELAY_SECONDS, wakeable=True),
+    Job(mergecheck.CHECK_JOB, INTERVAL_SECONDS, check, initial_delay_seconds=DELAY_SECONDS, wakeable=True),
+)

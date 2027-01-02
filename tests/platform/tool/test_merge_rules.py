@@ -48,10 +48,10 @@ def test_a_rule_is_set_and_listed(tool: Tool, hub: HubFake, org: str) -> None:
     )
 
 
-@pytest.mark.parametrize("name", ["repair_ignores", "verified_rows", "database_notice"])
+@pytest.mark.parametrize("name", ["repair_ignores", "verified_rows", "database_notice", "merge_result"])
 def test_a_flag_of_the_rule_is_sent_only_when_it_is_named(tool: Tool, hub: HubFake, org: str, name: str) -> None:
     """A save without the option of a flag keeps its stored value (ADR-3374, ADR-3478; ADR-3826, amendment of
-    2026-12-28)."""
+    2026-12-28; ADR-1660 section 4)."""
     option = f"--{name.replace('_', '-')}"
     save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after", "both")
     for options, stored in (((option, "on"), True), ((), True), ((option, "off"), False)):
@@ -111,7 +111,7 @@ def test_an_ordinary_member_reads_the_rules_and_changes_none(
 
 def test_no_new_rule_beyond_the_limit(tool: Tool, hub: HubFake, org: str) -> None:
     row = {"repo": AGENT, "merge_after": "review1", "pulls": "all", "repair_ignores": False, "verified_rows": False}
-    row = {**row, "database_notice": False}
+    row = {**row, "database_notice": False, "merge_result": False}
     row = {**row, "set_by": None, "set_at": "2026-12-26T12:00:00.000Z"}
     repos(hub).rules = [{**row, "base": f"base-{number:03d}"} for number in range(RULES_MAX)]
     save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT)
@@ -134,6 +134,7 @@ def test_no_new_rule_beyond_the_limit(tool: Tool, hub: HubFake, org: str) -> Non
         ({"--base": "main", "--merge-after": "release_gate", "--repair-ignores": "on"}, "/repair_ignores"),
         ({"--base": "main", "--merge-after": "both", "--verified-rows": "on"}, "/verified_rows"),
         ({"--base": "main", "--merge-after": "release_gate", "--database-notice": "on"}, "/database_notice"),
+        ({"--base": "main", "--merge-after": "both", "--merge-result": "on"}, "/merge_result"),
     ],
 )
 def test_a_refusal_of_the_hub_is_shown(

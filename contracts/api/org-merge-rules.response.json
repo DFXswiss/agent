@@ -50,6 +50,10 @@
             "description": "whether the hub judges the database change notice of a pull request into this base itself (ADR-3826, amendment of 2026-12-28)",
             "type": "boolean"
           },
+          "merge_result": {
+            "description": "whether the light checks run on the merge result before the hub merges one of its own requests into this base (ADR-1660 section 4)",
+            "type": "boolean"
+          },
           "set_by": {
             "description": "the admin of the newest change, null for a rule a release brought",
             "anyOf": [
@@ -73,6 +77,7 @@
           "repair_ignores",
           "verified_rows",
           "database_notice",
+          "merge_result",
           "set_by",
           "set_at"
         ],

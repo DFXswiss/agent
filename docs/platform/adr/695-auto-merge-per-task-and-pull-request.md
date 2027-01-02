@@ -1246,7 +1246,7 @@ No decision about a merge reads the figure, and no condition changes.
 
 ## Addendum of 2026-12-31: the hub's own merge of the base keeps the exemption
 
-The hub merges the base into a finished pull request that is behind in a file it changes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in", #4680).
+The hub merges the base into a finished pull request that is behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in", #4680).
 No session publishes that commit, so no device names its boundaries, and a merge owner's pull request on a protected path would lose its exemption by the hub's own act.
 So the hub keeps the row of `hub.core_head_write` a push of the owner's task that merged the base would have left (`agent_hub.automerge.takenin`).
 Its task is the one of the head before, its one boundary is that head, its `base_sha` is the merged commit of the base, and its `operation_id` is the ID of the row of `hub.base_take`.

@@ -15,7 +15,8 @@
     ["lists_sha", "text"],
     ["light_state", "text"],
     ["light_since", "timestamp with time zone"],
-    ["delivered_pushes", "bigint"]
+    ["delivered_pushes", "bigint"],
+    ["merge_check", "jsonb"]
   ],
   "plaintext_allowed": [
     "repo_id"

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/org.merge_rule.json",
   "title": "audit detail org.merge_rule",
-  "description": "detail of audit rows with action org.merge_rule: an admin changed when the hub merges into a base of a core repository (target the organization; ADR-1153, amendment of 2026-12-26): the repository, the base and both values before and after; without a stored rule the values before are the default, both, all, false, false and false. Rows from before ADR-3374 have no repair_ignores, those from before the amendment of ADR-3478 of 2026-12-28 no verified_rows, those from before the amendment of ADR-3826 of 2026-12-28 no database_notice. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action org.merge_rule: an admin changed when the hub merges into a base of a core repository (target the organization; ADR-1153, amendment of 2026-12-26): the repository, the base and both values before and after; without a stored rule the values before are the default, both, all, false, false, false and false. Rows from before ADR-3374 have no repair_ignores, those from before the amendment of ADR-3478 of 2026-12-28 no verified_rows, those from before the amendment of ADR-3826 of 2026-12-28 no database_notice, those from before #5748 no merge_result. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "repository": {
@@ -38,6 +38,9 @@
     "before_database_notice": {
       "type": "boolean"
     },
+    "before_merge_result": {
+      "type": "boolean"
+    },
     "merge_after": {
       "type": "string",
       "enum": [
@@ -60,6 +63,9 @@
       "type": "boolean"
     },
     "database_notice": {
+      "type": "boolean"
+    },
+    "merge_result": {
       "type": "boolean"
     }
   },

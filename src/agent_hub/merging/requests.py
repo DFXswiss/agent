@@ -169,37 +169,38 @@ REASON_TEXTS: dict[str, str] = {
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "superseded": "This merge only waited; the merge a person asked for took its place.",
     "base_taking": (
-        "The base changed files this pull request changes too; the hub merges the base into it, and its light checks"
-        " run again before the merge."
+        "This pull request is behind its base; the hub merges the base into it, and its light checks run again before"
+        " the merge."
     ),
     "base_place": (
-        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
-        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
-        " minutes at most."
+        "Another pull request of the same base goes first: it has waited longer, or the hub merged the base into it and"
+        " its light checks have to pass again. This one follows by itself; each such place is held for 30 minutes at"
+        " most."
     ),
     "base_session": (
-        "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
-        " conflict order that works on its branch is done."
+        "This pull request is behind its base; the hub merges the base into it once the session or the conflict order"
+        " that works on its branch is done."
     ),
-    "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
+    "base_unread": (
+        "The hub could not read whether this pull request is behind its base; it reads again every minute."
+    ),
     "base_unconfirmed": (
         "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes. It"
         " orders nothing more until the pull request or its base moves; 30 minutes after the order the merge request"
         " ends, and the base has to be merged into the pull request."
     ),
     "base_rounds": (
-        "The base changed the same files again after the hub merged it into this pull request three times; the merge"
-        " waits for a new push."
+        "The base moved again after the hub merged it into this pull request three times; the merge waits for a new"
+        " push."
     ),
     "base_unwritable": (
-        "The base changed files this pull request changes too, and the hub cannot write to its branch; merge the base"
-        " into it."
+        "This pull request is behind its base, and the hub cannot write to its branch; merge the base into it."
     ),
     "base_unverified": "GitHub did not verify the signature of the hub's merge of the base; the hub does not merge it.",
     "base_refused": "GitHub refused to merge the base into this pull request.",
     "base_unknown": (
-        "The hub could not read within 30 minutes whether the base changed the same files; merge the base into the pull"
-        " request."
+        "The hub could not read within 30 minutes whether this pull request is behind its base; merge the base into the"
+        " pull request."
     ),
     "base_occupied": (
         "A session or a conflict order worked on the branch for 30 minutes, so the hub did not merge the base into it;"
@@ -212,6 +213,14 @@ REASON_TEXTS: dict[str, str] = {
     "base_lost": (
         "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
         " the base into the pull request."
+    ),
+    "merge_check": (
+        "The light checks run on this pull request together with the newest base before the hub merges it, in one run"
+        " for several pull requests; the merge follows by itself once they are green."
+    ),
+    "merge_check_red": (
+        "The light checks are red on this pull request together with the newest base, in two runs, and green on the"
+        " base without it; merge the base into the pull request and repair what fails."
     ),
     "read_failed": (
         "One or more earlier reads from GitHub whether the pull request merged failed; the last one may have found no"
@@ -631,6 +640,10 @@ BASE_ENDS = frozenset(
 )
 """The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
 the head (`automerge.store.HEAD_REFUSALS`)."""
+CHECK_WAIT = "merge_check"
+"""The reason a request of the hub waits with for the light checks of its merge result (`merging.mergecheck`)."""
+CHECK_RED = "merge_check_red"
+"""The reason such a request ends `refused` with, which refuses exactly the head as well."""
 _HUB_WAIT_END = (
     f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', waits_for = NULL, updated_at = %s,"
     " ended_at = %s WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND actor_id IS NULL"

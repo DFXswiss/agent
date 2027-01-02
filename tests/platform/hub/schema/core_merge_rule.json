@@ -9,7 +9,8 @@
     ["set_at", "timestamp with time zone"],
     ["repair_ignores", "boolean"],
     ["verified_rows", "boolean"],
-    ["database_notice", "boolean"]
+    ["database_notice", "boolean"],
+    ["merge_result", "boolean"]
   ],
   "primary_key": ["org_id", "repo", "base"],
   "plaintext_allowed": [
@@ -23,7 +24,9 @@
       "`repair_ignores`: whether an ignored test run must name its repair (ADR-3374, migration",
       "20261227201500_merge_rule_ignores); `verified_rows`: whether the repository owes the verified verdict on its heavy test",
       "rows (ADR-3478, migration 20261228083000_merge_rule_verified_rows); `database_notice`: whether the hub judges the",
-      "database change notice (ADR-3826, amendment of 2026-12-28, migration 20261228201500_merge_rule_database_notice)"
+      "database change notice (ADR-3826, amendment of 2026-12-28, migration 20261228201500_merge_rule_database_notice);",
+      "`merge_result`: whether the light checks run on the merge result before the hub merges (ADR-1660 section 4,",
+      "migration 20270102130500_merge_rule_merge_result)"
     ],
     "plaintext_allowed": [
       "the repository a rule names, `owner/name` in lower case, one of the listed core repositories the hub reads in the",

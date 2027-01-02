@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-merge-rules-put.request.json",
   "title": "PUT /v1/orgs/{org}/merge-rules request",
-  "description": "Set one rule (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /repo for a repository that is no listed, coordinated core repository of the organization, at /base for any rule of the release branch staging, for review1 on main and for release_gate on any base but main, at /pulls for admins together with both or release_gate, at /repair_ignores, /verified_rows and /database_notice for true on main; an unchanged rule writes nothing.",
+  "description": "Set one rule (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /repo for a repository that is no listed, coordinated core repository of the organization, at /base for any rule of the release branch staging, for review1 on main and for release_gate on any base but main, at /pulls for admins together with both or release_gate, at /repair_ignores, /verified_rows, /database_notice and /merge_result for true on main, at /merge_result also for true on a repository without a light workflow the hub starts; an unchanged rule writes nothing.",
   "type": "object",
   "properties": {
     "repo": {
@@ -39,6 +39,10 @@
     },
     "database_notice": {
       "description": "whether the hub judges the database change notice of a pull request into this base itself, so a pull request into another base of the repository passes that check (ADR-3826, amendment of 2026-12-28); absent: as it is stored, false without a rule",
+      "type": "boolean"
+    },
+    "merge_result": {
+      "description": "whether the light checks run on the merge result before the hub merges one of its own requests into this base (ADR-1660 section 4); absent: as it is stored, false without a rule",
       "type": "boolean"
     }
   },

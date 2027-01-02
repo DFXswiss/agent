@@ -165,7 +165,9 @@ The order of 2026-12-27 names every feature pull request and every repository th
   A web or E2E static finding, a failing web consistency or UI test or a failing release build check of two pull requests together shows in `platform-web` of the release suites on `staging`.
   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): it shows in the next run of those jobs on `develop`.
   Changed on 2026-12-31 (#4680): a head behind `develop` in a file it changes itself is no longer merged by the hub on its old checks; the hub takes `develop` in first ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
-  Two pull requests that change different files and break only together can still turn `develop` red, and so can a merge of a person and one of an author that rule does not name.
+  Changed on 2027-01-02 (#5748): that holds for every head behind its base, whatever files the base changed, and where the merge rule says so the light checks run on the merge result instead.
+  A pull request of an author the hub does not write for is not merged by the hub while it is behind: its request ends with `base_unwritable`.
+  Only a merge a person makes or asks for, or a push to `develop` the hub has not heard of yet, can still turn `develop` red this way.
 - ~~Once the queue is on, each queued pull request costs one more run of `check` and `static` on its merge result.~~
   Withdrawn on 2026-12-21: the queue of `develop` is not applied; the budget of `tests/platform/test_ci_budget.py` keeps its allocation for a `merge_group` run, which no event starts.
 - A pull request a person merges by hand into `develop` is not held by GitHub on a check; the person checks the light checks of its head as CONTRIBUTING.md says (correction of 2026-12-21).

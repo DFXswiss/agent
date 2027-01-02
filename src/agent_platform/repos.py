@@ -39,7 +39,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
   base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`.
   `--database-notice on` has the hub judge the database change notice of a pull request into that base itself
-  (ADR-3826, amendment of 2026-12-28), never for `main`. Without its option each value stays.
+  (ADR-3826, amendment of 2026-12-28), never for `main`. `--merge-result on` has the light checks run on the merge
+  result before the hub merges one of its own requests into that base (ADR-1660 section 4), never for `main` and only
+  for a repository whose light checks the hub starts. Without its option each value stays.
 - `repo release-branches show|set --org ORG` (ADR-3800, amendment of 2026-12-29): the organization's release branches,
   whose workflow runs a session never re-runs outside the pull requests of its own task (`GET` and `PUT
   /v1/orgs/{org}/release-branches`). `show` names them in lower case; `branches` null says that the organization has no
@@ -532,6 +534,8 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
         rule["verified_rows"] = args.verified_rows == "on"
     if args.database_notice is not None:
         rule["database_notice"] = args.database_notice == "on"
+    if args.merge_result is not None:
+        rule["merge_result"] = args.merge_result == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
@@ -737,6 +741,11 @@ def register(tree: Tree) -> None:
         "--database-notice",
         choices=("on", "off"),
         help="whether the hub judges the database change notice into this base (without: as stored)",
+    )
+    sub.add_argument(
+        "--merge-result",
+        choices=("on", "off"),
+        help="whether the light checks run on the merge result before the hub merges into this base (as stored)",
     )
     _register_release_branches(tree, group)
     _register_repair_owner(tree, group)

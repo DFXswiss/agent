@@ -184,6 +184,8 @@ PLACES: Mapping[str, str] = {
     **dict.fromkeys(("base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"), "last_attempt"),
     **dict.fromkeys(("base_rounds", "base_unwritable", "base_unverified", "base_refused"), "last_attempt"),
     **dict.fromkeys(("base_unknown", "base_occupied", "base_unsent", "base_lost"), "last_attempt"),
+    # the light checks of the merge result (`merging.mergecheck`): the wait and its red end
+    **dict.fromkeys(("merge_check", "merge_check_red"), "last_attempt"),
     # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
     "github_approval_pending": "last_attempt",
     "review_not_connected": "last_attempt",
@@ -255,6 +257,7 @@ ATTEMPT_REASONS = frozenset(
         "base_occupied",
         "base_unsent",
         "base_lost",
+        "merge_check_red",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -272,6 +275,7 @@ WAIT_REASONS = frozenset(
         "base_session",
         "base_unread",
         "base_unconfirmed",
+        "merge_check",
     }
 )
 """The reasons a queued merge request waits for that no other entry says."""

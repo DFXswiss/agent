@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 import yaml
 
+from agent_hub.merging import mergecheck
 from tests.platform import dispatch_status
 from tests.platform.test_heavy_results_check import FRESH, GROUP, NOW, ONE, RESULTS, RUN, UNITS, Repository
 
@@ -74,10 +75,10 @@ def develop(repository: Repository) -> None:
     repository.git("branch", "--force", "base")
 
 
-def judged(repository: Repository, hold: str, code: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def judged(repository: Repository, hold: str, code: int, *more: str) -> tuple[dict[str, Any], dict[str, Any]]:
     repository.save()
     out = repository.out / "lists.json"
-    assert lists.main(["--hold", hold, "--base", "base", "--json", str(out)], repository.root, NOW) == code
+    assert lists.main(["--hold", hold, *more, "--base", "base", "--json", str(out)], repository.root, NOW) == code
     heavy, times = json.loads(out.read_text(encoding="utf-8"))
     assert (heavy["context"], times["context"]) == dispatch_status.LISTS_CONTEXTS
     return heavy, times
@@ -239,6 +240,37 @@ def test_the_rows_that_end_within_24_hours_are_named_and_hold_nothing(
     out = capsys.readouterr().out
     assert f"{title}- `{ONE}`\n" in out
     assert f"{title}- `{A}`\n" in out
+
+
+def test_a_merge_result_is_judged_at_the_time_of_develops_own_run(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rows nobody touched got too old between the check of a pull request and develop's run after its merge."""
+    repository.rows[ONE] = f"2026-12-21T12:45:00Z,{RUN}"
+    repository.rows[GROUP] = f"2026-12-21T12:45:01Z,{RUN}"
+    measured(repository, a="2026-12-21T12:44:59.000Z", b="2026-12-21T12:45:01.000Z")
+    develop(repository)
+    assert [found["state"] for found in judged(repository, "all", 0)] == ["success", "success"]
+    assert [found["state"] for found in judged(repository, "all", 0, "--ahead", "44")] == ["success", "success"]
+    heavy, times = judged(repository, "all", 1, "--ahead", "45")
+    assert heavy["description"] == f"Within 45 minutes: Heavy test runs: 0 ignored, 1 too old: {ONE}"
+    assert times["description"].startswith("Within 45 minutes: ")
+    assert (heavy["state"], times["state"]) == ("failure", "failure")
+    assert "\nWithin 45 minutes:\n\n" in capsys.readouterr().out
+
+
+def test_what_holds_now_is_said_as_it_is_now(repository: Repository) -> None:
+    repository.rows[ONE] = RED
+    develop(repository)
+    heavy, _times = judged(repository, "all", 1, "--ahead", "45")
+    assert heavy["description"] == f"Heavy test runs: 0 ignored, 1 failed: {ONE}"
+
+
+@pytest.mark.parametrize("call", [["--hold", "own", "--ahead", "45"], ["--hold", "all", "--ahead", "-1"]])
+def test_only_what_develop_judges_is_judged_ahead(call: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        lists.main(call)
+    assert "--ahead needs --hold all" in capsys.readouterr().err
 
 
 def test_a_route_that_stands_twice_is_unreadable_and_never_ends_soon(repository: Repository) -> None:
@@ -771,6 +803,8 @@ def test_a_description_is_one_line_of_at_most_140_characters(tmp_path: Path) -> 
     ("ref", "hold"),
     [
         ("refs/heads/develop", "all"),
+        ("refs/heads/merge-check/develop", f"all --ahead {mergecheck.AHEAD_MINUTES}"),
+        ("refs/heads/merge-check/other", "own --rows"),
         ("refs/heads/Develop", "own --rows"),
         ("refs/heads/feature", "own --rows"),
         ("refs/heads/gh-readonly-queue/develop/pr-1-a", "own"),

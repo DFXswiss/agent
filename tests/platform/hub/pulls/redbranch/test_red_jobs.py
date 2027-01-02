@@ -310,6 +310,19 @@ def test_only_the_owner_of_the_repository_ends_a_run_of_its_branch(
     assert told.TOLD.take() == {world.repo}
 
 
+def test_the_end_of_a_run_on_a_merge_result_names_the_repository_of_its_base(world: World, context: Any) -> None:
+    """The commit of a group is no head of a listed branch; the check of the merge result waits for it."""
+    commit = told.Commit(7, "invented-org", sha("group"))
+    told.ended(context.pool, [commit])
+    assert told.TOLD.take() == set()
+    world.writer.execute(
+        "UPDATE hub.core_branch SET merge_check = jsonb_build_object('commit', %s::text) WHERE repo_id = %s",
+        (commit.sha, world.repo),
+    )
+    told.ended(context.pool, [commit])
+    assert told.TOLD.take() == {world.repo}
+
+
 @pytest.mark.parametrize(("base", "listed"), [("develop", True), ("feature-two", False)])
 def test_a_merge_into_a_listed_branch_names_its_repository(world: World, base: str, listed: bool) -> None:
     named: list[UUID] = []

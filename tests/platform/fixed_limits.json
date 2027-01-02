@@ -6699,6 +6699,7 @@
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry",
    "/properties/base_round/maximum": "retry",
+   "/properties/check_run/maximum": "integer",
    "/properties/github_status/maximum": "external"
   },
   "contracts/audit/pr.note.json": {
