@@ -627,6 +627,32 @@ def test_malformed_request_answers(tool: Tool, hub: HubFake, account: User) -> N
     assert tool.run("github", "connect", "--request", request)[1]["reason"] == "response_invalid"
 
 
+def test_a_login_that_waits_for_memory_shows_its_place(tool: Tool, hub: HubFake, account: User) -> None:
+    """`waits` of the request's view: the hub stored both values, the tool only shows them."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    request = uuid7()
+    since = "2026-11-21T12:00:00.000Z"
+    view = {"request_id": request, "kind": "claude.login", "device_id": device, "state": "pending", "responses": []}
+    shown_waits: list[object] = [{"since": since, "place": 3}]
+    hub.hooks[("GET", f"/v1/device-requests/{request}")] = lambda body, r: (200, {**view, "waits": shown_waits[-1]})
+    code, shown = tool.run("subscriptions", "check", "--request", request, "--wait", "0")
+    assert code == 0, shown
+    assert (shown["step"], shown["place"], shown["since"]) == ("queued", 3, since)
+    assert request in shown["next"]
+    for none in (None, {"since": since}, {"since": 1, "place": 3}, {"since": since, "place": True}):
+        shown_waits.append(none)
+        assert tool.run("subscriptions", "check", "--request", request, "--wait", "0")[1]["step"] == "waiting"
+
+
+def test_the_steps_of_a_login_come_before_its_wait() -> None:
+    waits = {"place": 1, "since": "2026-11-21T12:00:00.000Z"}
+    step = {"step": "progress", "stage": "browser_started"}
+    answered = [{"seq": 1, "status": "verified", "final": False, "body": step}]
+    assert devicereq.progress({"state": "delivered", "responses": answered, "waits": waits}) == step
+    assert devicereq.progress({"state": "expired", "responses": [], "waits": waits})["code"] == "timeout"
+    assert devicereq.progress({"state": "pending", "responses": [], "waits": waits}) == {"step": "queued", **waits}
+
+
 def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     assert tool.run("credentials", "list")[1]["credentials"] == []

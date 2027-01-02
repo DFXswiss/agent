@@ -257,11 +257,18 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
         handover_ct=None if body.handover_ct is None else _sealed(body.handover_ct, "/handover_ct"),
         own=None if form is None else _own(form),
     )
+    batches = [] if form is None else _batches(form)
     now = context.clock()
     appended: list[AppendResult] = []
     with transaction(context.pool) as connection:
         confirmed = store.confirm(
-            connection, user, principal.key_id, confirmation, now, by_agent=principal.kind == "agent"
+            connection,
+            user,
+            principal.key_id,
+            confirmation,
+            now,
+            by_agent=principal.kind == "agent",
+            orgs=[batch.org for batch in batches],
         )
         if confirmed.changed and form is not None and confirmation.own is not None:
             appended = apply_batches(
@@ -270,7 +277,7 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
                 agent_id=confirmation.pairing_id,
                 own=confirmation.own,
                 pub=confirmed.pub,
-                batches=_batches(form),
+                batches=batches,
                 cred_wraps=form.cred_wraps,
                 now=now,
                 root_key=context.config.platform_root_key,
@@ -393,10 +400,11 @@ def _convert(context: HubContext, principal: Principal, body: IdentityConvert) -
     agent_id = _agent_id(principal)
     user = cast(UUID, principal.principal_id)  # an agent principal always has its user
     own = _own(body)
+    batches = _batches(body)
     now = context.clock()
     appended: list[AppendResult] = []
     with transaction(context.pool) as connection:
-        converted = store.convert(connection, agent_id, user, own, now)
+        converted = store.convert(connection, agent_id, user, own, now, orgs=[batch.org for batch in batches])
         if converted.changed:
             appended = apply_batches(
                 connection,
@@ -404,7 +412,7 @@ def _convert(context: HubContext, principal: Principal, body: IdentityConvert) -
                 agent_id=agent_id,
                 own=own,
                 pub=converted.pub,
-                batches=_batches(body),
+                batches=batches,
                 cred_wraps=body.cred_wraps,
                 now=now,
                 root_key=context.config.platform_root_key,
