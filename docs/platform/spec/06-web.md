@@ -4172,6 +4172,8 @@ A run of the hub between the nights says that it renews values soon too old, and
   That is not always the state the ended read found: the read of a mount may be on its way when a frame begins a second one, and its answer is left out because the second one is newer; when the list then leaves the screen, it goes back to what the read before both left.
   Two places on the screen may show one list, and one of them may stay: a frame reads the list for each, the answer of the first read is left out for the second, and the second place leaves before its answer.
   Then the list is read once more for the place that stayed, as every read of a list on the screen - with one of the four places, ended when that place leaves - so it does not show the state of before the frame until the next one.
+  With more than two places the same holds for each: when the place the list is read for leaves during that read, the list is read for the next place whose answer was left out, so every such place ends with a read of its own or with a list that a read wrote (`core/pulls/queries.ts` `readStayed`).
+  A failure of a read that a newer one overtook counts as an answer left out: the hub was asked and the list shows nothing of it (`core/pulls/links.ts` `failed`).
   This cannot go on by itself: only an answer that was left out leads to such a read, each at most once, and leaving one out takes a newer read of the list that a frame, a change on the page or a list coming onto the screen began (`core/pulls/queries.ts` `readEnded`).
   A read that rejects ends only itself: the reads after it go on.
   A list that left the screen while the ones before it were read is not read, and none is after a sign-out; both are looked at again right before each read begins.

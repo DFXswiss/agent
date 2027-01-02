@@ -208,7 +208,7 @@ export function watchQuery(store: Store, wg: string, read: ShownRead, own = fals
  *  is not needed hands its place on at once and does not hold it until its request answers, which the signal cancels.
  *  It never rejects: a read keeps its failure in its list, and one that rejects all the same ends only itself.
  *  How the read ended is looked at also after its place went on (`readEnded`): a read that was ended answers later. */
-async function readOnce(mine: Watched, entry: Shown, again: (stayed: Shown) => void): Promise<void> {
+async function readOnce(store: Store, mine: Watched, entry: Shown): Promise<void> {
   const stop = new AbortController();
   const { signal } = stop;
   entry.stops.add(stop);
@@ -216,29 +216,43 @@ async function readOnce(mine: Watched, entry: Shown, again: (stayed: Shown) => v
   const left = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
   // a read that throws before its first wait is a rejection like any other
   const read = (async () => entry.read(signal))().then(
-    (end) => readEnded(mine, entry, readEnd(end), again),
+    (end) => readEnded(store, mine, entry, readEnd(end)),
     () => undefined,
   );
   await Promise.race([read, left]);
   entry.stops.delete(stop);
 }
 
-/** A read of `entry` ended without writing (`ReadEnd`). Two places may show one list: a frame reads it for each, the
- *  answer of the first read is left out for the second one, and the second place leaves before its answer. Then no
- *  read of the list runs and the hub's answer was thrown away, so the place that stayed is read once more, as every
- *  read of a list on the screen: with a place among the `READS_AT_ONCE`, ended when its list leaves, and not at all
- *  when it has left. It cannot go on by itself: a read is only read again for an answer that was left out, which takes
- *  a newer read of the same list that something else began (a frame, a change on the page, a list that came onto the
- *  screen) - the read begun here is the only one of its list and so the newest - and each such answer is read again
- *  for at most once (`core/pulls/links.ts` `beginRead`). */
-function readEnded(mine: Watched, entry: Shown, end: ReadEnd | null, again: (stayed: Shown) => void): void {
+/** A read of `entry` ended without writing (`ReadEnd`). Several places may show one list: a frame reads it for each,
+ *  the answers of the earlier reads are left out for the last one, and the last place leaves before its answer. Then
+ *  no read of the list runs and the hub's answers were thrown away, so the list is read once more for a place that
+ *  stayed (`readStayed`). When that place leaves during this read, the read ends without writing again, and the list
+ *  is read for the next place whose answer was left out: every such place ends with a read of its own or with a list
+ *  that a read wrote. It cannot go on by itself: a read begins here only for a place whose answer was left out, which
+ *  takes a newer read of the same list that something else began (a frame, a change on the page, a list that came
+ *  onto the screen), and the read takes that mark from its place, so each answer left out is read again for at most
+ *  once. */
+function readEnded(store: Store, mine: Watched, entry: Shown, end: ReadEnd | null): void {
   if (end === null) return;
-  if (end.end === 'overtaken') {
-    entry.overtaken = end.list;
-    return;
+  if (end.end === 'overtaken') entry.overtaken = end.list;
+  else void readStayed(store, mine, end.list);
+}
+
+/** Reads `list` once more for a place on the screen whose answer was left out (`readEnded`), as every read of a list
+ *  on the screen: with a place among the `READS_AT_ONCE`, ended when its list leaves or at a sign-out. The place is
+ *  chosen right before the read begins, so one that left while the read waited is passed over for the next one, and
+ *  nothing is read when none is left or every one was read meanwhile. */
+async function readStayed(store: Store, mine: Watched, list: string): Promise<void> {
+  const generation = store.generation;
+  const later = taken(mine);
+  if (later !== null) await later;
+  try {
+    if (store.generation !== generation) return;
+    const stayed = [...mine.lists].find((shown) => shown.overtaken === list);
+    if (stayed !== undefined) await readOnce(store, mine, stayed);
+  } finally {
+    free(mine);
   }
-  const stayed = [...mine.lists].find((shown) => shown.overtaken === end.list);
-  if (stayed !== undefined) again(stayed);
 }
 
 /** Reads `entries` of `mine` again, in their order and `READS_AT_ONCE` at the same time (module comment): the bound is
@@ -249,8 +263,6 @@ function readEnded(mine: Watched, entry: Shown, end: ReadEnd | null, again: (sta
  *  a place never wait for an answer nobody needs. */
 async function readEach(store: Store, mine: Watched, entries: readonly Shown[], generation: number): Promise<void> {
   const waiting = [...entries];
-  // the place that stayed when the last read of its list was ended after an answer had been left out (`readEnded`)
-  const again = (stayed: Shown) => void readEach(store, mine, [stayed], store.generation);
   const reader = async (): Promise<void> => {
     for (let entry = waiting.shift(); entry !== undefined; entry = waiting.shift()) {
       const later = taken(mine);
@@ -258,7 +270,7 @@ async function readEach(store: Store, mine: Watched, entries: readonly Shown[], 
       if (later !== null) await later;
       try {
         if (store.generation !== generation) return;
-        if (mine.lists.has(entry)) await readOnce(mine, entry, again);
+        if (mine.lists.has(entry)) await readOnce(store, mine, entry);
       } finally {
         free(mine);
       }

@@ -445,8 +445,9 @@ interface ListReads {
   newest: number;
   readonly running: Set<number>;
   settled: ListSettled | null;
-  /** Whether an answer of the hub was left out for a newer read since the list last said something else than
-   *  "loading": when the last read is ended then, the list was asked for and shows nothing of it (`ReadEnd`). */
+  /** Whether an answer or a failure of the hub was left out for a newer read since a read last wrote the list: when
+   *  the last read is ended then, the list was asked for and shows nothing of it (`ReadEnd`). It stays so until a read
+   *  writes the list, also over a read that is ended in turn. */
   dropped: boolean;
 }
 
@@ -471,12 +472,15 @@ const newestReads = new WeakMap<Store, Reads>();
  *  was the newest one. While an earlier read of the list still runs, that one is the newest again and writes its
  *  answer, and `stop` answers null; when none runs any more, also because the earlier one ended without writing, it
  *  answers what the list goes back to (`settled`), so no list waits for a read that does not exist, and whether an
- *  answer of the hub was left out since the list was last written (`unread`). `overtaken`: the hub answered the read,
- *  and its answer is left out because a newer read of the list runs. */
+ *  answer of the hub was left out since the list was last written (`unread`): every read ended so says it, until one
+ *  writes the list. `overtaken`: the hub answered the read or failed it, and that is left out because a newer read of
+ *  the list began. `wrote`: the read writes its answer or its failure into the list now, so nothing is left out any
+ *  more. */
 interface Reading {
   readonly number: number;
   readonly newest: () => boolean;
   readonly done: () => void;
+  readonly wrote: () => void;
   readonly overtaken: () => ReadEnd;
   readonly stop: () => { readonly settled: ListSettled | null; readonly unread: boolean } | null;
 }
@@ -504,16 +508,15 @@ export function beginRead(store: Store, key: string): Reading {
     lists.set(key, mine);
   }
   const list = mine;
-  // a list that says it is being read is between two answers: what the last read left in it is known from before,
-  // and so is whether an answer was left out since
+  // a list that says it is being read is between two answers: what the last read left in it is known from before
   if (shown === undefined || shown.status !== 'loading') {
     list.settled = shown === undefined ? null : { status: shown.status, code: shown.code };
-    list.dropped = false;
   }
   list.newest = number;
   list.running.add(number);
   const newest = () => lists.get(key) === list && list.newest === number;
   const done = () => void list.running.delete(number);
+  const wrote = () => void (list.dropped = false);
   const overtaken = (): ReadEnd => {
     list.dropped = true;
     return { list: key, end: 'overtaken' };
@@ -525,12 +528,11 @@ export function beginRead(store: Store, key: string): Reading {
       list.newest = Math.max(...list.running);
       return null;
     }
-    // said once: the read it leads to finds no answer left out, unless a newer read leaves its own out again
-    const unread = list.dropped;
-    list.dropped = false;
-    return { settled: list.settled, unread };
+    // said by every read that is ended until one writes the list: the read it leads to may be ended as well, and
+    // then the next place whose answer was left out is read (`core/pulls/queries.ts` `readEnded`)
+    return { settled: list.settled, unread: list.dropped };
   };
-  return { number, newest, done, overtaken, stop };
+  return { number, newest, done, wrote, overtaken, stop };
 }
 
 /** Whether a read of the list `key` was ended because nobody needs it any more (`signal`, `core/pulls/queries.ts`
@@ -550,6 +552,23 @@ function ended(
   listStopped(store, key, left.settled);
   // the hub was asked since the list was written, and what it answered was left out: the lists on the screen hear it
   return { end: left.unread ? { list: key, end: 'unread' } : undefined };
+}
+
+/** A read of the list `key` failed and was not ended. The newest read of the list writes the failure. The failure of a
+ *  read that a newer one overtook is left out like its answer, and the newer one knows (`Reading.overtaken`): the hub
+ *  was asked and the list shows nothing of it, whether it answered or failed. After a sign-out nothing is said. */
+function failed(
+  store: Store,
+  key: string,
+  reading: Reading,
+  generation: number,
+  error: unknown,
+): ReadEnd | undefined {
+  if (store.generation !== generation) return undefined;
+  if (!reading.newest()) return reading.overtaken();
+  reading.wrote();
+  listFailed(store, key, sendErrorCode(error));
+  return undefined;
 }
 
 /**
@@ -594,8 +613,7 @@ export async function loadLinks(
   } catch (error) {
     const stopped = ended(store, key, reading, current, signal);
     if (stopped !== null) return stopped.end;
-    if (current()) listFailed(store, key, sendErrorCode(error));
-    return undefined;
+    return failed(store, key, reading, generation, error);
   } finally {
     // before its answer is written: a read that only reads the auto-fix of its rows is no read of the list any more
     reading.done();
@@ -606,6 +624,7 @@ export async function loadLinks(
   if (stopped !== null) return stopped.end;
   // the answer of a read a newer one overtook is left out, and the newer one knows (`Reading.overtaken`)
   if (!current()) return store.generation === generation ? reading.overtaken() : undefined;
+  reading.wrote();
   listPage(store, key, page.items, page.nextCursor, !more, page.figures, reading.number);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
   return undefined;
@@ -691,8 +710,7 @@ export async function loadQuery(
   } catch (error) {
     const stopped = ended(store, key, reading, current, signal);
     if (stopped !== null) return stopped.end;
-    if (current()) listFailed(store, key, sendErrorCode(error));
-    return undefined;
+    return failed(store, key, reading, generation, error);
   } finally {
     // also of a read a newer one overtook, which ends here without writing
     reading.done();
@@ -700,6 +718,7 @@ export async function loadQuery(
   // ended while the rows of the hub's answer were opened: neither the page is written nor an auto-fix read
   const stopped = ended(store, key, reading, current, signal);
   if (stopped !== null) return stopped.end;
+  reading.wrote();
   listPage(store, key, rows ? items : [], rows ? next : null, !more, figures, reading.number);
   if (rows) await readAutoFix(context, org, pullsOf(items));
   return undefined;
