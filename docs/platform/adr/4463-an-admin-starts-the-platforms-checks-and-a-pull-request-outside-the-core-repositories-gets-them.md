@@ -431,6 +431,7 @@ An order such a start had already given waits in the older ledger without a work
 This controller marks what it writes of such orders (`scoped`) and drops an order of an entry without the mark unless `bearers` names its workgroup (`ci.order_unproven`).
 A check the older controller had queued for such an order already comes back with its head; `bearers` then names nobody for it (`NOBODY`), so it waits like a check ordered for another workgroup until a new start orders it, and a check that runs is left alone.
 The marker stands before the entries `bearers` kept, since that order is older than they are, so a later order of every light check without a workgroup still lifts it; where the older controller wrote the check as an order without a workgroup beside another check's workgroup, the marker takes that place.
+That holds for an order of the check as the ledger names it, not for one to run it again: an ordinary start of the check leaves the mark of the order to run it again in the ledger, so an order without a workgroup beside that mark alone may be the later start that lifts, and it stays.
 A check the older controller had already queued for such an order is not cancelled: the ledger does not say which queued run came from it.
 An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.

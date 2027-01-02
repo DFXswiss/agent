@@ -2536,14 +2536,18 @@ class Controller:
         stands first, and a later order of every light check without a workgroup still lifts it (`_bearer_changed`).
         Where `bearers` held another check already, the older controller wrote the unscoped one as None: an order
         without a workgroup that lifts takes the name out of `PollOnly.orders`, so a None of a name still there is of
-        the unscoped start and becomes `NOBODY` in its place. The entry of another head is left alone."""
+        the unscoped start and becomes `NOBODY` in its place. That holds for the name as it stands only: an ordinary
+        start of the check leaves the mark of an unscoped order to run it again (`AGAIN`) in `PollOnly.orders`
+        (`_mark_orders`), so beside that mark alone a None may be the later order that lifts, and it stays. The entry
+        of another head is left alone."""
         known, named = self.bearers.get(key, (sha, {}))
         if known != sha:
             return
         orders = {name.removeprefix(AGAIN) for name in names}
-        placed: dict[str, str | None] = {order: NOBODY for order in sorted(orders) if order not in named}
+        # among themselves the markers need no place: each names nobody, whichever of them is read as the newer
+        placed: dict[str, str | None] = {order: NOBODY for order in orders if order not in named}
         for order, wg in named.items():
-            placed[order] = NOBODY if wg is None and order in orders else wg
+            placed[order] = NOBODY if wg is None and order in names else wg
         self.bearers[key] = (sha, placed)
 
     def _load_starts(self, starts: object) -> None:
@@ -4217,6 +4221,14 @@ class Controller:
         wg = next((wg for order, wg in reversed(named.items()) if order in orders), None)
         return wg is not None and wg != head.attribution.owner.wg_id
 
+    def _named_nobody(self, head: Head, check: Check) -> bool:
+        """The newest order of exactly this check is one an older controller kept without a workgroup (`NOBODY`,
+        `_bear_nobody`): it starts for no workgroup, whoever bears the run and also while nobody is known to yet."""
+        sha, named = self.bearers.get((head.repository.key, head.number), ("", {}))
+        orders = (check.name, ALL_LIGHT)
+        wg = next((wg for order, wg in reversed(named.items()) if order in orders), None)
+        return sha == head.sha and wg == NOBODY
+
     def _pass_over(self, key: tuple[str, int], intent: StartIntent, wg: str, version: str) -> None:
         """An admin's start past the review rule the hub confirmed taken: the checks it orders join those released for
         the same head, workgroup and definition (`Exemption`); one of another is replaced. A check that began since the
@@ -4888,7 +4900,8 @@ class Controller:
         GitHub is not asked for the archive (KONZEPT E-93), and the start that releases the check fetches it."""
 
         def held(check: Check, ordered: bool) -> bool:
-            return ordered and self._bearer_changed(head, check)
+            # an order for nobody starts nowhere also while the head's bearer is not known yet
+            return ordered and (self._bearer_changed(head, check) or self._named_nobody(head, check))
 
         fresh = [check for check in wanted if not held(check, self._starts_by_order(head, check))]
         queued = [run for run in head.runs if run.state == "queued" and not held(run.check, run.ordered)]
@@ -5389,8 +5402,7 @@ class Controller:
         which its wait then names."""
         if not run.ordered or not self._bearer_changed(head, run.check):
             return False
-        _sha, named = self.bearers.get((head.repository.key, head.number), ("", {}))
-        if NOBODY in (named.get(run.check.name), named.get(ALL_LIGHT)):
+        if self._named_nobody(head, run.check):
             self._wait(run, WAIT_OWNER, "its start named no workgroup: start the check again")
         else:
             self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
