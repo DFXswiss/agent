@@ -609,7 +609,8 @@ def test_another_process_spaces_its_asks_for_the_same_deliveries(watch: Watch, m
     assert found(30, ("installation", accepted), repository) == [0.0]
     assert found(40, repository) == []
     # where the deliveries in between cannot be read, it asks at once and the pass goes on (Review 1 of #5708)
-    monkeypatch.setattr(relay.store, "only_spaced", lambda *_: (_ for _ in ()).throw(RuntimeError("no database")))
+    failing = "agent_hub.webhooks.store.only_spaced"
+    monkeypatch.setattr(failing, lambda *_: (_ for _ in ()).throw(RuntimeError("no database")))
     assert found(50, repository) == [0.0]
 
 

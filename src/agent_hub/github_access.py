@@ -452,9 +452,9 @@ class Scope:
             found = self._ask()
             if found is None:
                 ended = None if self._ended is None else self._ended()
-                self._publish(asked, now, None, began=began, ended=ended)
+                self._publish(asked, now, None, ended=ended)
                 return verified and (not anew or ended is not None)
-            self._publish(asked, now, found[:3], began=began, facts=found[3])
+            self._publish(asked, now, found[:2], lacking=found[2], began=began, facts=found[3])
         return verified
 
     def _number(self) -> int:
@@ -467,9 +467,10 @@ class Scope:
         self,
         asked: int,
         now: float,
-        found: tuple[frozenset[str], bool, frozenset[str] | None] | None,
+        found: tuple[frozenset[str], bool] | None,
         *,
-        began: float,
+        lacking: frozenset[str] | None = None,
+        began: float | None = None,
         facts: Mapping[str, Any] | None = None,
         ended: str | None = None,
     ) -> None:
@@ -477,8 +478,9 @@ class Scope:
         keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
         same answer said of each repository beside its name: they take their place in the same assignment as the names,
         under the same check of the ask's number, so a dropped or failed result changes neither. None is an answer that
-        says none, which keeps the facts there are. `began` is the wall time the ask began, that of an answer
-        (`answered_on`); a failed ask takes the time it ended (`failed_on`)."""
+        says none, which keeps the facts there are. `lacking` belongs to the answer (`Answer.lacking`).
+        `began` is the wall time the ask began, that of an answer (`answered_on`), now where none is named; a failed ask
+        takes the time it ended (`failed_on`)."""
         wall = self._wall()
         with self._lock:
             last = self._answer
@@ -491,20 +493,19 @@ class Scope:
             self._answer = Answer(
                 installed=found[0],
                 partial=found[1],
-                lacking=found[2],
+                lacking=lacking,
                 installed_at=now,
-                answered_on=began,
+                answered_on=wall if began is None else began,
                 answers=last.answers + 1,
                 failures=last.failures,
                 asked=asked,
                 facts=last.facts if facts is None else facts,
-                facts_on=last.facts_on if facts is None else began,
+                facts_on=last.facts_on if facts is None else wall if began is None else began,
             )
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
-        names = frozenset(repo.lower() for repo in repos)
-        self._publish(self._number(), self._clock(), (names, False, None), began=self._wall())
+        self._publish(self._number(), self._clock(), (frozenset(repo.lower() for repo in repos), False))
 
     @property
     def known(self) -> bool:

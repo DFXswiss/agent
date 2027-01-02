@@ -201,4 +201,4 @@ def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rs
     github.answers[path] = (502, {"message": "no"}, {})
     assert made.reach_answer() is None
     github.answers[path] = (200, {"repositories": []}, {})
-    assert made.reach_answer() == (frozenset(), False, {})
+    assert made.reach_answer() == (frozenset(), False, {}, frozenset())
