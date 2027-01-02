@@ -127,7 +127,13 @@ DEFAULT_ATTEMPTS = 60
 DEFAULT_PAUSE_MS = 20
 RETRY_SECONDS = 1.0
 DEFAULT_MEGABYTES_PER_SECOND = 16
-"""What the server may write into its log per second, on average, while the run works; 0: no limit."""
+"""What the server may write into its log per second for a piece of work, its pause included; 0: no limit, and no
+pause but `pause_ms`."""
+SLOW_COMMIT_SECONDS = 0.05
+"""A commit that takes longer shows a disk that does not keep up."""
+SLOW_PAUSE_SECONDS = 0.5
+SLOW_LOOKS = 60
+"""How long and how often the run pauses for it after one piece of work."""
 
 UNSUPPORTED = """
 SELECT 'foreign key' FROM pg_constraint WHERE contype = 'f'
@@ -295,20 +301,36 @@ class Swap:
     rule: sql.Composable = field(default_factory=lambda: sql.SQL("false"))
     """Whether the row `a` is left out."""
 
-    wal: tuple[float, int] | None = None
-    """When the run began to write, and the place of the server's log then."""
+    piece: tuple[float, int] | None = None
+    """When the work since the last pause began, and the place of the server's log then."""
 
     def rest(self) -> None:
-        """A pause after a piece of work: long enough that the server wrote no more than `megabytes_per_second` into its
-        log since the run began. The disk then keeps up, and a commit of the hub does not wait for the copy's writes."""
+        """A pause after a piece of work, at least as long as the piece itself, and long enough that the server wrote no
+        more than `megabytes_per_second` into its log for it. Then it waits until the disk keeps up (`_disk`)."""
         pause = self.settings.pause_ms / 1000
-        if self.settings.megabytes_per_second:
-            now, written = time.monotonic(), int(_one(self.worker, "SELECT (pg_current_wal_lsn() - '0/0')::bigint"))
-            if self.wal is None:
-                self.wal = now, written
-            began, first = self.wal
-            pause = max(pause, (written - first) / (self.settings.megabytes_per_second * 2**20) - (now - began))
+        if not self.settings.megabytes_per_second:
+            self.sleep(pause)
+            return
+        if self.piece is not None:
+            began, first = self.piece
+            worked = time.monotonic() - began
+            pause = max(pause, worked, (self._log() - first) / (self.settings.megabytes_per_second * 2**20) - worked)
         self.sleep(pause)
+        self._disk()
+        self.piece = time.monotonic(), self._log()
+
+    def _log(self) -> int:
+        return int(_one(self.worker, "SELECT (pg_current_wal_lsn() - '0/0')::bigint"))
+
+    def _disk(self) -> None:
+        """Write nothing more while a commit takes long: the appends of the hub wait for the same disk. It goes on after
+        `SLOW_LOOKS`, so a disk that is always slow does not stop the run for good."""
+        for _ in range(SLOW_LOOKS):
+            began = time.monotonic()
+            self.worker.execute("SELECT pg_logical_emit_message(true, 'storage-swap', '')")  # the smallest commit
+            if time.monotonic() - began <= SLOW_COMMIT_SECONDS:
+                return
+            self.sleep(SLOW_PAUSE_SECONDS)
 
     def emit(self, step: str, **values: object) -> None:
         print(json.dumps({"step": step, **values}, separators=(",", ":")), file=self.out, flush=True)
@@ -933,9 +955,13 @@ def _gentle(run: Swap) -> None:
 
 
 def _by_key(run: Swap) -> None:
-    """Ranges of pages and lookups by key, whatever the planner knows of a table that just filled."""
+    """Ranges of pages and lookups by key, whatever the planner knows of a table that just filled. What is written
+    goes to the disk in small parts at once: gathered by the system it goes in one burst, for which every commit of
+    the hub waits. A vacuum pauses as an automatic one does."""
     for connection in (run.holder, run.worker):
-        connection.execute("SET enable_seqscan = off; SET jit = off")
+        connection.execute(
+            "SET enable_seqscan = off; SET jit = off; SET backend_flush_after = '256kB'; SET vacuum_cost_delay = '2ms'"
+        )
 
 
 def swap(run: Swap, free_bytes: int) -> None:

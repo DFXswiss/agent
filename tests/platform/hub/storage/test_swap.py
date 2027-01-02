@@ -662,6 +662,33 @@ def test_a_snapshot_that_ends_under_the_lock_is_seen(migrated_db: HubDatabase, m
     assert 0.2 < time.monotonic() - began < 15
 
 
+def test_the_run_pauses_as_long_as_it_works(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+    slept = list[float]()
+    monkeypatch.setattr(swap, "SLOW_COMMIT_SECONDS", 60)
+    with run_of(migrated_db, slept.append, megabytes_per_second=1000) as run:
+        run.rest()
+        time.sleep(0.2)
+        run.rest()
+        # a piece that wrote much rests longer: 2 MB at 1 MB a second
+        run.settings = swap.Settings(pause_ms=0, megabytes_per_second=1)
+        run.worker.execute("SELECT pg_logical_emit_message(true, 'x', repeat('x', 2097152))")
+        run.rest()
+    assert len(slept) == 3
+    assert slept[0] == 0
+    assert 0.2 <= slept[1] < 2
+    assert slept[2] > 1
+
+
+def test_the_run_waits_while_the_disk_is_slow(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The appends of the hub wait for the same disk. A disk that stays slow does not stop the run for good."""
+    slept = list[float]()
+    monkeypatch.setattr(swap, "SLOW_LOOKS", 3)
+    monkeypatch.setattr(swap, "SLOW_COMMIT_SECONDS", -1)
+    with run_of(migrated_db, slept.append, megabytes_per_second=1000) as run:
+        run.rest()
+    assert slept == [0, *[swap.SLOW_PAUSE_SECONDS] * 3]
+
+
 def test_only_one_run_works_on_the_table(store: Store, migrated_db: HubDatabase) -> None:
     """A second run, and an `--abort` beside a run, are refused and take nothing from the first."""
     filled(store, 5)

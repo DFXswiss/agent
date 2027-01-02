@@ -342,8 +342,9 @@ agent-hub storage-swap --abort      # remove what an interrupted run left
 - **Run it at a quiet time, after the nightly backup, and run `--drop-old` before the next one.**
   A dump of the whole database holds the second copy too, and a backup that runs during the exchange keeps its lock on `hub.event`, so the command gives up after its attempts.
   Run no `storage-cleanup --class` for events between the exchange and `--drop-old`: the comparison knows only the rules of the retention.
-- **Load:** the copy competes with the hub for the disk, so it writes at most `--megabytes-per-second` (default 16, log and indexes included) and rests after every piece of work.
-  Without that limit it saturated the disk of the trial, and single appends took up to 16.7 s; with it the slowest of 53,309 appends took 295 ms (10 GB, 4 million events, a busy hub beside it).
+- **Load:** the copy competes with the hub for the disk, so after every piece of work it rests at least as long as the piece took, and long enough that the server writes at most `--megabytes-per-second` (default 16, log and indexes included).
+  It also looks at the disk itself: while a tiny commit takes longer than 50 ms it does nothing more, for up to half a minute at a time.
+  Without these limits it saturated the disk of the trial, and single appends took up to 16.7 s.
   `--pause-ms` adds a fixed rest after every batch; raise it, or lower the limit, when the monitoring shows slow requests during the copy.
 - **Duration:** about 75 seconds per GB of `hub.event` with its indexes at the default limit, so 40 GB take about 50 minutes; waiting for a vacuum comes on top.
   This is computed from the trial; the steps `rows`, `index` and `check` show the progress of the real run.
