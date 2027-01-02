@@ -1064,6 +1064,52 @@ def test_the_poll_of_a_running_vm_needs_none_of_its_rows(scene: Moves) -> None:
     assert poll(scene, session)["placement_state"] == "lost"
 
 
+def test_a_session_that_ends_during_the_poll_of_its_running_vm_answers_closed(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session ends and its VM is cancelled after the poll found its closed ticket: the poll answers the end, never
+    the placement as `cancelled`, which no moment had - the states and the placement come from one statement."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    standing, found = work._standing_closed, []
+
+    def ended(*args: Any) -> Any:
+        scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+        scene.desk.execute(
+            "UPDATE hub.work_placement SET state = 'cancelled', reason = 'session_ended', ended_at = %s WHERE id = %s",
+            scene.now(),
+            placement,
+        )
+        found.append(standing(*args))
+        return found[-1]
+
+    monkeypatch.setattr(work, "_standing_closed", ended)
+    assert poll(scene, session) == {"state": "closed"}
+    assert found == [None]
+
+
+def test_the_unlocked_poll_of_a_running_vm_sends_one_statement_after_its_look(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it decides by and what it answers are of one moment, because one statement reads both."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    standing, sent = work._standing_closed, []
+
+    def counted(db: Any, *args: Any) -> Any:
+        def execute(*statement: Any) -> Any:
+            sent.append(statement[0])
+            return db.execute(*statement)
+
+        return standing(cast(Any, SimpleNamespace(execute=execute)), *args)
+
+    monkeypatch.setattr(work, "_standing_closed", counted)
+    assert poll(scene, session)["placement_state"] == "running"
+    assert sent == [work.STANDING_SQL]
+
+
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
 def test_the_closed_ticket_of_a_session_that_has_not_ended_answers_its_placement(scene: Moves, state: str) -> None:
     """The session that requested the VM is suspended while another one of the task uses it: its device still reads how

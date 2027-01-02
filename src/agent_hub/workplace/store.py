@@ -139,7 +139,7 @@ more (`booked`, which is `agent_hub.capacity.room.booked_many` with `need_many`)
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -564,14 +564,17 @@ def settle(db: Connection, found: Placement, now: datetime) -> Placement | None:
     return None
 
 
+STARTED_SQL = (
+    "SELECT id, target, state, reason FROM hub.work_placement WHERE work_start = %(seq)s"
+    " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1"
+)
+"""The newest placement of a ticket that started (`closed_answer`)."""
+
+
 def closed_answer(db: Connection, work_start: int) -> dict[str, Any] | None:
     """The answer of a closed ticket whose VM started on a placement: its newest placement that started (running, or
     how it ended), so the source records the target with its VM; None without one (one statement)."""
-    row = db.execute(
-        "SELECT id, target, state, reason FROM hub.work_placement WHERE work_start = %s"
-        " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-        (work_start,),
-    ).fetchone()
+    row = db.execute(STARTED_SQL, {"seq": work_start}).fetchone()
     if row is None:
         return None
     return _placed(row[0], row[1], str(row[2]), row[3])
@@ -1023,13 +1026,23 @@ def standing(db: Connection, device: UUID, *, placements: Sequence[UUID], now: d
 
 PEEK_SQL = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.work_placement p"
-    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running')), w.seq, w.cpus, s.state, t.state"
-    " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id JOIN hub.task t ON t.id = s.task_id"
-    " WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running')), w.seq, w.cpus"
+    " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """The unlocked read of a placed work ticket (`unjudged`): closed, before its retry time, with a live placement (the
-ticket's unique key and the unique index `work_placement_live`), its cores, and the states of its session and task (two
-probes of primary keys)."""
+ticket's unique key and the unique index `work_placement_live`), and its cores."""
+_LIVE_COLUMNS = ", ".join(f"c{number}" for number in range(len(fields(Placement))))
+STANDING_SQL = (
+    "SELECT s.state, t.state, a.id, a.target, a.state, a.reason, "
+    + ", ".join(f"l.{name}" for name in _LIVE_COLUMNS.split(", "))
+    + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    f" LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.work_placement WHERE work_start = %(seq)s"
+    f" AND state IN ('placed', 'accepted', 'running')) l({_LIVE_COLUMNS}) ON true"
+    f" LEFT JOIN LATERAL ({STARTED_SQL}) a ON true WHERE s.id = %(session)s"
+)
+"""What the unlocked poll of a closed ticket decides by and answers, in one statement and so of one moment
+(`_standing_closed`): the states of its session and task, its placement that started (`STARTED_SQL`) and its live one
+(`live`)."""
 TICKET_SQL = (
     "SELECT seq, cpus, closed_at, retry_at, created_at FROM hub.work_start"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s FOR UPDATE SKIP LOCKED"
@@ -1073,8 +1086,8 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
 
     The source asks for a closed ticket again and again while its VM runs. As long as nothing is to be written - the
     session is not over and the live placement stands (`stands`), or none lives - that poll takes no savepoint and no
-    row lock (`_standing_closed`): a closed ticket never opens again, so what it reads is what the locked path would
-    answer at that moment."""
+    row lock (`_standing_closed`): a closed ticket never opens again, so what its one statement reads is what the
+    locked path would answer at that moment."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -1083,13 +1096,13 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     peek = db.execute(PEEK_SQL, (now, *key)).fetchone()
     if peek is None:
         return None
-    closed, early, placed, seq, cpus, of_session, of_task = peek
+    closed, early, placed, seq, cpus = peek
     if not (closed or early or placed):
         return None
-    if closed and not starts.over(req.kind, state=of_session, task_state=of_task):
-        starts.same(req, cpus=cpus)
-        told = _standing_closed(db, seq, now, placed=placed)
+    if closed:
+        told = _standing_closed(db, req, seq, now)
         if told is not None:
+            starts.same(req, cpus=cpus)
             return told
 
     def unlocked(met: starts.Held, *, owned: bool) -> dict[str, Any]:
@@ -1120,16 +1133,19 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         return unlocked(met, owned=False)
 
 
-def _standing_closed(db: Connection, seq: int, now: datetime, *, placed: bool) -> dict[str, Any] | None:
-    """`closed_poll` without a lock, None when it has something to settle: the live placement (read only when the
-    ticket has one, `placed`) stands, then the placement that started answers."""
-    if placed:
-        found = live(db, seq, locked=False)
-        if found is not None and not stands(found, now):
-            return None
-    else:
-        served(now)  # a sign of a device, as every poll of a placed start
-    return closed_answer(db, seq) or {"state": "closed"}
+def _standing_closed(db: Connection, req: Any, seq: int, now: datetime) -> dict[str, Any] | None:
+    """`closed_poll` without a lock and from one statement (`STANDING_SQL`), so the answer is one the ticket had at that
+    moment; None when the session is over or the live placement does not stand (`stands`), which the locked path writes
+    down."""
+    from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
+
+    row = db.execute(STANDING_SQL, {"seq": seq, "session": req.session_id}).fetchone()
+    if row is None or starts.over(req.kind, state=str(row[0]), task_state=str(row[1])):
+        return None
+    served(now)  # a sign of a device, as every poll of a placed start
+    if row[6] is not None and not stands(_placement(row[6:]), now):
+        return None
+    return {"state": "closed"} if row[2] is None else _placed(row[2], row[3], str(row[4]), row[5])
 
 
 def close(db: Connection, seq: int, now: datetime) -> None:
