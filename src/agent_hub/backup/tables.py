@@ -630,7 +630,7 @@ RULES: tuple[TableRule, ...] = (
     # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
     # repository (foreign key); append-only by grant
     TableRule("rules_release", "org_id = %(org)s", append_only=True),
-    # the base and the state of the head each was given for (20270101235100_rules_release_scope), after it
+    # the base and the generation of the head each was given at (20270101235100_rules_release_scope), after it
     TableRule("rules_release_scope", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since

@@ -30,8 +30,10 @@ asks anew together with the reach of the installation. A row with an account res
 last read it (`hub.github_right`; a right that became too old is marked `expired_at` by the job `personacts.settle` and
 counts no more). A new head has no release, also one that only takes the base in, since a release is a statement about
 exactly the content that was seen. Every push the hub saw ends it for good: a head that comes back to the released
-commit has none either, because the release counts only while the hub has seen the head move as often as when it was
-given (`HEAD_MOVES`, `hub.rules_release_scope`). A pull request moved to another base has none there.
+commit has none either, because the release counts only while the row of the pull request has the generation of the head
+it was given at (`hub.rules_release_scope`). The database raises that number with every new head, whoever writes it
+(`hub.core_pull.head_generation`), and it is compared by key: no list of pushes is read or counted. A pull request moved
+to another base has none there.
 
 The reach has no age limit, as for the re-run an admin of the organization asks for (ADR-3800): a failed ask keeps
 GitHub's last answer, and the hub writes the merge itself through that very installation, so one that is gone merges
@@ -88,14 +90,6 @@ PAIRS = RELEASE_PAIRS | {("develop", "main")}
 """The branch pairs `docs/a38.md` ("Rules documents") exempts, each only where it lies on the repository's release path:
 the last one only without a `staging`."""
 
-HEAD_MOVES: LiteralString = (
-    "(SELECT count(*) FROM hub.core_pull_change mv WHERE mv.repo_id = p.repo_id AND mv.number = p.number"
-    " AND mv.kind = 'head')"
-)
-"""How many times the hub has seen the head of the core pull request `p` move: its `head` rows in the reader's change
-feed, which are written with every new head (`pulls.handoff`, `pulls.store`) and never deleted, by the partial index
-`core_pull_change_head`. A count and no time, so no clock decides whether a push came after the release."""
-
 
 def by_org_admin(person: LiteralString, repo: LiteralString) -> LiteralString:
     """The SQL condition that `person` is an active admin, on the platform, of the organization the repository row
@@ -113,9 +107,9 @@ def _of_head(young: LiteralString = "") -> LiteralString:
     """The releases of the head of `p` that count; `young` is one more condition on the right `rg` read at GitHub."""
     return (
         "SELECT 1 FROM hub.rules_release rl JOIN hub.rules_release_scope rs ON rs.release_id = rl.id"
-        " AND rs.base = p.base WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
-        " AND rl.head_sha = p.head_sha AND rs.head_moves = " + HEAD_MOVES + " AND (EXISTS (SELECT 1"
-        " FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
+        " AND rs.base = p.base JOIN hub.core_pull pg ON pg.repo_id = rl.repo_id AND pg.number = rl.number"
+        " AND pg.head_generation = rs.head_generation WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
+        " AND rl.head_sha = p.head_sha AND (EXISTS (SELECT 1 FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
         " AND rg.account_id = rl.account_id AND rg.role = 'admin' AND rg.expired_at IS NULL" + young + " OFFSET 0)"
         " OR (rl.account_id IS NULL AND " + by_org_admin("rl.person_id", "rl.repo_id") + "))"
     )
@@ -124,8 +118,8 @@ def _of_head(young: LiteralString = "") -> LiteralString:
 CORE: LiteralString = "EXISTS (" + _of_head() + " OFFSET 0)"
 """`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number`, `head_sha`
 and `base`): the releases of its head by the unique key of `hub.rules_release`, each with its scope and its right by
-their primary keys; the head's moves are counted only where there is such a release. `OFFSET 0` keeps the planner from
-one hashed read of every release (`unlinked.head_asked`)."""
+their primary keys and the pull request's row, which has the generation of the head, by its unique key. `OFFSET 0` keeps
+the planner from one hashed read of every release (`unlinked.head_asked`)."""
 _HELD: LiteralString = (
     "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'release_automation' = 'true', false),"
     " EXISTS (" + _of_head(" AND rg.read_at >= %(since)s") + ")"

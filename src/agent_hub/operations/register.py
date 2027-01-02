@@ -372,7 +372,8 @@ REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
     " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
     " detail->>'review_record_head', detail->>'review_record_task', detail->>'review_record_admin',"
-    " detail->>'review_record_moved'"
+    " detail->>'review_record_moved', detail->>'rules_release', detail->>'rules_released_at',"
+    " detail->>'rules_release_refused'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
@@ -380,8 +381,10 @@ REPLAY_AUDIT = (
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
 order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
 refused (`_replay`, #2328), whether check H3b ended its review comment (`review_ended`,
-contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last four columns what a review record's row keeps beside
-its outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTER.md).
+contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), in the next four columns what a review record's row keeps beside its
+outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTER.md), and in the last three the
+digest of the clear field of an accepted `github.release_rules` and what it did (`rulesops.kept`,
+contracts/changes/ADR-4767.md).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
@@ -959,10 +962,10 @@ def _replay(
     accepted = decision[0] == "accepted"
     body.update(_captured_again(connection, request, session, accepted=accepted, switches=switches))
     # ADR-889: the start of a repeated `ci.rerun` as it stands now; nothing is ordered again
-    # ADR-4767: the release a repeated `github.release_rules` stored; nothing is released again
+    # ADR-4767: what this `github.release_rules` did, kept with its audit row; nothing is released again
     body.update(
         ci_operations.again(connection, request.type, session.wg_id, operation, now, accepted=accepted)
-        | rulesops.again(connection, request.type, request.rules_release, UUID(request.session_id), accepted=accepted)
+        | rulesops.again(request.type, request.rules_release, audited[-3:], accepted=accepted)
     )
     executor = _executor(connection, operation)
     if executor is not None:
@@ -1338,7 +1341,7 @@ def _kept_answers(audited: tuple[Any, ...], request: RegistrationRequest, featur
     it, to a device whose parser takes the flag (its announced `features`, `reviews.ended_field`)."""
     answers = len(review_records.ANSWERS)
     kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
-    notes = dict(zip(review_records.NOTES, audited[answers + 4 :], strict=True))
+    notes = dict(zip(review_records.NOTES, audited[answers + 4 : -3], strict=True))
     found = review_records.replayed(kept, notes, details=_reads_details(request))
     return found | reviews.ended_field(audited[answers + 3] == "true", announced=REVIEW_ENDED in features)
 
@@ -2240,6 +2243,8 @@ class _Accepted:
     """The entry of a `task.capture`, read once by `register` (ADR-2778)."""
     todo: dict[str, Any] | None = None
     """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
+    released: rulesops.Released | None = None
+    """What an accepted `github.release_rules` did, before that row as well (`rulesops.order`)."""
     chosen: tuple[combinations.Combination | None, str | None] = (None, None)
     """What a task the operation captures runs, read by `register` before the audit lock (`requests.combination`)."""
 
@@ -2290,12 +2295,9 @@ def _answer_work(
             outcome.body[ci_operations.ANSWER] = ci_operations.order(
                 connection, task, request.ci_rerun, operation=decided.operation, session=decided.parent.id, now=now
             )
-        if request.rules_release is not None:
+        if decided.released is not None:
             # ADR-4767: the release of the person whose hosted orchestrator asks, or why it was refused
-            released, stored = rulesops.order(
-                connection, _asker(task), request.rules_release, session=decided.parent.id, now=now
-            )
-            outcome.body[rulesops.ANSWER] = released
+            outcome.body[rulesops.ANSWER], stored = decided.released
             if stored is not None:
                 outcome.effects.signal(rulesops.RELEASED, **stored)
     if decided.accepted:
@@ -2478,14 +2480,16 @@ def _audit_decision(
     record: _Recorded = _Recorded(),  # noqa: B008 - an immutable tuple
     review_ended: bool = False,
     switches: Switches = OFF,
-) -> tuple[UUID | None, dict[str, Any] | None]:
+) -> tuple[UUID | None, dict[str, Any] | None, rulesops.Released | None]:
     """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
     started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
-    (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
+    (`_todo_work`) or `github.release_rules` (`rulesops.order`), before its audit row, which keeps whether it was
+    refused, and of a release the time or the reason (`rulesops.kept`); the audit row `operation.<state>` of the
     decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
     which a repetition must carry unchanged, what the check of the registration's record decided (`record`: its field
     and `review_records.outcome`, H3f, H3g or H3h) and whether check H3b ended a review comment (`review_ended`,
-    `reviews.ended`), so a repetition answers the same. The person and the to-do work's answer (None without one)."""
+    `reviews.ended`), so a repetition answers the same. The person, the to-do work's answer and what the release did
+    (each None without one)."""
     state, error_code, duplicate_of = decided
     ref = OperationRef(
         id=UUID(request.operation_id),
@@ -2499,9 +2503,12 @@ def _audit_decision(
         triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
     )
     person = on_behalf_of(connection, task.org_id, ref.triggered_by)
-    worked = None
+    worked: dict[str, Any] | None = None
+    released: rulesops.Released | None = None
     if state == "accepted":
         worked = _todo_work(connection, request, task, parent=parent, person=person, now=now, switches=switches)
+        if request.rules_release is not None:
+            released = rulesops.order(connection, _asker(task), request.rules_release, session=parent.id, now=now)
     audit_step(
         connection,
         ref,
@@ -2518,9 +2525,10 @@ def _audit_decision(
         record_notes=record.notes,
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
+        rules_release=rulesops.kept(request.rules_release, released),
         review_ended=review_ended,
     )
-    return person, worked
+    return person, worked, released
 
 
 def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests.NewTask | None:
@@ -2797,8 +2805,8 @@ def _register(
     # audit row so a repetition answers the same
     record_outcome = _Recorded.of(recorded, state=state, refused=by_record)
     ended = ended and (state, error_code) == ("rejected", reviews.ENDED_CODE)
-    # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
-    person, worked = _audit_decision(
+    # the person the audit names, the work of an accepted to-do or release registration, then the decision's audit row
+    person, worked, released = _audit_decision(
         connection,
         request,
         task,
@@ -2881,6 +2889,7 @@ def _register(
             recorded=recorded,
             entry=entry,
             todo=worked,
+            released=released,
             chosen=chosen,
         ),
         now=now,

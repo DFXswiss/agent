@@ -631,14 +631,14 @@
           ]
         },
         "rules_release": {
-          "description": "github.release_rules (ADR-4767): the stored release, or the error it was refused with; a repetition answers the kept release and writes nothing; the executor returns it as the result, or fails with its error",
+          "description": "github.release_rules (ADR-4767): the stored release, or the error it was refused with; a repetition answers the same outcome, kept with this operation, and writes nothing; the executor returns it as the result, or fails with its error",
           "anyOf": [
             {
               "$ref": "../ops/objects.json#/$defs/result_github_release_rules"
             },
             {
               "type": "object",
-              "description": "why no release was stored: the pull request, its head, the person's GitHub account or their right in the repository; first_refused when a repeated registration finds none",
+              "description": "why no release was stored: the pull request, its head, the person's GitHub account or their right in the repository; first_refused only for a repeated registration of a hub that did not keep the outcome yet",
               "properties": {
                 "error": {
                   "type": "string",

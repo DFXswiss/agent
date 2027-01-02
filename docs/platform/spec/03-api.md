@@ -9916,7 +9916,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{number,head_sha,released_at}` – the hub's answer when it accepted (`rules_release`): the release of `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`, given by the owner of the orchestrator's task and judged by the same rules, in the organization of the person that lists the repository;
-    else the error `params_invalid` with a reason of that route, `several_orgs` when more than one organization of the person lists it, or, for a repetition without a kept release, `first_refused`; a repetition answers the kept release and writes nothing
+    else the error `params_invalid` with a reason of that route, `several_orgs` when more than one organization of the person lists it;
+    a repetition answers exactly what this operation did, the release or the reason of its refusal, and writes nothing: the operation's audit row `operation.accepted` keeps it (`rules_released_at` or `rules_release_refused`), and a row of a hub before that answers `first_refused`; one that names another pull request or head than the first is `409 id_conflict`
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

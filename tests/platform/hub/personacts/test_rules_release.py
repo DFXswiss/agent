@@ -26,7 +26,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.automerge import rulesrelease
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, requests
-from agent_hub.personacts import rights
+from agent_hub.personacts import rights, rules
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -307,10 +307,52 @@ def test_a_push_ends_a_release_also_when_the_head_comes_back(checkpoints: Checkp
     assert (held(checkpoints), core(checkpoints)) == (None, True)
     assert release(acts) == (200, body)
     assert (len(acts.desk.rows(ROWS)), len(audit_rows(acts.desk, "pr.rules_release"))) == (1, 2)
-    assert acts.desk.rows("SELECT base, head_moves FROM hub.rules_release_scope ORDER BY head_moves") == [
+    assert acts.desk.rows("SELECT base, head_generation FROM hub.rules_release_scope ORDER BY head_generation") == [
         ("develop", 0),
         ("develop", 2),
     ]
+
+
+def generation(checkpoints: Checkpoints) -> int:
+    return int(
+        checkpoints.outbox.desk.rows("SELECT head_generation FROM hub.core_pull WHERE number = %s", NUMBER)[0][0]
+    )
+
+
+def test_a_push_an_earlier_hub_handled_ends_a_release(checkpoints: Checkpoints, acts: Acts) -> None:
+    """A hub that knows no generation writes the head alone (plain SQL, no other row): the database raises the number in
+    that write, so its push ends the release as well, also when the head comes back. Red on the old state, which counted
+    the rows of the change feed."""
+    changing(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    facts = "UPDATE hub.core_pull_facts SET head_sha = %s WHERE number = %s"
+    for moves, head in enumerate((NEW_HEAD, HEAD), start=1):
+        set_pull(checkpoints, NUMBER, head_sha=head)
+        acts.desk.execute(facts, head, NUMBER)
+        assert generation(checkpoints) == moves
+        assert (held(checkpoints, head), core(checkpoints)) == ("rules_release", False)
+    # the same head written again, and a write of anything else, is no push
+    assert release(acts)[0] == 200
+    set_pull(checkpoints, NUMBER, head_sha=HEAD, title="Another invented change")
+    assert generation(checkpoints) == 2
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+
+
+def test_a_release_reads_nothing_that_grows_with_the_pushes(checkpoints: Checkpoints, acts: Acts) -> None:
+    """The release and both reads of it compare the generation by key and never touch the change feed, which keeps every
+    push for ever. Red on the old state: each of them counted the feed's rows of the head."""
+    changing(checkpoints, ONLY)
+    statements = (rulesrelease.CORE, rulesrelease._HELD, rules._PULL)
+    assert [name for name in statements if "core_pull_change" in name or "count(" in name.lower()] == []
+    assert all("head_generation" in name for name in statements)
+    assert release(acts)[0] == 200
+    acts.desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT gen_random_uuid(), org_id, repo_id, number, now(), 'head', head_sha, head_sha, 'read'"
+        " FROM hub.core_pull CROSS JOIN generate_series(1, 50) WHERE number = %s",
+        NUMBER,
+    )
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
 
 
 def moved(checkpoints: Checkpoints, base: str) -> None:
@@ -515,11 +557,8 @@ def test_a_push_or_another_base_ends_a_release_of_the_organization(checkpoints: 
     assert (held(checkpoints, base="release/next"), core(checkpoints)) == (None, True)
     assert acts.desk.rows(ROWS) == [(NUMBER, HEAD, admin.id, None, None, None)]
     assert len(audit_rows(acts.desk, "pr.rules_release")) == 3
-    assert acts.desk.rows("SELECT base, head_moves FROM hub.rules_release_scope ORDER BY released_at, base DESC") == [
-        ("develop", 0),
-        ("develop", 2),
-        ("release/next", 2),
-    ]
+    scopes = "SELECT base, head_generation FROM hub.rules_release_scope ORDER BY released_at, base DESC"
+    assert acts.desk.rows(scopes) == [("develop", 0), ("develop", 2), ("release/next", 2)]
 
 
 def test_the_release_of_an_admin_of_the_organization_leads_to_the_merge(checkpoints: Checkpoints) -> None:

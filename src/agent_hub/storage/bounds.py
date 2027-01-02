@@ -1197,7 +1197,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
         "rules_release": ("record", "at most one per person and head of a pull request, append-only (ADR-4767)"),
-        "rules_release_scope": ("record", "one per release, base and return of the head, append-only (ADR-4767)"),
+        "rules_release_scope": ("record", "one per release, base and generation of the head, append-only (ADR-4767)"),
         "person_pull": ("latest", "one per person and pull request named outside the kept repositories (ADR-3819)"),
         "release_request": (
             "entity",

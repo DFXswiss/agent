@@ -129,6 +129,32 @@
     "task_todo_refused": {
       "type": "boolean",
       "description": "task.todo_list, task.todo_add and task.todo_done (PR-2322): whether the work this operation did in its registration was refused (its answer todo names an error), so a repetition answers what this operation did, not what another one did; written with task_todo, missing for every other type and on rows written before"
+    },
+    "rules_release": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "github.release_rules (ADR-4767): the SHA-256 of the registration's clear field rules_release (keys sorted, compact JSON), which a repetition must carry unchanged (else 409 id_conflict); never the field itself; missing for every other type and on rows written before"
+    },
+    "rules_released_at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "github.release_rules (ADR-4767): when the release this operation answered was given (the answer's rules_release.released_at), so a repetition answers what this operation did, not what another one did; missing when it was refused (rules_release_refused), for every other type and on rows written before"
+    },
+    "rules_release_refused": {
+      "type": "string",
+      "enum": [
+        "pull_unknown",
+        "several_orgs",
+        "not_open",
+        "stale_head",
+        "account_unknown",
+        "account_unconfirmed",
+        "right_unread",
+        "right_missing",
+        "facts_missing",
+        "rules_mixed",
+        "rules_unchanged"
+      ],
+      "description": "github.release_rules (ADR-4767): the reason the release of this operation was refused with (the answer's rules_release.reason), which a repetition answers; missing when it was stored (rules_released_at), for every other type and on rows written before"
     }
   },
   "required": [

@@ -2950,7 +2950,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `record_agreed` and `record_differed` integer NOT NULL default 0, each CHECK >= 0 (migration `20261223190000_pull_record_agreement`, the review record of [pull request records](../pull-request-records.md)):
     retired (contract change `PULL-RECORDS-NO-COMPARISON`, the owner's hard switch of 2026-12-23): they counted how often a review record and the review comment of the same head and run agreed and differed, and no code writes or reads them any more;
     they keep their values, and no migration drops them, since the hub deletes no stored data without a rule that allows it,
-    `decision_hold` jsonb NULL and `merge_hold` jsonb NULL (each an object), `shown_merge_ready` boolean NOT NULL default false and `shown_class` text NOT NULL (migration `20261231145500_core_pull_merge_state`, ADR-1869 section 7)
+    `decision_hold` jsonb NULL and `merge_hold` jsonb NULL (each an object), `shown_merge_ready` boolean NOT NULL default false and `shown_class` text NOT NULL (migration `20261231145500_core_pull_merge_state`, ADR-1869 section 7),
+    `head_generation` integer NOT NULL default 0 (migration `20270102060200_core_pull_head_generation`, ADR-4767): the number every new head raises by one, in the statement that writes `head_sha`, by the trigger `core_pull_head_generation` (always enabled, whichever hub writes);
+    a release of rules documents keeps it and compares it by key (`rules_release_scope`)
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     index (`repo_id`, `number`) WHERE `release` AND `state` = `open` (`core_pull_open_release`, the rows the count of the job `records.contained` writes, migration `20261224090000_release_todos_due`)
@@ -3540,8 +3542,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A new head needs a new row.
     A row is never changed or deleted
 - Table: `rules_release_scope` (ADR-4767, migration `20270101235100_rules_release_scope`)
-  - Columns: (`release_id` → `rules_release`, `base` text, `head_moves` int ≥ 0) PK, `org_id`, `released_at`
-  - Notes: what a release was given for besides its head: the base branch of the pull request, and how many times the hub had seen its head move by then (the rows `head` of `core_pull_change`).
+  - Columns: (`release_id` → `rules_release`, `base` text, `head_generation` int ≥ 0) PK, `org_id`, `released_at`
+  - Notes: what a release was given for besides its head: the base branch of the pull request, and the generation of its head by then (`core_pull.head_generation`).
     The release counts only while both are still so: another base or any push ends it, also when the head comes back, and the person then gives it again, which adds a row here.
     A release without a row, which an earlier hub stored, counts for nothing until it is given again.
     A row is never changed or deleted

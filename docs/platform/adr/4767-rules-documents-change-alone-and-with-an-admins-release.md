@@ -66,7 +66,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   It counts for one repository, one number, one head and one base, as long as the role it rests on holds.
   Every new head needs a new release.
   Since 2027-01-01 every push the hub saw ends it for good, also when the head comes back to the released commit, and so does another base.
-  `hub.rules_release_scope` keeps for each release its base and how often the hub had seen the head move (the rows `head` of `hub.core_pull_change`); it counts only while both are still so.
+  `hub.rules_release_scope` keeps for each release its base and the generation of the head, a number in the row of the pull request that every new head raises (`hub.core_pull.head_generation`); it counts only while both are still so.
 - **What follows.**
   The store signals the hub's decision, and the hub merges the pull request once every other condition holds.
   The release lifts `not_admin` and `not_eligible` for this pull request and head, as a merge order does, and nothing else.
@@ -97,9 +97,16 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   Without that, the release of a member's pull request would lead to no merge.
 - **The right is asked again at the merge.**
   Whoever lost it between the release and the merge no longer has a say over the rules, so the release stops counting and counts again only if the right comes back.
-- **The head's moves are counted, not timed.**
+- **The head has a generation, neither a time nor a count.**
   The hub's processes have clocks of their own, so a time could place a push before the release that came after it.
-  The change feed gets its row in the transaction of the new head and is never deleted, so its count is exact.
+  A count of the pushes in the change feed would be exact, but it reads rows that are never deleted and grow with every push.
+  The generation is one number in the row of the pull request, compared by key.
+- **The database raises the generation, not the code that writes a head.**
+  A trigger does it in the same statement as the new head, so it also holds for a hub of the release before that runs beside this one during a rollout or again after a rollback.
+  Increments in the writers of this version alone would miss the pushes that hub handles, and a release could then count again.
+- **An operation's outcome is kept with the operation.**
+  The audit row `operation.accepted` of a `github.release_rules` keeps when the release it answered was given or why it was refused, as it does for the work of a to-do operation.
+  A repetition answers that by the operation's ID, also after a restart of the hub, and never the release of another operation.
 - **The scope is a table of its own beside `hub.rules_release`.**
   The unique key of that table stays, because the hub before this version writes by it during a rollout and after a rollback.
 - **The operation needs the head.**
@@ -123,6 +130,10 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - A pull request no open task links and no merge owner opened the hub does not take up by itself, released or not, as without this rule: after the release a person asks for its merge (`pr merge`).
 - A release cannot be withdrawn before the merge; a new head or an auto-merge set to `off` stops it.
 - A release from before its scope was kept counts for nothing; the admin gives it again.
+  So does one that a hub of the release before stores while it runs beside this one.
+- An operation that a hub of the release before registered keeps no outcome.
+  Its repetition answers `first_refused` here, and a new operation gives the release.
+  While such a hub still runs, a repetition that reaches it is answered by its own older rule; that answer changes nothing, and what may be merged is decided by the kept release alone.
 - A pull request moved to another base and back at the same head has its release again: head and base are what was released.
 - A push the hub never saw, because the next one followed before it heard of the first, ends no release; the head it then sees is the released one.
 - Facts of a head built before this version name no `rules_files` and hold as `files_unread` until the hub builds them again, at the latest ten minutes later.

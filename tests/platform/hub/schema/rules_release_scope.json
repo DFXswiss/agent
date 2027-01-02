@@ -2,16 +2,16 @@
   "columns": [
     ["release_id", "uuid"],
     ["base", "text"],
-    ["head_moves", "integer"],
+    ["head_generation", "integer"],
     ["org_id", "uuid"],
     ["released_at", "timestamp with time zone"]
   ],
-  "primary_key": ["release_id", "base", "head_moves"],
+  "primary_key": ["release_id", "base", "head_generation"],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [
-      "the base and the state of the head a release of rules documents was given for (ADR-4767, migration",
-      "20270101235100_rules_release_scope); `head_moves` counts the head changes the hub had seen of the pull request"
+      "the base and the generation of the head a release of rules documents was given at (ADR-4767, migration",
+      "20270101235100_rules_release_scope); `head_generation` is the value of that column of hub.core_pull by then"
     ],
     "writer": [
       "a row is never changed or deleted; the same head released again after it came back is a row of its own (E-66)"

@@ -60,7 +60,8 @@
     ["merge_hold", "jsonb"],
     ["shown_merge_ready", "boolean"],
     ["shown_class", "text"],
-    ["github_id", "bigint"]
+    ["github_id", "bigint"],
+    ["head_generation", "integer"]
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -68,7 +69,8 @@
     ["contained_open_todos", "0"],
     ["record_agreed", "0"],
     ["record_differed", "0"],
-    ["shown_merge_ready", "false"]
+    ["shown_merge_ready", "false"],
+    ["head_generation", "0"]
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
@@ -99,6 +101,7 @@
     ["core_pull_changed", "O", ["row", "before", "insert", "update"], "core_pull_changed"],
     ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"],
     ["core_pull_merge_state", "A", ["row", "before", "insert", "update"], "core_pull_merge_state"],
+    ["core_pull_head_generation", "A", ["row", "before", "update"], "core_pull_head_generation"],
     ["core_pull_release_total", "A", ["row", "update"], "release_total_mark"],
     ["core_pull_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
     ["core_pull_release_total_new", "A", ["row", "insert"], "release_total_mark"]
@@ -116,11 +119,14 @@
       "what the hub's merge decision holds, and what the pages show of it: the hold, whether it is ready, the class",
       "(KONZEPT E-101, migration 20261231145500_core_pull_merge_state)",
       "GitHub's ID of the pull request, which the release of a task compares with the one its operation named",
-      "(ADR-1153, migration 20270101234500_merge_release_identity)"
+      "(ADR-1153, migration 20270101234500_merge_release_identity)",
+      "the number every new head raises, which a release of rules documents keeps and compares by key",
+      "(ADR-4767, migration 20270102060200_core_pull_head_generation)"
     ],
     "defaults": [
       "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns",
-      "not ready until the trigger core_pull_merge_state says so (migration 20261231145500_core_pull_merge_state)"
+      "not ready until the trigger core_pull_merge_state says so (migration 20261231145500_core_pull_merge_state)",
+      "the first head of a row, and the head every existing row has (migration 20270102060200_core_pull_head_generation)"
     ],
     "plaintext_allowed": [
       "closed list no_defect/defects/invalid",
@@ -141,6 +147,8 @@
       "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
       "and what the pages show of the hub's hold: set before every insert and update of the pull request, also in the",
       "replica role (KONZEPT E-101, migration 20261231145500_core_pull_merge_state; 4 = insert, 16 = update)",
+      "another head raises the number of the head in the same write, whoever writes it, an earlier hub too (ADR-4767,",
+      "migration 20270102060200_core_pull_head_generation)",
       "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }

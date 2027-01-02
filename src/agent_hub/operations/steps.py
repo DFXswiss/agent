@@ -92,6 +92,7 @@ def audit_step(
     record_notes: Mapping[str, str] | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
+    rules_release: Mapping[str, str] | None = None,
     review_ended: bool = False,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); for a registration that names a record `record` is the
@@ -100,6 +101,7 @@ def audit_step(
     (`agent_hub.operations.review_records.Decision.notes`); `task_todo`, the digest of an accepted to-do
     registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
     of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given;
+    `rules_release`, what an accepted `github.release_rules` did (`agent_hub.personacts.rulesops.kept`);
     `review_ended`, check H3b ended a review comment (`agent_hub.operations.reviews.ended`), in the detail only when
     true."""
     append_audit(
@@ -127,6 +129,7 @@ def audit_step(
                 **(record_notes or {}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
+                **(rules_release or {}),
                 **({"review_ended": True} if review_ended else {}),
             },
             on_behalf_of=on_behalf_of,

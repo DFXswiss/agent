@@ -116,15 +116,11 @@ RELEASES = f"""
 INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
 SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
   md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n;
-INSERT INTO hub.rules_release_scope (release_id, base, head_moves, org_id, released_at)
-SELECT r.id, 'develop', 0, r.org_id, r.released_at FROM hub.rules_release r;
-INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)
-SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 20 = 0 THEN %(number)s ELSE %(first)s + n END, %(now)s, 'head',
-  repeat('a', 40), repeat('b', 40), 'read' FROM generate_series(1, %(rows)s) n
+INSERT INTO hub.rules_release_scope (release_id, base, head_generation, org_id, released_at)
+SELECT r.id, 'develop', 0, r.org_id, r.released_at FROM hub.rules_release r
 """
-"""Releases of rules documents (ADR-4767) with what each counts for, and the pushes the hub saw: a tenth of the releases
-and a twentieth of the pushes of the measured pull request."""
-RELEASED_ROWS = ("hub.core_pull_facts", "hub.rules_release", "hub.rules_release_scope", "hub.core_pull_change")
+"""Releases of rules documents (ADR-4767) with what each counts for, a tenth of them of the measured pull request."""
+RELEASED_ROWS = ("hub.core_pull_facts", "hub.rules_release", "hub.rules_release_scope")
 SEEDED = (
     "hub.core_pull",
     "hub.gh_pull",

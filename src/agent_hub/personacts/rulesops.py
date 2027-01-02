@@ -13,8 +13,17 @@ repository in the organizations the person belongs to; when several list it, the
 and is refused (`several_orgs`).
 
 The answer (`ANSWER`) is the stored release, or `{"error": "params_invalid", "reason": ...}` with a reason of
-`rules.release`. A repeated registration answers the release as it is kept and writes nothing, also once the hub no
-longer coordinates the repository; when none is kept, the first one was refused: `first_refused`.
+`rules.release`.
+
+**A repeated registration** answers exactly what this operation did, a release or its refusal, and writes nothing. As
+for the work of a to-do operation (`agent_hub.records.operations.refused`), the operation's own audit row
+`operation.accepted` keeps it: `RELEASED_AT`, or `REFUSED` with the reason (`kept`). The release is done before that row
+is written and both commit together, so a repetition reads it by the operation's ID (`register.REPLAY_AUDIT`), also
+after a restart of the hub, whatever became of the pull request since and whatever another operation released. The row
+keeps the digest of the clear field as well (`FIELD`, `fingerprint`): a repetition that names another pull request or
+head is `409 id_conflict`, never an answer about what was not released. A row without them is one of a hub before they
+were kept: `first_refused`, since nothing says what that operation did, and a release of that time counts for nothing
+anyway (`rulesrelease`); a new operation gives it again.
 
 **Locks.** `rules.release` holds the person's row and account before the audit lock, and a registration takes the audit
 lock early: `hold` takes the two before it.
@@ -22,6 +31,8 @@ lock early: `hold` takes the two before it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Annotated, Any, LiteralString
 from uuid import UUID
@@ -38,7 +49,7 @@ from agent_hub.requests import store as device_requests
 Connection = psycopg.Connection[Any]
 TYPE = "github.release_rules"
 FIELD = "rules_release"
-"""The field of the registration."""
+"""The field of the registration, and of its digest in the audit row `operation.accepted` (`fingerprint`)."""
 ANSWER = "rules_release"
 """The field of the hub's answer to an accepted registration."""
 RELEASED = "rules.released"
@@ -53,15 +64,11 @@ _ORGS: LiteralString = (
 )
 """The organizations of the person that list the repository: their memberships by `org_member_principal`, and in each
 the repository by its unique name."""
-_KEPT: LiteralString = (
-    "SELECT COALESCE(s.released_at, k.released_at) AS at FROM hub.org_member m"
-    " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = %s"
-    " JOIN hub.rules_release k ON k.repo_id = r.id AND k.number = %s AND k.head_sha = %s"
-    " AND k.person_id = m.principal_id LEFT JOIN hub.rules_release_scope s ON s.release_id = k.id"
-    " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY at DESC LIMIT 1"
-)
-"""The newest kept release of the person for exactly this head, whether the hub still coordinates the repository or not:
-a release it accepted stays accepted when the repository is only shown in the overview later."""
+RELEASED_AT, REFUSED = "rules_released_at", "rules_release_refused"
+"""The fields of the audit row `operation.accepted` that keep what the operation did: when the release it answered was
+given, or the reason it was refused with; never both."""
+Released = tuple[dict[str, Any], dict[str, UUID] | None]
+"""What `order` did: the field `ANSWER`, and what the signal `RELEASED` names, None for a refused release."""
 
 
 class RulesRelease(Strict):
@@ -99,11 +106,10 @@ def _refused(reason: object) -> dict[str, Any]:
     return {"error": "params_invalid", "reason": str(reason)}
 
 
-def order(
-    connection: Connection, person: UUID, request: RulesRelease, *, session: UUID, now: datetime
-) -> tuple[dict[str, Any], dict[str, UUID] | None]:
+def order(connection: Connection, person: UUID, request: RulesRelease, *, session: UUID, now: datetime) -> Released:
     """Store the release of an accepted `github.release_rules`: its answer, and what the signal `RELEASED` names after
-    the commit, None for a refused one (module docstring)."""
+    the commit, None for a refused one (module docstring). Called before the operation's audit row, which keeps the
+    outcome (`kept`)."""
     repo = request.repo.lower()
     orgs = [row[0] for row in connection.execute(_ORGS, (repo, person)).fetchall()]
     if len(orgs) != 1:
@@ -127,16 +133,33 @@ def order(
     return answer["release"], {"repo": repo_id, "org": orgs[0]}
 
 
-def again(
-    connection: Connection, operation_type: str, request: RulesRelease | None, session: UUID, *, accepted: bool
-) -> dict[str, Any]:
-    """The field of the answer of a repeated registration (module docstring), empty for every other type and for one the
-    hub did not accept."""
-    if operation_type != TYPE or not accepted or request is None:
+def fingerprint(request: RulesRelease) -> str:
+    """The digest of the clear field: SHA-256 of its fields, keys sorted, compact JSON, as of a to-do operation's
+    (`agent_hub.records.operations.fingerprint`)."""
+    text = json.dumps(request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def kept(request: RulesRelease | None, released: Released | None) -> dict[str, str]:
+    """What the operation's audit row keeps of `order` for a repetition (module docstring); empty without one."""
+    if request is None or released is None:
         return {}
-    owner = connection.execute(_OWNER, (session,)).fetchone()
-    person = None if owner is None else owner[0]
-    row = connection.execute(_KEPT, (request.repo.lower(), request.number, request.head_sha, person)).fetchone()
-    if row is None:
-        return {ANSWER: _refused("first_refused")}
-    return {ANSWER: rules.answer(request.number, request.head_sha, row[0])["release"]}
+    answer, _stored = released
+    done = {REFUSED: answer["reason"]} if "error" in answer else {RELEASED_AT: answer["released_at"]}
+    return {FIELD: fingerprint(request), **done}
+
+
+def again(
+    operation_type: str, request: RulesRelease | None, outcome: tuple[str | None, ...], *, accepted: bool
+) -> dict[str, Any]:
+    """The field of the answer of a repeated registration from what its own audit row keeps (`outcome`: `FIELD`,
+    `RELEASED_AT` and `REFUSED`, module docstring), empty for every other type and for one the hub did not accept;
+    `409 id_conflict` when it names another pull request or head than the first one, or none."""
+    if operation_type != TYPE or not accepted:
+        return {}
+    digest, released_at, refused = outcome
+    if request is None or digest not in (None, fingerprint(request)):
+        raise HubError("id_conflict")  # an accepted registration named its field: this names another or none
+    if released_at is None:
+        return {ANSWER: _refused(refused or "first_refused")}
+    return {ANSWER: {"number": request.number, "head_sha": request.head_sha, "released_at": released_at}}

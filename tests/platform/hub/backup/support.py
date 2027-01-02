@@ -1591,8 +1591,8 @@ class Estate:
                 (rules_release, org, core_repo, writer.id, now, new_id(), new_id(), now),
             ),
             (
-                # the base and the state of the head it was given for (20270101235100_rules_release_scope)
-                "INSERT INTO hub.rules_release_scope (release_id, org_id, base, head_moves, released_at)"
+                # the base and the generation of the head it was given at (20270101235100_rules_release_scope)
+                "INSERT INTO hub.rules_release_scope (release_id, org_id, base, head_generation, released_at)"
                 " VALUES (%s, %s, 'develop', 2, %s)",
                 (rules_release, org, now),
             ),
