@@ -1934,7 +1934,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 - ID: E-109
   - Ref: [E-109](../KONZEPT.md#e-109)
-  - Rule (short): A subscription login runs in an ordinary work VM of a runner device, never on the hub host, with no kind of VM, proxy or bound of its own; a check for humans opens its native screen to the person, and the VM is deleted after the login.
+  - Rule (short): A subscription login runs in an ordinary work VM of a runner device, never on the hub host, with no kind of VM and no proxy of its own; a check for humans opens its native screen to the person, and the VM is deleted after the login.
+    It takes its room from the existing pool and queue of the work VMs, so logins have no capacity bound of their own (memory, how many run at the same time, a pool or a queue); a limit on how often the platform repeats its own login after failures is no such bound.
   - Status: teils
   - Where: [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a: `agent_hub.requests.purposes`, `agent_hub.requests.store`, `agent_runner.login.sandbox`, `agent_runner.workvm.manager` (`obtain_login`), `agent_runner.quota.own_logins`
 

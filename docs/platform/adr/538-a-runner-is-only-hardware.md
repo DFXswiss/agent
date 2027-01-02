@@ -317,7 +317,8 @@ The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login
   The login waits in the queue of its device (`WorkVms.queue`) under the same admission as every start, in the order of the waiting starts there.
   On a runner connected to the hub the starts of sessions wait at the hub, not in that queue, so a login can take room that frees before a session's start that waits longer.
   It waits at most until the rest of its request is as long as the wait for a sign-in mail; then the link goes to the person instead, and room that frees later goes to another start.
-  No second bound exists.
+  Logins take their room from the existing pool and queue of the work VMs, so they have no capacity bound of their own: no limit of their memory, no limit of how many run at the same time, and no pool or queue of their own.
+  A limit on how often the platform repeats its own login after failures is no such bound.
   This wait is by design, so it raises no alert `workvm_start_wait` and never makes the doctor's queue check fail.
 - **What differs from a session's work VM.**
   Only the owner of the row: a login has no session, task or organization, so no credit is checked and nothing is billed, and the hub's tickets, which belong to a task, do not cover it.

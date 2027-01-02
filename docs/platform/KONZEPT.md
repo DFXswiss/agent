@@ -5033,7 +5033,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Never on the hub host.**
      No login runs at the central executor, neither in a container nor in a VM of its host; the login takes its work VM from the existing pool of devices and waits in their queue.
   3. **Nothing of its own.**
-     A login has no proxy, no list of destinations and no bound of its own.
+     A login has no proxy and no list of destinations of its own.
+     It takes its room from the existing pool and queue of the work VMs, so it has no capacity bound of its own: no limit of the memory of logins, no limit of how many run at the same time, and no pool or queue of their own.
+     A limit on how often the platform repeats its own login after failures is no such bound.
   4. **A check for humans** opens the native screen of that work VM to the person; the platform never answers it, hides no automation and fakes no browser.
   5. **Secrets.**
      Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login.
