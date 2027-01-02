@@ -101,8 +101,8 @@ GAPS = ("first", "lt5m", "5m_60m", "gt60m")
 LIFETIMES = ("none", "5m", "1h", "mixed")
 """The values of `cache_ttl` of a `usage` record."""
 CACHE_COUNTS = ("cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
-"""The token counters of a row of `cache` (`cache_row`); the last two are absent from a record whose answer did not split
-its cache writes."""
+"""The token counters of a row of `cache` (`cache_row`); the last two are absent from a record whose answer did not
+split its cache writes."""
 COST_BASIS = {"platform": "provider", "api_key": "list_price", "subscription": "subscription_equivalent"}
 OUTSIDE_COUNTER = "provider_outside_allowlist"
 ATTRIBUTE = "model_context_memory"

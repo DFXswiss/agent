@@ -1,7 +1,7 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
 `<area>/device_state.py:SECTION`): `{api: 11, shared, duplicates, outcomes, addresses, usage_unknown,
-usage_parts, usage_cache, primary_renewal}`. `api` tells the runner that this hub accepts `quota.subscription_id` and the subscription endpoints
-of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
+usage_parts, usage_cache, primary_renewal}`. `api` tells the runner that this hub accepts `quota.subscription_id` and
+the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
 hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
 (6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items

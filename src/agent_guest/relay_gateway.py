@@ -35,8 +35,9 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    the first program's gateway gives itself. A request the provider refused as too long is ``guest.error
    context_overflow``, and the first accepted one with tools after it carries ``context_answered``, as the first
    program's (``gateway`` module docstring; ``_journal``). One the provider accepted carries the prompt cache
-   measurement of the first program's gateway (its step 8; ``_measured``). Known gap, issue #1398: the relay form of the relay-only
-   program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
+   measurement of the first program's gateway (its step 8; ``_measured``). Known gap, issue #1398: the relay form of the
+   relay-only program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage
+   either.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """

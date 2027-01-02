@@ -145,7 +145,7 @@ ROW = {
     "cache_write_5m_tokens": 3,
     "cache_write_1h_tokens": 0,
 }
-BROKEN = [
+BROKEN: list[dict[str, Any]] = [
     {**ROW, "gap": "soon"},
     {**ROW, "cache_ttl": "2h"},
     {**ROW, "subscription_changed": "no"},
@@ -155,11 +155,10 @@ BROKEN = [
     {**ROW, "requests": True},
     {**ROW, "cache_write_1h_tokens": "0"},
     {key: value for key, value in ROW.items() if key != "cache_read_tokens"},
-    "row",
 ]
 
 
-@pytest.mark.parametrize("rows", [None, {}, *([row] for row in BROKEN)])
+@pytest.mark.parametrize("rows", [None, {}, ["row"], *([row] for row in BROKEN)])
 def test_a_session_answer_of_another_form_is_response_invalid(
     tool: Tool, hub: HubFake, account: User, rows: Any
 ) -> None:
@@ -186,7 +185,7 @@ def test_an_answer_of_another_session_is_response_invalid(tool: Tool, hub: HubFa
         {"rows": None},
         {"rows": [ROW]},  # a row of an organization names its model
         {"rows": [{"model_id": 5, **ROW}]},
-        *({"rows": [{"model_id": "m", **row}]} for row in BROKEN[:-1]),
+        *({"rows": [{"model_id": "m", **row}]} for row in BROKEN),
     ],
 )
 def test_an_organization_answer_of_another_form_is_response_invalid(

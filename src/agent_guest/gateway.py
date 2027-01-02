@@ -232,8 +232,8 @@ CACHE_WRITES = (
     ("cache_write_5m_tokens", "ephemeral_5m_input_tokens"),
     ("cache_write_1h_tokens", "ephemeral_1h_input_tokens"),
 )
-"""The fields of a ``usage`` record for the cache writes of each lifetime, and the names the provider's answer gives them
-in ``usage.cache_creation``."""
+"""The fields of a ``usage`` record for the cache writes of each lifetime, and the names the provider's answer gives
+them in ``usage.cache_creation``."""
 FIRST = "first"
 """The ``gap`` of a session's first accepted request since this process started (``Gateway.measured``)."""
 
@@ -532,8 +532,9 @@ class UsageMeter:
             if value is not None:
                 self.tokens[name] = value
         created = usage.get("cache_creation")
-        for _field, name in CACHE_WRITES if isinstance(created, dict) else ():
-            value = _count(created.get(name))
+        split: dict[str, Any] = created if isinstance(created, dict) else {}
+        for _field, name in CACHE_WRITES:
+            value = _count(split.get(name))
             if value is not None:
                 self.tokens[name] = value
         details = usage.get("output_tokens_details")
