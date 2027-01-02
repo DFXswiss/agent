@@ -105,6 +105,16 @@ def test_a_statement_the_server_lost_is_prepared_anew(connection: psycopg.Connec
     assert read(connection) == 2
 
 
+def test_a_connection_set_up_again_starts_without_them(connection: psycopg.Connection[Any]) -> None:
+    """Red before: the new record used the names of the old one, which the server still had."""
+    assert read(connection) == 2
+    connection.commit()
+    pool_module.configure(connection)
+    assert prepared(connection) == set()
+    assert read(connection) == 2
+    assert prepared(connection) == {"SELECT $1::int + 1"}
+
+
 def test_a_changed_object_drops_them(migrated_db: HubDatabase) -> None:
     with psycopg.connect(migrated_db.owner_url) as owner:
         pool_module.configure(owner)
