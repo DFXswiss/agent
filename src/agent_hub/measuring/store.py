@@ -474,7 +474,7 @@ def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
 
 
 LeftOut = Mapping[str, Sequence[str]]
-"""The rows a pull request does not hold although a run of it has a result for them, by the name of their list."""
+"""The rows a pull request does not hold although a run of it has a new line for them, by the name of their list."""
 
 
 def published(
@@ -517,13 +517,24 @@ def refreshed(
     """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
     it the pull request stays the hub's own (`agent_hub.prflow.measured`). `follows` is the head of the branch it
     follows and `base` the head of develop it is written on; `text`, what the pull request has to say of exactly this
-    commit, is open until `told`, and `left_out` are the rows this commit does not hold (`published`). False, and
-    nothing kept, when the run no longer has `follows` as its commit: another pass kept one meanwhile, and the branch
-    may be there already."""
+    commit, is open until `told`, and `left_out` are the rows this commit does not hold (`published`), which count from
+    `on_branch` on. False, and nothing kept, when the run no longer has `follows` as its commit: another pass kept one
+    meanwhile, and the branch may be there already."""
     done = connection.execute(
         "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s,"
-        " text_again_at = NULL, left_out = %s WHERE id = %s AND state = 'done' AND commit_sha = %s",
+        " text_again_at = NULL, left_next = %s WHERE id = %s AND state = 'done' AND commit_sha = %s",
         (commit_sha, follows, base, commit_sha, text, _kept(left_out), run_id, follows),
+    )
+    return done.rowcount == 1
+
+
+def on_branch(connection: Connection, run_id: UUID, commit_sha: str) -> bool:
+    """GitHub moved the branch to this commit, so the rows `refreshed` kept with it are now those the pull request does
+    not hold. False when nothing changed: a pass before did it already, or the run has a newer commit by now."""
+    done = connection.execute(
+        "UPDATE hub.measuring_run SET left_out = left_next, left_next = NULL"
+        " WHERE id = %s AND commit_sha = %s AND left_next IS NOT NULL",
+        (run_id, commit_sha),
     )
     return done.rowcount == 1
 

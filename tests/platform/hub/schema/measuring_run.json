@@ -26,7 +26,8 @@
     ["stands_why", "text"],
     ["stands_failed", "text"],
     ["stands_failed_at", "timestamp with time zone"],
-    ["left_out", "jsonb"]
+    ["left_out", "jsonb"],
+    ["left_next", "jsonb"]
   ],
   "indexes": [
     "(repo_id) WHERE (ended_at IS NULL)",
@@ -52,7 +53,8 @@
       "`text_again_at`, when that text goes out once more, since 20261231074000_measuring_text_again,",
       "`stands_since`, `stands_at` and `stands_why` since 20261231083319_measuring_standstill, and `stands_failed`, the",
       "kind of an error as a code, and `stands_failed_at` since 20270101113000_measuring_standstill_repairs,",
-      "`left_out`, the names of rows of the two lists by their list, since 20270102033500_measuring_left_out"
+      "`left_out` and `left_next`, the names of rows of the two lists by their list, since",
+      "20270102033500_measuring_left_out"
     ],
     "writer": [
       "a run moves from state to state and is never deleted (E-66)"

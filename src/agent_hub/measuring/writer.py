@@ -105,7 +105,7 @@ class Proposal:
     there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
     says by the name of a list what its rows are ignored until on develop, and which rows left it, as the hub read it
     last. `ended` is the end of the run by the hub's own clock, the same in every pass, so a repeated one writes the
-    same files."""
+    same files. `moved` is that of `Repository.finish`, for a new commit that `refreshes`."""
 
     message: str
     text: Text
@@ -114,6 +114,7 @@ class Proposal:
     ended: datetime
     refreshes: int | None = None
     ignored: Mapping[str, Ignored] = field(default_factory=dict)
+    moved: Callable[[str], None] | None = None
 
 
 def _verified(commit: Mapping[str, Any]) -> bool:
@@ -182,7 +183,7 @@ class Repository:
         title, body = proposal.text(outcome)
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
-            self.finish(proposal.refreshes, commit, title, body)
+            self.finish(proposal.refreshes, commit, title, body, moved=proposal.moved)
             return Written(commit, proposal.refreshes, body)
         said = {"title": title, "body": body}
         if standing.number is not None:
@@ -191,13 +192,18 @@ class Repository:
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
         return Written(commit, int(opened["number"]), body)
 
-    def finish(self, number: int, commit: str, title: str, body: str) -> None:
+    def finish(
+        self, number: int, commit: str, title: str, body: str, *, moved: Callable[[str], None] | None = None
+    ) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
         write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
         the head or the branch is gone, so no text is ever written for another head, and nothing is read for it. The
-        provider looks at the hub's record before each step and refuses it when no such refresh is pending."""
+        provider looks at the hub's record before each step and refuses it when no such refresh is pending. `moved`
+        takes the commit between the two steps, when GitHub confirmed that the branch is there."""
         self.client.recover(commit, number)
         self._move(commit)
+        if moved is not None:
+            moved(commit)
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
     def _carried(

@@ -151,7 +151,8 @@ def test_the_hub_keeps_the_commit_its_client_checked(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> None:
-    """Whether the branch is at the kept commit already or not."""
+    """Whether the branch is at the kept commit already or not. `moved` hears of it between the two writes."""
+    heard: list[tuple[str, list[str]]] = []
     github = GitHub(FILES)
     first = write(github, A).commit
     github.develop({**FILES, TESTS: HEAD + "a,pass by hand\nb,pass\n"})
@@ -160,7 +161,10 @@ def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> Non
     assert github.own is not None
     assert (github.refs[BRANCH] == github.own, github.own == first) == (moved, False)
     github.asked.clear()
-    github.repository("org", CORE).finish(7, github.own, "a title", github.text)
+    github.repository("org", CORE).finish(
+        7, github.own, "a title", github.text, moved=lambda commit: heard.append((commit, list(github.asked)))
+    )
+    assert heard == [(github.own, [f"PATCH git/refs/heads/{BRANCH}"])]
     assert github.asked == [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"]
     assert (github.refs[BRANCH], github.pulls[0]["body"]) == (github.own, "newer: ['a']")
 
@@ -169,9 +173,10 @@ def test_a_refresh_is_not_finished_onto_a_commit_of_somebody_else() -> None:
     github = GitHub(FILES)
     own = write(github, A).commit
     github.refs[BRANCH] = other = github._commit(FILES, (own,), "somebody")
+    heard: list[str] = []
     with pytest.raises(writer.NotWritten) as raised:
-        github.repository("org", CORE).finish(7, own, "a title", "another text")
-    assert (raised.value.code, github.refs[BRANCH]) == ("branch_http_422", other)
+        github.repository("org", CORE).finish(7, own, "a title", "another text", moved=heard.append)
+    assert (raised.value.code, github.refs[BRANCH], heard) == ("branch_http_422", other, [])
     assert github.pulls[0]["body"] == "newer: []"
 
 

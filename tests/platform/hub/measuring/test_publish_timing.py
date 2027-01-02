@@ -1,6 +1,6 @@
 """ADR-1191 section 6 for the statements that read the rows of the measuring runs (ADR-2852): the changed lines of a
-pull request (`publish._CHANGES`), what open pull requests hold (`publish._CARRIED`, `publish._LEFT_OUT`) and the rows
-that had renewals (`renewal._TRIED`).
+pull request (`publish._CHANGES`, `publish._PUSHED_OUT`), what open pull requests hold (`publish._CARRIED`,
+`publish._LEFT_OUT`) and the rows that had renewals (`renewal._TRIED`).
 
 The volume: one repository with `ROWS` rows in its two lists, more than any has, the runs of `NIGHTS` nights with all of
 them, and `RENEWALS` runs of `RENEWED` rows each since the last night. The pull request holds the newest `HELD` nights
@@ -16,6 +16,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.dfx_app.pending import SERVES
 from agent_hub.dfx_app.results import BASE, BRANCH
 from agent_hub.measuring import publish, renewal
 from tests.platform.hub import statement_budget
@@ -110,13 +111,22 @@ def test_the_rows_of_the_runs_are_read_at_volume(scene: Scene, migrated_db: HubD
         lines = connection.execute(publish._CHANGES, asked).fetchall()
         measured("measuring.changes", time.perf_counter() - started, f"{of_pull} lines")
         assert len(lines) == of_pull
+    # as if two whole runs within `SERVES` no longer counted, which takes `RUNS` newer ones in that time: so none counts
+    since = NOW - SERVES
+    beyond = (ORG, scene.repo, 7, run.id, since, 0, since)
+    for _ in range(CALLS):
+        started = time.perf_counter()
+        pushed_out = connection.execute(publish._PUSHED_OUT, beyond).fetchall()
+        measured("measuring.changes", time.perf_counter() - started, f"_PUSHED_OUT, {2 * ROWS} lines")
+        assert len(pushed_out) == ROWS
+    assert publish._pushed_out(connection, run, 7, NOW) == set()
     found, taken, _known = publish.changes(connection, run, 7)
     assert (sum(map(len, found.values())), len(taken)) == (ROWS, RENEWALS * RENEWED)
 
     entries = [(TIME, f"GET /v1/volume/{k}") for k in range(1, ENDPOINTS + 1)]
     entries += [(TEST, f"hub/volume {k}") for k in range(ENDPOINTS + 1, ROWS + 1)]
     names, rows = (list(column) for column in zip(*entries, strict=True))
-    since, merged = NOW - timedelta(hours=72), NOW - renewal.TAKEN_OVER
+    merged = NOW - renewal.TAKEN_OVER
     wanted = (since, names, rows, scene.repo, BASE, ORG, scene.repo, merged, merged)
     for _ in range(CALLS):
         started = time.perf_counter()

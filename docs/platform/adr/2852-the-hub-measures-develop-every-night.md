@@ -108,6 +108,7 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): th
    What the VM found is the duration it reported, which a script may have rounded by less than 1 ms in the line.
    Without a reported duration it is the verdict, and a value of production a row takes back (point 18) is always one over the maximum, also when the VM reported the same duration.
    The text counts a response time by that maximum as well, and not by the one the VM saw; it judges the row from before the run by the same one.
+   Its totals, also that of the rows of earlier runs, count only the rows the commit holds; one that is newer on develop is in none of them and is named apart.
    The header of a list is no row and never the line of one, also not for a test run named like its first column.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
@@ -346,6 +347,8 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the run of an open window is still to start, while its fresh result stands in an open pull request of a run or in one merged within the last hour, and while an open pull request is named as its repair.
   A pull request of a run stands for a row only when its newest commit holds the row's new line (amendment of 2027-01-02, [#5619](https://github.com/DFXswiss/agent/pull/5619)).
   The hub keeps with the run which rows that commit does not hold (`measuring_run.left_out`), so such a row gets its next run and is not named as waiting for the merge.
+  Among them are the rows only an earlier run has that no longer counts for the pull request (point 7).
+  When the hub writes the commit anew, these rows of the new commit count from the moment GitHub moved the branch to it; until then those of the commit before do.
 - A row is left to the coming night only when it ends at least 36 hours after the window opens: the last limit of a run, 24 hours, within which its results are entered however slow the devices are, and 12 hours for the merge.
   So at the default no row is left to a night that has not begun; that needs a lead time above 36 hours.
 - From 04:45 on the night takes over from a renewal that still runs: it ends that run and measures its rows with all the others, once its own run can start, and the run it ended counts as no try of its rows.

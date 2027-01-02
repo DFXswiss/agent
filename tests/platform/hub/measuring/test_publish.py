@@ -463,6 +463,30 @@ def test_new_columns_on_develop_make_no_row_newer(scene: Scene, end: str) -> Non
     }
     body = scene.body()
     assert {"**Newer on develop: 2**", "| `GET /c` |", "| `green` |", "- Not finished: 0"} <= set(body)
+    # only what the commit holds counts
+    assert {"- Test runs: 0 green, 1 red", "- Endpoints and pages: 2 within their maximum, 0 over it"} <= set(body)
+
+
+@pytest.mark.parametrize("open_rows", [[], ["red"]])
+def test_a_row_that_is_newer_on_develop_counts_in_no_total(scene: Scene, open_rows: list[str]) -> None:
+    """Neither one of this run nor one of an earlier run of the pull request; a row this run did not finish is named as
+    such all the same."""
+    scene.run(result("red", "fail", "pass"), result("open", "pass", "pass"))
+    assert scene.publish() == 1
+    tests = [ran("red", NEWER, "pass"), ran("green", NEWER, "pass"), ran("open", OLD, "pass"), ""]
+    scene.github.develop({**files(), TESTS: RUNS + "\n".join(tests)})
+    run = scene.run(result("green", "pass", "fail"), duration("GET /a", "10.0", "11.0", "pass"), open_rows=open_rows)
+    assert scene.publish() == 1
+    assert {
+        "- Test runs: 0 green, 0 red",
+        "- Endpoints and pages: 1 within their maximum, 0 over it",
+        "- Rows of earlier runs in this pull request that this run did not renew: 1",
+        "**Newer on develop: 2**",
+        "| `green` |",
+        "| `red` |",
+        "**Not finished: 1**" if open_rows else "- Not finished: 0",
+    } <= set(scene.body())
+    assert scene.left(run) == {TEST: ["green", "red"]}
 
 
 @pytest.mark.parametrize("open_rows", [[], ["red"]])
@@ -921,6 +945,29 @@ def test_the_refresh_keeps_the_rows_of_the_earlier_runs(scene: Scene) -> None:
     assert scene.publish() == 0
     assert ran("green", AT, "pass") in scene.github.branch().files[TESTS]
     assert scene.state(run)[3] == scene.github.refs[BRANCH]
+
+
+def test_a_pull_request_does_not_stand_for_a_row_of_a_run_that_no_longer_counts(scene: Scene) -> None:
+    """Six runs by hand or of a night, with a row only the first one has: the commit of the sixth does not hold it, nor
+    does the one a refresh writes."""
+    only, every = (TEST, "green"), (TEST, "open")
+    run = scene.run(result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    for _again in range(publish.RUNS):
+        assert scene.carried(only) == {only: 7}
+        assert scene.left(run) == {}
+        run = scene.run(result("open", "pass", "pass"))
+        assert scene.publish() == 1
+    scene.renewed()
+    scene.pull()
+    for _refreshed in range(2):
+        assert ran("green", AT, "pass") not in scene.github.branch().files[TESTS]
+        assert scene.left(run) == {TEST: ["green"]}
+        assert scene.carried(only, every) == {every: 7}
+        assert scene.publish() == 0
+    assert scene.github.branch().parents[1] == scene.github.refs["develop"]
+    scene.connection.execute("UPDATE hub.measuring_run SET left_out = NULL")
+    assert scene.carried(only, every) == {only: 7, every: 7}  # its result is new enough, so only the run says it
 
 
 def test_runs_of_a_few_rows_push_no_row_of_a_whole_run_out(scene: Scene) -> None:
@@ -1728,13 +1775,16 @@ def test_a_line_keeps_an_ignore_only_while_the_hub_knows_the_list_it_writes_to(s
     )
 
 
-def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: Scene) -> None:
-    """A line the list refused is in no pull request, whichever run of it measured the row, and a refresh says it anew
-    for its own commit."""
-    header = f"{MAXIMA}\n"
-    good, other = took("GET /a", OLD, "50.0") + ",500,", took("GET /b", OLD, "50.0") + ",500,"
-    scene.github.develop({**files(red="pass"), TIMES: f"{header}{good}\n{other}\n"})
-    rows = [(TIME, "GET /a"), (TIME, "GET /b"), (TEST, "red")]
+def maxima(scene: Scene, maximum: str) -> None:
+    """Somebody gives both endpoints of develop's list this maximum in milliseconds."""
+    held = [took(name, OLD, "50.0") + f",{maximum}," for name in ("GET /a", "GET /b")]
+    scene.github.develop({**files(red="pass"), TIMES: "\n".join([MAXIMA, *held, ""])})
+
+
+def refused_line(scene: Scene) -> UUID:
+    """A published run: develop's list refuses its line for `GET /a` at a maximum of 500 ms and takes that for `GET /b`;
+    at 10 ms it is the other way round."""
+    maxima(scene, "500")
     lines = {
         name: (took(name, OLD, "50.0") + own, took(name, AT, "20.0") + own)
         for name, own in (("GET /a", ",10,"), ("GET /b", ",500,"))
@@ -1745,6 +1795,14 @@ def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: 
         result("red", "pass", "pass"),
     )
     assert scene.publish() == 1
+    return run
+
+
+def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: Scene) -> None:
+    """A line the list refused is in no pull request, whichever run of it measured the row, and a refresh says it anew
+    for its own commit."""
+    run = refused_line(scene)
+    rows = [(TIME, "GET /a"), (TIME, "GET /b"), (TEST, "red")]
     assert scene.left(run) == {TIME: ["GET /a"]}
     assert scene.carried(*rows) == {(TIME, "GET /b"): 7, (TEST, "red"): 7}
     # a later run of the pull request keeps the rows of the earlier one, and its commit does not hold that one either
@@ -1752,9 +1810,7 @@ def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: 
     assert scene.publish() == 1
     assert scene.left(later) == {TIME: ["GET /a"]}
     assert scene.carried(*rows) == {(TIME, "GET /b"): 7, (TEST, "red"): 7}
-    # somebody lowers the maxima and renews a row, which puts the pull request into conflict
-    lowered = [took("GET /a", OLD, "50.0") + ",10,", took("GET /b", OLD, "50.0") + ",10,"]
-    scene.github.develop({**files(red="pass"), TIMES: header + "\n".join([*lowered, ""])})
+    maxima(scene, "10")  # which puts the pull request into conflict
     scene.pull()
     scene.now += publish.AGAIN
     assert scene.publish() == 0
@@ -1763,6 +1819,36 @@ def test_a_pull_request_stands_only_for_the_rows_its_newest_commit_holds(scene: 
     # an earlier version of the hub kept nothing of it
     scene.connection.execute("UPDATE hub.measuring_run SET left_out = NULL")
     assert set(scene.carried(*rows)) == set(rows)
+
+
+@pytest.mark.parametrize("step", [MOVE, "PATCH pulls/7"])
+def test_the_rows_of_a_new_commit_count_once_the_branch_moved_to_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """While GitHub did not move the branch, the pull request holds the rows of the commit before; a later pass that
+    moves it makes those of the new one count, and the rows that need a person are stored in the same transaction. The
+    text has no part in it."""
+    run = refused_line(scene)
+    stored: list[UUID] = []
+    monkeypatch.setattr("agent_hub.measuring.renewal.keep", lambda _db, org, _now, **_named: stored.append(org))
+    rows = [(TIME, "GET /a"), (TIME, "GET /b"), (TEST, "red")]
+    before = {TIME: ["GET /a"]}, {(TIME, "GET /b"): 7, (TEST, "red"): 7}
+    after = {TIME: ["GET /b"]}, {(TIME, "GET /a"): 7, (TEST, "red"): 7}
+    maxima(scene, "10")
+    scene.pull()
+    scene.github.refused[step] = 502
+    first = scene.github.refs[BRANCH]
+    assert scene.publish() == 0
+    assert (scene.github.refs[BRANCH] == first) == (step == MOVE)
+    assert (scene.left(run), scene.carried(*rows)) == (before if step == MOVE else after)
+    assert stored == ([] if step == MOVE else [ORG])
+    for _again in range(2):  # the retry, and the send of the text once more
+        scene.now += publish.AGAIN
+        assert scene.publish() == 0
+        assert scene.github.refs[BRANCH] == scene.state(run)[3] != first
+        assert (scene.left(run), scene.carried(*rows)) == after
+        assert stored == [ORG]
+    assert scene.text(run) == (None, None)
 
 
 def readers(path: str, found: dict[str, str]) -> lists.Row:
@@ -2098,9 +2184,19 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
     newest, commits = found[0][0], ["a" * 40, *(f"{number:040x}" for number in range(10))]
     for follows, commit in pairwise(commits):
         started = time.perf_counter()
-        kept = store.refreshed(scene.connection, newest, commit, "a text", follows=follows, base="c" * 40)
+        kept = store.refreshed(
+            scene.connection, newest, commit, "a text", follows=follows, base="c" * 40, left_out={TEST: [commit]}
+        )
         measured("measuring.refreshed", time.perf_counter() - started, "6,000 runs")
         assert kept
+        assert not store.on_branch(scene.connection, newest, follows)  # the run has a newer commit
+        assert scene.left(newest) != {TEST: [commit]}
+        started = time.perf_counter()
+        moved = store.on_branch(scene.connection, newest, commit)
+        measured("measuring.refreshed", time.perf_counter() - started, "on_branch, 6,000 runs")
+        assert moved
+        assert scene.left(newest) == {TEST: [commit]}
+        assert not store.on_branch(scene.connection, newest, commit)  # a pass before did it
     assert not store.refreshed(scene.connection, newest, "d" * 40, "a text", follows="a" * 40, base="c" * 40)
     due = NOW + publish.AGAIN
     for number in range(10):
