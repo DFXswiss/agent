@@ -3033,9 +3033,15 @@ merge") and its conflict watch wait for nothing.
 The place of that link stays the creator's: the creator's `created` row takes it over in the same transaction, from
 whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
 its own.
-A link of the creator the hub refused while the adoption of another task held the place is sent once more after that
-row, whichever of the two answers the device stores first (`contexts.involvement._registered`,
-`contexts.prlinks._refused`).
+A link of the creator that comes before that row is answered `404 not_found` while the adoption holds the place, which
+every runner asks again, and takes the link over itself where the row is there already.
+The runner also keeps a link due that a hub answered `id_conflict` before it took the row
+(`contexts.prlinks.register`), and the row makes the link due at once (`contexts.involvement._registered`).
+A session that adopted the pull request first and turns out to have opened it gets its own link sealed as created in the
+transaction of that row.
+A runner sends every link of a creation that was refused before this change once more (runner migration
+`20270102023000_creation_links_again`).
+Every order with every pair of versions: [PR-LINK-CREATOR](../../../contracts/changes/PR-LINK-CREATOR.md).
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).

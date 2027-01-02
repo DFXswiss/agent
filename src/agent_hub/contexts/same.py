@@ -142,7 +142,8 @@ def serialize(connection: Connection, wg_id: UUID) -> None:
 
 
 _HOLD_ROWS = (
-    "SELECT l.task_id FROM hub.pr_link l JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
+    "SELECT l.task_id, l.session_id, l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
     ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR NO KEY UPDATE OF l'
 )
@@ -151,8 +152,9 @@ _HOLD_ROWS = (
 def hold_rows(connection: Connection, links: Iterable[tuple[UUID, int, str]]) -> psycopg.Cursor[Any]:
     """Lock the rows of `links` for a writer of their outcome, before the audit lock (module docstring, "Lock order",
     step 2): the lock its update takes, which leaves the key share of a watch report free
-    (`agent_hub.contexts.watch._lock`). The cursor names their tasks as they are under the lock; in a pipeline nobody
-    has to read it, so it costs no wait of its own."""
+    (`agent_hub.contexts.watch._lock`). The cursor names of each `(task, session, wg, epoch, tag)` as it is under the
+    lock, so the caller sees a link that became another session's since it looked; read in a pipeline with what is sent
+    after it, it costs no wait of its own."""
     keys = list(dict.fromkeys(links))
     columns = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
     return connection.execute(_HOLD_ROWS, columns)

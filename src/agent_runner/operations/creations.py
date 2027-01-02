@@ -155,9 +155,10 @@ SETTLE = (
 )
 """The undecided finds whose every named row is decided (module docstring), of those `LOCK` locked (`ids`): one stored
 while the caller waited for `ARBITER` is left to the end of its own operation (`decided`), for it may be held by another
-caller that waits for these. A row that is gone, or whose answer was lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table). Of
-several finds of one pull request by one session the first alone becomes its creation, and none where the session has it
-already, as `judge` answers for a later find (`CREATED`)."""
+caller that waits for these. A row that is gone, or whose answer was lost, decides nothing. Each row is read by its key
+(the `LIMIT` keeps the planner from joining the whole table). Of several finds of one pull request by one session the
+first alone becomes its creation, and none where the session has it already, as `judge` answers for a later find
+(`CREATED`)."""
 AGAIN = tuple(
     f"UPDATE runner.{table} SET state = 'pending', next_at = NULL, updated_at = now()"
     " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done', 'refused')"

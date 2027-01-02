@@ -14,8 +14,9 @@ the outcome as before (`agent_hub.tasks.completion.report`), the fallback.
 **One booking** (`book`, a transaction of its own; the lock order of `completion.report` and `completion.
 settle_watched`: the link's row, the audit lock, then the task row; `agent_hub.contexts.same`, "Lock order"):
 
-- the link and its own task are locked and the link read again under the locks; a closed task (also the closed task of a link
-  an open task adopted) is not booked, nor a link whose outcome the hub may no longer book (`hub_outcomes.bookable`:
+- the link and its own task are locked and the link read again under the locks; a closed task (also the closed task of a
+  link an open task adopted) is not booked, nor a link whose outcome the hub may no longer book
+  (`hub_outcomes.bookable`:
   meanwhile the same, or a merge the hub does not show), nor one booked otherwise since the pass decided (a device's
   report in between, `hub_outcomes` "Current": the pass books only from a reader's row current against the booking);
 - the link takes the hub's outcome at GitHub's time (`merged_at`, `closed_at`), or no outcome for a pull request the hub
