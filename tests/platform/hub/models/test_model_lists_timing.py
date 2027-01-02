@@ -24,7 +24,7 @@ ago, and `PENDING` rows of sessions in `hub.access_pending`.
 
 **What the plans say.** `lists.NEXT_DUE` reads the earliest time by the partial index `org_model_list_due`, and the
 search of the showing organizations reads `hub.access_candidate` by `access_candidate_owner` and the members of a named
-organization by the primary key of `hub.org_member` (migration `20270101220501_model_list_indexes`): none of them reads
+organization by the primary key of `hub.org_member` (migration `20270101235528_model_list_indexes`): none of them reads
 a table by a sequential scan. A person's kept changes are read by `access_pending_personal`, once for every member.
 `lists.DUE` and `lists.NAMED` themselves read every active human member of every organization and every stored row in
 each call (`WALKED`): a member without a row is found only by comparing both tables, and the conditions of

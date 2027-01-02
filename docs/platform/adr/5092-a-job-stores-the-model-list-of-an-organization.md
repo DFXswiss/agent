@@ -129,7 +129,7 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 - Measured at a volume of 40,904 pairs in a test VM (`tests/platform/hub/models/test_model_lists_timing.py`): a pass over 40 pairs takes 0.3 to 0.55 s of work and 2 s of pauses, so a pair takes about 10 ms there.
   After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 9.4 s of work and 48 s of pauses.
 - The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 25.1 ms and 66.5 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
-  The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101220501_model_list_indexes`.
+  The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101235528_model_list_indexes`.
 - A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time, and one pass follows 5.5 s after a pass that computed rows.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody.
 - The table is derived: no export carries it, and the job's first passes fill it.
