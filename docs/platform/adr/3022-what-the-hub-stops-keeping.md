@@ -54,6 +54,7 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    Amendment of 2027-01-01: the hub stores no new `platform.read` and the runner sends no routine hook record any more.
    - The hub acknowledges a `platform.read` a runner sends and keeps nothing of it, as it does with the records of a work VM.
      It was a second record of a read the audit holds as `read.session.<tool>`, and it shows in no view.
+     It also named the arguments of the read, which the audit does not hold; most of them stay in the `session.tool` event of the call, the page and the filter of the checks of `get_task` do not.
    - The runner turns a `session.hook` record into an event only when it says something: a refusal (`deny`, `block`), a record with a reason such as a fault, the end of a turn (`Stop`, `StopFailure`) and an accepted prompt (`UserPromptSubmit`).
      The summary of the allowed tool calls and every other hook without a refusal is not sent, so the full view no longer shows them; the tool calls themselves are `session.tool` events.
      The body of a hook record is encrypted, so the hub cannot tell a routine one from a refusal: this part needs the update of the runner, and an older runner's records go after 14 days as before.

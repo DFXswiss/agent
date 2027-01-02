@@ -2,12 +2,12 @@
 scope instead of one `event.append` row per event.
 
 Events of `BATCHED_KINDS` - what a running session produces in bulk: output, tool and hook records, file changes, the
-record `platform.read` of a read of the platform, which is audited already as `read.session.<tool>`
-(`agent_hub.outbox.handlers_audit`; one read was two audit rows before), and the device's records of the work VM and of
-operations (`workvm.run`, `workvm.state`, `operation.params`, `operation.result`; owner decision of 2026-12-15,
-ADR-063 section 4) - are stored without an audit row of their own
-(`agent_hub.events.store`). `summarise` (the job
-`audit.event_batch`, every `INTERVAL_SECONDS`) finds the scopes whose head moved past `hub.event_audit_cover`, reads
+record `platform.read` of a read of the platform (none is stored since 2027-01-01, ADR-3022; the older ones are still
+counted; the read is audited as `read.session.<tool>`, `agent_hub.outbox.handlers_audit`), and the device's records of
+the work VM and of operations (`workvm.run`, `workvm.state`, `operation.params`, `operation.result`; owner decision of
+2026-12-15, ADR-063 section 4) - are stored without an audit row of their own (`agent_hub.events.store`). `summarise`
+(the job `audit.event_batch`, every `INTERVAL_SECONDS`) finds the scopes whose head moved past
+`hub.event_audit_cover`, reads
 their new events up to the head it saw, and appends for every (session, author) of them one row: actor and device the
 author device, the organization, workgroup, task and session of the events (the records of an operation name the
 operation's task and session, so they count in the row of that session; only an operation without a session gives a

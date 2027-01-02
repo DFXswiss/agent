@@ -185,3 +185,19 @@ def test_only_hooks_that_say_something_become_events(rig: Rig) -> None:
         assert [audit["detail"] for audit in denied] == [{"tool": "Read", "rule": 6}]
 
     run(rig, scenario)
+
+
+@pytest.mark.parametrize("event", [["Stop"], {"name": "Stop"}, None, 7])
+def test_a_hook_record_without_a_named_event_does_not_stop_the_journal(rig: Rig, event: object) -> None:
+    """A broken or manipulated guest can write any JSON as `event`: the records after it are still read."""
+
+    async def scenario(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.hook", {"event": event, "decision": "none"})
+        found.guest.emit(sid, "session.hook", {"event": "Stop", "decision": "none"})
+        await consume(found, reader)
+        hooks = [body for header, body in await found.pushed_events() if header["kind"] == "session.hook"]
+        assert hooks[-1] == {"event": "Stop", "decision": "none"}
+
+    run(rig, scenario)

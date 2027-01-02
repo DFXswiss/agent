@@ -181,7 +181,7 @@ and the agent tool.
   - Name: Session platform reads
   - Topology: T1
   - Steps (summary): Model double scenario calls every MCP read tool, then asks for a task of another workgroup the owner (an admin) may read
-  - Asserted outcomes: Results match web state; the other workgroup's task, prompt and whiteboard are refused `not_found` and it is listed with `my_access` null (a session reads only its own workgroup and the organization level, ADR-089 as amended by ADR-636, KONZEPT E-72 point 2C); reads audited with `read_wg_id`/`triggered_by` (the refused ones `denied`) and `platform.read` events written
+  - Asserted outcomes: Results match web state; the other workgroup's task, prompt and whiteboard are refused `not_found` and it is listed with `my_access` null (a session reads only its own workgroup and the organization level, ADR-089 as amended by ADR-636, KONZEPT E-72 point 2C); reads audited with `read_wg_id`/`triggered_by` (the refused ones `denied`); no `platform.read` event stored beside them (ADR-3022)
 - ID: E2E-20
   - Name: GitHub connect/disconnect
   - Topology: both

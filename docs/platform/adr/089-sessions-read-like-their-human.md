@@ -125,7 +125,7 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   the organization sees it anyway (to a session whose instructing human reads the organization level, section 1).
 
 ### 4. Audit (§8 point 6, key model §8 point 5)
-Every read keeps its `read.session.<tool>` audit row and `platform.read` event (03-api.md §8).
+Every read keeps its `read.session.<tool>` audit row (03-api.md §8); the hub stores no `platform.read` event beside it since 2027-01-01 (ADR-3022).
 The audit detail gains
 `read_wg_id` (the workgroup read, null for organization-level reads) and `triggered_by` (the instructing human, null
 when unknown); the row's own `wg_id` is the session's workgroup and the hub knows the task owner from the task.

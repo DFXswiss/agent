@@ -526,9 +526,11 @@ def _hook_denied(body: Mapping[str, Any]) -> dict[str, object] | None:
 
 def _routine_hook(body: Mapping[str, Any]) -> bool:
     """A hook record the hub keeps nothing of (ADR-3022, amendment of 2027-01-01): every one but a refusal (`deny`,
-    `block`), one with a `reason` (a fault, a wait) and those of `TOLD_HOOKS`."""
+    `block`), one with a `reason` (a fault, a wait) and those of `TOLD_HOOKS`. A record whose `event` is no text is no
+    routine one: it stays an event as before, and the journal goes on."""
     refused = body.get("decision") in ("deny", "block") or body.get("reason") is not None
-    return not refused and body.get("event") not in TOLD_HOOKS
+    event = body.get("event")
+    return not refused and isinstance(event, str) and event not in TOLD_HOOKS
 
 
 def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalRecord], Any]:

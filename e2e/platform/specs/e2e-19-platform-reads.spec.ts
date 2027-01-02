@@ -5,8 +5,8 @@
 // its task, messages and task whiteboard are refused `not_found` and `list_workgroups` names it with `my_access` null -
 // although the owner, the org's only member and an admin, may read every workgroup and the device serves that one
 // (the task ran there). The refusals are audited `denied` with that workgroup. Every read is audited at the
-// hub (`read.session.<tool>`, naming the workgroup read) and written as an encrypted `platform.read` event of the task
-// (tool, arguments, result count). Runs on T1.
+// hub (`read.session.<tool>`, naming the workgroup read); the hub stores no `platform.read` event beside it (ADR-3022).
+// Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
