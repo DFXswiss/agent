@@ -728,6 +728,9 @@
           "$ref": "#/$defs/frame_platform_ops_sources"
         },
         {
+          "$ref": "#/$defs/frame_attention_orgs"
+        },
+        {
           "$ref": "#/$defs/frame_device_waiting"
         },
         {
@@ -856,6 +859,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_attention_orgs": {
+      "type": "object",
+      "description": "the numbers of the person's organizations changed (contracts/changes/LISTS-ELSEWHERE.md): read GET /v1/me/attention/organizations again; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_attention_orgs": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "attention_orgs"
+        },
+        "data": {
+          "$ref": "#/$defs/data_attention_orgs"
         }
       },
       "required": [
