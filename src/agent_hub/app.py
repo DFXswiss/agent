@@ -263,6 +263,13 @@ async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
     await asyncio.to_thread(org_logs.LATER.stop)
 
 
+async def _accepted_ended() -> None:
+    """What was accepted and is answered later ends while the pool is open: the log queries record their outcome, the
+    registrations their decision."""
+    await log_answers.stop()
+    await registration_answers.stop()
+
+
 def _context_started(app: FastAPI, context: HubContext) -> None:
     """The app's context is in place; placed runs (ADR-1776): this app has served nothing yet, so a lease counts only
     one whole lease after its first request of placed runs, and the hub's own downtime never ends a target's attempt
@@ -380,8 +387,7 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
-            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
-            await registration_answers.stop()  # the accepted registrations end while the pool is open
+            await _accepted_ended()
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

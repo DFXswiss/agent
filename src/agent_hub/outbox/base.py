@@ -199,7 +199,7 @@ class PushContext:
     reports (rule 2a, `before_report`), or without waiting, behind a shared row (`behind_shared_row`) or for the audit
     row of a refused item (`before_refusal`)."""
     locked_at: float | None = None
-    """When `before_report` had the audit lock (`time.perf_counter`), None while it did not take it."""
+    """When `before_report` or `before_step` had the audit lock (`time.perf_counter`), None while neither took it."""
     claimed: frozenset[str] = frozenset()
     """The work VM IDs whose lock the part took before its first item (`agent_hub.outbox.process.claim_workvms`): a
     `metrics` item takes the lock of every other work VM it may claim itself, before it writes
@@ -225,6 +225,10 @@ class PushContext:
     step_tasks: dict[str, UUID] = field(default_factory=dict)
     """The task of each operation the part reports a step of behind a session transition, by operation
     (`agent_hub.outbox.handlers_operation.tasks_of`): an operation never changes its task."""
+    members: dict[tuple[UUID, UUID | None], UUID | None] = field(default_factory=dict)
+    """The person each organization and `triggered_by` of the part's operation steps stands for
+    (`agent_hub.operations.steps.on_behalf_of`), read once behind the audit lock, which every change of a membership
+    holds."""
     owed: dict[UUID, Owed] = field(default_factory=dict)
     """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     spent: bool = False
@@ -242,7 +246,14 @@ class PushContext:
         pushing device's only while no other device may claim the ID: a `metrics` item writes them behind the lock of
         the work VM, taken without waiting, unless its own stored samples settle the owner
         (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
-        if self.reports and not self.audited:
+        if self.reports:
+            self.before_step()
+
+    def before_step(self) -> None:
+        """What comes next takes the audit lock as its first lock (a step of an operation or a session): the part takes
+        it here, outside the item's savepoint and after `behind_shared_row`, unless it has it. So the part surely holds
+        it from here to its commit, and the time it holds it is known (`agent_hub.outbox.holds`)."""
+        if not self.audited:
             wait_audit_lock(self.connection)
             self.audited, self.locked_at = True, time.perf_counter()
 

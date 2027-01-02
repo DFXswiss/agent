@@ -24,8 +24,8 @@ an item of any other push is refused, which leaves an audit row too, shows only 
 without waiting, and while another transaction holds it the push gives its thread and its connection back and goes on
 in its turn (`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
 
-**The line** (ADR-5802). The turns bound how many connections wait, not how long: with all of them taken ten writers stood
-in the database for the one lock, and the statement of the last waited for the nine transactions ahead of it. So every
+**The line** (ADR-5802). The turns bound how many connections wait, not how long: with all of them taken ten writers
+stood in the database for the one lock, and the statement of the last waited for the nine transactions ahead of it. So every
 work of the three kinds also takes a place in `LINE` before it has a thread and a connection, of which there are
 `IN_LINE` in the whole process: the statement for the lock waits for the one writer ahead of it. The jobs that wait
 for the lock in short rounds take their last rounds in the same line (`agent_hub.jobs.turns.in_line`), so they come to

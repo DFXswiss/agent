@@ -52,7 +52,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, hold
 from agent_hub.automerge import heads
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -225,8 +225,11 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         _check_result_event(item, body.result_event_id, operation)
     at = moment(body.at)
     final = body.state != "executing"
-    person = on_behalf_of(connection, org, triggered_by)
-    # behind the audit lock the hub waits once for the head of the chain and once for the rest (ADR-1191)
+    if (org, triggered_by) not in item.push.members:
+        item.push.members[org, triggered_by] = on_behalf_of(connection, org, triggered_by)
+    person = item.push.members[org, triggered_by]
+    asking: steps.Asking | None = None
+    # behind the audit lock the hub waits once for all of it (ADR-1191, ADR-5802)
     with connection.pipeline():
         connection.execute(
             # the `timeout` of an expiry that a late result replaces does not stay beside it
@@ -254,7 +257,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
             " %s, %s)",
             (operation, operation, body.state, body.error_code, at, item.device),
         )
-        append_audit(
+        hold(  # with the rows of the part's other steps in one append (`agent_hub.outbox.process`, rule 3c)
             connection,
             AuditRow(
                 at=item.now,
@@ -280,6 +283,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
             ),
         )
         read_row = operation_row_sent(connection, operation)
+        if final:
+            asking = steps.asker_sent(connection, operation)
     item.effects.org_frame(org, "operation", read_row())
     if state == "accepted":  # the device's backlog may be one operation shorter: the open pages learn it
         item.after.append(partial(waiting.reported, decided_at, item.push.clock or (lambda: item.now)))
@@ -294,7 +299,9 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
             item.after.append(partial(heads.decide_again, repo))
     if final:
         # the durable wake of the task that waits for it (ADR-4685), before its record is refreshed with its state
-        steps.operation_ended(connection, operation, item.now, item.effects, told=not late, at=at, late=late)
+        steps.operation_ended(
+            connection, operation, item.now, item.effects, told=not late, at=at, late=late, asking=asking
+        )
     # the task works while an operation of a live session of it runs (ADR-4581): its state follows, then its record,
     # once for all steps of the part
     item.settles.append(task)

@@ -1,5 +1,5 @@
-"""The registration towards a hub that answers before its decision (ADR-5802, `Registrar`): the runner sends `later` only
-when the hub names it, asks for the decision until it is there, and carries nothing out before."""
+"""The registration towards a hub that answers before its decision (ADR-5802, `Registrar`): the runner sends `later`
+only when the hub names it, asks for the decision until it is there, and carries nothing out before."""
 
 from __future__ import annotations
 

@@ -61,9 +61,7 @@ def queued(database: Any) -> Iterator[None]:
                     time.sleep(WRITE_S)
 
     with closing(open_pool(database, min_size=1, max_size=WRITERS + 1, name="queued")) as pool:
-        threads = [
-            threading.Thread(target=writes, args=(number < OUTSIDE,), daemon=True) for number in range(WRITERS)
-        ]
+        threads = [threading.Thread(target=writes, args=(number < OUTSIDE,), daemon=True) for number in range(WRITERS)]
         for thread in threads:
             thread.start()
         try:

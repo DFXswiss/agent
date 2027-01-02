@@ -125,13 +125,13 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    working session is held, is at rest or waits before its accepted operation puts it to work again; a turn that began
    and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
    before its next turn.
-3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
-   kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
-   item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
+3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items, of
+   its operation steps and of its transitions that leave their task to the part (rule 3b) are kept
+   (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
    instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
    append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
-   kept rows are appended before every item of another kind, before tasks are settled ahead of an item (rule 3b) and
-   before a delivered ping is marked: what such an item
+   kept rows are appended before every other item (`_reads_no_chain`), before tasks are settled ahead of an item (rule
+   3b) and before a delivered ping is marked: what such an item
    reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
    the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
    is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
@@ -649,8 +649,8 @@ REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
 statements. `PACE` takes fewer while they hold it too long."""
 STEPS = frozenset({"operation_transition", "session_transition"})
-"""The `REPORTS` whose handlers run many statements behind the audit lock each: also a part without an event holds at most
-as many as `PACE` says. The rows of `audit` items are appended together (rule 3c)."""
+"""The `REPORTS` whose handlers run many statements behind the audit lock each: also a part without an event holds at
+most as many as `PACE` says. The rows of `audit` items are appended together (rule 3c)."""
 PACE = Pace(REPORTS_MOST)
 """How many reports the next part of any push may hold (`agent_hub.outbox.holds`)."""
 USAGE_MOST = 32
@@ -986,6 +986,14 @@ def _settles_first(push: PushContext, item: RawItem) -> bool:
     return left is not None and left.state != item.body.get("state")
 
 
+def _reads_no_chain(item: RawItem) -> bool:
+    """The item's handler reads no row of the audit chain that an item before it in the part may have kept (rule 3c): an
+    `audit` item, which appends the kept rows itself before it marks a ping, the step of an operation and a transition
+    that does not end its session. The end of one asks the chain for its refused prompts
+    (`agent_hub.sessions.prompts`)."""
+    return item.item_kind in STEPS | {"audit"} and _ends(item) is None
+
+
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
@@ -1199,8 +1207,10 @@ def _run_items(
                 if audits(entry.item):
                     push.before_report()
                     push.behind_shared_row()
+                if entry.item.item_kind in STEPS:
+                    push.before_step()
                 settles = _settles_first(push, entry.item)
-                if settles or entry.item.item_kind != "audit":
+                if settles or not _reads_no_chain(entry.item):
                     append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
                 if settles:
                     handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
@@ -1331,6 +1341,16 @@ def _reached(items: Sequence[RawItem]) -> int:
     return max(item.origin_seq for item in items)
 
 
+def _told(push: PushContext, handled: Handled, settled: Effects, new: Sequence[Planned], *, quiet: bool) -> None:
+    """What the outcome of the part says beside its items: the frames of the tasks it settled, what it read, whether it
+    was quiet, and with how many reports it holds the audit lock since when (`PACE`)."""
+    outcome = handled.outcome
+    outcome.effects.extend(settled)
+    outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
+    if push.locked_at is not None:
+        outcome.held = (sum(entry.item.item_kind in REPORTS for entry in new), push.locked_at)
+
+
 def process(
     connection: Connection,
     device: UUID,
@@ -1454,10 +1474,7 @@ def process(
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         keep(outcome, item)
-    outcome.effects.extend(settled)
-    outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
-    if push.locked_at is not None:
-        outcome.held = (sum(entry.item.item_kind in REPORTS for entry in new), push.locked_at)
+    _told(push, handled, settled, new, quiet=quiet)
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size
     if before is not None or outcome.following is not None:

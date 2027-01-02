@@ -166,8 +166,8 @@ class Rows:
     each refusal lengthens the next wait (`WAITS_MS`), because a short one rarely gets its turn while other writers
     queue for the lock without a gap. No try waits longer than a statement may take: after several refusals it waits for
     a place in the line of those writers first (`PLACES_MS`). While the queue is longer than the longest wait the rows
-    go on waiting; they are not lost. A connection that breaks during the commit leaves open whether it was made, and its rows
-    are then written again."""
+    go on waiting; they are not lost. A connection that breaks during the commit leaves open whether it was made, and its
+    rows are then written again."""
 
     def __init__(self, owner: str, write: Callable[[Sequence[AuditRow], int], None]) -> None:
         self._owner = owner

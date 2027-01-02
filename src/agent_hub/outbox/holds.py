@@ -1,9 +1,9 @@
 """How many reports the next part of a push may hold, by how long the parts before it held the audit lock (ADR-5802).
 
-A part of a push keeps the audit lock from its first report to its commit, and every other writer of the hub waits as long
-(`agent_hub.outbox.process`, rule 2). A fixed number of reports bounds the statements of a part, not their time: each one
-is a round trip after which the thread waits for its turn in the process, so the sixteen reports that took 40 ms in an
-idle hub took 0.7 s beside one thread that computes and 1.9 s beside two. So the number follows the time: a part that
+A part of a push keeps the audit lock from its first report to its commit, and every other writer of the hub waits as
+long (`agent_hub.outbox.process`, rule 2). A fixed number of reports bounds the statements of a part, not their time:
+each one is a round trip after which the thread waits for its turn in the process, so the sixteen reports that took
+40 ms in an idle hub took 0.7 s beside one thread that computes and 1.9 s beside two. So the number follows the time: a part that
 held the lock longer than `HOLD_SECONDS` makes the next ones smaller in the same proportion, and one that used its
 number in well under that time lets the next ones hold one more. The pushes of all devices share the figure, because
 they wait for the same process.
@@ -16,11 +16,12 @@ from __future__ import annotations
 import threading
 
 HOLD_SECONDS = 0.1
-"""The time a part may hold the audit lock. A writer waits for the one that holds the lock, the one in line before it and
-perhaps one from outside the line (`agent_hub.audit.turns`): three of them stay well within the 500 ms of a statement."""
+"""The time a part may hold the audit lock. A writer waits for the one that holds the lock, the one in line before it
+and perhaps one from outside the line (`agent_hub.audit.turns`): three of them stay well within the 500 ms of a
+statement."""
 BEGIN = 4
 """The reports of a part before the process has measured one."""
-ROOM = 0.6
+ROOM = 0.8
 """The share of `HOLD_SECONDS` under which a full part lets the next one grow."""
 
 

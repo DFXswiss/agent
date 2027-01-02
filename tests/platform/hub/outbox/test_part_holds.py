@@ -65,9 +65,7 @@ def steps(ops: Ops, count: int) -> tuple[list[str], list[Json]]:
     session = ops.session()[1]
     names = [ops.decide(session)[0] for _ in range(count)]
     return names, [
-        item(
-            at, "operation_transition", {"operation_id": name, "state": "executing", "at": ops.outbox.now(-0.01)}
-        )
+        item(at, "operation_transition", {"operation_id": name, "state": "executing", "at": ops.outbox.now(-0.01)})
         for at, name in enumerate(names, 1)
     ]
 

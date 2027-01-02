@@ -121,7 +121,7 @@ def test_long_waits_end_a_pass_before_its_third_refusal(woken: list[float], monk
 def test_no_statement_of_a_step_waits_as_long_as_a_request_may_take() -> None:
     """ADR-4525: whatever is longer is waited for in the line, before the transaction and without a lock request."""
     assert max(WAITS_MS) < 500
-    assert HOLDING_MS < max(WAITS_MS)
+    assert max(WAITS_MS) > HOLDING_MS
     assert len(PLACES_MS) > len(WAITS_MS)
 
 

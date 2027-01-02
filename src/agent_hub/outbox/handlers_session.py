@@ -82,6 +82,7 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
     steps = [(session, raw.body.get("state")) for raw in items if (session := session_of(raw)) is not None]
     if not steps:
         return
+    push.device_row()  # read for every step that is stored (`handle`), here ahead of the lock
     push.tasks = dict(
         push.connection.execute(
             "SELECT id, task_id FROM hub.session WHERE id = ANY(%b::uuid[]) AND device_id = %s",
@@ -136,6 +137,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         clock=item.push.clock,
         ahead=item.push.ahead,
         later=item.push.settling,
+        task_id=item.push.tasks.get(UUID(session_id)),
     )
     item.owes = None if applied.owes is None else (applied.owes, body.state, applied.turn)
     if applied.taken or applied.repeated:

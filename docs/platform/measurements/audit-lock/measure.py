@@ -74,6 +74,9 @@ class Figures:
         self.requests: list[tuple[str, float]] = []
         self.statements: dict[str, list[Any]] = {}
         self.holds: dict[str, list[float]] = defaultdict(list)
+        self.longest: dict[str, list[Any]] = {}
+        """Of each owner's longest hold: its time, the modules the process loaded meanwhile, and its statements, each
+        with its end after the lock and its own time."""
         self.under: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
         self.took = threading.local()
         self.lock = threading.Lock()
@@ -94,7 +97,9 @@ class Figures:
             statement(name, shape, seconds, *limit)
             now, text, ms = time.perf_counter(), shape.text, seconds * 1000
             if getattr(self.took, "asked", False) and getattr(self.took, "since", None) is None:
-                self.took.since = now
+                self.took.since, self.took.line, self.took.modules = now, [], len(sys.modules)
+            elif getattr(self.took, "since", None) is not None:
+                self.took.line.append(((now - self.took.since) * 1000, ms, text[:70]))
             ended = text.startswith(("COMMIT", "ROLLBACK")) and "TO SAVEPOINT" not in text
             with self.lock:
                 found = self.statements.setdefault(name, [0, 0, 0.0, ""])
@@ -108,7 +113,10 @@ class Figures:
                     counted[0] += 1
                     counted[1] += ms
                 if ended and since is not None:
-                    self.holds[name].append((now - since) * 1000)
+                    held = (now - since) * 1000
+                    if held > max(self.holds[name], default=0.0):
+                        self.longest[name] = [held, len(sys.modules) - self.took.modules, self.took.line]
+                    self.holds[name].append(held)
                     self.took.since = None
 
         execute = timing.TimedCursor.execute
@@ -144,6 +152,7 @@ class Figures:
             self.requests.clear()
             self.statements.clear()
             self.holds.clear()
+            self.longest.clear()
             self.under.clear()
         before, started = base.usage(), time.perf_counter()
         spinning = [threading.Thread(target=self.spin, args=(stop,), daemon=True) for _ in range(order["busy"])]
@@ -161,6 +170,7 @@ class Figures:
                 "requests": list(self.requests),
                 "statements": {name: list(value) for name, value in self.statements.items()},
                 "holds": {name: list(value) for name, value in self.holds.items()},
+                "longest": dict(self.longest),
                 "under": {name: {text: list(one) for text, one in value.items()} for name, value in self.under.items()},
             }
         part = result.with_suffix(".part")
@@ -398,6 +408,13 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
         print(f"\n| Under the lock of `{name}` | A hold | ms a hold |\n|---|---|---|")
         for shape, (number, ms) in sorted(found["under"].get(name, {}).items(), key=lambda one: -one[1][1])[:30]:
             print(f"| `{shape}` | {number / times:.1f} | {ms / times:.1f} |")
+        if name in found["longest"]:
+            held, modules, line = found["longest"][name]
+            print(f"\nLongest hold of `{name}`: {held:.0f} ms, {modules} modules loaded meanwhile; what took most of it:\n")
+            ends = [0.0, *(end for end, _ms, _text in line)]
+            waits = [(end - before, ms, text) for before, (end, ms, text) in zip(ends, line, strict=False)]
+            for gap, ms, text in sorted(waits, key=lambda one: -one[0])[:6]:
+                print(f"- {gap:.0f} ms to the end of a statement of {ms:.0f} ms: `{text}`")
     answers: Counter[str] = Counter()
     for one in reporters:
         answers.update({name: count for name, count in one.answers.items() if "(s)" not in name})
