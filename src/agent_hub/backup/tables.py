@@ -218,6 +218,8 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # the own proofs of the org's users' agents (ADR-4880): an agent is restored revoked, so no restored row is acted on
+    TableRule("agent_proof", USER_ROWS),
     # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
     TableRule("orchestrator_claim", USER_ROWS),
     TableRule("orchestrator_lead", USER_ROWS),
@@ -360,6 +362,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_base_move", ORG_ROWS),  # ADR-3826: the newest move of a branch
+    TableRule("core_pull_awaited", ORG_ROWS),  # ADR-4716: the check results the pull readers still wait for
     TableRule("core_branch_place", ORG_ROWS),
     # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
