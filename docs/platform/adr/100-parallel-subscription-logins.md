@@ -10,6 +10,7 @@ A container of its own per login is the proposal of pull request #1448, confirme
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): §1 to §5 and §7 hold for `openai_subscription` records and `program.login` as well; its device feature is `login.program_options`, its record is written after the login, and its mail carries a code only.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 5 is superseded where it takes the consents of a new provider account from a person alone; an agent with full access gives them on its person's order.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D10).
+Amended on 2027-01-02 by [ADR-538](538-a-runner-is-only-hardware.md) section 2a (owner decision, rule [E-110](../KONZEPT.md#e-110), pull request #5756): a login runs in an ordinary work VM of a runner device again and never at the central executor; this goes before the two notes above on ADR-538, and section 3 says what the VM is.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -110,9 +111,9 @@ Until the pull request that opens it lands, the code still behaves as described 
 
 ### 3. Every login in its own sandbox
 - `LOGIN_SANDBOX` (runner setting, `vm` default, `process`):
-  - **`vm`** – a **login VM**: a `runner.workvm` row of the new scope `login` (runner migration), one per login,
-    obtained like a browser VM of ADR-085 §2 (warm pool, FIFO capacity queue, slot, RAM, disk, the outside boundary
-    of the work VMs) and driven through the same helper (`workvm-browser call`: navigate, evaluate, type, click –
+  - **`vm`** – an ordinary **work VM**: a `runner.workvm` row of the scope `login`, one per login,
+    with the image, size, slot, RAM, disk, outside boundary and native screen of every other work VM (since 2027-01-02:
+    the size the hub names, never one of the warm pool), and driven through the same helper (`workvm-browser call`: navigate, evaluate, type, click –
     also at a viewport point –, every answer with the page's picture).
     It belongs to no session, task or organization:
     no per-organization or per-owner limit applies (the device's capacity does), it is not billed (a login is the
@@ -121,6 +122,7 @@ Until the pull request that opens it lands, the code still behaves as described 
     every path of the login (`login_ended`, shielded from cancellation); a runner restart deletes it like every VM
     (`restart`).
     The login's request ID is its `session_id` column.
+    Amended 2027-01-02: it waits in the device's queue beside every other start until the rest of its request is as long as the wait for a sign-in mail (`mail_wait`); then the automation gives up (`no_sandbox`, the relay).
   - **`process`** – a headless Chromium of the device (the `login` extra) with its own profile directory below the
     login's working directory, one process per login, removed with that directory.
     For devices without work VMs and
@@ -128,6 +130,7 @@ Until the pull request that opens it lands, the code still behaves as described 
     Only when set
     explicitly: it is a separate browser process, not a VM (a deviation from the package's "one VM per browser
     session", accepted for devices without work VMs and the hermetic tests).
+    Amended 2027-01-02: only the hermetic tests keep it; outside `TEST_MODE` the setting is read as `vm`, and a device without work VMs answers a login with the link (ADR-538 §2a).
     A device with `vm` but without work VMs
     gives the automation up (`no_sandbox`, the relay).
 - Both sandboxes answer the same four calls (`goto`, `evaluate`, `type`, `click` at a target or a point) with the

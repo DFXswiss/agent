@@ -195,8 +195,8 @@ export interface Mailbox {
 }
 
 /**
- * Starts (once) the mail and auth-page doubles, points the runners at them (restarted runners reconnect before this
- * returns) and loads the auth page's scenario.
+ * Starts (once) the mail and auth-page doubles, points the runners at them (restarted runners reconnect and report
+ * their work VMs before this returns) and loads the auth page's scenario.
  */
 export async function loginDoubles(
   orchestrator: Orchestrator,
@@ -209,8 +209,27 @@ export async function loginDoubles(
     fault: options.fault ?? null,
     ...(options.account && { account: { user: options.account.email, password: options.account.password } }),
   });
-  if (doubles.restarted.length > 0) await devicesOnline(orchestrator, before);
+  if (doubles.restarted.length > 0) {
+    await devicesOnline(orchestrator, before);
+    await devicesHostLogins(orchestrator, before);
+  }
   return doubles;
+}
+
+/** Waits until a heartbeat of every device named its work VMs: only such a device is offered for a login. */
+async function devicesHostLogins(orchestrator: Orchestrator, devices: readonly string[]): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const rows = await orchestrator.hubQuery<{ id: string }>(
+          `SELECT id::text AS id FROM hub.device WHERE capacity->'workvm_disk_base_mib' IS NOT NULL`,
+        );
+        const hosting = new Set(rows.map((row) => row.id));
+        return devices.filter((device) => !hosting.has(device));
+      },
+      { timeout: 90_000, intervals: [500] },
+    )
+    .toEqual([]);
 }
 
 /** The runner's temporary login directories (must be empty after every login). */

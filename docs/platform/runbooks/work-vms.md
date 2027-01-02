@@ -340,6 +340,7 @@ its content moves to a volume without one, with supported commands only (`agent_
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM).
   Every start logs the same reason in `runner.workvm start_phases … held_back=`.
+  A subscription login that waits for its work VM raises neither: its wait is by design (ADR-538 §2a).
 - **A task moves off a device short of room** (ADR-631, always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone, ADR-1284 - and a work VM start that has waited 600 s in its device's queue, or 60 s on a full device while another device is clearly less strained, moves its task to a device with room (ADR-953 decision 4, ADR-1284, `agent_hub.capacity.stuck`); the task's audit row
   `task.queue_wait` names each request or why the task stays): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work

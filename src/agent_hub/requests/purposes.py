@@ -11,7 +11,9 @@ last live-channel connection (`agent_hub.device.features`):
   its account (`subscriptions.addresses`, ADR-1892 section 6e; every purpose of a subscription login needs it, because
   the hub refuses the write of an older runner, which sends none), unless it announced that its login program is
   missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none of the
-  three subscription purposes then);
+  three subscription purposes then). This and the five login purposes below need a device that **hosts logins** as
+  well (`HOSTS_LOGINS_SQL`, owner decision of 2027-01-02, ADR-538 section 2): a login runs in an ordinary work VM of a
+  runner device, so a device that reports no work VMs and a central executor serve none of them;
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
   ADR-106);
@@ -46,19 +48,20 @@ last live-channel connection (`agent_hub.device.features`):
   to `wg`, then by device ID (ascending); the rows of one device stay together;
 - `preferred`: the first device that serves the purpose and is online, or null;
 - `in_wg` on every row while `wg` is given: the device is assigned to `wg` for the caller (in any of its rows);
-- `central` (rule E-62, ADR-538 section 4, step P1): for a purpose that needs a credential (every one but `request`), a
-  central executor that takes device requests (`agent_hub.central.store`, feature `central.requests`) and serves the
-  purpose - online and able to (`can`; `credential_check` needs no feature) - becomes `preferred` and comes first in
-  place of a platform device, also when no device was preferred. A device of an organization that would be preferred
-  keeps its place (the recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing
-  changes.
+- `central` (rule E-62, ADR-538 section 4, step P1): for a purpose that needs a credential (every one but `request` and
+  the logins of a subscription, `CENTRAL_PURPOSES`), a central executor that takes device requests
+  (`agent_hub.central.store`, feature `central.requests`) and serves the purpose - online and able to (`can`;
+  `credential_check` needs no feature) - becomes `preferred` and comes first in place of a platform device, also when no
+  device was preferred. A device of an organization that would be preferred keeps its place (the recorded exception of
+  ADR-538 section 6 until D-538-1). Without such an executor nothing changes. A login of a subscription goes to a
+  runner device, whose work VMs it runs in: an executor takes none in a device's place.
 - `model_access` (ADR-1027, rule E-62): the check of the model-access records that never go through a runner device
   (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
   device requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any
   other device, `agent_hub.requests.store.require_central`, and refuses a `model.login` at all until the owner
   decides). The second agent program's subscription login (the request kind `program.login`) takes the `program_*` ones,
-  chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
-  where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
+  chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a runner device that serves it
+  (online and `can` - it announced `login.program`).
 - `release_review` (ADR-1821 section 7, rule E-62) and `person_act` (ADR-3726): like `model_access` only the rows
   of central executors that take device requests, of these only those that `can` serve it; `preferred` the first online
   one, else null. No runner device - of the platform or of an organization - gives the GitHub approval of a release.
@@ -74,12 +77,13 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device.features import CENTRAL_HOST, PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES, central_host_sql
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.scheduler import diskroom
 from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
@@ -132,8 +136,9 @@ of the organization's record included (`program_login`, `program_parallel`, `pro
 2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
 key (`agent_hub.credentials.eligibility.HOLDERS`), for every one of these purposes alike, not the devices of the
 admin's own `CK`."""
-CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW, PERSON_ACT}
-"""The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
+CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW, PERSON_ACT} - ORG_KEY_PURPOSES
+"""The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`). The
+logins of a subscription are none of them: they run in a work VM of a runner device (owner decision of 2027-01-02)."""
 CENTRAL_ONLY_PURPOSES = frozenset({MODEL_ACCESS, RELEASE_REVIEW, PERSON_ACT})
 """The purposes no runner device serves: only a central executor is chosen (`_central_only`)."""
 WAYS = "github.ways"
@@ -157,15 +162,26 @@ READS: dict[str, tuple[str, ...]] = {
     PERSON_ACT: (PERSON_ACT_FEATURE,),
 }
 """The features `can` reads for each purpose: with these alone it names that purpose as with all of a device's."""
+_CENTRAL_SQL = central_host_sql("{device}", f"'{CENTRAL_HOST}'")
+HOSTS_LOGINS_SQL = f"({{device}}.capacity ? '{diskroom.BASE}' AND NOT {_CENTRAL_SQL})"
+"""Whether the device row `device` (an alias of `hub.device` or of its columns `id`, `features` and `capacity`) hosts
+logins: its newest heartbeat names the clone base of its work VMs, which a runner of every release reports only where
+its work VMs exist (`agent_runner.workvm.capacity.figures`), and it is no central executor (`central_host_sql`: by its
+announcement or by a certificate, whatever its system). The features tell neither: every runner announces `vnc` and the
+logins, also one without work VMs, whose login would open no native screen. The figure may be 0 (the base is not asked
+yet), so its presence counts; where it is missing for a moment after a restart the device serves no login until its next
+heartbeat."""
 
 
-def can(features: list[str] | tuple[str, ...]) -> list[str]:
-    """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
+def can(features: list[str] | tuple[str, ...], *, hosts_logins: bool) -> list[str]:
+    """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`; `hosts_logins` is
+    its `HOSTS_LOGINS_SQL`."""
     announced = set(features)
-    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send
-    addressed = SUBSCRIPTION_ADDRESSES in announced
-    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced and addressed
-    program = PROGRAM_LOGIN_FEATURE in announced and addressed
+    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send,
+    # and it runs in a work VM
+    stores = SUBSCRIPTION_ADDRESSES in announced and hosts_logins
+    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced and stores
+    program = PROGRAM_LOGIN_FEATURE in announced and stores
     served = {
         GITHUB_SIGN_IN: WAYS not in announced or bool(announced & SIGN_IN),
         GITHUB_OAUTH_APP: OAUTH_APP in announced,

@@ -29,10 +29,13 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
-  failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
+  failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts;
+- a login runs in an ordinary work VM of the device (ADR-100 section 3, owner decision of 2027-01-02). The central
+  executor runs no login (`starts_none`): it starts none of its own, and a person logs the record in
+  (`quota.own_logins`, blocker `manual`).
 
-Several records may be due at once, and each login holds a browser of its own, so each waits for a place like a login a
-person asked for (`login.slots`). Which of them run the hub decides, and there a renewal comes after those.
+Several records may be due at once. Each login takes its room from the queue of the device's work VMs like every other
+start; the platform keeps no number, order or memory bound of the logins (rule E-110).
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
@@ -47,11 +50,12 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
+from agent_runner.central import role
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation, slots
+from agent_runner.login import automation
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -112,8 +116,18 @@ async def _quiet(_stage: str) -> None:
     return None
 
 
+def starts_none(context: Any) -> bool:
+    """The platform starts no login of its own on this device: no login runs on a central executor (module docstring) -
+    its Linux host (`container_host`), or any device a central certificate its own check confirms names
+    (`central.role.current`), whatever its system."""
+    return bool(getattr(context.config, "container_host", False)) or role.current(context)
+
+
 async def login(context: Any, item: Subscription) -> str:
     """Log the record in again (module docstring); `renewed` or the blocker."""
+    if starts_none(context):
+        _line(context, f"failed id={item.id} reason=no_work_vms")
+        return LOGIN_FAILED
     try:
         plan = await mailbox_of(context, item)
     except CredentialUnavailable as exc:
@@ -214,11 +228,9 @@ LOGINS = {"claude": _first, "openai": _second}
 async def _run(context: Any, item: Subscription, plan: Plan) -> str:
     """The login itself; `renewed` or the short reason of its failure."""
     job = Job(context, item.owner)
-    sign_in = slots.SignIn(job.id, slots.RENEWAL, lambda text: _line(context, f"{text} id={item.id}"))
+    _line(context, f"started id={item.id}")
     try:
-        async with slots.place(context, sign_in):
-            _line(context, f"started id={item.id}")
-            await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
+        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:

@@ -618,6 +618,10 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
 
 
 LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.addresses", "subscriptions.parallel"]
+HOSTS_LOGINS = (
+    "UPDATE hub.device SET features = %s, capacity = capacity || '{\"workvm_disk_base_mib\": 15360}' WHERE id = %s"
+)
+"""The device takes logins: it announced them and its heartbeat names its work VMs."""
 
 
 def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:
@@ -649,18 +653,19 @@ def test_an_admitted_admin_and_an_admin_without_own_access_get_the_devices_of_th
     studio.execute(  # admitted, never accepted (ADR-060): the projection of an `admit` entry
         "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
     )
-    studio.execute("UPDATE hub.device SET features = %s WHERE id = %s", LOGIN_FEATURES, device.id)
+    studio.execute(HOSTS_LOGINS, LOGIN_FEATURES, device.id)
     _online(studio, device)
     _without_own_access(studio, scene.admin)
     with studio.hub.pool.connection() as connection:
         assert UUID(studio.org) not in {item.org_id for item in eligibility.eligible_devices(connection, admitted.id)}
+    able = purposes.can(LOGIN_FEATURES, hosts_logins=True)
     for admin in (admitted, scene.admin):
         found = _login_devices(admin, studio.org)
         assert found["preferred"] == device.id
         assert {row["device_id"] for row in found["devices"]} == {device.id, scene.other_device.id}
         assert {row["org_id"] for row in found["devices"]} == {studio.org}
         [row] = [row for row in found["devices"] if row["device_id"] == device.id]
-        assert (row["online"], row["can"], row["wg_ids"]) == (True, purposes.can(LOGIN_FEATURES), [scene.wg])
+        assert (row["online"], row["can"], row["wg_ids"]) == (True, able, [scene.wg])
         envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
         sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
         assert sent.status_code == 200, sent.text
@@ -796,9 +801,8 @@ def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
         "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
     )
     _without_own_access(studio, admitted)
-    studio.execute(
-        "UPDATE hub.device SET features = %s, owner_org = %s WHERE id = %s", LOGIN_FEATURES, studio.org, device.id
-    )
+    studio.execute(HOSTS_LOGINS, LOGIN_FEATURES, device.id)
+    studio.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", studio.org, device.id)
     _online(studio, device)
     # a former holder of the current epoch makes the rotation due: it blocks nothing below
     studio.execute(

@@ -320,7 +320,7 @@ def test_a_device_without_the_login_program_of_a_kind_names_that_cause(
     family = BY_KIND[subscription_kind].family
 
     def reason(features: list[str], purpose: str) -> str:
-        served = purposes.can(features)
+        served = purposes.can(features, hosts_logins=True)
         rows = [{"device_id": "a", "features": features, "can": served}]
         return "" if purpose in served else devicereq.serving_reason(rows, purpose, None, None, serves=False)
 

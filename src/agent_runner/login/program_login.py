@@ -2,18 +2,18 @@
 owner decision of 2026-12-14, ADR-1027 and ADR-538 as amended: the second program's credentials are handled exactly
 like the first program's, `claude.login`).
 
-The hub sends `program.login` to the device that runs logins - the central executor where one exists, else a runner
-device, as for `claude.login` - and every such device runs it here, a central executor too: the result is always the
-owner's record under the owner's key, never a central record (the central store answers `404` for this kind). An
-active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on 2026-12-21,
-`requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as the
-organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
+The hub sends `program.login` to a runner device that runs logins, never to the central executor's host, as for
+`claude.login` (owner decision of 2027-01-02, ADR-538 section 2a), and every such device runs it here: the result is
+always the owner's record under the owner's key, never a central record (the central store answers `404` for this
+kind). An active admin's request may name an organization (`owner` in the sealed body, ADR-1882 as amended on
+2026-12-21, `requests.service.ORG_KINDS`): the hub sends it to a device that holds the organization's credential key, as
+the organization's `claude.login` (ADR-1882 amendment of 2026-12-23, `agent_hub.requests.store.org_device`), the request
 service checks the
 admin and hands the handler the request as the organization's, without `owner` (`Flow.user` is the organization), and
 the login is stored as the organization's `openai_subscription` record under the organization's key. `model.login`
 stays only the central executor's (`central_models.handlers.model_login`, the held relay-only family). The login
 follows the sandbox rule of `claude.login`: the first program's login command runs as a process of the device in a
-directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
+directory of its own (`login.relay.LoginSession`), and a work VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
 only drives the browser of its mailbox automation, so the program's command
 runs the same way, never with the device's own home or settings. The root body is `{kind:
 "openai_subscription"}` with the options of `claude.login`, for a person as for an organization (ADR-1882 as amended on
@@ -85,7 +85,6 @@ from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
-from agent_runner.login import slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, LoginOptions, login_env, options, resolve
@@ -346,14 +345,11 @@ async def _confirm(
 
 async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], opts: LoginOptions) -> str | None:
     """The login of a checked root body; the address the automation signed in with, None when a person confirmed."""
-    from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
-
     automatic = flow.body.get("mode") == "automatic"
     plan = await _plan(flow, target) if automatic else None
-    async with slots.place(flow.context, None if plan is None else requests.sign_in(flow)):
-        shown = await login.start(opts.url_wait)
-        _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
-        reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
+    shown = await login.start(opts.url_wait)
+    _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
+    reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
     if plan is None and automatic:
         _line(flow, "automation_failed reason=disabled")
         reason = "disabled"

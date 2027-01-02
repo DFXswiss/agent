@@ -23,7 +23,8 @@
   names no size gets the default the hub names in the device state (`default_cpus`, 1 core, `Deps.default_cpus`;
   KONZEPT E-84 point 2, owner decision of 2026-12-15), for every guest; that default never replaces a VM the scope has,
   and without the hub's value the start fails visibly (`vm_size.DEFAULT_MISSING`). Pool entries have
-  `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
+  `POOL_CPUS`, the work VM of a login the hub's default like a session's; a new row names no size name (stored rows
+  keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
   command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
   implicit start, `workvm.request` with `command` and the size check of an existing VM use the larger of the declared
@@ -89,7 +90,8 @@
 - **start phases**: every start of a VM is measured (queue wait, clone, boot, ready check): log line
   `runner.workvm start_phases` with what held it back last (`held_back`) and the counters of `start_times`
   (`agent_runner.metrics.workvm`). A start that waited longer than `SLOW_QUEUE_SECONDS` raises the alarm
-  `runner.alert workvm_start_wait` (log line and audit row, `Deps.slow_start`).
+  `runner.alert workvm_start_wait` (log line and audit row, `Deps.slow_start`), except that of a login, which waits by
+  design.
 - **idle pass**: a VM without a running job, without a call in progress and without a call for
   `decisions.idle.workvm_s` (default 600) is deleted (reason `idle`, ADR-5782): it gives its slot, RAM and disk back,
   and the next call or request gets a new VM. A VM that is stopped goes with the next pass, without a keep time; a VM
@@ -117,10 +119,15 @@
 - **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per check of a pull request head, admitted as kind
   `ci` (`can_start` looks whether one would start now); its row names the pull request's task and the session that
   bears its runtime (spec 16 section 18.1).
-- **login VMs** (scope `login`, `obtain_login`; KOR-73, ADR-100 section 3): the browser sandbox of one Claude login
-  (`agent_runner.login.sandbox`): no session, task or organization (`NO_ID`, `session_id` = the login request), no
-  credit check, no per-organization or per-owner limit (the capacity queue applies), not billed; deleted by the login
-  (`login_ended`) or a restart.
+- **the work VM of a login** (scope `login`, `obtain_login`; ADR-100 section 3, owner decision of 2027-01-02): an
+  ordinary work VM - the image, size, slots, network, browser and screen of a session's - as the browser sandbox of one
+  subscription login (`agent_runner.login.sandbox`). Only its owner differs: no session, task or organization (`NO_ID`,
+  `session_id` = the login request), so no credit check and no bill. It waits in this device's queue and admission like
+  every other start, as long as its request leaves time (`Waiter.patience`), also on a connected runner: the hub's
+  tickets are for a task's VMs. It serves one login and nothing after it: no session ever gets it, it never goes back to
+  the warm pool, and it is deleted with the login (`login_ended`), also with one that ended before it got its VM
+  (`_end_unowned`), or by a restart. After its patience it takes no room any more, and its wait is neither an alarm nor
+  in the mirror the doctor judges the queue by: it is meant to wait.
 - **no log of the work** (ADR-3022): neither a VM (request, start, stop, deletion) nor a job of it is written as an
   event; the hub knows a work VM by its samples (`agent_runner.metrics.workvm`) and by the device's own log lines. The
   complete output of a job stays in its work VM while that VM lives (`workvm_output` with an offset); nothing of it is
@@ -241,8 +248,6 @@ asked at most every 2 s instead of every 0.5 s (2026-12-22, a production runner 
 `limactl start` waits for the guest's SSH itself, so the first probe usually answers and no wait is taken."""
 POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
-LOGIN_CPUS = 4
-"""The cores of a login VM (`obtain_login`)."""
 TOOL_SIZE_ERROR = "params_invalid"
 """The tool error of a call whose size is refused (invalid cores, a size name, RAM or disk that does not follow from
 the cores, or no default size from the hub for a VM it must obtain): the closed code list of
@@ -793,6 +798,9 @@ class Waiter:
     build: Callable[[], WorkVm] | None = None
     """The row of its VM when the hub places it on another device (`placed_source`); None: this start is never
     placed."""
+    patience: float | None = None
+    """How many seconds a start without a hub ticket waits in this device's queue, at most `decisions.queue.workvm_s`
+    (the work VM of a login); None: on a connected runner such a start gets one look (`WorkVms._queued`)."""
     placement: str | None = None
     """The hub's placement recorded for it; None: none."""
     placed_since: float = 0.0
@@ -916,7 +924,7 @@ def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> fl
 
 def _held_back(*, fits: bool, disk: bool, refused: Verdict | None) -> str:
     """What held a request back at a look that found no room: the reason of the admission's refusal at that look
-    (`cpu`, `memory`, `turn`), also for a request without a ticket (a login VM of a connected runner), else the
+    (`cpu`, `memory`, `turn`), also for a request without a ticket (the proof of an update), else the
     measured disk room, else no free slot account (the only one left)."""
     if not fits:
         return (refused.reason if refused is not None else None) or MEMORY
@@ -2699,11 +2707,16 @@ class WorkVms:
             self.deps.log(f"runner.workvm not_placed session_id={session.id} scope={scope}")
             return None, True
 
-    async def obtain_login(self, request_id: str, *, cpus: int = LOGIN_CPUS) -> WorkVm:
-        """A new running login VM for the login request (module docstring): only the device's availability is checked
-        (`workvm_unavailable`), then the warm pool or the capacity queue. The proof of an update asks for the cores of a
-        work VM, which the warm pool never has (`_from_pool`), so its VM is always cloned and started anew."""
+    async def obtain_login(self, request_id: str, *, cpus: int | None = None, patience: float | None = None) -> WorkVm:
+        """A new running work VM for the login request (module docstring), of the size the hub names for every work VM
+        (`default_cpus`) unless `cpus` names one: only the device's availability is checked (`workvm_unavailable`),
+        then it waits in the queue up to `patience` seconds (`NoRoom` afterwards; None: one look on a connected runner,
+        as the proof of an update asks, which repeats it itself). A work VM's size is none of the warm pool's
+        (`_from_pool`), so the VM is cloned and started anew. A request that ends without its VM - cancelled at any
+        moment, also right before the hand-over - leaves none behind (`_end_unowned`)."""
         image = await self._ready_image()
+        if cpus is None:
+            cpus = self.default_cpus()
         holder = LocalSession(
             id=request_id,
             task_id=NO_ID,
@@ -2721,7 +2734,23 @@ class WorkVms:
             ready_at=None,
             ended_at=None,
         )
-        return await self._obtain(holder, image, scope=LOGIN_SCOPE, cpus=cpus)
+        try:
+            return await self._obtain(holder, image, scope=LOGIN_SCOPE, cpus=cpus, patience=patience)
+        except BaseException:
+            # the login knows its VM only once it is handed over: one that exists by now - it boots, or it runs and the
+            # cancellation came before the hand-over - has no other owner, and the idle pass leaves it alone
+            await _to_the_end(self._end_unowned(request_id))
+            raise
+
+    async def _end_unowned(self, request_id: str) -> None:
+        """Delete the work VM of a login that ended before it got it (`obtain_login`); a failed deletion is swept, one
+        the store refuses is logged and goes with the next start of the runner (`reconcile`)."""
+        try:
+            for vm in await records.live(self.deps.db, "starting", "running"):
+                if vm.scope == LOGIN_SCOPE and vm.session_id == request_id:
+                    await self.delete(vm, reason="login_ended")
+        except Exception as error:  # the login's own end stays the answer
+            self.deps.log(f"runner.workvm login_vm_left session_id={request_id} {self._unexpected(error)}")
 
     async def obtain(
         self,
@@ -2933,10 +2962,11 @@ class WorkVms:
         hub_placed: bool = False,
         placed_as: str | None = None,
         placed_unnamed: bool = False,
+        patience: float | None = None,
     ) -> WorkVm:
         """`image`: the ready image, or empty for a start this device cannot take now (`_elsewhere`): it gets its VM
         from the hub on another device or ends `NotPlaced`, and takes nothing here. `placed_as`, `placed_unnamed`: as
-        `obtain`."""
+        `obtain`; `patience`: as `Waiter`."""
 
         def placed(vm_id: str) -> None:
             """The purpose of a placed VM from its first row on, before any sample reads it (`placed_scopes`)."""
@@ -3015,6 +3045,7 @@ class WorkVms:
             build=build_placed if kind == WORK else None,
             elsewhere=not image,
             scope=scope,
+            patience=patience,
         )
 
         async def attempt() -> WorkVm | None:
@@ -3090,7 +3121,7 @@ class WorkVms:
                 if vm.state == "starting":
                     vm = await self._boot(vm, phases)
             except BaseException as error:  # a long wait whose start then failed is reported as well
-                if phases["queue"] > SLOW_QUEUE_SECONDS:
+                if phases["queue"] > SLOW_QUEUE_SECONDS and scope != LOGIN_SCOPE:
                     self._slow_start(vm.id, phases["queue"], waiter.reason, _outcome(error))
                 raise
             finally:
@@ -3116,14 +3147,15 @@ class WorkVms:
             f"runner.workvm start_phases workvm_id={vm.id} scope={vm.scope} pooled={int(not cold)} {parts}"
             f" total_ms={int(sum(phases.values()) * 1000)} held_back={held_back or 'none'}"
         )
-        if queue > SLOW_QUEUE_SECONDS:
+        if queue > SLOW_QUEUE_SECONDS and vm.scope != LOGIN_SCOPE:
             self._slow_start(vm.id, queue, held_back)
 
     def _slow_start(self, target: str, seconds: float, held_back: str | None, outcome: str = "started") -> None:
         """A request waited longer than `SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03: an overload is a bug,
         never a wait for a free VM) - it got its VM (`started`) or left the queue without one (`timeout`, `cancelled`,
         `failed`): log line `runner.alert workvm_start_wait` and the audit row of `Deps.slow_start` with the work VM's
-        ID (`none` before one was known; best effort, in the background: the start is never held up by its alarm)."""
+        ID (`none` before one was known; best effort, in the background: the start is never held up by its alarm).
+        Never for a login (`LOGIN_SCOPE`): it waits up to its patience by design and its owner gets the link then."""
         times = self.start_times
         times.slow += 1
         self.deps.log(
@@ -3380,12 +3412,13 @@ class WorkVms:
             self.deps.log(f"runner.workvm placed_abandon_failed workvm_id={name} {self._unexpected(error)}")
 
     async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
-        """Hub admission for connected runners. A transport failure never selects standalone mode."""
-        if self.deps.start_request is not None:
+        """Hub admission for connected runners. A transport failure never selects standalone mode. The work VM of a
+        login (`Waiter.patience`) has no task the hub could give a ticket for: it waits in this device's own queue."""
+        if self.deps.start_request is not None and waiter.patience is None:
             if waiter.task_id and waiter.session_id and waiter.slot is None and not waiter.hub_placed:
                 return await self._central_start(waiter, attempt, memory_mib)
-            # A hub-placed central build already has its order. Like a login or disk
-            # resume it gets one immediate physical check without a second ticket.
+            # A hub-placed central build already has its order. Like a disk resume or the
+            # proof of an update it gets one immediate physical check without a second ticket.
             self._withdrawn_meanwhile(waiter)
             if not self._held(waiter):
                 found = await attempt()
@@ -3400,7 +3433,7 @@ class WorkVms:
                 raise OperationFailed(
                     "workvm_unavailable", message="No capacity for the device-bound VM.", cause=PLACED_REFUSED
                 )
-            # a resume or a login VM can start only on this device: no room now is a capacity outcome, never final
+            # a resume or a proof can start only on this device: no room now is a capacity outcome, never final
             raise NoRoom(
                 waiter.reason,
                 retry_after=ASK_AGAIN_S,
@@ -3412,10 +3445,10 @@ class WorkVms:
         self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
     ) -> WorkVm:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
-        `decisions.queue.workvm_s` (then `timeout`, retryable). The waiter stays in the queue, `granted`, until the
-        caller leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a failing step leave it at
-        once. Meanwhile it holds its place in the device's admission (`waiter.admit`): freed room goes to the kind with
-        the fewest active instances first, then to the older request.
+        `decisions.queue.workvm_s` or its shorter `patience` (then `timeout`, retryable). The waiter stays in the queue,
+        `granted`, until the caller leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a
+        failing step leave it at once. Meanwhile it holds its place in the device's admission (`waiter.admit`): freed
+        room goes to the kind with the fewest active instances first, then to the older request.
 
         The place belongs to the task or session (`Place`, `waiter.place`): the waiter stands where the first request
         of it stood, and a time-out keeps the place for the next request (its answer names the device, the place, an
@@ -3426,12 +3459,15 @@ class WorkVms:
         later = next((i for i, other in enumerate(self.queue) if other.since > waiter.since), len(self.queue))
         self.queue.insert(later, waiter)
         _mark_queued(waiter.ticket)
-        deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        most = self.deps.settings.queue_seconds
+        deadline = self.deps.now() + timedelta(seconds=most if waiter.patience is None else min(most, waiter.patience))
         began, logged = place.began, None
         begun = time.monotonic()
         try:
-            # the mirror names the place's first age, as the admission's ticket and its metric do
-            await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, place.began)
+            # the mirror names the place's first age, as the admission's ticket and its metric do; a login's wait is by
+            # design (`patience`) and would make the doctor's `workvm_queue` judge the queue `stuck`
+            if waiter.patience is None:
+                await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, place.began)
             async with self.deps.admission.waits(
                 waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus, since=place.since
             ) as admit:
@@ -3442,23 +3478,14 @@ class WorkVms:
                     released = self.released
                     held = self._held(waiter)  # a cut decision of its task runs: it takes nothing now
                     turn = not held and await self._turn(waiter)
-                    if turn:
+                    # a login whose patience ended takes nothing more: its request needs the time left for the link
+                    late = waiter.patience is not None and self.deps.now() >= deadline
+                    if turn and not late:
                         found = await attempt()
                         if found is not None:
-                            await self._decided(waiter, found)
-                            waiter.granted = True
-                            self._end_place(waiter, place)
-                            # it waits no more: the mirror (`agent-runner doctor` `workvm_queue`) counts the queue
-                            # only, not the clone and boot that follow
-                            with contextlib.suppress(Exception):
-                                await records.wait_remove(self.deps.db, waiter.ticket)
-                            # every grant - a new VM, a pool entry, a stopped VM started again: the doctor reports the
-                            # time since as `granted_s` and the release preflight judges by it (ADR-953); a
-                            # measurement only, a failure is ignored
-                            with contextlib.suppress(Exception):
-                                await records.granted(self.deps.db, self.deps.now())
+                            await self._took(waiter, place, found)
                             return found
-                    elif not held:
+                    elif not held and not turn:
                         admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first
                     if logged is None or (self.deps.now() - logged).total_seconds() >= WAIT_LOG_S:
                         logged = self.deps.now()
@@ -3488,9 +3515,24 @@ class WorkVms:
             elif place.kept_until is None:
                 self._end_place(waiter, place)
             await self._leave(waiter)
-            if (waited := time.monotonic() - begun) > SLOW_QUEUE_SECONDS:  # a long wait that ended without a VM
+            waited = time.monotonic() - begun
+            if waited > SLOW_QUEUE_SECONDS and waiter.patience is None:  # a long wait that ended without a VM
                 self._slow_start(_wait_target(waiter), waited, waiter.reason, _outcome(error))
             raise
+
+    async def _took(self, waiter: Waiter, place: Place, found: WorkVm) -> None:
+        """The waiter of this device's own queue has its VM: its place ends, and the mirror and the doctor learn it."""
+        await self._decided(waiter, found)
+        waiter.granted = True
+        self._end_place(waiter, place)
+        # it waits no more: the mirror (`agent-runner doctor` `workvm_queue`) counts the queue only, not the clone and
+        # boot that follow
+        with contextlib.suppress(Exception):
+            await records.wait_remove(self.deps.db, waiter.ticket)
+        # every grant - a new VM, a pool entry, a stopped VM started again: the doctor reports the time since as
+        # `granted_s` and the release preflight judges by it (ADR-953); a measurement only, a failure is ignored
+        with contextlib.suppress(Exception):
+            await records.granted(self.deps.db, self.deps.now())
 
     def _held(self, waiter: Waiter) -> bool:
         """A cut decision of the request's task runs, or decided the cut and `withdraw` has not run yet: the gate of

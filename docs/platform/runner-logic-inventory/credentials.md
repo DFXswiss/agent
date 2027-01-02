@@ -342,13 +342,13 @@
 - where: `src/agent_runner/login/requests.py` `_sandbox` (334); `src/agent_runner/login/sandbox.py` `vm_sandbox` (137), `ProcessSandbox.start` (212)
 - names: `agent_runner.login.requests:_sandbox`, `agent_runner.login.sandbox:vm_sandbox`, `agent_runner.login.sandbox:ProcessSandbox`, `agent_runner.login.sandbox:use_browsers`
 - kind: choose, local-state
-- decides: a login VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
+- decides: an ordinary work VM, or in `TEST_MODE` a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device is a central executor, has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
 - inputs: `config.login_sandbox`, whether work VMs are enabled.
 - hub knows today: nothing.
 - two devices differ: on one device the person's sign-in browser runs as a host process next to the keys, on another in a VM - a security difference.
 - verdict: moves
-- why: the central executor keeps `LOGIN_SANDBOX=vm` only; the setting is refused on runner devices.
-- adr538: P2, P6
+- why: every login runs in an ordinary work VM of a runner device, which the hub chooses (ADR-538 section 2a, since 2027-01-02); the setting goes with the container parts.
+- adr538: section 2a
 - risk: medium
 
 ### CR-18  `credential.check`: probe model and verdict mapping
@@ -395,8 +395,8 @@
 - names: `agent_runner.login.relay:LoginOptions`, `agent_runner.login.relay:URL_POLL`, `agent_runner.login.relay:PROMPT_SETTLE`, `agent_runner.login.relay:resolve`, `agent_runner.login.relay:login_env`, `agent_runner.login.memory:LAST_MIB`, `agent_runner.login.memory:low`, `agent_runner.login.slots:place`
 - kind: threshold
 - decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
-  No login container starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory).
-  How many automatic logins run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
+  A login has no bound of the device's memory and asks the hub for no place (rule E-110).
+  The code of both (`low`, `LAST_MIB` and `place`) is still in the tree, and no login calls it; it goes with the container of the logins.
 - inputs: code constants; the program found in the service `PATH`.
 - hub knows today: only the request's 15-minute lifetime.
 - two devices differ: with different releases a login times out on one device and succeeds on another; a device without the login program fails `login_cli_failed`.

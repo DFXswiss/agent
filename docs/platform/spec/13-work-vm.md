@@ -1320,6 +1320,7 @@ machine-id at first boot (cloud-init new instance-id).
   boot that follow are no wait); with `stuck` it reports `granted_s`, the time since the queue last granted a request
   its VM, and the runner release's preflight - not the device - lets a queue that granted within 900 s pass as normal
   load (ADR-953 decision 2).
+  The wait of a subscription login (scope `login`) is by design and in neither of them (ADR-538 §2a); `start_phases` names it.
   Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
   the admission's bound) holds a work VM back only while
@@ -1688,7 +1689,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
   start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
 - The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps its cores,
-  and this rule does not touch it or a login VM.
+  and this rule does not touch it; the work VM of a login (scope `login`) takes the hub's default size (ADR-538 §2a).
 - The test VM of one `test.run` (scope `run`) is not capped (§12.0b).
 - A VM the hub placed on a device (scope `placed`, §12.2d) keeps what its source said it is for: the source names the
   scope of its work start (`scope`, while the device state carries `work_start_scope`; a request the hub refuses for

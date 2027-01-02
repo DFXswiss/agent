@@ -4562,6 +4562,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
 - **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
   Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
+  Changed on 2027-01-02 by [E-110](#e-110): no login runs on the hub host any more.
 - **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
   Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
   Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
@@ -4639,6 +4640,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
   Ausgenommen ist ein Start, während die Session auf diesem Gerät einen laufenden `test.run` hat: Er kann dessen Test-VM sein, und die übrigen VMs der Session hält dann der Runner auf 1 Kern.
   Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
+  Changed on 2027-01-02 by [E-110](#e-110): a login runs in an ordinary work VM and has its size.
   Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
   Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
   Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
@@ -5090,6 +5092,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
 - **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
   The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+
+<a id="e-110"></a>
+
+### E-110 – A subscription login runs in an ordinary work VM of a runner device, never on the hub host
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One kind of VM.**
+     A login that renews a subscription runs in an ordinary work VM, the one every task session gets: the same image, browser, network access and native screen.
+  2. **Never on the hub host.**
+     No login runs at the central executor, neither in a container nor in a VM of its host; the login takes its work VM from the existing pool of devices and waits in their queue.
+  3. **Nothing of its own.**
+     A login has no proxy and no list of destinations of its own.
+     It takes its room from the existing pool and queue of the work VMs, so it has no capacity bound of its own: no limit of the memory of logins, no limit of how many run at the same time, and no pool or queue of their own.
+     A limit on how often the platform repeats its own login after failures is no such bound.
+  4. **A check for humans** opens the native screen of that work VM to the person; the platform never answers it, hides no automation and fakes no browser.
+  5. **Secrets.**
+     Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login.
+- **Bezug:** Changes [E-62](#e-62) for the login alone: a runner device carries it out.
+  Changes [E-95](#e-95): the release of the container mode of the logins on the hub host given there ends; measuring and renewing stay with the central executor alone.
+  Changes the sentence of [E-97](#e-97) that the VM of a login keeps its own cores: it has the size of every work VM.
+  Keeps [E-39](#e-39).
+- **Umsetzung:** teils – [ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a (pull request #5756): every login a person starts runs this way.
+  The hub offers a login only to a device that reports work VMs and is no central executor; a device without them answers with the link for the person's own browser.
+  A runner asks the hub for no place before a login and never looks at the free memory of its host for one; the queue of the work VMs alone decides when the login gets its VM.
+  What is still in the tree and what a following pull request removes is in [Offene Abweichungen](#d-offen).
+  The gap: a login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead.
 
 <a id="e-112"></a>
 
@@ -5642,6 +5671,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The hub ends only a finished review subagent, and only where it leads the pull requests.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-110](#e-110) A subscription login in an ordinary work VM
+  - Gebauter Stand heute: No login runs in a container and no current runner asks for a place, but the parts of both are still in the tree.
+    Of the container these are `agent_runner.login.container`, `src/agent_runner/login/image`, the settings `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE` and the checks of the login image in `scripts/release/runner_update.py`.
+    Of the places these are `agent_runner.login.slots` and `agent_runner.login.memory`, which no login calls, and at the hub `agent_hub.requests.places`, `POST /v1/device/sign-in-places`, the table `hub.sign_in_place` and the field `waits` of a request.
+    The hub still decides over the places an older runner asks for, so such a runner bounds its logins by the free memory of its host until its update.
+    A login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead
+  - Schließt: the pull request after #5756 removes both groups of parts, once every runner has the release of #5756; the platform's own logins need an order of the hub to a runner device that holds the record's key ([ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a)
 - Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
   - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.

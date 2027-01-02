@@ -118,17 +118,17 @@ def _record(studio: Studio, author: Any, version: int, record_id: str | None = N
     )
 
 
-def _login(studio: Studio, sender: Any, executor: Actor) -> str:
-    """An admin's `program.login` of the organization's subscription to the executor."""
-    envelope = studio.desk.request(sender, executor, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+def _login(studio: Studio, sender: Any, runner: Actor) -> str:
+    """An admin's `program.login` of the organization's subscription to a runner device."""
+    envelope = studio.desk.request(sender, runner, "program.login", body={**LOGIN_BODY, "owner": studio.org})
     sent = sender.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
     assert sent.status_code == 200, sent.text
     return str(envelope["header"]["id"])
 
 
-def _store(studio: Studio, executor: Actor, record: dict[str, Any], expected: int, request_id: str) -> Any:
+def _store(studio: Studio, device: Actor, record: dict[str, Any], expected: int, request_id: str) -> Any:
     body = {"record": record, "expected_version": expected, "request_id": request_id}
-    return studio.desk.client(executor).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body)
+    return studio.desk.client(device).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body)
 
 
 def _volume(studio: Studio, owner: Any, record_id: str) -> None:
@@ -143,7 +143,10 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
         owner.execute(_PRESENCE, values)
         owner.execute(_HOLDER_WRAPS, values)
         owner.execute(_OTHER_WRAPS, {**values, "count": OTHER_WRAPS})
-        owner.execute("UPDATE hub.device SET features = array_append(features, 'login.program')")
+        owner.execute(
+            "UPDATE hub.device SET features = array_append(features, 'login.program'),"
+            " capacity = capacity || '{\"workvm_disk_base_mib\": 15360}'"
+        )
     owner.execute(
         "ANALYZE hub.credential, hub.access_limit, hub.device, hub.org_member, hub.wg_device, hub.device_presence,"
         " hub.key_wrap, hub.subscription_failure, hub.subscription_use"
@@ -417,7 +420,7 @@ def _pinned_session(studio: Studio, record_id: str) -> str:
     scene = studio.scene
     studio.execute(
         "UPDATE hub.device SET features = %s WHERE id = %s",
-        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server", "login.program"],  # it takes the later logins as well
         scene.device.id,
     )
     tasks = TaskDesk(scene)
@@ -478,11 +481,12 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     keyed = _key_epoch(studio, 1, recipients)
     assert keyed.status_code == 200, keyed.text
     _job, subscriptions = _seed(studio)
-    program_device(desk, device)
+    runner = scene.device  # a login runs in a work VM of a runner device, never at the executor (ADR-538 section 2a)
+    program_device(desk, runner)
     _online(studio, device)
-    first = _record(studio, device, 1)
+    first = _record(studio, runner, 1)
     record_id = first["header"]["id"]
-    status(_store(studio, device, first, 0, _login(studio, admin, device)), 200)
+    status(_store(studio, runner, first, 0, _login(studio, admin, runner)), 200)
     _volume(studio, owner, record_id)
     studio.execute(
         "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
@@ -528,11 +532,11 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     # each write the next version of the organization's record, answering an admin's new login request
     worst = 0.0
     for version in range(2, 2 + TRIES):
-        request_id = _login(studio, admin, device)
-        record = _record(studio, device, version, record_id)
+        request_id = _login(studio, admin, runner)
+        record = _record(studio, runner, version, record_id)
         worst = max(
             worst,
-            slowest_once(lambda r=record, v=version, q=request_id: status(_store(studio, device, r, v - 1, q), 200)),
+            slowest_once(lambda r=record, v=version, q=request_id: status(_store(studio, runner, r, v - 1, q), 200)),
         )
     figures["PUT /v1/device/credentials/{org}/openai_subscription (a login's answer)"] = worst
     figures.update(_statements(studio, device, monkeypatch))

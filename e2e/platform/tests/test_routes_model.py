@@ -592,6 +592,7 @@ def test_login_doubles_restart_only_running_runners(ctx: Context, node: FakeNode
     assert call(ctx, "POST", "/login/doubles", {"seed": "s"})[1]["restarted"] == []
     assert ctx.runners["runner-1"].env["AGENT_RUNNER_LOGIN_AUTOMATION"] == "on"
     assert ctx.runners["runner-1"].env["AGENT_RUNNER_LOGIN_SANDBOX"] == "process"
+    assert ctx.runners["runner-1"].env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"  # the hub offers it for a login
 
 
 def test_magic_link(ctx: Context, node: FakeNode) -> None:

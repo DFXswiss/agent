@@ -16,12 +16,13 @@ names its former size (`standard`, `large`, `xlarge`). Who bears the interval:
 Each VM names its capacity (cpus, memory, disk of its row) for the USD equivalent (ADR-477 section 7).
 
 A VM the hub placed on another device (ML-18, `workvm.placed_source`) is metered there, where it runs, never here.
-A stopped VM (paused session) is not running and costs nothing. A login VM (KOR-73, ADR-100 section 3) is the device's
-own work for a Claude login: no session bears it, so it is borne by the device (`bearer_kind` `device`) and recorded
-only towards a hub that takes such items (`billing.state.bearers`; owner rule of 2026-12-14: every consumed capacity
-is recorded). So is every `ready` entry of the warm pool (`runner.workvm_pool`: a started VM of `POOL_CPUS` cores that
-no workgroup holds), with the RAM of its entry and the disk of its cores on the device's class. The meter runs on
-platform devices, and on every device towards a hub that records the reserved capacity (`agent_runner.billing.meter`).
+A stopped VM (paused session) is not running and costs nothing. The work VM of a login (ADR-100 section 3) is the
+device's own work for a subscription's login: no session bears it, so it is borne by the device (`bearer_kind`
+`device`) and recorded only towards a hub that takes such items (`billing.state.bearers`; owner rule of 2026-12-14:
+every consumed capacity is recorded). So is every `ready` entry of the warm pool (`runner.workvm_pool`: a started VM of
+`POOL_CPUS` cores that no workgroup holds), with the RAM of its entry and the disk of its cores on the device's class.
+The meter runs on platform devices, and on every device towards a hub that records the reserved capacity
+(`agent_runner.billing.meter`).
 """
 
 from __future__ import annotations

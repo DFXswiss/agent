@@ -85,10 +85,12 @@ _PLACES = (
     " COALESCE(s.disconnected_at IS NULL AND s.last_heartbeat_at > %(since)s, false),"
     " COALESCE(f.org_id = (SELECT u.org_id FROM u WHERE u.wg_id = %(wg)s::uuid) AND f.id IN"
     " (SELECT a.device_id FROM hub.wg_device a WHERE a.wg_id = %(wg)s::uuid AND a.unassigned_seq IS NULL), false),"
-    " {meets}{features} FROM found f LEFT JOIN hub.device_presence s ON s.device_id = f.id ORDER BY f.org_id DESC"
+    " {meets}, {hosts}{features} FROM found f LEFT JOIN hub.device_presence s ON s.device_id = f.id"
+    " ORDER BY f.org_id DESC"
 )
 """What the order of a purpose compares (`purposes.choose`): the presence, the workgroup of the request, the runner's
-version and the features the purpose asks for; the rows of one device by the organization's ID descending."""
+version, for a login whether the device hosts logins (`purposes.HOSTS_LOGINS_SQL`), and the features the purpose asks
+for; the rows of one device by the organization's ID descending."""
 _WORKGROUPS = (
     " SELECT d.device_id::text, u.org_id::text, string_agg(d.wg_id::text, ',') FROM u JOIN hub.wg_device d"
     " ON d.wg_id = u.wg_id AND d.unassigned_seq IS NULL WHERE d.device_id = ANY(%(devices)s::uuid[])"
@@ -96,7 +98,8 @@ _WORKGROUPS = (
 )
 _FACTS = (
     "SELECT d.id::text, d.features, s.last_heartbeat_at, s.disconnected_at IS NULL,"
-    f" {runner_version.meets_sql('d')} FROM hub.device d LEFT JOIN hub.device_presence s ON s.device_id = d.id"
+    f" {runner_version.meets_sql('d')}, {purposes.HOSTS_LOGINS_SQL.format(device='d')}"
+    " FROM hub.device d LEFT JOIN hub.device_presence s ON s.device_id = d.id"
     " WHERE d.id = ANY(%s::uuid[])"
 )
 
@@ -172,18 +175,22 @@ def _places(connection: Connection, scope: Scope, choice: Choice, since: datetim
     asked = purposes.READS.get(choice.purpose, ())
     names = {f"feature_{place}": feature for place, feature in enumerate(asked)}
     features = "".join(f", %({name})s = ANY(f.features)" for name in names)
-    query = scope.found(", dv.features, dv.runner_version") + _PLACES.format(
-        meets=runner_version.meets_sql("f"), features=features
+    # only a login asks it: no other purpose reads the capacity of every device
+    login = choice.purpose in purposes.ORG_KEY_PURPOSES
+    hosts = purposes.HOSTS_LOGINS_SQL.format(device="f") if login else "false"
+    query = scope.found(f", dv.features, dv.runner_version{', dv.capacity' if login else ''}") + _PLACES.format(
+        meets=runner_version.meets_sql("f"), hosts=hosts, features=features
     )
     values = {**scope.values(), "since": since, "wg": choice.wg, **names}
     able: dict[tuple[bool, ...], list[str]] = {}
     inner: list[str | None] = [choice.wg]
     outer: list[str | None] = []  # shared by the rows: nothing changes them
     items: list[Item] = []
-    for device, kind, org, online, inside, meets, *announced in connection.execute(query, values):
-        key = (meets, *announced)
+    for device, kind, org, online, inside, meets, hosted, *announced in connection.execute(query, values):
+        key = (meets, hosted, *announced)
         if key not in able:
-            served = purposes.can([name for name, held in zip(asked, announced, strict=True) if held]) if meets else []
+            held = [name for name, found in zip(asked, announced, strict=True) if found]
+            served = purposes.can(held, hosts_logins=hosted) if meets else []
             able[key] = [choice.purpose] if choice.purpose in served else []
         items.append(
             {
@@ -212,13 +219,13 @@ def _rows(connection: Connection, scope: Scope, items: Iterable[Item], since: da
     }
     facts: dict[str, Item] = {}
     # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
-    for device, features, heartbeat, connected, meets in connection.execute(_FACTS, (devices,)):
+    for device, features, heartbeat, connected, meets, hosted in connection.execute(_FACTS, (devices,)):
         facts[device] = {
             "online": heartbeat is not None and connected and heartbeat > since,
             "last_seen_at": None if heartbeat is None else format_time(heartbeat),
             "features": sorted(features),
             # KONZEPT E-89: a device whose runner is below the minimum runner version serves no purpose (no new request)
-            "can": purposes.can(features) if meets else [],
+            "can": purposes.can(features, hosts_logins=hosted) if meets else [],
         }
     return [
         {

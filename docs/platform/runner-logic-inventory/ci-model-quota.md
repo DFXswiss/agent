@@ -715,7 +715,7 @@
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves
-- why: the login itself moves to the central executor, with the decision to start it.
+- why: the decision to start it is the hub's; since 2027-01-02 the host of the central executor starts none and reports the blocker `manual`, and the login runs on a runner device (ADR-538 section 2a).
 - adr538: P2
 - risk: high
 

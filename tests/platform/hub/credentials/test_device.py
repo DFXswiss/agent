@@ -176,10 +176,12 @@ LOGIN_BODY = {"kind": "openai_subscription"}
 
 def program_device(desk: Desk, device: Actor) -> None:
     """The device's runner announced `login.program`: it runs the second program's login and stores the address of its
-    account with it."""
+    account with it; its heartbeat names its work VMs, where the login runs (`purposes.HOSTS_LOGINS_SQL`)."""
     desk.addressing(device)
     desk.world.rows(
-        "UPDATE hub.device SET features = array_append(features, 'login.program') WHERE id = %s RETURNING id", device.id
+        "UPDATE hub.device SET features = array_append(features, 'login.program'),"
+        " capacity = capacity || '{\"workvm_disk_base_mib\": 15360}' WHERE id = %s RETURNING id",
+        device.id,
     )
 
 

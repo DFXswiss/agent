@@ -13,6 +13,10 @@ take this class.
   record after a start of the daemon, so a restart brings no login forward;
 - `blocker`: the blocker of the last login of this record version;
 - `stop`: cancels every running login (daemon shutdown).
+
+A central executor (`unattended.starts_none`: by its host or its certificate) starts no own login: a login runs in a
+work VM of a runner device (owner decision of 2027-01-02). A record that needs a login is reported with the blocker
+`manual` there, with or without a mailbox, so its owner is told at once and logs it in; no mailbox would change that.
 """
 
 from __future__ import annotations
@@ -32,6 +36,8 @@ from agent_runner.quota.reader import POLL_S
 
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
+MANUAL = "manual"
+"""The blocker of a record only a person logs in (`need.BLOCKERS`)."""
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,10 @@ class OwnLogins:
         self.context.log.flush()
 
     async def can_sign_in(self, item: subscriptions.Subscription, now: float) -> bool:
-        """The platform holds a mailbox to sign the record in with (read once per version and `POLL_S`)."""
+        """The platform holds a mailbox to sign the record in with (read once per version and `POLL_S`). Where no own
+        login starts no mailbox is asked for: what stops the platform there is `manual` (`blocker`)."""
+        if unattended.starts_none(self.context):
+            return True
         known = self.mailboxes.get(item.id)
         if known is not None and known[0] == item.version and now - known[2] < POLL_S:
             return known[1]
@@ -86,7 +95,10 @@ class OwnLogins:
         return found
 
     def start(self, item: subscriptions.Subscription, now: float) -> None:
-        """Start the record's own login unless one runs or the last one of this version waits (module docstring)."""
+        """Start the record's own login unless one runs, the last one of this version waits or this device starts none
+        (module docstring)."""
+        if unattended.starts_none(self.context):
+            return
         if item.id in self.logins or self.relogged.get(item.id) == item.version:
             return
         known = self.failed.get(item.id)
@@ -176,7 +188,10 @@ class OwnLogins:
         self.line(f"own_login_refused id={item.id}")
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:
-        """The blocker of the platform's last own login of this record version, None without one."""
+        """The blocker of the platform's last own login of this record version, None without one; `manual` where no own
+        login starts (module docstring)."""
+        if unattended.starts_none(self.context):
+            return MANUAL
         known = self.failed.get(item.id)
         return known[1] if known is not None and known[0] == item.version else None
 

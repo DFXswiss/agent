@@ -1628,7 +1628,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state
   - Where: `src/agent_runner/login/requests.py` `_sandbox` (334); `src/agent_runner/login/sandbox.py` `vm_sandbox` (137), `ProcessSandbox.start` (212)
-  - Decides: a login VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
+  - Decides: an ordinary work VM, or in `TEST_MODE` a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device is a central executor, has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
   - Package: WP-25
 - ID: CR-20
   - Risk: medium
@@ -1643,6 +1643,7 @@ covers that.
   - Kind: choose, fallback, local-state
   - Where: `src/agent_runner/login/unattended.py` `login`, `mailbox_of`, `_run` (`_first` and `_second`: the login of either program)
   - Decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
+    The host of the central executor starts none and reports the blocker `manual` (ADR-538 section 2a).
   - Package: WP-25
 - ID: CR-24
   - Risk: medium
@@ -2944,6 +2945,7 @@ covers that.
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
     Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
     every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
+    Since 2027-01-02 (ADR-538 section 2a) the login's VM names no size of its own: it takes the default the hub names for work VMs.
   - Package: WP-03
 - ID: WV-03
   - Risk: medium
@@ -3409,8 +3411,8 @@ covers that.
   - Kind: threshold
   - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
-    No login container starts with less than 512 MiB free (`src/agent_runner/login/memory.py` `low`, `LAST_MIB`, a plain bound of the device's memory).
-    How many automatic logins run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
+    A login has no bound of the device's memory and asks the hub for no place (rule E-110).
+    The code of both is still in the tree, and no login calls it: `src/agent_runner/login/memory.py` (`low`, `LAST_MIB`) and `src/agent_runner/login/slots.py` (`place`); it goes with the container of the logins.
   - Package: WP-25
 - ID: CR-22
   - Risk: low

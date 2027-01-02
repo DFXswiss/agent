@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from agent_hub.events import ahead, ordered
 from agent_hub.requests import device_list, purposes
@@ -24,6 +25,16 @@ from tests.platform.hub.walking import refused, walk
 FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
 NO_CONTRACT = {"contract": False}
 ADDRESSES = "subscriptions.addresses"
+EVERY_LOGIN = ["github.ways", "subscriptions", "subscriptions.parallel", "login.program", "login.program_options"]
+EVERY_LOGIN += ["vnc", ADDRESSES]
+"""What every runner announces, one without work VMs as well."""
+WORK_VMS = {"workvm_disk_base_mib": 0}
+"""What the heartbeat of a device with work VMs names, also before the disk of their image was read."""
+
+
+def _can(features: list[str], *, hosts_logins: bool = True) -> list[str]:
+    """`purposes.can` of a device that hosts logins, as an ordinary runner device does."""
+    return purposes.can(features, hosts_logins=hosts_logins)
 
 
 @pytest.mark.parametrize(
@@ -66,30 +77,46 @@ ADDRESSES = "subscriptions.addresses"
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
-    assert purposes.can(features) == expected
+    assert _can(features) == expected
+    # a device that hosts no logins serves every other purpose alike, and no login of either program
+    others = [purpose for purpose in expected if purpose not in purposes.ORG_KEY_PURPOSES]
+    assert _can(features, hosts_logins=False) == others
 
 
 def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     """`program_login`: a device that runs the first program's login but not the second program's (no `login.program`)
-    is never preferred; a central executor takes it in place of a platform device only when it announced it
-    (`_central`), else the runner device that runs it stays preferred, and with none the purpose has no device."""
+    is never preferred, a central executor never takes it in a runner device's place, and with no device that runs it
+    the purpose has none."""
     first = ["github.ways", "subscriptions", ADDRESSES]
     both = [*first, "login.program"]
     rows = [
-        {**_row("a", online=True, can=purposes.can(first)), "kind": "platform"},
-        {**_row("b", online=True, can=purposes.can(both)), "kind": "platform"},
-        {**_row("c", online=True, can=purposes.can(first)), "kind": "platform"},
+        {**_row("a", online=True, can=_can(first)), "kind": "platform"},
+        {**_row("b", online=True, can=_can(both)), "kind": "platform"},
+        {**_row("c", online=True, can=_can(first)), "kind": "platform"},
     ]
     assert _order(rows, purposes.PROGRAM_LOGIN) == (["b", "a", "c"], "b")
     assert _order(rows, purposes.SUBSCRIPTION_LOGIN) == (["a", "b", "c"], "a")
-    # a central executor without the announcement does not take it; with it, it does
+    # a central executor takes it in no device's place, also when it announced the login
     assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["b", "a", "c"], "b")
-    rows[2] = {**rows[2], "can": purposes.can(both)}
-    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["c", "b", "a"], "c")
-    # an offline central executor does not take it either
-    rows[2] = {**rows[2], "online": False}
-    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"}))[1] == "b"
+    rows[2] = {**rows[2], "can": _can(both, hosts_logins=False)}
+    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["b", "a", "c"], "b")
     assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
+    assert _order(rows[2:], purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["c"], None)
+
+
+def test_a_login_goes_to_a_runner_device_while_devices_of_both_releases_are_connected() -> None:
+    """The runners of the release before this one and of this one announce the same: whichever runs on a device, the
+    login goes to the runner device and the host of the central executor gets none, for every purpose of a login."""
+    rows = [
+        {**_row("a", online=True, can=_can(EVERY_LOGIN, hosts_logins=False)), "kind": "platform"},
+        {**_row("b", online=True, can=_can(EVERY_LOGIN)), "kind": "platform"},
+    ]
+    for purpose in sorted(purposes.ORG_KEY_PURPOSES):
+        assert _order(rows, purpose, central=frozenset({"a"})) == (["b", "a"], "b"), purpose
+        # without a runner device that is online nobody is preferred: the login waits for none on the hub host
+        assert _order(rows[:1], purpose, central=frozenset({"a"})) == (["a"], None), purpose
+    # what needs no work VM stays with the executor
+    assert _order(rows, purposes.CREDENTIAL_CHECK, central=frozenset({"a"}))[1] == "a"
 
 
 @pytest.mark.parametrize(
@@ -106,18 +133,18 @@ def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
     """Mixed versions, alike for both programs: a device of an older runner takes the plain login only and is never
     preferred for one with options, nor one without a screen for a login that needs it."""
     rows = [
-        {**_row("a", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain])), "kind": "platform"},
-        {**_row("b", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options])), "kind": "platform"},
+        {**_row("a", online=True, can=_can(["github.ways", ADDRESSES, *plain])), "kind": "platform"},
+        {**_row("b", online=True, can=_can(["github.ways", ADDRESSES, *plain, *options])), "kind": "platform"},
         {
-            **_row("c", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options, "vnc"])),
+            **_row("c", online=True, can=_can(["github.ways", ADDRESSES, *plain, *options, "vnc"])),
             "kind": "platform",
         },
     ]
     assert _order(rows, purpose) == (["b", "c", "a"], "b")
     assert _order(rows, screen) == (["c", "a", "b"], "c")
     assert _order(rows[:1], purpose) == (["a"], None)
-    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "c"
-    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
+    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "b"  # an executor takes no login
+    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES - purposes.CENTRAL_PURPOSES
 
 
 @pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT])
@@ -125,7 +152,7 @@ def test_a_write_in_a_persons_name_goes_only_to_a_central_executor(review: str) 
     """`release_review` (ADR-1821 section 7) and `person_act` (ADR-3726): no runner device
     is ever chosen, neither one of an organization nor one of the platform; without an online executor that announced it
     nobody is preferred."""
-    can = purposes.can(["github.ways", "github.release_review", "github.person_act"])
+    can = _can(["github.ways", "github.release_review", "github.person_act"])
     rows = [
         {**_row("a", online=True, can=can), "kind": "org"},
         {**_row("b", online=True, can=can), "kind": "platform"},
@@ -149,8 +176,8 @@ def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> 
     full = ["github.ways", "subscriptions", "subscriptions.parallel", "vnc", ADDRESSES]
     missing = [*full, "login.cli_missing"]
     rows = [
-        _row("a", online=True, can=purposes.can(missing)),
-        _row("b", online=True, can=purposes.can(full)),
+        _row("a", online=True, can=_can(missing)),
+        _row("b", online=True, can=_can(full)),
     ]
     for purpose in (purposes.SUBSCRIPTION_LOGIN, purposes.SUBSCRIPTION_PARALLEL, purposes.SUBSCRIPTION_SCREEN):
         assert _order(rows, purpose) == (["b", "a"], "b")
@@ -221,6 +248,43 @@ def _presence(desk: Desk) -> None:
         features = ["github.ways", "github.device_flow", "subscriptions", ADDRESSES, "subscriptions.parallel"]
         connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (features, scene.device.id))
         connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (scene.other_device.id,))
+        connection.execute("UPDATE hub.device SET capacity = capacity || %s", (Jsonb(WORK_VMS),))
+
+
+@pytest.mark.parametrize("case", ["no-work-vms", "announced-executor", "certified-executor"])
+def test_a_login_goes_only_to_a_device_that_reports_work_vms_and_is_no_executor(desk: Desk, case: str) -> None:
+    """Every runner announces `vnc` and the logins, also one without work VMs: its login would open no native screen.
+    So the work VMs in the heartbeat decide, for a runner of any release, and an executor serves no login whatever its
+    host reports. Without another device nobody is preferred; once one that hosts logins is online it is."""
+    scene, now = desk.scene, desk.hub.clock()
+    _presence(desk)
+    first, second = sorted((scene.device.id, scene.other_device.id))  # the order alone would prefer the first
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = %s", (EVERY_LOGIN,))
+        connection.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s, disconnected_at = NULL", (now,))
+        if case == "no-work-vms":
+            gone = "UPDATE hub.device SET capacity = capacity - 'workvm_disk_base_mib' WHERE id = %s"
+            connection.execute(gone, (first,))
+        elif case == "announced-executor":
+            features = [*EVERY_LOGIN, "host.central_executor"]
+            connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (features, first))
+        else:
+            connection.execute(
+                "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+                (first, bytes(64), now),
+            )
+    for purpose in sorted(purposes.ORG_KEY_PURPOSES):
+        query = {"purpose": purpose, "wg": scene.wg}
+        answer = scene.writer.browser.get("/v1/me/devices", params=query).json()
+        assert answer["preferred"] == second, purpose
+        can = {item["device_id"]: purpose in item["can"] for item in answer["devices"]}
+        assert can == {first: False, second: True}, purpose
+    # every other purpose stays as it was
+    assert scene.writer.browser.get("/v1/me/devices", params={"purpose": "request"}).json()["preferred"] == first
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET capacity = capacity - 'workvm_disk_base_mib'")
+    for purpose in sorted(purposes.ORG_KEY_PURPOSES):
+        assert scene.writer.browser.get("/v1/me/devices", params={"purpose": purpose}).json()["preferred"] is None
 
 
 def test_the_hub_prefers_a_device_for_a_login(desk: Desk) -> None:
@@ -301,7 +365,9 @@ def test_a_purpose_is_decided_by_the_features_it_reads(purpose: str) -> None:
     for number in range(2 ** len(every)):
         features = [feature for place, feature in enumerate(every) if number >> place & 1]
         asked = [feature for feature in features if feature in purposes.READS[purpose]]
-        assert (purpose in purposes.can(asked)) == (purpose in purposes.can(features)), features
+        for hosts in (True, False):
+            served = purpose in _can(features, hosts_logins=hosts)
+            assert (purpose in _can(asked, hosts_logins=hosts)) == served, (features, hosts)
 
 
 def test_the_devices_are_read_by_pages(desk: Desk) -> None:

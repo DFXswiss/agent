@@ -1,6 +1,10 @@
 """One container per login on the central executor's Linux host (`LOGIN_SANDBOX=container`; ADR-538 section 2, ADR-100
 section 3).
 
+No login reaches it any more: a login runs in an ordinary work VM of a runner device (owner decision of 2027-01-02,
+ADR-538 section 2), the hub sends the executor's host none and the executor starts none itself. A following change
+removes this module, its image and its settings once every device runs that release.
+
 The central executor's host is itself a VM, so a login cannot run in a nested login VM there. With this sandbox each
 login's browser runs in a container of its own, started for the login and removed with it - on success, failure and
 cancellation alike (`ContainerSandbox.close`, shielded) - and a container a former process left behind is removed before

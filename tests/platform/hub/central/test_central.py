@@ -378,23 +378,24 @@ def test_a_central_executor_takes_the_requests_of_platform_devices() -> None:
     def taker(rows: list[Json], purpose: str) -> str | None:
         return purposes.choose(rows, purpose, org=None, wg="wg", first=None, central=central)[1]
 
-    assert taker([row("a"), row("c", can=[purposes.GITHUB_SIGN_IN])], purposes.SUBSCRIPTION_LOGIN) == "a"
+    assert taker([row("a"), row("c", can=[purposes.GITHUB_SIGN_IN])], purposes.GITHUB_OAUTH_APP) == "a"
     offline = [row("a"), row("c", online=False)]
     assert taker(offline, purposes.CREDENTIAL_CHECK) == "a"
+    # a subscription's login runs in a work VM: no executor takes it in a runner device's place
+    assert purposes.ORG_KEY_PURPOSES.isdisjoint(purposes.CENTRAL_PURPOSES)
+    assert {taker(items, purpose) for purpose in purposes.ORG_KEY_PURPOSES} == {"a"}
 
 
 def test_a_device_of_an_organization_keeps_its_requests() -> None:
     central = frozenset({"c"})
     items = [row("a", "org"), row("c")]
-    for purpose in (purposes.SUBSCRIPTION_LOGIN, purposes.CREDENTIAL_CHECK):
+    for purpose in (purposes.GITHUB_SIGN_IN, purposes.CREDENTIAL_CHECK):
         assert purposes.choose(items, purpose, org=None, wg="wg", first=None, central=central)[1] == "a"
     # the task's device of an organization stays first
-    assert purposes.choose(items, purposes.SUBSCRIPTION_LOGIN, org=None, wg="wg", first="a", central=central)[1] == "a"
+    assert purposes.choose(items, purposes.CREDENTIAL_CHECK, org=None, wg="wg", first="a", central=central)[1] == "a"
     # the task's platform device gives way
     platform = [row("a"), row("c")]
-    assert (
-        purposes.choose(platform, purposes.SUBSCRIPTION_LOGIN, org=None, wg="wg", first="a", central=central)[1] == "c"
-    )
+    assert purposes.choose(platform, purposes.CREDENTIAL_CHECK, org=None, wg="wg", first="a", central=central)[1] == "c"
 
 
 def test_the_devices_route_prefers_the_central_executor(desk: Desk, two: tuple[Actor, Actor]) -> None:

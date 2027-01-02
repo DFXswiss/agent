@@ -155,7 +155,7 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
         return case != "boundary" or not settled
 
     async def connected(_request: Any) -> str:
-        raise AssertionError("a login VM asks the hub for no ticket")
+        raise AssertionError("the proof asks the hub for no ticket")
 
     async def busy() -> float:
         return 1.0

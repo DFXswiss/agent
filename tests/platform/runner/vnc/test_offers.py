@@ -81,9 +81,9 @@ def test_while_a_person_works_on_the_screen_no_picture_goes_out(monkeypatch: pyt
     assert "runner.login verify_passed kind=email request_id=r1" in flow.context.log.getvalue()
 
 
-def test_a_login_vms_screen_runs_its_helper_over_the_slots_shell() -> None:
+def test_the_screen_of_a_logins_work_vm_runs_its_helper_over_the_slots_shell() -> None:
     async def main() -> bytes:
-        async def obtain_login(request_id: str) -> Any:
+        async def obtain_login(request_id: str, *, patience: float) -> Any:
             return SimpleNamespace(id="wvm-1")
 
         async def delete(vm: Any, *, reason: str) -> None:
@@ -92,7 +92,7 @@ def test_a_login_vms_screen_runs_its_helper_over_the_slots_shell() -> None:
         workvms = SimpleNamespace(
             obtain_login=obtain_login, delete=delete, deps=SimpleNamespace(shell_for=lambda vm: Shell())
         )
-        sandbox = await vm_sandbox(workvms, "r1", lambda text: None)
+        sandbox = await vm_sandbox(workvms, "r1", lambda text: None, patience=1.0)
         return await _echo(await sandbox.screen.spawn(["sudo", "-n", "workvm-vnc", "connect"]))
 
     assert asyncio.run(main()) == b"RFB"

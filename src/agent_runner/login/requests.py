@@ -92,13 +92,14 @@ from typing import Any, Protocol
 import httpx
 
 from agent_cli.account_login import Mailbox
+from agent_runner.central import role
 from agent_runner.config import PROGRAM_USAGE_URL
 from agent_runner.credentials import addresses, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, fetch, open_record, opened
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, container, memory, program_login, slots
+from agent_runner.login import automation, program_login
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -449,8 +450,15 @@ def _fraction(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
-async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
-    """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3)."""
+async def _sandbox(
+    flow: LoginJob, url: str, workdir: Path, opts: LoginOptions, *, patience: float | None = None
+) -> Sandbox:
+    """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3). A work VM is waited for up to `patience` seconds;
+    without one (a login of the platform itself, which has no request) as long as for a sign-in mail.
+
+    A central executor starts no login's browser (owner decision of 2027-01-02, ADR-538 section 2), also for a login an
+    older hub sends it or that waited while it was updated: `no_sandbox`, so its owner gets the link for the own
+    browser. A device without work VMs answers the same."""
     if opts.sandbox is not None:
         made: Sandbox = await opts.sandbox(flow, url, workdir)
         return made
@@ -459,29 +467,12 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
         starter = load_playwright(opts.playwright)
         use_browsers(config.home)
         return await ProcessSandbox.start(starter, workdir / "browser", url, opts.page_timeout)
-    if config.login_sandbox == "container":  # the central executor's Linux host: one container per login
-        if config.login_container_image is None:
-            raise SandboxError("no_sandbox")
-        if memory.low():  # the device's own last bound; how many run the hub decides (`slots`)
-            raise SandboxError("memory_low")
-        return await container.start(
-            config.login_container_image,
-            flow.id,
-            workdir,
-            url,
-            starter=load_playwright(opts.playwright),
-            timeout=opts.page_timeout,
-            log=lambda text: _line(flow, text),
-        )
-    workvms = workvms_for(flow.context)
+    executor = config.login_sandbox == "container" or role.current(flow.context)
+    workvms = None if executor else workvms_for(flow.context)
     if workvms is None:
         raise SandboxError("no_sandbox")
-    return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text))
-
-
-def sign_in(flow: Flow) -> slots.SignIn:
-    """The automatic login of a request, as it asks for its place (`slots`)."""
-    return slots.SignIn(flow.id, slots.REQUEST, lambda text: _line(flow, text), flow.lives_until)
+    wait = opts.mail_wait if patience is None else patience
+    return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text), patience=wait)
 
 
 async def _automate(
@@ -503,7 +494,8 @@ async def _automate(
             await flow.respond({"step": "progress", "stage": stage})
 
     try:
-        sandbox = await _sandbox(flow, url, workdir, opts)
+        # the wait for a work VM leaves the time of a sign-in mail, for the pages or for the relay to the owner
+        sandbox = await _sandbox(flow, url, workdir, opts, patience=flow.remaining() - opts.mail_wait)
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
     try:
@@ -648,16 +640,15 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         _line(flow, f"automation_failed reason={reason}")
     known = await _address(flow, session, wanted, stored, plan)
     code: str | None = None
-    async with slots.place(flow.context, None if plan is None else sign_in(flow)):
-        url = await session.start(opts)
-        _line(flow, f"started mode={mode}")
-        if plan is not None:
-            try:
-                vnc = wanted.get("vnc") is True
-                code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
-            except AutomationFailed as failed:
-                _line(flow, f"automation_failed reason={failed.reason}")
-                reason = failed.answer
+    url = await session.start(opts)
+    _line(flow, f"started mode={mode}")
+    if plan is not None:
+        try:
+            vnc = wanted.get("vnc") is True
+            code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
+        except AutomationFailed as failed:
+            _line(flow, f"automation_failed reason={failed.reason}")
+            reason = failed.answer
     target: FollowUp | None = None
     email: str | None = None
     if code is None:

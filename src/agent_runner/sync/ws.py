@@ -395,9 +395,11 @@ CENTRAL_FEATURES = (
     "central.revocation",
 )
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
-`agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
-`mailbox.check`), the measurement and renewal of subscriptions, the pending renewals of either kind a runner device
-hands over (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
+`agent_hub.central.store.FEATURES`): the device requests that need a credential and no work VM (the checks asked with
+the purpose `credential_check`; a subscription's login, and the checks the clients send where such a login would go, go
+to a runner device, `LOGIN_FEATURES`), the measurement and renewal of subscriptions, the
+pending renewals of either kind a runner device hands over
+(`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
 first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), the check that no older access token
 is written over a newer one of the same refresh token (`central.renewal_freshness`: `quota.renewal.outdated`, made by
 `quota.renewal` and `quota.program_renewal` before every write into a record that changed meanwhile; the hub hands a
@@ -426,7 +428,8 @@ vm nichts verloren"). A fact of the installation that the runner only reports (r
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
-subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`)."""
+subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`) and the check of the second
+program's subscription (`credential.check`, chosen by `program_parallel`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """Announced instead of `LOGIN_FEATURES` while the login program is missing (`login_ready`): the hub then chooses
 another device for a login, and the clients name the cause (`login_cli_missing`) when no device can serve it."""
@@ -456,9 +459,9 @@ PROGRAM_LOGIN = "login.program"
 """Announced while this device runs the second agent program's subscription login (`program.login`, the owner decision
 of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
 `program_login` only to such a device and stores a `program.login` only for it
-(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included. Every runner that knows the login announces
-`login.program_options` (`FEATURES`), so a device that announces that one without `login.program` says that a login
-program is missing there, as `LOGIN_CLI_MISSING` says it of the first: the clients name the same cause
+(`agent_hub.device.features.PROGRAM_LOGIN`), never the host of the central executor. Every runner that knows it
+announces `login.program_options` (`FEATURES`), so a device that announces that one without `login.program` says that a
+login program is missing there, as `LOGIN_CLI_MISSING` says it of the first: the clients name the same cause
 (`login_cli_missing`). A feature of its own would make one more device differ from another (KONZEPT E-78)."""
 PROGRAM_LOGIN_KIND = "program.login"
 
@@ -491,9 +494,10 @@ def features(context: Any) -> tuple[str, ...]:
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
-    checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
+    checked at the same moments, only together with the logins of `LOGIN_FEATURES`).
     `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
-    device list, and `DEVICE_WORK` is left out there: it runs no VM (ADR-538 sections 1 and 4c). `RELAY_FEATURES` follow
+    device list and sends no login (`agent_hub.requests.purposes.can`), whatever login features it
+    announces, and `DEVICE_WORK` is left out there: it runs no VM (ADR-538 sections 1 and 4c). `RELAY_FEATURES` follow
     while the installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""

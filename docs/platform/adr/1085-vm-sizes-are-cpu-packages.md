@@ -177,6 +177,7 @@ Reason: the owner's rule that every request states the cores; a silent `standard
 
 The platform browser VM and the login VM are requested with N = 4, written at the place that requests them.
 Reason: they are requested by the platform for itself, and naming N there makes them requests like every other one, with today's size.
+**Amended on 2027-01-02** ([ADR-538](538-a-runner-is-only-hardware.md) §2a): a login runs in an ordinary work VM and takes the size the hub names for work VMs, not 4 cores of its own.
 
 ### D10 - CI names the cores of every check
 

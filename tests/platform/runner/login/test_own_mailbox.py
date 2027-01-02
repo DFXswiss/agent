@@ -69,7 +69,7 @@ def test_a_device_with_work_vms_drives_the_login_in_a_login_vm(
     made: list[tuple[Any, str]] = []
     blank = Blank(error)
 
-    async def vm_sandbox(workvms: Any, request_id: str, log: Callable[[str], None]) -> Blank:
+    async def vm_sandbox(workvms: Any, request_id: str, log: Callable[[str], None], *, patience: float) -> Blank:
         made.append((workvms, request_id))
         return blank
 

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.requests import jobs, store
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import TestAgent, stored_agent
@@ -197,6 +198,43 @@ def test_creation_refused(desk: Desk, case: str, status: int, error: str) -> Non
     response = desk.send(user, envelope, extensions=NO_CONTRACT)
     assert (response.status_code, response.json()) == (status, {"error": error})
     assert desk.world.rows("SELECT 1 FROM hub.device_request") == []
+
+
+def _announce(desk: Desk, device: Actor, *features: str) -> None:
+    for feature in features:
+        desk.world.rows(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id", feature, device.id
+        )
+
+
+@pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.parametrize("kind", ["claude.login", "program.login"])
+def test_no_new_login_is_stored_for_a_central_executor(desk: Desk, kind: str, *, certified: bool) -> None:
+    """A login runs in a work VM of a runner device: whatever login features an executor announces, the hub stores none
+    for it, known by the announcement of its Linux host or by a central certificate alone, and every other request goes
+    there as before. A login that runs there when the hub learns of the role is running work: its steps still arrive."""
+    writer, device = desk.scene.writer, desk.scene.device
+    _announce(desk, device, "subscriptions", "subscriptions.parallel", "login.program", "vnc")
+    running = _send(desk, writer, device, kind)
+    if certified:
+        desk.world.rows(
+            "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at)"
+            " VALUES (%s, 0, %s, %s) RETURNING seq",
+            device.id,
+            bytes(64),
+            desk.hub.clock(),
+        )
+    else:
+        _announce(desk, device, CENTRAL_HOST)
+    refused = desk.send(writer, desk.request(writer, device, kind))
+    assert (refused.status_code, refused.json()) == (403, {"error": "device_not_assigned"})
+    assert (desk.state(running), len(_requests(desk.client(device)))) == ("pending", 1)
+    step = _send(desk, writer, device, kind, follows=running, body={"code": "authorization"})
+    assert desk.state(step) == "pending"
+    assert desk.state(_send(desk, writer, device, "mailbox.check")) == "pending"
+    # a runner device takes the login
+    _announce(desk, desk.scene.other_device, "login.program")
+    assert desk.state(_send(desk, writer, desk.scene.other_device, kind)) == "pending"
 
 
 def test_the_user_view_is_private(desk: Desk) -> None:

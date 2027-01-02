@@ -1585,7 +1585,7 @@ def test_guest_texts() -> None:
     assert manager_module._guest_text("other").startswith("The workspace could not be accessed")
     # the sizes of a work VM in the class sold, keyed by cores: RAM twice the cores in GiB, 15 GiB disk per core
     assert dict(manager_module.SIZES) == {n: (n, 2048 * n, 15 * n) for n in (1, 2, 4, 8, 12)}
-    assert (manager_module.POOL_CPUS, manager_module.LOGIN_CPUS) == (4, 4)
+    assert manager_module.POOL_CPUS == 4
     assert SESSION != CHILD
 
 
@@ -3202,7 +3202,234 @@ def test_no_work_vm_is_offered_while_the_volume_is_missing(world: World) -> None
     assert world.logs.count("runner.workvm volume_missing") == 1
 
 
-# -- login VMs (KOR-73, ADR-100 section 3) ------------------------------------------------------------------------
+# -- the work VM of a login (ADR-100 section 3) --------------------------------------------------------------------
+
+LOGIN = "0193000a-0000-7000-8000-0000000000f2"
+
+
+def test_a_login_gets_an_ordinary_work_vm_and_never_one_of_the_warm_pool(world: World) -> None:
+    """The size the hub names for every work VM, the image and the clone of a session's; the ready pool entry stays for
+    the sessions. Without the hub's size nothing starts."""
+    world.settings = replace(world.settings, slots=3, pool_size=1)
+
+    async def body(vms: WorkVms) -> tuple[Any, Any, list[Pooled], list[Pooled]]:
+        filled = await vms.pool_pass()
+        assert filled == 1
+        before = await records.pool(vms.deps.db)
+        with pytest.raises(OperationFailed) as unnamed:
+            await vms.obtain_login(LOGIN)
+        assert (unnamed.value.code, rows(world)) == ("vm_size_invalid", [])
+        hub_names(vms)
+        login = await vms.obtain_login(LOGIN)
+        ordinary = await vms.obtain(session(), scope="task", cpus=1)
+        return login, ordinary, before, await records.pool(vms.deps.db)
+
+    login, ordinary, before, after = world.run(body)
+    assert [entry.lima_name for entry in after] == [entry.lima_name for entry in before]
+    assert (login.cpus, login.memory_mib, login.disk_gib) == (1, 2048, 15)
+    same = ("image", "cpus", "memory_mib", "disk_gib")
+    assert [getattr(login, name) for name in same] == [getattr(ordinary, name) for name in same]
+    assert (login.scope, ordinary.scope) == ("login", "task")
+
+
+def never_asked(vms: WorkVms) -> None:
+    """The runner is connected, and a login asks the hub for no ticket."""
+
+    async def send(_data: Any) -> str:
+        raise AssertionError("a login has no task the hub gives a ticket for")
+
+    vms.deps.start_request = send
+
+
+def test_a_login_waits_in_the_queue_of_a_busy_connected_device(world: World) -> None:
+    """It stands in the device's queue and admission like every other start, seen by the device's sample, until the
+    device has room; then it gets its VM."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+    seen: list[tuple[int, int, Any]] = []
+
+    async def body(vms: WorkVms) -> Any:
+        hub_names(vms)
+        never_asked(vms)
+
+        def look(found: World) -> None:
+            [waiting] = vms.queue
+            seen.append((vms.deps.admission.queued(), len(found.instances), waiting.task_id))
+            if len(seen) == 3:
+                found.free_mib = 1_000_000
+
+        world.on_sleep = look
+        vm = await vms.obtain_login(LOGIN, patience=300)
+        assert (vms.queue, vms.deps.admission.queued()) == ([], 0)
+        return vm
+
+    assert world.run(body).state == "running"
+    assert seen == [(1, 0, None)] * 3
+    assert any("runner.workvm admission_wait" in line and "reason=memory" in line for line in world.logs)
+
+
+def test_a_login_gives_its_place_up_after_its_patience(world: World) -> None:
+    """The bound leaves the login's request time for the relay to its owner; the device's own bound stays longer."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        hub_names(vms)
+        never_asked(vms)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain_login(LOGIN, patience=60)
+        assert (vms.queue, vms.deps.admission.queued()) == ([], 0)
+        return caught.value
+
+    assert world.run(body).code == "timeout"
+    assert 60 <= sum(world.sleeps) < 120
+    assert (rows(world), world.instances) == ([], {})
+
+
+def test_a_login_cancelled_while_it_waits_leaves_nothing_behind(world: World) -> None:
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+
+    async def body(vms: WorkVms) -> None:
+        hub_names(vms)
+        never_asked(vms)
+        waiting = asyncio.create_task(vms.obtain_login(LOGIN, patience=300))
+
+        def cancel(_world: World) -> None:
+            waiting.cancel()
+
+        world.on_sleep = cancel
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert (vms.queue, vms.deps.admission.queued()) == ([], 0)
+        async with vms.deps.db.connection() as conn:
+            [left] = await (await conn.execute("SELECT count(*) FROM runner.workvm_wait")).fetchall()
+        assert left == (0,)
+
+    world.run(body)
+    assert (rows(world), world.instances) == ([], {})
+
+
+@pytest.mark.parametrize("moment", ["boot", "hand-over"])
+def test_a_login_cancelled_before_it_has_its_work_vm_leaves_none(
+    world: World, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """The VM exists already - it boots, or it runs and was not handed over yet - and no login knows it: it is deleted
+    with the login, as no pass takes the VM of a login."""
+
+    async def body(vms: WorkVms) -> None:
+        hub_names(vms)
+        never_asked(vms)
+        waiting = asyncio.create_task(vms.obtain_login(LOGIN, patience=300))
+        leave = vms._leave
+
+        async def base_for(_slot: int, image: str) -> str:
+            waiting.cancel()
+            return image
+
+        async def left(waiter: Any) -> None:
+            await leave(waiter)
+            assert [row["state"] for row in rows(world)] == ["running"]
+            waiting.cancel()
+            await asyncio.sleep(0)
+
+        if moment == "boot":
+            vms.deps.base_for = base_for
+        else:
+            monkeypatch.setattr(vms, "_leave", left)
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert (vms.queue, vms.deps.admission.queued()) == ([], 0)
+
+    world.run(body)
+    assert [(row["scope"], row["state"]) for row in rows(world)] == [("login", "deleted")]
+    assert world.instances == {}
+
+
+def test_a_login_takes_no_room_that_comes_after_its_patience(world: World) -> None:
+    """The room comes at the very look that ends the wait: the login's request needs the time left for the link, and
+    another start gets the room."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+
+    async def body(vms: WorkVms) -> str:
+        hub_names(vms)
+        never_asked(vms)
+
+        def late(found: World) -> None:
+            if sum(found.sleeps) >= 60:
+                found.free_mib = 1_000_000
+
+        world.on_sleep = late
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain_login(LOGIN, patience=60)
+        return caught.value.code
+
+    assert world.run(body) == "timeout"
+    assert world.free_mib == 1_000_000
+    assert (rows(world), world.instances) == ([], {})
+
+
+@pytest.mark.parametrize("end", ["started", "failed", "timeout", "cancelled"])
+def test_the_wait_of_a_login_is_no_alarm(world: World, monkeypatch: pytest.MonkeyPatch, end: str) -> None:
+    """A login waits up to its patience by design: however that ends, the alarm `workvm_start_wait` stays silent, and
+    the mirror the doctor judges the queue by does not name it. Both count for the release's operational check."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+    monkeypatch.setattr(manager_module, "SLOW_QUEUE_SECONDS", -1.0)
+    if end == "failed":
+        world.fail.add("start")
+    mirrored: list[int] = []
+
+    async def body(vms: WorkVms) -> int:
+        hub_names(vms)
+        never_asked(vms)
+        waiting = asyncio.create_task(vms.obtain_login(LOGIN, patience=60))
+
+        def look(found: World) -> None:
+            with psycopg.connect(world.dsn, autocommit=True) as conn:
+                [(count,)] = conn.execute("SELECT count(*) FROM runner.workvm_wait").fetchall()
+            mirrored.append(count)
+            if end == "cancelled":
+                waiting.cancel()
+            elif end != "timeout":
+                found.free_mib = 1_000_000
+
+        world.on_sleep = look
+        await asyncio.gather(waiting, return_exceptions=True)
+        assert not vms.alarms
+        return vms.start_times.slow
+
+    assert world.run(body) == 0
+    assert mirrored
+    assert set(mirrored) == {0}
+    assert not any("workvm_start_wait" in line for line in world.logs)
+
+
+def test_the_work_vm_of_a_login_is_no_sessions_and_is_gone_after_it(world: World) -> None:
+    """It serves one login: while it runs no session finds it, and afterwards it is neither kept stopped nor put into
+    the warm pool; a session's next VM is a new one. A restart of the runner deletes one whose login went with it."""
+    world.settings = replace(world.settings, slots=3, pool_size=1)
+
+    async def body(vms: WorkVms) -> None:
+        hub_names(vms)
+        login = await vms.obtain_login(LOGIN)
+        assert await records.for_session(vms.deps.db, task_id=TASK, session_id=SESSION) is None
+        own = await request(vms, {"cpus": 1})
+        assert own["workvm_id"] != login.id
+        await vms.delete(login, reason="login_ended")
+        assert login.lima_name not in world.instances
+        assert await records.pool(vms.deps.db) == []
+        later = await vms.obtain(session(CHILD, task_id=TASK_B), scope="task", cpus=1)
+        assert later.id != login.id
+        assert later.lima_name != login.lima_name
+        left = await vms.obtain_login("0193000a-0000-7000-8000-0000000000f3")
+        await WorkVms(vms.deps).reconcile()
+        assert left.lima_name not in world.instances
+        states = {row["id"]: row["state"] for row in rows(world)}
+        assert (states[login.id], states[left.id]) == ("deleted", "deleted")
+
+    world.run(body)
 
 
 def test_login_vms_need_no_session_count_for_no_limit_are_borne_by_the_device_and_go_with_the_login(
@@ -3215,6 +3442,7 @@ def test_login_vms_need_no_session_count_for_no_limit_are_borne_by_the_device_an
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
 
     async def body(vms: WorkVms) -> tuple[Any, Any, list[Any], Any]:
+        hub_names(vms)
         first = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a1")
         second = await vms.obtain_login("0193000a-0000-7000-8000-0000000000a2")
         task_vm = await request(vms)  # a further slot for a task VM

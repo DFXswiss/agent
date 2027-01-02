@@ -1527,6 +1527,13 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-110](KONZEPT.md#e-110)
+  - Bearing on the key model: A subscription login runs in an ordinary work VM of a runner device ([ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a).
+    The runner of that device opens the record and seals the new login with the key it holds today; no key enters the VM.
+    The steps that take those keys from the runner devices wait for the devices that serve logins.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [E-112](KONZEPT.md#e-112)
   - Bearing on the key model: A VM leaves nothing on its device, and the context, history and local files of an agent session and a kept work VM lie in a central store ([ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)): a rule on what is stored where, not on keys.
     The rule is not built yet; until decided otherwise the central store follows the rules of a checkpoint and is sealed for the workgroup of the task.

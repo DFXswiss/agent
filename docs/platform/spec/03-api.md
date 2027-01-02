@@ -430,10 +430,12 @@ The hub is operated as exactly one process
     `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`;
     each of them and of the three of Codex only with `subscriptions.addresses` (ADR-1892 §6e: the runner stores a login with its address); none of the three while the device announced `login.cli_missing`, its login program is missing –,
     `program_login` – `login.program`: the runner runs Codex's login `program.login`, its login command is there; a runner that announces `login.program_options` without it lacks that command –,
-    `program_parallel` – also `login.program_options`: that login takes every option of Claude Code's –, `program_screen` – also `vnc` –), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release with the platform's GitHub App in the name of the person who approved (ADR-1821 section 7),
+    `program_parallel` – also `login.program_options`: that login takes every option of Claude Code's –, `program_screen` – also `vnc` –;
+    these six login purposes only for a device whose newest heartbeat names its work VMs (`capacity.workvm_disk_base_mib`, also with the value 0) and that is no central executor, neither by its announcement `host.central_executor` nor by a stored central certificate (ADR-538 §2a)),
+    `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release with the platform's GitHub App in the name of the person who approved (ADR-1821 section 7),
     `person_act` – `github.person_act`: as a central executor it writes an act of a person on GitHub through that person's own account (ADR-3726).
     `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|program_parallel|program_screen|release_review|person_act[&org=][&wg=][&task=]`:
-    the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device, but a client asks for the check of the ChatGPT subscription with `program_parallel`, whose runners know that kind;
+    the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device, but a client asks for the check of the ChatGPT subscription with `program_parallel`, whose runners know that kind, so a runner device carries it out and never a central executor;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
     `program_login` with `org` is the login of the organization's ChatGPT subscription (`agent-platform program login --org`, ADR-1882 amendment of 2026-12-21) and is a subscription purpose here.
     **(ADR-1892)** For `subscription_login`, `subscription_parallel`, `subscription_screen`, `program_login`, `program_parallel` or `program_screen` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on,
@@ -442,7 +444,7 @@ The hub is operated as exactly one process
     Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
     `release_review` names central executors only (like `model_access` of ADR-1027): the rows are the central executors that take device requests and announced `github.release_review`, online ones first, and `preferred` the first online one, else null; no runner device is ever named, neither of the platform nor of an organization (ADR-1821 section 7).
     `person_act` is chosen in the same way among the central executors that announced `github.person_act` (ADR-3726).
-    For every other purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
+    For `credential_check`, `github_sign_in` and `github_oauth_app` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
     `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`; `404 not_found` for a task the user cannot read
@@ -4664,6 +4666,7 @@ and status only and not retried; the notification stays in the app.
   - Request → Response: `{envelope,org_id?,slot?}` (`04-crypto.md` §4.5) → `{request_id,state}`; `header.user` = the user or the user's own-identity agent (signed with its key; the request belongs to the user; follow-ups compare through the user; the device's response names the requester, ADR-082);
     `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind);
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
+    a new `claude.login` or `program.login` to a central executor is refused (`403 device_not_assigned`, ADR-538 §2a), known by its announcement `host.central_executor` or a stored central certificate; a follow-up of one that runs there is still taken;
     a `telegram.link` (ADR-706 §3) differs: one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise);
     a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726)
@@ -4743,9 +4746,9 @@ with `detail.devices` naming that device (an older runner answers the kind `fail
 
 A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
 ChatGPT subscription login, routed like `claude.login`: to the device the client chose for the
-purpose `program_login` (a central executor that serves it where one exists, else a runner device that serves it).
+purpose `program_login` (a runner device that serves it, never the host of the central executor, ADR-538 §2a).
 The hub stores it only for a device whose runner announced `login.program` (§4.1; `409 peer_outdated` with
-`detail.devices` naming the device otherwise, a central executor included).
+`detail.devices` naming the device otherwise).
 The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
 `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
 carries a token.

@@ -771,10 +771,16 @@ def test_guest_operator_root_is_the_hubs(kind: str | None, value: bool, base: di
 
 
 def test_login_sandbox(base: dict[str, str]) -> None:
-    """KOR-73, ADR-100 section 3: a login VM per login unless `process` is set; the environment keeps only `process`."""
+    """ADR-100 section 3: a work VM per login. A browser process of the host only in `TEST_MODE`: a runner device that
+    still has the setting starts as before and runs no login's browser on its host (owner decision of 2027-01-02)."""
     assert load(base).login_sandbox == "vm"
     assert "AGENT_RUNNER_LOGIN_SANDBOX" not in environment(load(base))
     base["AGENT_RUNNER_LOGIN_SANDBOX"] = "process"
+    base["AGENT_RUNNER_TEST_MODE"] = "0"
+    base["AGENT_RUNNER_HUB_URL"] = "https://hub.example.org"
+    assert load(base).login_sandbox == "vm"
+    assert "AGENT_RUNNER_LOGIN_SANDBOX" not in environment(load(base))
+    base["AGENT_RUNNER_TEST_MODE"] = "1"
     assert load(base).login_sandbox == "process"
     assert environment(load(base))["AGENT_RUNNER_LOGIN_SANDBOX"] == "process"
     base["AGENT_RUNNER_LOGIN_SANDBOX"] = "auto"

@@ -19,8 +19,9 @@ from typing import Any, cast
 import pytest
 
 from agent_doubles.login_cli import codes
+from agent_runner.central import role
 from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
-from agent_runner.login import automation, full_login, program_login, unattended
+from agent_runner.login import automation, full_login, memory, program_login, unattended
 from agent_runner.login.automation import AutomationFailed, Plan
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import parse
@@ -30,7 +31,6 @@ from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
 from agent_runner.quota import after_login
 
-from ..credentials.kit import every_place
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
 from ..settle import until
@@ -267,47 +267,28 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
 
 
 @both
-def test_every_login_of_a_device_waits_until_the_hub_gives_it_a_place(
+def test_the_logins_of_a_device_run_side_by_side_and_ask_the_hub_for_no_place(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
-    """Each login holds a browser of its own, and how many run the hub decides: here one at a time. One that fails gives
-    its place back."""
-
-    def one(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        status, answer = every_place(body)
-        running = [item["id"] for item in body["sign_ins"] if item["running"]] or [body["sign_ins"][0]["id"]]
-        for place, item in enumerate((item for item in answer["places"] if item["id"] not in running), 1):
-            item.update(admitted=False, place=place)
-        return status, answer
+    """Rule E-110: no number, order or memory bound of the logins; each only takes its room from the queue of the work
+    VMs. The host has no free memory here, and the hub would refuse a report."""
+    monkeypatch.setattr(memory, "available_mib", lambda: 0)
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        env.hub.places = lambda body: one(body) if body["sign_ins"] else every_place(body)
+        env.hub.places = lambda _body: (404, {"error": "not_found"})
         items = [record(hub, kind, mailbox=MAILBOX) for _ in range(3)]
         running: list[str] = []
-        most: list[int] = []
 
         async def pages(_kwargs: Any) -> str:
             running.append("login")
-            most.append(len(running))
-            # the first one runs until the two others wait: how soon they ask depends on the reads before
-            await until(lambda: env.log().count("waits_for_a_place place=") == 2, "the two others wait")
-            running.pop()
-            if len(most) == 1:
-                raise AutomationFailed("unknown_page")
+            await until(lambda: len(running) == 3, "all three run at once")
             return CODE
 
         world.pages = pages
         found = await asyncio.gather(*(unattended.login(env.context, item) for item in items))
-        assert sorted(found) == sorted([unattended.LOGIN_FAILED, unattended.RENEWED, unattended.RENEWED])
-        assert most == [1, 1, 1]
+        assert found == [unattended.RENEWED] * 3
         assert len(world.started) == world.closed == 3
-        assert {item["kind"] for report in env.hub.place_reports for item in report["sign_ins"]} == {"renewal"}
-        assert env.log().count("waits_for_a_place place=") == 2
-        # a hub that gives no place at all: nothing starts
-        env.hub.places = lambda _body: (404, {"error": "not_found"})
-        assert await unattended.login(env.context, record(hub, kind, mailbox=MAILBOX)) == unattended.LOGIN_FAILED
-        assert len(world.started) == 3
-        assert "no_place code=not_found" in env.log()
+        assert env.hub.place_reports == []
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 
@@ -539,6 +520,27 @@ def test_every_other_failure_is_login_failed(
         assert await unattended.login(env.context, broken) == unattended.LOGIN_FAILED
         assert f"failed id={item.id} reason=invalid" in env.log()
         assert world.closed == 5  # every started login removed its directory
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@pytest.mark.parametrize("certified", [False, True])
+@both
+def test_a_central_executor_starts_no_own_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, *, certified: bool
+) -> None:
+    """A login runs in a work VM of a runner device (owner decision of 2027-01-02): no program, no sandbox, no write on
+    the executor's Linux host, nor on any other device a central certificate names."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        if certified:
+            monkeypatch.setattr(role, "current", lambda context: context is env.context)
+        else:
+            env.context.config.container_host = True
+        item = record(hub, kind, mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=no_work_vms" in env.log()
+        assert (world.started, hub.puts) == ([], [])
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 

@@ -396,8 +396,8 @@ CPU and disk.
   - Notes: `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device
 - Name: `LOGIN_SANDBOX`
   - Default: `vm`
-  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology)
-  - Container: `container` – one container per login on the central executor's Linux aarch64 host, the only setting that admits a Linux host, refused on macOS (ADR-538 §2, central-executor.md §2)
+  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – an ordinary work VM per login (scope `login`); `process` – a Chromium process of the device per login, only in `TEST_MODE` (the hermetic end-to-end topology); elsewhere read as `vm` (ADR-538 §2a)
+  - Container: `container` – the only setting that admits a Linux host, the central executor's aarch64 host, refused on macOS; no login runs there since 2027-01-02 (ADR-538 §2a), and a following pull request removes the container parts
 - Name: `LOGIN_CONTAINER_IMAGE`
   - Default: unset
   - Notes: the local image ID `sha256:<64 hex>` of the login containers; required with `LOGIN_SANDBOX=container`, refused (`config_invalid`) without it
@@ -1836,9 +1836,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
   At `decisions.queue.workvm_s` the request answers `timeout` (retryable, `retry_after` 61 s, `ASK_AGAIN_S`: no place is kept on the runner, and the next request asks the hub again at once); a cancel, a failure or the end of the boot closes the ticket with `close`.
-  A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
+  A request that can start only on this device - the resume of a stopped VM in its own slot, the proof of an update - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
+  The work VM of a subscription login belongs to no task, so it has no ticket either: it waits in the FIFO order below on its device, also while the runner is connected, up to the time its request leaves (`Waiter.patience`, §11.3).
   A central image build carries the hub's placement already and reports a refusal through the build protocol.
-  Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).
+  Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for the work VM of a login and for a runner without a hub (`Deps.start_request` None, the harnesses).
 - **Queue** of a runner without a hub (`decisions.queue.workvm_s`, 13 §2): requests wait in the order of their place.
   The place belongs to the task
   or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
@@ -4262,7 +4263,7 @@ Otherwise the runner provisions the direct form:
   withdrawn (the withdrawn body names the family's wire).
 - **Login.**
   `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
-  (`login.program_login`), on the devices where Claude Code's login runs, a central executor too (decision A
+  (`login.program_login`), on the devices where Claude Code's login runs, so never by a new request at a central executor (ADR-538 §2a; decision A
   of the ADR-1027 amendment: the login takes Claude Code's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
@@ -4656,8 +4657,7 @@ There is no setting of the role (ADR-820 §3: the root names the executor, the h
 device only checks it).
 While it acts, by the desired state of the last reconcile (`central.role.current`): the
 heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
-pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
-logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
+pool VMs are deleted), so no session is placed on it, and no subscription login runs there (ADR-538 §2a: the hub sends it none, and `login.unattended.starts_none` keeps its own from starting); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
 `central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
@@ -4774,7 +4774,7 @@ from the usage endpoint's answer (`quota/need.py`):
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
-  `login_incomplete`: its owner logs it in).
+  `login_incomplete`: its owner logs it in; at a central executor every need, because no own login starts there, §11.7).
   Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
   Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
@@ -5357,11 +5357,12 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   Address: the request's `email`, else the record's,
   else the mailbox's own.
   A login keeps the record's `mailbox` (with name, note and use).
-- **Sandbox** (`LOGIN_SANDBOX`): every login its own browser – a login VM (`WorkVms.obtain_login`, scope `login`:
-  warm pool and capacity queue, no organization or owner limit, not billed, deleted with the login `login_ended`)
-  driven through `workvm-browser call`, or with `process` a headless Chromium process with its own profile below the
-  login's working directory.
-  Without a sandbox: `no_sandbox`.
+- **Sandbox** (`LOGIN_SANDBOX`): every login its own browser – an ordinary work VM (`WorkVms.obtain_login`, scope `login`,
+  ADR-538 §2a: the hub's size, never from the warm pool, no organization or owner limit, not billed, deleted with the login `login_ended`)
+  driven through `workvm-browser call`, or in `TEST_MODE` with `process` a headless Chromium process with its own profile
+  below the login's working directory.
+  It waits in the device's queue (§3.7) until the rest of its request is as long as the wait for a sign-in mail; the log line `admission_wait` and the device's figures of queued VMs show the wait.
+  Without a sandbox, as on a device without work VMs and at a central executor: `no_sandbox`, and the link goes to the person.
 - **Pages** are recognised by structure and address (`login/pages.py`, never the double's markers): `challenge`,
   `email`, `check_email` (link or code from the mail), `register`, `authorize`, `code`; each is handled once, then the
   runner waits `page_timeout` for another page (`unknown_page` otherwise).
@@ -5398,7 +5399,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
   `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
-  the sandbox has a screen (a login VM, or a login container whose image has the label `agent.login.vnc=x11vnc`), offers it to the owner (`vnc/screens.py`) until the check is gone or given
+  the sandbox has a screen (every work VM), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
 - **Second program** (`automation.confirm`): the address its program shows is opened instead of the authorization link.
   Three more pages are recognised: `password` (the button that sends a code by mail instead is pressed, the platform holds no password of an account), `device_code` (the one-time code is typed; the consent page after it is `authorize`) and `device_off` (`device_code_off`: the account does not allow such a login, a setting only its holder or its workspace's administrator changes).
@@ -5406,9 +5407,14 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
-- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+- **No place, no memory check** (rule [E-110](../KONZEPT.md#e-110), ADR-538 §2a): the program of an automatic login starts at once, and the login waits for nothing but its work VM (**Sandbox** above).
+  The runner asks the hub for no place, never looks at the free memory of its host for a login, and bounds neither their memory nor how many run at the same time.
+  The expiry of the request does not move, and the wait for the work VM counts in it.
+- **Places of an older runner:** a runner of a release before this rule still asks for a place before the program of an automatic login starts, and the hub still answers it.
+  Here `login/slots.py` and `login/memory.py` hold that code, no login calls it, and it goes with the container of the logins.
+  The rest of this point describes such a runner and the hub's answer.
   Any number may be asked for; the hub decides how many run and in which order the others follow.
-  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
   A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
   The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
   One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
@@ -5417,9 +5423,8 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
   The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
   A login that falls back to the person gives its place back first, and a `manual` one needs none.
-- The device decides nothing of it and has no number of its own.
-  While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
-  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
+  Such a device decides nothing of it and has no number of its own.
+  While the hub cannot be reached its logins wait; a hub that refuses the report ends them with `upstream_error`.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5435,15 +5440,7 @@ Hermetic tests only (login-CLI double
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
 
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
-> `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
-> from its keys); the login VMs leave the runner devices of the platform with P6.
-> Built with step P2 (§10.6b): the hub
-> prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
-> installation keeps the login VMs.
-> On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built as an opt-in setting by pull request #1860, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, ADR-538 §2), never in a nested VM.
-> Its screen is served by the image's own helper `/opt/login/vnc.sh`, which the executor calls with `docker exec` (`login.container.login_screen`, ADR-106 §2).
-> `session` and `mac` stay on the runner device.
+> `vnc.open` of `kind` `login` goes to the runner device whose work VM the login runs in, like `session` and `mac` ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §2a, rule [E-110](../KONZEPT.md#e-110)).
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
 > by the runner as part of the residual of the dedicated Macs.
@@ -5904,10 +5901,11 @@ The write is bound to the record's ID and the version the login began with: a re
 A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
 The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A central executor, known by its host or its certificate, starts no such login (`login.unattended.starts_none`, ADR-538 §2a): each need it reports has the blocker `manual`, with or without a mailbox, and its owner logs the record in on a runner device.
+While a central executor measures, no login of this section runs anywhere.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
-Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
-Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
+None of these logins asks the hub for a place or looks at the free memory of the host: each starts at once and waits only in the device's queue of work VMs (§11.3, rule E-110).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.

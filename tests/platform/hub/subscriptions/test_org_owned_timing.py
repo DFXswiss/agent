@@ -414,7 +414,8 @@ def test_the_device_choice_of_an_admins_login_answers_within_the_maximum(
         owner.execute(_PRESENCE, values)
         owner.execute(_HOLDER_WRAPS, values)
         owner.execute(_OTHER_WRAPS, {**values, "count": OTHER_WRAPS})
-        owner.execute("UPDATE hub.device SET features = %s", (LOGIN_FEATURES,))
+        hosts = "UPDATE hub.device SET features = %s, capacity = capacity || '{\"workvm_disk_base_mib\": 15360}'"
+        owner.execute(hosts, (LOGIN_FEATURES,))
     owner.execute("ANALYZE hub.device, hub.org_member, hub.wg_device, hub.device_presence, hub.key_wrap")
     member = scene.reader
     studio.execute(
