@@ -1582,8 +1582,9 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
     """The hub deletes no run, so the statement reads past those of years: 1,000 nights of five repositories, each with
     an open pull request in conflict, and 200 runs by hand per repository within the last 72 hours. The provider's look
     for a refresh that is still open finds that of the newest run among the same rows, and a refresh keeps its commit
-    there. The slowest call of each is a row of the response times, `WORK measuring.conflicts`, `WORK measuring.pending`
-    and `WORK measuring.refreshed` (`tests.platform.hub.measured`)."""
+    there. GitHub takes the text for the first time beside the time an earlier text left, past or ahead, and then once
+    more, which clears it. The slowest call of each is a row of the response times: `WORK measuring.conflicts`,
+    `WORK measuring.pending`, `WORK measuring.refreshed` and `WORK measuring.told` (`tests.platform.hub.measured`)."""
     repos = [scene.repo, *(UUID(uuid7()) for _ in range(4))]
     for number, repo in enumerate(repos[1:]):
         scene.connection.execute(
@@ -1633,3 +1634,19 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
         measured("measuring.refreshed", time.perf_counter() - started, "6,000 runs")
         assert kept
     assert not store.refreshed(scene.connection, newest, "d" * 40, "a text", follows="a" * 40, base="c" * 40)
+    due = NOW + publish.AGAIN
+    for number in range(10):
+        left = NOW + timedelta(hours=1 if number % 2 else -1)
+        scene.connection.execute(
+            "UPDATE hub.measuring_run SET text_base = %s, text_sha = commit_sha, open_text = 'a text',"
+            " text_again_at = %s WHERE id = %s",
+            ("c" * 40, left, newest),
+        )
+        for now, kept_text in ((NOW, (None, commits[-1], "a text", due)), (due, (None, None, None, None))):
+            started = time.perf_counter()
+            store.told(scene.connection, newest, commits[-1], now, now + publish.AGAIN)
+            measured("measuring.told", time.perf_counter() - started, "6,000 runs")
+            row = scene.connection.execute(
+                "SELECT text_base, text_sha, open_text, text_again_at FROM hub.measuring_run WHERE id = %s", (newest,)
+            ).fetchone()
+            assert row == kept_text
