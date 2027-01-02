@@ -7,10 +7,12 @@ One pass, outside of any request:
 2. `store.settle` moves the runs on whose jobs have ended, then `store.give_up` ends the jobs no device had room for and
    those of a run past its last limit: also the ones `settle` just made, so none of such a run is placed. The next pass
    moves on a run whose last jobs it ended.
-3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
-   tries, the global audit lock before it (`occupancy.tried`), so no statement waits for another transaction. A held
-   lock leaves the rest to the next pass. The placement itself asks for the last limit of the run once more, at the time
-   of its own transaction (`store.place`): one that passed since step 2 leaves the job to the next pass, which ends it.
+3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock alone
+   (`agent_hub.scheduler.occupancy`, "Lock order", point 3). It appends no audit row, so it needs no global audit lock,
+   which a mere try finds held as long as any writer waits for it. It waits for the placement lock for at most
+   `occupancy.TRY_WAIT_MS` and tries again for `RETRY_SECONDS` per job and `PASS_SECONDS` per pass; what gets no lock
+   is left to the next pass. The placement itself asks for the last limit of the run once more, at the time of its own
+   transaction (`store.place`): one that passed since step 2 leaves the job to the next pass, which ends it.
 
 A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
@@ -36,7 +38,8 @@ one of the organization's own devices, and under these rules:
 - **A run always gets its turn** (`_turns`): a VM of the guaranteed share of its organization (`Bounds.guaranteed`)
   goes to such a device all the same when no other one takes it, but only while no measuring VM of any organization is
   there and none ended there within `FREED`. So those that are there leave it together, and what waits has that time to
-  take it before the next one comes. Every other rule holds for it too.
+  take it before the next one comes. Every other rule holds for it too. So that it finds room, the hub keeps some free
+  for the share while VMs of a night or a renewal wait (`agent_hub.measuring.share`).
 - **An urgent renewal goes before test runs** (`_preferred`): the VMs that renew a row which is soon too old
   (`renewal.urgent`) come first in a pass (`store.waiting`). While no free device takes one, it goes to a device that
   test runs alone wait for, without the pause and beyond the guaranteed share, on one device per run, and so per
@@ -44,9 +47,9 @@ one of the organization's own devices, and under these rules:
   other, every other rule holds for it too, and nothing ends for it: it waits until the device has room. Whether it is
   still urgent is asked again under the placement lock (`renewal.still_urgent`): one whose row somebody renewed since
   the pass read what waits is left to the next pass. The run of the night has no such VM.
-- **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
-  and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
-  disturbance and reports a disturbed row as not finished.
+- **Undistorted times** (`share.undisturbed`): a VM that measures endpoints goes to a device with a low load and without
+  another measuring VM, and no other measuring VM joins it there. People's work may still arrive beside it, so the VM
+  checks itself for a disturbance and reports a disturbed row as not finished.
 """
 
 from __future__ import annotations
@@ -58,22 +61,21 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
+
 from agent_hub import signals, vm_size
-from agent_hub.audit.chain import AuditHeld
+from agent_hub.audit.chain import without_audit_lock
 from agent_hub.centralbuilds.store import owners, ranked_device, refusal_hold
 from agent_hub.ciplace.store import FEATURE as CI_CHECKS
 from agent_hub.ciplace.store import SAMPLED_SQL, offline_since
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
-from agent_hub.measuring import precedence, renewal, rules, settings, store
+from agent_hub.measuring import precedence, renewal, rules, settings, share, store
 from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
-FEATURE = "ci.measuring"
-"""Announced by a runner that hosts the VMs of the measuring runs."""
-QUIET_SCORE = 50
-"""The highest load score of a device that gets a VM that measures endpoints; one without a stored load gets none."""
+FEATURE = share.FEATURE
 LARGE_DEVICES = 2
 """The most devices of the platform that run a measuring VM with more cores than one device may give (ADR-2852, point
 12): with one alone the large VMs of all repositories would take most of a day, one after the other."""
@@ -84,6 +86,9 @@ FREED = timedelta(seconds=60)
 has to take it. The hub tries a waiting start again every 3 s (`agent_hub.capacity.starts.RETRY`), a CI controller asks
 for room every few seconds and the job `ciplace.place` runs every 2 s, so each has several tries."""
 RETRY_SECONDS = 0.5
+"""How long one job is tried again at most while another transaction holds the placement lock."""
+PASS_SECONDS = 2.5
+"""How long after its first try a pass tries a job again at most: half the interval of the job `measuring.place`."""
 PAUSE_SECONDS = 0.010
 _ENDED = (
     "(SELECT true FROM hub.audit a WHERE a.org_id = j.org_id AND a.action = 'ci.job' AND a.detail->>'stage' = 'ended'"
@@ -286,9 +291,7 @@ def _admits(
 
 def _undistorted(job: store.Job, there: Hosted, candidate: Any) -> bool:
     """The module docstring's "Undistorted times" for the job on the candidate."""
-    if job.kind == rules.TIME:
-        return not there.kinds and candidate.load is not None and bool(candidate.load.score <= QUIET_SCORE)
-    return rules.TIME not in there.kinds
+    return share.undisturbed(job.kind, there.kinds, None if candidate.load is None else candidate.load.score)
 
 
 def _leaves(job: store.Job, there: Hosted, candidate: Any, vm_class: str, free_percent: int) -> bool:
@@ -311,9 +314,9 @@ def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
 
 def _place(connection: store.Connection, job: store.Job, now: datetime, online_seconds: int) -> store.Placement | None:
     """Place one waiting job; None while no device takes it, `Gone` when it does not wait any more as the pass read it.
-    `AuditHeld` while the audit lock or the placement lock is held. The setting and whether the job is still urgent are
-    read under these locks: a wait for them would leave an older answer behind."""
-    occupancy.tried(connection)
+    `PlacementHeld` while another transaction holds the placement lock. The setting and whether the job is still urgent
+    are read under that lock: a wait for it would leave an older answer behind."""
+    occupancy.lock_alone(connection)
     if job.due_at is not None and not renewal.still_urgent(connection, job.id, now):
         raise Gone
     setting = settings.read(connection, job.org_id)
@@ -392,12 +395,13 @@ def _tell(devices: Iterable[UUID]) -> None:
 
 
 def _step(context: Any, job: store.Job, until: float) -> store.Placement | None:
-    """`_place` in a transaction of its own, again while the placement lock is held, until `until`."""
+    """`_place` in a transaction of its own without the audit lock, again while it gets no lock, until `until`; then
+    `PlacementHeld` or `LockNotAvailable`, and nothing changed."""
     while True:
         try:
-            with transaction(context.pool) as connection:
+            with transaction(context.pool) as connection, without_audit_lock(connection):
                 return _place(connection, job, context.clock(), context.config.device_online_seconds)
-        except AuditHeld:
+        except (occupancy.PlacementHeld, psycopg.errors.LockNotAvailable):
             if time.monotonic() + PAUSE_SECONDS > until:
                 raise
             time.sleep(PAUSE_SECONDS)
@@ -419,7 +423,7 @@ def place_waiting(context: Any) -> int:
         signals.emit(rules.MOVED, run_id=run)
     count = 0
     full: set[tuple[Any, ...]] = set()
-    until = time.monotonic() + RETRY_SECONDS
+    deadline = time.monotonic() + PASS_SECONDS
     for job in jobs:
         # what found no device once finds none in this pass for the next job of the same kind and size that the same
         # devices refused; an urgent one may find one where others, also of another run, do not (`_preferred`)
@@ -430,9 +434,11 @@ def place_waiting(context: Any) -> int:
         if shape in full:
             continue
         try:
-            placement = _step(context, job, until)
-        except AuditHeld:
-            break
+            placement = _step(context, job, min(time.monotonic() + RETRY_SECONDS, deadline))
+        except (occupancy.PlacementHeld, psycopg.errors.LockNotAvailable):
+            if time.monotonic() >= deadline - PAUSE_SECONDS:
+                break
+            continue  # it says nothing of the room, and the next job has tries of its own
         except Gone:  # it says nothing of the room for the next one
             continue
         if placement is None:

@@ -60,6 +60,7 @@ PENDING = frozenset(
         "attention_org_total",
         "support_people_due",
         "core_check_counted_at",
+        "ci_wait_since",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is

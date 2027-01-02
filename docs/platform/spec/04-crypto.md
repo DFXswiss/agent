@@ -2573,8 +2573,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   stores them and never opens them
   - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
     acceptance figure of ML-20
-- Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
-  - Purpose: no measuring VM beyond the guaranteed share takes the room such a check waits for
+- Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`, `hub.ci_wait_since`): the controller's device, the workgroup, the cores, the time of the last such answer, since when such a check waits and the time of the last question for room
+  - Purpose: no measuring VM beyond the guaranteed share takes the room such a check waits for, and the room kept for that share holds it back for a bounded time
 - Data: Check run creations of a device's CI controller whose answer never came (ADR-4550; `hub.ci_creation`): the organization, the device, the repository, the commit, the name of the check run, the times and the number of the attempts, the state of the check the newest one named, how many the hub authorized, why, and for which states of the check without a proof
   - Purpose: no check run is created twice on GitHub without the hub's authorization
 - Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, `hub.ci_report`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,

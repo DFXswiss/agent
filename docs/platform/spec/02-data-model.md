@@ -1527,6 +1527,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the CI checks the hub had room for on no device (`POST /v1/device/ci-placements/room`): the controller's device, the workgroup, the size of the VM and when the hub last answered no.
     Every further such answer renews `asked_at`; a row older than 60 seconds counts for nothing, so the measuring VMs beyond the guaranteed share let waiting checks go first (ADR-2852, `agent_hub.measuring.precedence`).
     A momentary state: no history and not in the export.
+- Table: `ci_wait_since` **(new, ADR-2852)** (migration `20270102124500_ci_wait_since`)
+  - Columns: (`source_id`, `wg_id`, `cpus` 1-64) PK, `since` NULL, `asked_at`
+  - Notes: since when a CI check waits at the controller of its device for room, one row per controller's device, workgroup and size of the VM (`agent_hub.ciplace.store`).
+    The first answer without room sets `since`, and it stands while the question before (`asked_at`) is younger than 60 seconds; a placement of such a check sets it to NULL.
+    A check that has waited for 10 minutes no longer leaves the room kept for the measuring VMs free (`agent_hub.measuring.share`).
+    No foreign key, because it would lock `device` for the whole run of the migrations.
+    A momentary state: no history and not in the export.
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
     it decides no right (KONZEPT E-72, ADR-636), and one that names no active member of the organization leaves the audit without a person
@@ -4646,7 +4653,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
   - Tables (#5741): `sign_in_place` (the automatic sign-ins of a device now, written anew by its next report; a login is its `device_request` or a version of `credential`)
   - Tables (#4724): `hub_wait` (a ring of 2,000 rows of what the hub's own work waited for, measured anew by the running process as its log is; `agent_hub.db.lockwatch`)
-  - Tables (ADR-2852): `ci_wait` (when the hub last had no room for a waiting CI check; its controller asks again every few seconds)
+  - Tables (ADR-2852): `ci_wait` (when the hub last had no room for a waiting CI check; its controller asks again every few seconds), `ci_wait_since` (since when it waits)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
   - Tables (ADR-3035): `fleet_device_step`, `fleet_platform_step` (recomputed by the job `monitoring.fleet_steps` from the append-only `device_load` and from `metric_rollup`)
   - Tables (V54): `audit_count_open`, `audit_count_closed` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)

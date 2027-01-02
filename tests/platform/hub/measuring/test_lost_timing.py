@@ -19,11 +19,11 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import rules, standstill, store
+from agent_hub.measuring import place, rules, share, standstill, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.measuring.test_place import later, line, run_of, scene, written
+from tests.platform.hub.measuring.test_place import further, later, line, run_of, scene, vms, written
 from tests.platform.hub.quiet import quiet
 
 __all__ = ["scene"]
@@ -145,6 +145,35 @@ def test_the_pass_that_looks_for_a_standstill_at_volume(
     started = time.perf_counter()
     standstill.moved(scene.context, job=lost[0].job_id)  # the look after an event, while the run stands still
     print("ADR-1191 standstill.moved ms:", round((time.perf_counter() - started) * 1000, 1))
+
+
+DEVICES = 60
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("lost")
+def test_the_room_kept_for_the_share_at_volume(scene: Moves) -> None:
+    """Beside the same volume and on `DEVICES` devices: what every CI check and test VM reads before it is placed, while
+    no VM of the hub's own runs waits and while those of a night do; and one pass that places VMs."""
+    for _ in range(DEVICES - 2):
+        further(scene)
+    online = scene.context.config.device_online_seconds
+    for waits in (False, True):
+        if waits:
+            run = run_of(scene, *vms(200, 2), name="invented-org/second")
+            scene.desk.execute("UPDATE hub.measuring_run SET started_by = NULL WHERE id = %s", run)
+        durations = []
+        for _ in range(TRIES):
+            with scene.desk.hub.pool.connection() as connection:
+                started = time.perf_counter()
+                found = share.kept(connection, scene.now(), online)
+                durations.append(time.perf_counter() - started)
+            assert bool(found) is waits
+        print("ADR-1191 share.kept ms:", waits, [round(seconds * 1000, 1) for seconds in durations])
+    scene.desk.execute("UPDATE hub.measuring_setting SET total_vms = 32, total_cores = 64")
+    started = time.perf_counter()
+    assert place.place_waiting(scene.context) > 0
+    print("ADR-1191 place.place_waiting ms:", round((time.perf_counter() - started) * 1000, 1))
 
 
 @pytest.mark.timing

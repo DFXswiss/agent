@@ -1276,6 +1276,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a lease of 60 s: when a CI controller last asked for room and found none, renewed by its next question;"
             " the check itself is in the events of its task (ADR-2852, 20261230110000_measuring_capacity_bound)",
         ),
+        "ci_wait_since": (
+            "3c",
+            "since when such a check waits, over 60 s after the last question or once it has its device; its"
+            " placement is in `hub.ci_placement` (ADR-2852, 20270102124500_ci_wait_since)",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "access_pending": (
             "3c",
