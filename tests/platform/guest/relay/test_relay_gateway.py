@@ -227,6 +227,14 @@ class Provisioned:
     def model_slot(self) -> Any:
         return self.slots.slot()
 
+    def clock(self) -> float:
+        return 0.0
+
+    def measured(self, session_id: str, status: int, **request: Any) -> dict[str, Any]:
+        """No prompt cache measurement: the real gateway's is tested with it (``guest/gateway/test_cache_gaps.py``)."""
+        del session_id, status, request
+        return {}
+
     def turn(self, session_id: str) -> tuple[bool, bool]:
         return self.confirmed, False
 

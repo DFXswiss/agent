@@ -1498,6 +1498,11 @@
               "const": true,
               "description": "contract change USAGE-PARTS: the hub accepts usage.parts; sent by every hub of that change, whatever its switches; absent from an older hub, and the runner then leaves the field out"
             },
+            "usage_cache": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change CACHE-LIFETIME: the hub accepts usage.cache; sent by every hub of that change, whatever its switches; absent from an older hub, and the runner then leaves the field out"
+            },
             "run_usage_records": {
               "type": "boolean",
               "const": true,

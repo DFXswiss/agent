@@ -4189,6 +4189,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
     "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.usage.cache": {"properties": {}, "required": []},
     "read.org.usage.hours": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
     "read.org.workflow_run_request": {"properties": {}, "required": []},
@@ -4222,6 +4223,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
     "read.scope.removed_events": {"properties": {}, "required": []},
+    "read.session.cache": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],

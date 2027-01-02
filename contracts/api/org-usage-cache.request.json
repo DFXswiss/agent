@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-usage-cache.request.json",
+  "title": "GET /v1/orgs/{org}/usage/cache request",
+  "description": "query parameters (03-api.md section 4.8, contract change CACHE-LIFETIME): the span - `since` (required) and `until` (default now), `until` after `since` and at most 7 days after it.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "since"
+  ],
+  "additionalProperties": false
+}

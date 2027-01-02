@@ -38,20 +38,25 @@ Null is named only to a hub that takes it (`RESETS`), and never in answer to a t
 So one transition is followed by at most two reports, the second without a null, and the answers end.
 
 An item of `NEWER` is followed up in one case (`as_before`): it names what only a newer hub takes - `usage` the requests
-it adds up (`parts`), `run_usage` the record that served them (`subscription_id`), `runtime` the measurements it
-combines (`ticks`) -, and a hub that was rolled back to one from before that field refuses the whole body. The refusal
-counted nothing, so the same item goes once more, as a new one and without the field; a `runtime` item goes as one item
-per measurement (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is
-answered `replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
+it adds up (`parts`) and their prompt cache measurement (`cache`), `run_usage` the record that served them
+(`subscription_id`), `runtime` the measurements it combines (`ticks`) -, and a hub that was rolled back to one from
+before that field refuses the whole body. The refusal counted nothing, so the same item goes once more, as a new one and
+without the newest of these fields it names. When that form is refused as well, the hub is older still, and it goes once
+more without the next one: a `usage` item first without `cache` and with `parts`, because a hub judges the time of every
+request by `parts` and would charge the sums by one time without them, and without `parts` only at a hub that refuses
+that form itself. Each step takes one field away, so the answers end. A `runtime` item goes as one item per measurement
+(`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is answered
+`replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
 
-For a `runtime` item that gap is closed before it opens: a push with a combined one names what it needs (`NEEDS`), so a
-hub from before `ticks` refuses the push as a whole and keeps no receipt of the item (`agent_runner.sync.push`). What
-is left here is a combined item refused by a hub that knows the field.
+For a combined `runtime` item and a `usage` item with `cache` that gap is closed before it opens: a push with one names
+what it needs (`NEEDS`), so a hub from before `ticks` or `cache` refuses the push as a whole and keeps no receipt of the
+item (`agent_runner.sync.push`). What is left here is such an item refused by a hub that knows the field, and a `usage`
+item without `cache` refused by a hub from before `parts`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -73,26 +78,50 @@ SCHEMA_REFUSAL = "request_invalid"
 
 
 RUNTIME = "runtime"
-NEWER = {"usage": "parts", "run_usage": "subscription_id", RUNTIME: "ticks"}
-"""Item kind -> the field a hub from before it refuses."""
-NEEDS = "ticks"
-"""What a push with a combined `runtime` item names in `needs` (`contracts/api/device-outbox.request.json`)."""
+USAGE = "usage"
+NEWER: Mapping[str, tuple[str, ...]] = {
+    USAGE: ("cache", "parts"),
+    "run_usage": ("subscription_id",),
+    RUNTIME: ("ticks",),
+}
+"""Item kind -> the fields a hub from before them refuses, the newest first. The answer does not say which field it
+refused, but a hub that takes one of them takes every older one, so each refusal takes the newest away (`as_before`)."""
+NEEDS: Mapping[str, str] = {"cache": USAGE, "ticks": RUNTIME}
+"""What a push names in `needs` (`contracts/api/device-outbox.request.json`) -> the kind of the items that carry the
+field of that name, the newest first. A hub that knows one of them knows every older one."""
 
 
-def combined(item_kind: str, sent: Mapping[str, Any]) -> bool:
-    """Whether an item combines several measurements, which only a hub that takes `ticks` can charge."""
-    return item_kind == RUNTIME and "ticks" in sent
+def need(item_kind: str, sent: Mapping[str, Any]) -> str | None:
+    """What a hub must take to read this item (`NEEDS`): `ticks` for a combined `runtime` item, `cache` for a `usage`
+    item with the prompt cache measurement; None for one that every hub with `needs` reads."""
+    return next((name for name, kind in NEEDS.items() if kind == item_kind and name in sent), None)
+
+
+def needs(entries: Iterable[Mapping[str, Any]]) -> list[str]:
+    """What the items of a push need, each once, the newest first."""
+    found = {need(entry["item_kind"], entry["body"]) for entry in entries}
+    return [name for name in NEEDS if name in found]
+
+
+def parts(sent: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The bodies a hub from before the need of an item takes in its place, in their order: a combined `runtime` item
+    as one per measurement, a `usage` item as itself without `cache`, which changes nothing of what is counted or
+    charged. A body that needs nothing stays as it is."""
+    if "cache" in sent:
+        return [{name: value for name, value in sent.items() if name != "cache"}]
+    return per_tick(sent)
 
 
 def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The bodies that follow a refusal of `sent` as one the hub cannot read (module docstring), in their order; none
     for every other item and answer."""
-    refused, newer = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL, NEWER.get(item_kind)
-    if newer is None or newer not in sent or not refused:
+    refused = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL
+    newer = [name for name in NEWER.get(item_kind, ()) if name in sent]
+    if not newer or not refused:
         return []
     if item_kind == RUNTIME:
         return per_tick(sent)
-    return [{name: value for name, value in sent.items() if name != newer}]
+    return [{name: value for name, value in sent.items() if name != newer[0]}]
 
 
 def per_tick(sent: Mapping[str, Any]) -> list[dict[str, Any]]:

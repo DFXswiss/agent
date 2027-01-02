@@ -842,6 +842,49 @@ def test_the_usage_names_the_subscription_whose_credential_served_the_request(
     assert "subscription_id" not in wait_for_usage(context, 4)[-1]
 
 
+def test_the_usage_of_an_accepted_request_carries_the_prompt_cache_measurement(
+    *,
+    start_double: StartDouble,
+    control_client: ControlClient,
+    session: Session,
+    api: Api,
+    context: ControlContext,
+) -> None:
+    """Guest change CACHE-LIFETIME: the first accepted request of a session has nothing to compare with; the next one
+    names the time since it and whether another subscription served it, and the lifetime its body asked for. A request
+    the provider never saw (a model off the allow-list) carries none of it and is no previous request. The body
+    reaches the provider as the session sent it."""
+
+    def put(upstream: str, record: str) -> None:
+        body = credential_body("subscription", upstream) | {"subscription_id": record}
+        reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
+        assert (reply.status, reply.json()) == (200, {}), reply.body
+
+    started = start_double("subscription", text_step("One."), text_step("Two."), text_step("Three."))
+    put(started.url, SERVED_A)
+    assert api.request("POST", MESSAGES, messages("not-allowed")).status == 400
+    assert api.request("POST", MESSAGES, messages(OPUS)).status == 200
+
+    def system(**lifetime: str) -> dict[str, Any]:
+        mark = {"type": "ephemeral", **lifetime}
+        return messages(OPUS) | {"system": [{"type": "text", "text": "You help.", "cache_control": mark}]}
+
+    assert api.request("POST", MESSAGES, system(ttl="1h")).status == 200
+    put(started.url, SERVED_B)
+    assert api.request("POST", MESSAGES, system()).status == 200
+    [refused, first, same, moved] = wait_for_usage(context, 4)
+    measured = ("cache_ttl", "gap", "subscription_changed")
+    assert [[usage.get(name) for name in measured] for usage in (refused, first, same, moved)] == [
+        [None, None, None],
+        ["none", "first", None],
+        ["1h", "lt5m", False],
+        ["5m", "lt5m", True],
+    ]
+    assert refused["gateway_refusal"] is True
+    assert "cache_write_5m_tokens" not in moved  # the double's answer does not split its cache writes
+    assert [seen["body"] for seen in started.client.journal()] == [messages(OPUS), system(ttl="1h"), system()]
+
+
 def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(
     raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
 ) -> None:

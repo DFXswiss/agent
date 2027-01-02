@@ -95,6 +95,9 @@ class FakeHub:
     # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body
     # with one as a single item, as its strict models do
     takes_ticks: bool = True
+    # False: a hub from before `cache`, which knows `needs` but not this name in it, and refuses in the same two ways;
+    # a hub from before `ticks` is older still and takes neither
+    takes_cache: bool = True
     # the items whose receipt is deleted (`prune`): a resend is answered `replayed` whatever its body
     pruned: set[int] = field(default_factory=set)
     # observation and fault injection
@@ -276,11 +279,17 @@ class FakeHub:
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
 
+    @property
+    def unknown(self) -> set[str]:
+        """The fields of an item, and names in `needs`, this hub is too old for."""
+        if not self.takes_ticks:
+            return {"ticks", "cache"}
+        return set() if self.takes_cache else {"cache"}
+
     def judged(self, item: dict[str, Any]) -> dict[str, Any]:
         """The result of a new item; `replayed` for a step that came ahead of the queue before."""
         result = {"origin_seq": item["origin_seq"], "status": "ok"}
-        unread = not self.takes_ticks and "ticks" in item["body"]
-        error = "request_invalid" if unread else self.reject(item)
+        error = "request_invalid" if self.unknown & set(item["body"]) else self.reject(item)
         if canonical(item["body"]) in self.taken:
             result["status"] = "replayed"
         elif error is not None:
@@ -294,7 +303,8 @@ class FakeHub:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
-        if ("ahead" in body and not self.knows_ahead) or ("needs" in body and not self.takes_ticks):
+        needs = "needs" in body and (not self.takes_ticks or self.unknown & set(body["needs"]))
+        if ("ahead" in body and not self.knows_ahead) or needs:
             return 400, {"error": "request_invalid"}
         if body.get("ahead"):
             return self.ahead(body["items"])

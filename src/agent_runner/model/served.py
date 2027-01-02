@@ -87,6 +87,11 @@ def takes_parts(desired: Mapping[str, Any] | None) -> bool:
     return _section(desired).get("usage_parts") is True
 
 
+def takes_cache(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `cache` of a `usage` item (`subscriptions.usage_cache`)."""
+    return _section(desired).get("usage_cache") is True
+
+
 def takes_run_records(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes `subscription_id` of a `run_usage` item (`subscriptions.run_usage_records`)."""
     return _section(desired).get("run_usage_records") is True

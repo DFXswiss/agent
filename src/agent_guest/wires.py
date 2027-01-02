@@ -23,8 +23,8 @@ web search, code execution, a remote MCP server - would act outside the session 
 Interface:
 
 * ``WIRES`` - family -> ``Wire``; ``wire_for(family)``
-* ``Wire.request(path, body) -> WireRequest`` - the checked request (model, forwarded query keys) or ``WireRefused``
-  with an HTTP status and code
+* ``Wire.request(path, body) -> WireRequest`` - the checked request (model, forwarded query keys, the cache lifetime it
+  asks for) or ``WireRefused`` with an HTTP status and code
 * ``Wire.token_headers`` - where the program carries the session token besides ``Authorization: Bearer``
 * ``Wire.counts_usage(path)`` - whether the gateway journals ``usage`` for the route (``countTokens`` bills nothing)
 
@@ -38,6 +38,12 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+NO_CACHE_MARK = "none"
+"""The ``cache_ttl`` of a request without a cache mark: on these wires the provider caches a prompt by itself."""
+CACHE_RETENTION = "prompt_cache_retention"
+"""The field in which a Responses request may ask for a retention of its own, whose values are none of the lifetimes the
+prompt cache measurement knows."""
+
 
 class WireRefused(ValueError):
     def __init__(self, status: int, code: str) -> None:
@@ -50,6 +56,10 @@ class WireRefused(ValueError):
 class WireRequest:
     model: str
     forwarded_query: frozenset[str]
+    cache_ttl: str | None = NO_CACHE_MARK
+    """The cache lifetime the request asks for, for the prompt cache measurement (guest change ``CACHE-LIFETIME``,
+    ``gateway.Gateway.measured``): ``NO_CACHE_MARK``, or None when it asks for one in another form, which the
+    measurement has no class for."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +86,7 @@ class Wire:
             if body.get("store") is not False or body.get("stream") is not True:
                 raise WireRefused(400, "request_invalid")
             _local_tools(body, _responses_offer)
-            return WireRequest(model, frozenset())
+            return WireRequest(model, frozenset(), NO_CACHE_MARK if body.get(CACHE_RETENTION) is None else None)
         match = GEMINI_PATH_RE.fullmatch(path)
         if match is None:
             raise WireRefused(404, "not_found")

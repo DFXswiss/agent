@@ -63,6 +63,14 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``context_answered: true`` in its ``usage`` (``journal_usage``): the conversation fit again. An error answer
    of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
    amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
+   A request the provider accepted (status 2xx) also carries what the prompt cache measurement needs (guest change
+   ``CACHE-LIFETIME``; ``Gateway.measured``, which the gateway of the further agent programs, ``relay_gateway``, asks
+   as well): ``cache_ttl``, the cache lifetime its body asked for (``cache_ttl_of``);
+   ``gap``, the class of the time since the session's previous accepted request of the same model was sent
+   (``gap_of``; ``first`` without one this process remembers); ``subscription_changed``, whether another subscription
+   record served it than that previous request, left out where either is not known; and ``cache_write_5m_tokens`` and
+   ``cache_write_1h_tokens`` where the answer splits its cache writes by lifetime. Nothing of it changes the request:
+   the body is forwarded as it came.
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -84,7 +92,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from email.message import Message
 from functools import partial
@@ -218,6 +226,63 @@ def _count(value: object) -> int | None:
     return value if type(value) is int and 0 <= value <= COUNT_MAX else None
 
 
+CACHE_TTLS = ("5m", "1h")
+"""The lifetimes a ``cache_control`` of a Messages request can ask for; one without ``ttl`` asks for the first."""
+CACHE_WRITES = (
+    ("cache_write_5m_tokens", "ephemeral_5m_input_tokens"),
+    ("cache_write_1h_tokens", "ephemeral_1h_input_tokens"),
+)
+"""The fields of a ``usage`` record for the cache writes of each lifetime, and the names the provider's answer gives
+them in ``usage.cache_creation``."""
+FIRST = "first"
+"""The ``gap`` of a session's first accepted request of a model that this process remembers (``Gateway.measured``)."""
+LAST_MAX = 1024
+"""The pairs of a session and a model whose latest accepted request a gateway remembers; above it, the pair that had no
+request for the longest time is forgotten, and its next request is ``FIRST`` again."""
+
+
+def _marks(data: dict[str, Any]) -> Iterator[object]:
+    """Every ``cache_control`` of the body of a Messages request: its own, and those of the blocks of ``system``, of
+    the ``tools`` and of the content blocks of the ``messages``."""
+    yield data.get("cache_control")
+    for name in ("system", "tools"):
+        blocks = data.get(name)
+        for block in blocks if isinstance(blocks, list) else ():
+            if isinstance(block, dict):
+                yield block.get("cache_control")
+    messages = data.get("messages")
+    for message in messages if isinstance(messages, list) else ():
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict):
+                yield block.get("cache_control")
+
+
+def cache_ttl_of(data: dict[str, Any]) -> str | None:
+    """The cache lifetime the body of a Messages request asks for: ``none`` without any ``cache_control``, ``5m`` or
+    ``1h`` when every one asks for that lifetime (one without ``ttl`` asks for ``5m``), ``mixed`` when both occur.
+    None when one of them has another form than these: what it asks for is not known here, and nothing is guessed."""
+    found: set[str] = set()
+    for mark in _marks(data):
+        if mark is None:
+            continue
+        ttl = mark.get("ttl", CACHE_TTLS[0]) if isinstance(mark, dict) else None
+        if not isinstance(ttl, str) or ttl not in CACHE_TTLS:
+            return None
+        found.add(ttl)
+    if len(found) > 1:
+        return "mixed"
+    return found.pop() if found else "none"
+
+
+def gap_of(seconds: float) -> str:
+    """The class of the time between the sending of a session's previous accepted request of the same model and the
+    sending of this one: ``lt5m`` under five minutes, ``5m_60m`` from five to sixty minutes, ``gt60m`` above."""
+    if seconds < 300:
+        return "lt5m"
+    return "5m_60m" if seconds <= 3600 else "gt60m"
+
+
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 MODEL_REFUSALS = (
     "usage credits are required",
@@ -318,7 +383,9 @@ def _calls_a_tool(block: object) -> bool:
 @dataclass
 class UsageMeter:
     """Reads the usage of a Messages response: server-sent events (``message_start``/``message_delta``) or JSON,
-    whichever the answer itself is (``answers.AnswerReader``)."""
+    whichever the answer itself is (``answers.AnswerReader``). ``tokens`` holds the four totals under the provider's
+    names and, where the answer splits its cache writes by lifetime (``usage.cache_creation``), those under theirs
+    (``CACHE_WRITES``)."""
 
     tokens: dict[str, int] = field(default_factory=dict)
     thinking: int = 0
@@ -467,6 +534,12 @@ class UsageMeter:
             value = _count(usage.get(name))
             if value is not None:
                 self.tokens[name] = value
+        created = usage.get("cache_creation")
+        split: dict[str, Any] = created if isinstance(created, dict) else {}
+        for _field, name in CACHE_WRITES:
+            value = _count(split.get(name))
+            if value is not None:
+                self.tokens[name] = value
         details = usage.get("output_tokens_details")
         thinking = _count(details.get("thinking_tokens")) if isinstance(details, dict) else None
         if thinking is not None:
@@ -562,6 +635,11 @@ class _Call:
     """Forwarded in the session's compaction window outside a confirmed turn (``Gateway._gate``)."""
     subscription: dict[str, str | None] = field(default_factory=dict)
     """The field that names the subscription record that serves the request (``Credential.served_by``)."""
+    started: float = 0.0
+    """The wall clock time right before the request went to the provider (``Gateway.forward``)."""
+    cache: dict[str, Any] = field(default_factory=dict)
+    """The fields of the prompt cache measurement of a request the provider accepted (``Gateway.measured``); empty for
+    every other one."""
 
 
 class Gateway:
@@ -579,6 +657,7 @@ class Gateway:
         fail_open: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.control = control
         self.peer_table = peer_table
@@ -600,8 +679,14 @@ class Gateway:
         self._answered: set[str] = set()
         """Sessions whose agent got an answer since this process started and since their last ``context_overflow``
         (``journal_usage``, ``overflowed``)."""
+        self._last_lock = threading.Lock()
+        self._last: dict[tuple[str, str], tuple[float, dict[str, str | None]]] = {}
+        """Session and model -> when its latest accepted request was sent and the field that names the subscription
+        record that served it (``measured``), the latest pair last, at most ``LAST_MAX``; kept in this process alone,
+        so a restart begins anew."""
         self.sleep = sleep
         self.monotonic = monotonic
+        self.clock = clock
 
     # ---------------------------------------------------------------------------------------------------- routes
 
@@ -624,8 +709,11 @@ class Gateway:
             credential = self._admit(call, found)
             if call.window:
                 call.body = window_body(call.data, openrouter=credential.policy.access == OPENROUTER_ACCESS)
+            call.started = self.clock()
             connection, upstream = self._send(call, credential, request, path)
             call.subscription = credential.served_by(upstream.getheader(SUBSCRIPTION_HEADER))
+            if call.record_usage:
+                self._measure(call, upstream.status)
             call.request_id = next(
                 (
                     value
@@ -710,6 +798,58 @@ class Gateway:
             message = "Model or provider routing fields are not allowed."
             raise _Refusal(anthropic_error(400, "invalid_request_error", message))
         return _Call(session_id, model, body, record_usage, acts=can_act(data), data=data)
+
+    def _measure(self, call: _Call, status: int) -> None:
+        """The prompt cache measurement of the request (``measured``), left in ``call.cache`` for its ``usage``
+        record."""
+        call.cache = self.measured(
+            call.session_id,
+            status,
+            model=call.model,
+            started=call.started,
+            subscription=call.subscription,
+            lifetime=partial(cache_ttl_of, call.data),
+        )
+
+    def measured(
+        self,
+        session_id: str,
+        status: int,
+        *,
+        model: str,
+        started: float,
+        subscription: dict[str, str | None],
+        lifetime: Callable[[], str | None],
+    ) -> dict[str, Any]:
+        """The fields of the prompt cache measurement of a request the provider accepted (``status`` 2xx; module
+        docstring, step 8), one rule for the gateways of every agent program (``relay_gateway``): the ``lifetime`` its
+        body asked for, the class of the time since the session's previous accepted request of the same ``model`` was
+        sent, and whether another ``subscription`` record served it than that one. Empty for every other request. The
+        provider keeps a cache entry per model, so a request of another model neither renews it nor counts here. It
+        counts an entry's lifetime from a request that used it, so the time runs from sending (``started``) to sending,
+        by the wall clock: it also counts the time a VM stood still, once its clock was set again. A request the
+        provider refused touched no cache and leaves the memory as it is. The first accepted request of a session and
+        model that this process remembers (``LAST_MAX``) has nothing to compare with (``FIRST``, no
+        ``subscription_changed``); ``subscription_changed`` is also left out when the record of either request is not
+        known. A body that asks for a lifetime in an unknown form (``lifetime`` None) records nothing, and still counts
+        as the previous request of the next one. Requests that run at the same time compare with whichever was accepted
+        before them; an earlier one accepted later counts as sent at the same time."""
+        if not 200 <= status < 300:
+            return {}
+        key = (session_id, model)
+        with self._last_lock:
+            before = self._last.pop(key, None)
+            newest = started if before is None else max(before[0], started)
+            self._last[key] = (newest, subscription)
+            if len(self._last) > LAST_MAX:
+                del self._last[next(iter(self._last))]
+        ttl = lifetime()
+        if ttl is None:
+            return {}
+        found: dict[str, Any] = {"cache_ttl": ttl, "gap": FIRST if before is None else gap_of(started - before[0])}
+        if before is not None and before[1] and subscription:
+            found["subscription_changed"] = before[1] != subscription
+        return found
 
     def _turn(self, session_id: str) -> tuple[bool, bool]:
         """Whether the session's turn is confirmed and whether its compaction window is open (op ``turn.check``); a
@@ -973,7 +1113,8 @@ class Gateway:
     ) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled. ``own``: the gateway answered the
         request itself (``_refuse``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer of the
-        provider."""
+        provider. A request the provider accepted carries its prompt cache measurement (``measured``) and, where the
+        answer named them, its cache writes of each lifetime (``CACHE_WRITES``)."""
         if not MODEL_ID_RE.fullmatch(call.model):
             return None
         body: dict[str, Any] = {
@@ -1002,6 +1143,11 @@ class Gateway:
         if meter.provider_wait is not None and status >= 400:
             body["retry_after"] = meter.provider_wait
         body.update(call.subscription)
+        if call.cache:
+            body.update(call.cache)
+            for name, named in CACHE_WRITES:
+                if named in meter.tokens:
+                    body[name] = meter.tokens[named]
         return self.journal_usage(call.session_id, body, answers=partial(self._answers, call, status))
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:

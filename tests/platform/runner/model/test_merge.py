@@ -77,6 +77,39 @@ def test_an_item_with_parts_merges_only_with_its_like_and_has_a_bound() -> None:
     assert merge.mergeable({**full, "parts": full["parts"][1:]}, named)
 
 
+def _row(gap: str, changed: bool | None, lifetime: str, **counts: int) -> dict[str, Any]:
+    return {"gap": gap, "subscription_changed": changed, "cache_ttl": lifetime, "requests": 1, **counts}
+
+
+def test_the_cache_rows_of_merged_items_add_up_by_their_key() -> None:
+    """The prompt cache measurement merges with the deltas: rows of equal gap, change and lifetime are added up
+    (capped as the deltas), every other row is kept, in the order they first occurred; a side without rows adds none,
+    and the measurement holds no merge back. A hub that says it does not take the rows gets none."""
+    counts = {"cache_read_tokens": 10, "cache_write_tokens": 4, "cache_write_5m_tokens": 3, "cache_write_1h_tokens": 1}
+    short, long = _row("lt5m", False, "5m", **counts), _row("gt60m", None, "5m", **counts)
+    large = {**short, "cache_read_tokens": 2**53 - 5}
+    other = _row("lt5m", True, "5m", **counts)
+    plain = {"session_id": "s", "delta": {"requests": 1}}
+    old, new = {**plain, "cache": [short, long]}, {**plain, "cache": [large, other]}
+    found = merge.merged(old, new)
+    added = {"cache_read_tokens": 2**53 - 1, "cache_write_tokens": 8, "cache_write_5m_tokens": 6}
+    assert found["cache"] == [{**short, "requests": 2, **added, "cache_write_1h_tokens": 2}, long, other]
+    assert (old["cache"], new["cache"]) == ([short, long], [large, other])  # the merged sides stay as they were
+    assert short["requests"] == 1
+    assert merge.merged(plain, new)["cache"] == [large, other]
+    assert merge.merged(old, plain)["cache"] == [short, long]
+    assert "cache" not in merge.merged(plain, plain)
+    assert merge.mergeable(old, plain)
+    assert merge.mergeable(plain, old)
+    without = {name: value for name, value in found.items() if name != "cache"}
+    for state, written in (
+        (None, found),  # before the first device state
+        ({"subscriptions": {"usage_cache": True}}, found),
+        ({"subscriptions": {"usage_parts": True}}, without),  # a hub from before them, for example after its way back
+    ):
+        assert merge._written(SimpleNamespace(desired=state), found) == written
+
+
 async def pending(env: Env) -> list[tuple[str, dict[str, Any], float]]:
     async with env.pool.connection() as conn:
         cur = await conn.execute("SELECT session_id::text, item, first_wall FROM runner.usage_pending")

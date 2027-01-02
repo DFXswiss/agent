@@ -137,7 +137,8 @@ def test_a_push_that_needs_what_the_hub_does_not_take_is_refused_without_a_recei
         return answer.status_code, answer.json()
 
     unknown: list[Json] = [{"needs": ["tocks"]}, {"needs": ["ticks", "tocks"]}, {"needs": []}, {"needs": None}]
-    for named in [*unknown, {"wants": ["ticks"]}]:
+    twice: list[Json] = [{"needs": ["ticks", "ticks"]}, {"needs": ["cache", "ticks", "cache"]}]
+    for named in [*unknown, *twice, {"wants": ["ticks"]}]:
         status, answer = push(valid=False, **named)
         assert (status, answer["error"]) == (400, "request_invalid")
         assert (outbox.receipts(), outbox.position(), bill.charges()) == ([], 0, [])

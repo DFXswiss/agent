@@ -323,6 +323,50 @@ def test_only_a_refusal_for_its_form_sends_usage_again() -> None:
         assert resync.as_before("usage", used, other) == []
 
 
+def measured_usage() -> dict[str, Any]:
+    """`usage_with_parts` with the prompt cache measurement of its two requests."""
+    counts = {"cache_read_tokens": 2, "cache_write_tokens": 2, "cache_write_5m_tokens": 2, "cache_write_1h_tokens": 0}
+    row = {"gap": "lt5m", "subscription_changed": None, "cache_ttl": "5m", "requests": 2, **counts}
+    return {**usage_with_parts(), "cache": [row]}
+
+
+def without(sent: dict[str, Any], *names: str) -> dict[str, Any]:
+    return {name: value for name, value in sent.items() if name not in names}
+
+
+def test_a_refused_usage_loses_its_newest_field_first() -> None:
+    """A hub from before `cache` still takes `parts`, by which it judges the time of every request: only the refusal
+    of that form itself takes them away."""
+    sent = measured_usage()
+    assert resync.as_before("usage", sent, REFUSED) == [without(sent, "cache")]
+    assert resync.as_before("usage", without(sent, "cache"), REFUSED) == [without(sent, "cache", "parts")]
+    assert resync.as_before("usage", without(sent, "parts"), REFUSED) == [without(sent, "cache", "parts")]
+    assert resync.as_before("usage", sent, {"status": "ok"}) == []
+
+
+@pytest.mark.parametrize("refused", [("cache",), ("cache", "parts")], ids=["before-cache", "before-parts"])
+def test_the_sender_walks_back_to_the_form_a_rolled_back_hub_takes(harness: Harness, refused: tuple[str, ...]) -> None:
+    """Both rollback levels: a hub from before `cache` gets the item with `parts`, a still older one that form first and
+    then the plain one. Every item but the last was refused and counted nothing, so the use counts once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.hub.reject = lambda item: "request_invalid" if any(name in item["body"] for name in refused) else None
+            sent = measured_usage()
+            forms = [without(sent, *refused[:steps]) for steps in range(len(refused) + 1)]
+            await env.enqueue("usage", sent)
+            await env.sync.pusher.drain()
+            assert [item["body"] for item in env.hub.items()] == forms
+            assert [item["origin_seq"] for item in env.hub.items()] == list(range(1, len(forms) + 1))
+            assert (await position(env), env.sync.pusher.rejected) == (len(forms), len(refused))
+            assert env.log().count("runner.sync usage_again ") == len(refused)
+            await env.sync.pusher.drain()
+            assert len(env.hub.items()) == len(forms)  # nothing follows an item the hub took
+
+    run(body)
+
+
 def combined_runtime(**bearer: Any) -> dict[str, Any]:
     """Three measurements of unequal length and share, across a full second."""
     return {

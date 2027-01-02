@@ -63,7 +63,8 @@ combined body in `sealed`, which no other item but an event uses. So the row its
 across a restart and a renumbering. Once the hub acknowledged the first part, the others follow (`follow`); when the
 hub has another body under the number, a push that was under way while the two hubs changed places stored the
 combined item after all, and the row gets it back (`undivide`): none of the other parts was ever written then. How the
-push loop tells the two apart: `agent_runner.sync.push`.
+push loop tells the two apart: `agent_runner.sync.push`. A `usage` item with the prompt cache measurement is such an
+item as well; it has one part, itself without the measurement, and none follows.
 """
 
 from __future__ import annotations
@@ -1110,7 +1111,7 @@ async def divide(
     only: int | None = None,
 ) -> int:
     """Give each item of `item_kind` the hub does not have (above `hub_last` and `pushed_origin_seq`) that `parts_of`
-    divides into several the body of its first part, and keep the combined one beside it (module docstring). No number
+    gives another form the body of its first part, and keep the combined one beside it (module docstring). No number
     is given to another item, so a position read before (`head`) still covers what it covered. Caller's transaction,
     under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open.
     With `only` just that item, of which the hub already has the first part: that settles the question about it
@@ -1128,7 +1129,7 @@ async def divide(
     for seq, blob in await cur.fetchall():
         combined = open_item(storage_key, seq, item_kind, bytes(blob))
         parts = parts_of(combined)
-        if len(parts) > 1:
+        if parts[0] != combined:
             await _set_body(conn, storage_key, (seq, item_kind), parts[0], combined)
             divided += 1
     return divided

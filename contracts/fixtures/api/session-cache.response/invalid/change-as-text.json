@@ -1,0 +1,15 @@
+{
+  "session_id": "0190f000-0000-7000-8000-0000000000c1",
+  "rows": [
+    {
+      "gap": "first",
+      "subscription_changed": "unknown",
+      "cache_ttl": "5m",
+      "requests": 1,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 9000,
+      "cache_write_5m_tokens": 9000,
+      "cache_write_1h_tokens": 0
+    }
+  ]
+}

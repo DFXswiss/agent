@@ -19,7 +19,7 @@ from agent_guest.catalog import Budget, ModelPolicy, policy_from
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.credential import Handoff, handoff
-from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, guarded, session_token
+from agent_guest.gateway import Gateway, UsageMeter, _Call, cache_ttl_of, gap_of, gateway_for, guarded, session_token
 from agent_guest.gateway_credentials import (
     OAUTH_BETA,
     RESERVED_HEADERS,
@@ -155,6 +155,182 @@ def test_meter_json_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
     large.feed(b"{}")
     large.finish()
     assert large.tokens == {}
+
+
+# ---------------------------------------------------------------------------------- prompt cache measurement
+
+EPHEMERAL = {"type": "ephemeral"}
+HOUR = {"type": "ephemeral", "ttl": "1h"}
+SERVED_A: dict[str, str | None] = {"subscription_id": "01a269d0-0000-7000-8000-0000000000a1"}
+SERVED_B: dict[str, str | None] = {"subscription_id": "01a269d0-0000-7000-8000-0000000000b2"}
+
+
+def test_meter_reads_the_cache_writes_of_each_lifetime() -> None:
+    """Guest change CACHE-LIFETIME: the split of `usage.cache_creation`, from a stream and from a JSON answer; a later
+    event without it keeps what was read, and a value that is no count is left out."""
+    meter = UsageMeter()
+    split = {"ephemeral_5m_input_tokens": 7, "ephemeral_1h_input_tokens": 0}
+    usage = {"input_tokens": 3, "cache_creation_input_tokens": 7, "cache_creation": split}
+    meter.feed(sse("message_start", {"type": "message_start", "message": {"usage": usage}}))
+    meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 2, "cache_creation": "no"}}))
+    meter.finish()
+    assert meter.tokens == {
+        "input_tokens": 3,
+        "cache_creation_input_tokens": 7,
+        "ephemeral_5m_input_tokens": 7,
+        "ephemeral_1h_input_tokens": 0,
+        "output_tokens": 2,
+    }
+    whole = UsageMeter()
+    created = {"ephemeral_5m_input_tokens": -1, "ephemeral_1h_input_tokens": 9, "other": 4}
+    whole.feed(json.dumps({"usage": {"output_tokens": 1, "cache_creation": created}}).encode())
+    whole.finish()
+    assert whole.tokens == {"output_tokens": 1, "ephemeral_1h_input_tokens": 9}
+
+
+@pytest.mark.parametrize(
+    ("body", "ttl"),
+    [
+        ({}, "none"),
+        ({"system": "You help.", "tools": "none", "messages": [{"role": "user", "content": "Hello."}]}, "none"),
+        ({"system": ["text", {"type": "text"}], "tools": [7], "messages": ["x", {"content": ["y", {}]}]}, "none"),
+        ({"cache_control": None, "messages": "none"}, "none"),
+        ({"cache_control": EPHEMERAL}, "5m"),
+        ({"cache_control": {"type": "ephemeral", "ttl": "5m"}, "system": [{"cache_control": EPHEMERAL}]}, "5m"),
+        ({"system": [{"type": "text", "text": "You help.", "cache_control": HOUR}]}, "1h"),
+        ({"tools": [{"cache_control": HOUR}], "messages": [{"content": [{"cache_control": HOUR}]}]}, "1h"),
+        ({"tools": [{"cache_control": EPHEMERAL}], "messages": [{"content": [{"cache_control": HOUR}]}]}, "mixed"),
+        ({"cache_control": HOUR, "system": [{"cache_control": EPHEMERAL}]}, "mixed"),
+        ({"cache_control": {"type": "ephemeral", "ttl": "2h"}}, None),
+        ({"system": [{"cache_control": {"ttl": 300}}]}, None),
+        ({"tools": [{"cache_control": {"ttl": None}}]}, None),
+        ({"messages": [{"content": [{"cache_control": "ephemeral"}]}]}, None),
+    ],
+)
+def test_the_cache_lifetime_a_request_asks_for(body: dict[str, Any], ttl: str | None) -> None:
+    assert cache_ttl_of(body) == ttl
+
+
+@pytest.mark.parametrize(
+    ("seconds", "gap"),
+    [(-3.0, "lt5m"), (0.0, "lt5m"), (299.9, "lt5m"), (300.0, "5m_60m"), (3600.0, "5m_60m"), (3600.1, "gt60m")],
+)
+def test_the_classes_of_the_time_between_two_requests(seconds: float, gap: str) -> None:
+    assert gap_of(seconds) == gap
+
+
+class KeptJournal:
+    """An ``ApiClient`` stand-in that keeps what is journaled."""
+
+    def __init__(self) -> None:
+        self.records: list[tuple[str, dict[str, Any], str | None]] = []
+
+    def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        self.records.append((kind, body, session_id))
+        return len(self.records)
+
+
+def _measured(
+    gateway: Gateway,
+    at: float,
+    served: dict[str, str | None],
+    *,
+    status: int = 200,
+    data: dict[str, Any] | None = None,
+    session_id: str = SESSION_ID,
+    model: str = OPUS,
+) -> dict[str, Any]:
+    call = _Call(session_id, model, b"{}", True, data=data or {}, subscription=served, started=at)
+    gateway._measure(call, status)
+    return call.cache
+
+
+def test_the_measurement_compares_a_request_with_the_previous_accepted_one() -> None:
+    """Guest change CACHE-LIFETIME: the gap runs from the sending of the session's previous accepted request, a
+    refused request moves nothing, and the first request of a session has nothing to compare with."""
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    assert _measured(gateway, 1000.0, SERVED_A) == {"cache_ttl": "none", "gap": "first"}
+    same = {"cache_ttl": "none", "subscription_changed": False}
+    assert _measured(gateway, 1299.0, SERVED_A) == {**same, "gap": "lt5m"}
+    assert _measured(gateway, 1599.0, SERVED_A) == {**same, "gap": "5m_60m"}
+    assert _measured(gateway, 5199.0, SERVED_A) == {**same, "gap": "5m_60m"}
+    moved = _measured(gateway, 8800.0, SERVED_B, data={"cache_control": HOUR})
+    assert moved == {"cache_ttl": "1h", "gap": "gt60m", "subscription_changed": True}
+    for status in (199, 300, 429, 529):
+        assert _measured(gateway, 9000.0, SERVED_A, status=status) == {}
+    assert _measured(gateway, 9200.0, SERVED_B) == {**same, "gap": "5m_60m"}
+    # one that was sent earlier and accepted later counts as sent at the same time, and the memory keeps the later one
+    assert _measured(gateway, 9100.0, SERVED_B) == {**same, "gap": "lt5m"}
+    assert _measured(gateway, 9499.0, SERVED_B) == {**same, "gap": "lt5m"}
+    other = "01930028-0000-7000-8000-0000000000ff"
+    assert _measured(gateway, 9499.0, SERVED_B, session_id=other) == {"cache_ttl": "none", "gap": "first"}
+
+
+def test_the_measurement_compares_requests_of_the_same_model_only() -> None:
+    """The provider keeps a cache entry per model: a request of another model between two of the main model neither
+    shortens their pause nor hides a change of the subscription."""
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    first = {"cache_ttl": "none", "gap": "first"}
+    assert _measured(gateway, 0.0, SERVED_A) == first
+    assert _measured(gateway, 3900.0, SERVED_B, model=DEEPSEEK) == first
+    main = _measured(gateway, 3901.0, SERVED_B)
+    assert main == {"cache_ttl": "none", "gap": "gt60m", "subscription_changed": True}
+    side = _measured(gateway, 3902.0, SERVED_B, model=DEEPSEEK)
+    assert side == {"cache_ttl": "none", "gap": "lt5m", "subscription_changed": False}
+
+
+def test_the_memory_of_the_measurement_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Above `LAST_MAX` pairs of a session and a model the one without a request for the longest time is forgotten."""
+    monkeypatch.setattr(gateway_module, "LAST_MAX", 2)
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    gaps = [_measured(gateway, 0.0, SERVED_A, model=model)["gap"] for model in ("a", "b", "a", "c", "a", "b")]
+    assert gaps == ["first", "first", "lt5m", "first", "lt5m", "first"]
+    assert len(gateway._last) == 2
+
+
+def test_the_measurement_names_no_change_of_a_subscription_it_does_not_know() -> None:
+    """A record that is not known (`Credential.served_by` empty) compares with nothing, before or after; an access
+    without a record (null) is known and compares."""
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    none: dict[str, str | None] = {"subscription_id": None}
+    assert _measured(gateway, 0.0, none) == {"cache_ttl": "none", "gap": "first"}
+    assert _measured(gateway, 1.0, none) == {"cache_ttl": "none", "gap": "lt5m", "subscription_changed": False}
+    assert _measured(gateway, 2.0, SERVED_A) == {"cache_ttl": "none", "gap": "lt5m", "subscription_changed": True}
+    assert _measured(gateway, 3.0, {}) == {"cache_ttl": "none", "gap": "lt5m"}
+    assert _measured(gateway, 4.0, SERVED_A) == {"cache_ttl": "none", "gap": "lt5m"}
+
+
+def test_a_request_whose_cache_control_cannot_be_read_records_nothing_and_still_counts_as_the_previous_one() -> None:
+    gateway = Gateway(KeptJournal())  # type: ignore[arg-type]
+    assert _measured(gateway, 0.0, SERVED_A, data={"cache_control": {"ttl": "2h"}}) == {}
+    assert _measured(gateway, 400.0, SERVED_A, data={"cache_control": {"ttl": "2h"}}) == {}
+    assert _measured(gateway, 500.0, SERVED_A) == {"cache_ttl": "none", "gap": "lt5m", "subscription_changed": False}
+
+
+def test_the_usage_record_carries_the_measurement_of_an_accepted_request_only() -> None:
+    """The fields of `_measure` and the cache writes of each lifetime the answer named go into the `usage` record; a
+    request without a measurement (refused, or unreadable `cache_control`) carries none of them, whatever the answer
+    named."""
+    journal = KeptJournal()
+    gateway = Gateway(journal)  # type: ignore[arg-type]
+    meter = UsageMeter()
+    meter.tokens.update(cache_creation_input_tokens=9, ephemeral_5m_input_tokens=4, ephemeral_1h_input_tokens=5)
+    measured = {"cache_ttl": "mixed", "gap": "5m_60m", "subscription_changed": True}
+    call = _Call(SESSION_ID, OPUS, b"{}", True, subscription=dict(SERVED_A), cache=dict(measured))
+    gateway._usage(call, 200, 10, meter, outside=False)
+    gateway._usage(replace(call, cache={"cache_ttl": "none", "gap": "first"}), 200, 10, UsageMeter(), outside=False)
+    gateway._usage(replace(call, cache={}), 429, 10, meter, outside=False)
+    [split, plain, refused] = [body for _kind, body, _session in journal.records]
+    assert {name: split[name] for name in split if name not in plain} == {
+        "subscription_changed": True,
+        "cache_write_5m_tokens": 4,
+        "cache_write_1h_tokens": 5,
+    }
+    assert (split["cache_ttl"], split["gap"], split["cache_write_tokens"]) == ("mixed", "5m_60m", 9)
+    assert (plain["cache_ttl"], plain["gap"]) == ("none", "first")
+    assert not {"cache_ttl", "gap", "subscription_changed", "cache_write_5m_tokens"} & set(refused)
+    assert "cache_write_1h_tokens" not in refused
+    assert refused["cache_write_tokens"] == 9
 
 
 # ---------------------------------------------------------------------------------------------- session token

@@ -1347,6 +1347,8 @@ POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.1
 
 PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,,500,
 
+GET /v1/orgs/{org}/usage/cache,0,0,,500,
+
 GET /v1/orgs/{org}/usage/hours,9.8,2026-12-27T12:35:58.865Z,,500,
 
 POST /v1/orgs/{org}/workflow-run-requests,3.5,2026-12-27T07:15:39.472Z,,500,
@@ -1486,6 +1488,8 @@ POST /v1/session/end,3.0,2026-12-26T11:11:09.835Z,,500,
 POST /v1/session/renew,3.5,2026-12-26T11:11:24.917Z,,500,
 
 GET /v1/sessions/{session},4.5,2026-12-26T11:06:20.856Z,,500,
+
+GET /v1/sessions/{session}/cache,0,0,,500,
 
 POST /v1/sessions/{session}/control,5.7,2026-12-26T11:05:25.116Z,,500,
 

@@ -703,6 +703,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("usage_model_counter", SESSION_ROWS),
     # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
     TableRule("token_usage", ORG_ROWS),
+    # the sums of the prompt cache measurement (20270102104500_cache_usage): per session, and per org and hour
+    TableRule("cache_usage_session", SESSION_ROWS),
+    TableRule("cache_usage_org_hour", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the runner usage of the capacity charts (migration 20261215032233_runner_usage): per session and work VM of the
     # org its measured span, per workgroup, day and person how many have their last measured bucket on that day, and

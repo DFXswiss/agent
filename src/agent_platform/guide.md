@@ -1083,6 +1083,7 @@ agent-platform session show --session <session_id>             # also which subs
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
+agent-platform session cache --session <session_id>           # its prompt cache as measured: reads and writes per pause, change of the subscription, cache lifetime
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -2949,6 +2950,7 @@ agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net f
 agent-platform subscriptions limits --id <subscription_id>       # every limit the hub made of a refusal or hold-back, the answer (401, 403, 429 ...), what ended it
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use); `note`: older hours may still be missing
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
+agent-platform subscriptions cache --org <org_id> [--since <time>] [--until <time>]   # the prompt cache of the whole workspace as measured, per model; at most 7 days, the last 7 by default
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --program --name "Team"          # a ChatGPT subscription: every option of `add`, `login`, `mailbox` and `add-many` is the same
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
@@ -3050,6 +3052,14 @@ agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
 ```
+
+`session cache` and `subscriptions cache` answer the prompt cache measurement the hub keeps: every row names `gap`, `subscription_changed` and `cache_ttl` with `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens` and `cache_write_1h_tokens`, and a row of a workspace its `model_id` as well.
+`gap` is the time from the sending of the session's previous accepted request of the same model to the sending of this one: `first` (none before it that the guest's gateway remembers), `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes) or `gt60m`.
+`subscription_changed` says whether another subscription record served the request than that previous one; null means that it is not known.
+`cache_ttl` is the cache lifetime the request asked for: `none`, `5m`, `1h` or `mixed`.
+The two split counts are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
+The rows are a measurement beside the billing: they count only the requests the gateway classified, so they may add up to less than `task usage` shows.
+`subscriptions cache` reads at most 7 days; `complete` false says that the span holds more rows than one answer, or more stored sums than one answer adds up; the newest hours are then in it.
 
 `audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same

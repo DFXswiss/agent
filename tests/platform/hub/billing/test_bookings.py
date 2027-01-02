@@ -254,6 +254,33 @@ def test_each_request_around_two_changes_is_charged_by_its_own_use(
 
 
 @each_kind()
+@pytest.mark.parametrize("form", ["measured", "before-cache", "before-parts"])
+def test_a_merged_item_sent_back_in_an_older_form_keeps_the_times_of_its_requests(
+    bill: Bill, subscription_kind: str, form: str
+) -> None:
+    """The steps of a resend after a way back of the hub (`agent_runner.sync.resync.as_before`), for an item within
+    which the owner takes the own sessions away: the prompt cache measurement alone changes no charge, so without it
+    the request of the owner's own use stays free. Only a hub from before `parts` judges the sums by one time, which is
+    why that form goes only to a hub that refuses the one with them."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    record = _record(bill, session, subscription_kind, [bill.org])
+    times = _changed_twice(bill, record, [bill.org, owner], [bill.org])[1:]  # the owner's own, then lent
+    parts = [{"at": at, "delta": usage_body(session, **TOKENS)["delta"]} for at in times]
+    counts = ("cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
+    classes = {"gap": "lt5m", "subscription_changed": False, "cache_ttl": "5m"}
+    row = {**classes, "requests": 2, **dict.fromkeys(counts, 0)}
+    newer: dict[str, Any] = {"parts": parts, "cache": [row]}
+    left = {"measured": ("parts", "cache"), "before-cache": ("parts",), "before-parts": ()}[form]
+    # a model of no list costs the list's default: 1M input x 8 and 0.1M output x 40 USD per request
+    fields: dict[str, Any] = {"model": "model-1", "access_origin": "operator", "subscription_id": record}
+    sent = {name: newer[name] for name in left}
+    assert bill.usage(session, at=times[1], tokens=_added(parts), **fields, **sent) == ("ok", None)
+    charged = 24_000_000 if form == "before-parts" else 12_000_000
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [charged]
+
+
+@each_kind()
 @pytest.mark.parametrize("wrong", ["more", "less", "one-counter", "time", "no-time"])
 def test_parts_that_are_not_the_item_are_refused_and_charge_nothing(
     bill: Bill, subscription_kind: str, wrong: str

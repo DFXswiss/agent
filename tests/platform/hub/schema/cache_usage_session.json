@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["gap", "text"],
+    ["changed", "text"],
+    ["ttl", "text"],
+    ["requests", "numeric"],
+    ["cache_read_tokens", "numeric"],
+    ["cache_write_tokens", "numeric"],
+    ["cache_write_5m_tokens", "numeric"],
+    ["cache_write_1h_tokens", "numeric"]
+  ],
+  "primary_key": ["session_id", "gap", "changed", "ttl"],
+  "closed": [
+    ["gap", ["first", "lt5m", "5m_60m", "gt60m"]],
+    ["changed", ["yes", "no", "unknown"]],
+    ["ttl", ["none", "5m", "1h", "mixed"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the sums of a session's prompt cache measurement per gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, migration 20270102104500_cache_usage)"
+    ],
+    "primary_key": [
+      "the read of one session reads its prefix, at most 48 rows"
+    ],
+    "writer": [
+      "added to by the usage intake alone, never deleted (E-66)"
+    ]
+  }
+}

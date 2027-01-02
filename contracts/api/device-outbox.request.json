@@ -10,12 +10,14 @@
       "items": {
         "type": "string",
         "enum": [
+          "cache",
           "ticks"
         ]
       },
       "minItems": 1,
-      "maxItems": 1,
-      "description": "what the hub must take to read the items (ADR-062 section 3, contracts/changes/ADR-062-needs-of-a-push.md): ticks, the field of a combined runtime item. A hub that does not know this field or a name in it refuses the whole push with 400 request_invalid and stores no receipt. Absent when no item needs anything, for an item the hub has already, and from an older runner; never null"
+      "maxItems": 2,
+      "uniqueItems": true,
+      "description": "what the hub must take to read the items (ADR-062 section 3, contracts/changes/ADR-062-needs-of-a-push.md and CACHE-LIFETIME.md): ticks, the field of a combined runtime item, and cache, the prompt cache measurement of a usage item. A hub that does not know this field or a name in it refuses the whole push with 400 request_invalid and stores no receipt. Absent when no item needs anything, for an item the hub has already, and from an older runner; never null"
     },
     "items": {
       "type": "array",

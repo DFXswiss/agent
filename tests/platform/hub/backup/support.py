@@ -2119,6 +2119,19 @@ class Estate:
                 (now, self.session),
             ),
             (
+                # the prompt cache measurement of the session, and of the org in that hour (migration
+                # 20270102104500_cache_usage)
+                "INSERT INTO hub.cache_usage_session (session_id, gap, changed, ttl, requests, cache_read_tokens,"
+                " cache_write_tokens, cache_write_5m_tokens) VALUES (%s, 'lt5m', 'no', '5m', 2, 100, 40, 40)",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.cache_usage_org_hour (org_id, slot, model_id, gap, changed, ttl, requests,"
+                " cache_read_tokens, cache_write_tokens, cache_write_5m_tokens) SELECT org_id, date_trunc('hour',"
+                " %s::timestamptz), 'm-1', 'lt5m', 'no', '5m', 2, 100, 40, 40 FROM hub.session WHERE id = %s",
+                (now, self.session),
+            ),
+            (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
                 " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
                 " last_at, net_tx_last) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048,"

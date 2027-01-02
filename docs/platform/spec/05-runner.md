@@ -625,7 +625,8 @@ Steps (each idempotent):
   A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
-  `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
+  `runner.billing_item`: IDs, capacity and times; and that of a `usage` item without its `cache`: IDs, counts and times,
+  no content); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
   After a local store wipe the outbox continues at
   `last_origin_seq + 1` and prompts listed in `delivered_prompt_event_ids` are never delivered again (`03-api.md`
@@ -763,6 +764,10 @@ Steps (each idempotent):
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   The log names the item (`runtime_undivided`).
   When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless the store still has an open range, a conflict of several items or a question (`outbox_unproven`, `outbox_narrowed`, `outbox_asked`) that covers it.
+  A push with a `usage` item that carries `cache` names `needs: ["cache"]` in the same way (ADR-5789 section 2), and one that holds both kinds of items names `["cache","ticks"]`.
+  A hub from before `cache` refuses the whole push, and everything said above holds for such an item too, its log lines beginning with `usage_`.
+  Its one part is the item itself without `cache` and with its `parts`, under its own number; nothing follows it, because what is counted and charged is the same.
+  A refused push loses its newest need first (`resync.NEEDS`): only the `usage` items are divided, and when the next push is refused as well, the combined `runtime` items.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -2799,7 +2804,20 @@ Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
-A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
+The gateway of every agent program that journals `usage` also classifies every request its provider accepted, by one rule (contract change CACHE-LIFETIME, `agent_guest.gateway.Gateway.measured`), in three fields of the `usage` record.
+`cache_ttl` is the cache lifetime the request asked for (`none`, `5m`, `1h`, or `mixed`), read from every `cache_control` of the request as it was sent, which is never changed; a request form without a cache mark gives `none` (`agent_guest.wires`).
+`gap` is the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one (`first`, `lt5m`, `5m_60m`, `gt60m`), because the provider keeps a cache entry per model.
+The gateway remembers that previous request per session and model in memory alone, at most 1024 of them, so it is `first` also for the next request of each session and model after a restart of the gateway and for one of a pair it forgot.
+`subscription_changed` says whether another subscription record served the request than that previous request of the same model, and is absent when one of the two is not known.
+Where the answer splits the cache writes by lifetime, the record also names `cache_write_5m_tokens` and `cache_write_1h_tokens`.
+A request the provider refused, a token count and a request that asks for a cache lifetime in a form the gateway does not know carry none of these fields: nothing is guessed.
+The runner turns the fields of a record into one row of the item's `cache` - its gap, change and lifetime with one request and the record's cache tokens - and merging adds the rows of equal classes (`model.usage.cache_row`, `model.merge`).
+A record whose fields are outside the contract adds no row and a fact line, and its tokens are counted as before.
+It is a measurement beside the counters: `delta`, the price and the charge of an item are the same with it and without it, and the runner reads it for nothing.
+The item carries `cache` only to a hub that takes it (`subscriptions.usage_cache`); what waits is written without it once the device state says otherwise.
+An item that was already written is never refused alone by a hub from before `cache`: the push names what it needs and is refused as a whole, and the item goes without `cache` and with its `parts`, by which the hub judges each request by its own time (section 2.3, ADR-5789 section 2).
+Only when a still older hub refuses that form as well, it goes once more without `parts` (`sync.resync.as_before`); a refused item counted nothing, so the use is counted once.
+A combined `runtime` item is never refused alone by a hub from before `ticks` either: the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop
 

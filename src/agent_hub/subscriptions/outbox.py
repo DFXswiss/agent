@@ -28,7 +28,12 @@ a placed test run used adds to `hub.subscription_usage` by the same rule, under 
 because a run belongs to no person's prompt. Without `subscription_id` (an older runner, the platform key) it records
 nothing here.
 
-Both tables only add and no handler of a push reads them: the items leave their rows for the end of the push (`write`,
+An item with `cache` (contract change CACHE-LIFETIME) also adds the rows of its prompt cache measurement to the stored
+sums of its session (`hub.cache_usage_session`) and of its organization per hour and model (`hub.cache_usage_org_hour`),
+each per gap, change of the subscription and cache lifetime (`agent_hub.subscriptions.cache`). It is a measurement
+beside the counters: the rows above are written the same with it and without it.
+
+The tables only add and no handler of a push reads them: the items leave their rows for the end of the push (`write`,
 ADR-1191).
 """
 
@@ -43,7 +48,7 @@ from agent_hub.billing.outbox import attributed, measured
 from agent_hub.central import runs
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, session_facts
 from agent_hub.outbox.bodies import RunUsageBody, UsageBody
-from agent_hub.subscriptions import tokens
+from agent_hub.subscriptions import cache, tokens
 from agent_hub.subscriptions.shared import OWN_RECORD, SERVING_KIND, admin_orgs
 
 SLOT = timedelta(minutes=5)
@@ -88,11 +93,13 @@ class Served:
 
 @dataclass(frozen=True)
 class Use:
-    """What one accepted item adds (`write`): its row of `hub.token_usage` (None for a `run_usage` item) and, when it
-    names a record, its row of `hub.subscription_usage`."""
+    """What one accepted item adds (`write`): its row of `hub.token_usage` (None for a `run_usage` item), when it
+    names a record, its row of `hub.subscription_usage`, and the rows of its prompt cache measurement
+    (`agent_hub.subscriptions.cache`; none without one)."""
 
     tokens: tuple[tokens.Key, list[int]] | None
     served: tuple[Served, list[int]] | None
+    cache: tuple[cache.Row, ...] = ()
 
 
 def _sum[Key](rows: dict[Key, list[int]], key: Key, counts: Iterable[int]) -> None:
@@ -125,7 +132,9 @@ def record_usage(item: ItemContext, body: UsageBody) -> None:
         key = Served(body.subscription_id, slot, person or "", body.session_id, tuple(orgs or ()))
         served = (key, [getattr(body.delta, name) for name in COUNTS])
     row = tokens.row_of(item.connection, slot=slot, session=session, person=person, body=body, orgs=orgs)
-    item.together(write, [Use(row, served)])
+    # the prompt cache measurement of the item's requests, under the model of the row above
+    measure = cache.rows_of(at=slot, session=facts.id, org=org, model=row[0][5], measured=body.cache)
+    item.together(write, [Use(row, served, measure)])
 
 
 def record_run_usage(item: ItemContext, body: RunUsageBody) -> None:
@@ -143,7 +152,9 @@ def record_run_usage(item: ItemContext, body: RunUsageBody) -> None:
 
 def write(push: PushContext, rows: list[Use]) -> None:
     """Add what the `usage` and `run_usage` items of the push used to `hub.token_usage`, then to
-    `hub.subscription_usage`: the counts of one key summed, the rows of a table in the order of their keys (ADR-1191).
+    `hub.subscription_usage`, then their prompt cache measurement to its two tables (`cache.add`, one statement each,
+    none without a row): the counts of one key summed, the rows of a table in the order of their keys (ADR-1191).
+    Pushes of one organization share the rows of its hour, so these come last: they are held for the shortest time.
     Whether the record may serve the session is judged by the statement itself, as before; no handler of a push changes
     a record or its use. No answer is read, so in the pipeline at the end of a push they cost no wait of their own
     (`agent_hub.outbox.process`)."""
@@ -167,6 +178,7 @@ def write(push: PushContext, rows: list[Use]) -> None:
             push.connection.execute(UPSERT_SERVED, {**values, "orgs": list(key.orgs)})
         else:
             push.connection.execute(UPSERT, values)
+    cache.add(push.connection, [found for row in rows for found in row.cache])
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": record_usage, "run_usage": record_run_usage}

@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["slot", "timestamp with time zone"],
+    ["model_id", "text"],
+    ["gap", "text"],
+    ["changed", "text"],
+    ["ttl", "text"],
+    ["requests", "numeric"],
+    ["cache_read_tokens", "numeric"],
+    ["cache_write_tokens", "numeric"],
+    ["cache_write_5m_tokens", "numeric"],
+    ["cache_write_1h_tokens", "numeric"]
+  ],
+  "primary_key": ["org_id", "slot", "model_id", "gap", "changed", "ttl"],
+  "closed": [
+    ["gap", ["first", "lt5m", "5m_60m", "gt60m"]],
+    ["changed", ["yes", "no", "unknown"]],
+    ["ttl", ["none", "5m", "1h", "mixed"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the sums of an organization's prompt cache measurement per hour, model, gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, migration 20270102104500_cache_usage)"
+    ],
+    "primary_key": [
+      "the read of one organization over a span reads it from the newest hour back"
+    ],
+    "writer": [
+      "added to by the usage intake alone, never deleted (E-66)"
+    ]
+  }
+}

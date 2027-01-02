@@ -268,14 +268,21 @@ class OutboxRequest(BaseModel):
     """Body of `POST /v1/device/outbox`: 1 to 500 items; with `ahead` the steps of one start before the older items of
     the device (`agent_hub.outbox.ahead`).
 
-    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item. A hub that
-    does not know the field or a name in it refuses the whole push and stores no receipt, so the runner never has to
-    guess whether an item was refused or charged (ADR-062 section 3). A runner from before the field sends none."""
+    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item, and `cache`,
+    the prompt cache measurement of a `usage` item, each at most once. A hub that does not know the field or a name in
+    it refuses the whole push and stores no receipt, so the runner never has to guess whether an item was refused or
+    charged (ADR-062 section 3, ADR-5789 section 2). A runner from before the field sends none."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
+    needs: list[Literal["cache", "ticks"]] = Field(default=[], min_length=1, max_length=2)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
     ahead: bool = False
+
+    @model_validator(mode="after")
+    def _each_need_once(self) -> OutboxRequest:
+        if len(set(self.needs)) != len(self.needs):
+            raise ValueError("a need is named twice")
+        return self
 
 
 # --- item bodies ------------------------------------------------------------------------------------------------------
@@ -518,6 +525,29 @@ class UsagePart(Strict):
     delta: UsageDelta
 
 
+MAX_CACHE_ROWS = 48
+"""The most rows of `UsageBody.cache`: the combinations of gap, change of the subscription and lifetime."""
+
+
+class UsageCacheRow(Strict):
+    """The prompt cache measurement of the requests of a `usage` item that share a gap, a change of the subscription
+    and a cache lifetime (contract change CACHE-LIFETIME): how many they are and their cache tokens."""
+
+    gap: Literal["first", "lt5m", "5m_60m", "gt60m"]
+    """The class of the time from the sending of the session's previous accepted request of the same model to the
+    sending of this one."""
+    subscription_changed: bool | None
+    """Whether another subscription record served the request than that previous request of the same model; null when
+    that is not known."""
+    cache_ttl: Literal["none", "5m", "1h", "mixed"]
+    """The cache lifetime the request asked for."""
+    requests: Count
+    cache_read_tokens: Count
+    cache_write_tokens: Count
+    cache_write_5m_tokens: Count
+    cache_write_1h_tokens: Count
+
+
 class UsageBody(Strict):
     """`usage`: counters to add, the latest context fill and the provider."""
 
@@ -548,10 +578,14 @@ class UsageBody(Strict):
     subscription was its owner's own is judged for each of them. Absent for a single request, where nothing is charged
     by the subscription, and from an older runner. They are exactly the item: their counters add up to `delta`, capped
     as the runner caps it, and the last one was made at `at`; else what is charged would not be what is counted."""
+    cache: list[UsageCacheRow] | None = Field(default=None, min_length=1, max_length=MAX_CACHE_ROWS)
+    """The prompt cache measurement of the requests of `delta` that carry one (only towards a hub with
+    `subscriptions.usage_cache`; `agent_hub.subscriptions.cache`). Requests without one are in no row. Nothing of it is
+    counted or charged: `delta` alone is."""
 
     @model_validator(mode="after")
     def _optional_not_null(self) -> UsageBody:
-        _absent_not_null(self, ("subscription_unknown", "parts"))
+        _absent_not_null(self, ("subscription_unknown", "parts", "cache"))
         return self
 
     @model_validator(mode="after")

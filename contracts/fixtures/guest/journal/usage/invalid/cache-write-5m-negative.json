@@ -1,0 +1,17 @@
+{
+  "request_id": "gw_0123456789abcdef0123456789abcdef",
+  "model": "m",
+  "input_tokens": 12,
+  "output_tokens": 34,
+  "cache_read_tokens": 40000,
+  "cache_write_tokens": 1200,
+  "thinking_tokens": 0,
+  "context_window_tokens": 1000000,
+  "request_bytes": 5000,
+  "response_bytes": 900,
+  "status": 200,
+  "subscription_id": "01a269d0-0000-7000-8000-000000000002",
+  "cache_ttl": "5m",
+  "gap": "lt5m",
+  "cache_write_5m_tokens": -1
+}

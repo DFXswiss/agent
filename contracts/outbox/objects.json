@@ -674,6 +674,76 @@
             ],
             "additionalProperties": false
           }
+        },
+        "cache": {
+          "type": "array",
+          "description": "contract change CACHE-LIFETIME: the prompt cache measurement of the requests of delta that carry one (a request the model provider accepted, measured by the guest's gateway), one row per gap, subscription_changed and cache_ttl with the number of those requests and their cache tokens; requests without a measurement are in no row, so the rows may add up to less than delta; it changes nothing of what is counted or charged; absent when no request carries one; sent only to a hub whose device state has subscriptions.usage_cache",
+          "minItems": 1,
+          "maxItems": 48,
+          "items": {
+            "type": "object",
+            "properties": {
+              "gap": {
+                "type": "string",
+                "enum": [
+                  "first",
+                  "lt5m",
+                  "5m_60m",
+                  "gt60m"
+                ],
+                "description": "the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one: under five minutes, five to sixty minutes, above; first for a request without one before it that the guest's gateway remembers"
+              },
+              "subscription_changed": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "whether another subscription record served the request than the session's previous accepted request of the same model; null when that is not known (gap first, or the record of either request is not known)"
+              },
+              "cache_ttl": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "5m",
+                  "1h",
+                  "mixed"
+                ],
+                "description": "the prompt cache lifetime the request body asked for: none without any cache_control, 5m or 1h when every cache_control asks for it, mixed when both occur"
+              },
+              "requests": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "cache_read_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "cache_write_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "cache_write_5m_tokens": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "the part of cache_write_tokens the provider's answer named as written for five minutes; 0 where the answer did not split its cache writes"
+              },
+              "cache_write_1h_tokens": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "the part of cache_write_tokens the provider's answer named as written for one hour; 0 where the answer did not split its cache writes"
+              }
+            },
+            "required": [
+              "gap",
+              "subscription_changed",
+              "cache_ttl",
+              "requests",
+              "cache_read_tokens",
+              "cache_write_tokens",
+              "cache_write_5m_tokens",
+              "cache_write_1h_tokens"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
