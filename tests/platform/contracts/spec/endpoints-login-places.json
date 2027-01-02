@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of pull request #5741: a device reports its automatic sign-ins and its free memory, and the hub decides which of them run (03-api.md section 6.1, 05-runner.md section 11.3).",
+  "rights": [
+    "device_eligible"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/sign-in-places",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

@@ -19,8 +19,8 @@
 -- requires: 20261231140500_rules_release
 -- requires: 20270101060000_core_branch_place
 --
--- 20270102100500_audit_wait_outbox changes the check of `audit_read_wait`, which 20270101060005_core_check_lock_order
--- does not lock. A running hub stores a row there in the transaction of a request that also reads or writes tables of
+-- 20270102113500_audit_wait_sign_in_places and 20270102191500_audit_wait_outbox change the check of `audit_read_wait`,
+-- which 20270101060005_core_check_lock_order does not lock. A running hub stores a row there in the transaction of a request that also reads or writes tables of
 -- that step, so each could wait for the other until PostgreSQL aborts one of them. That step ran on databases that
 -- follow develop and is never changed, so this one comes before it and takes its twenty-four tables and the
 -- twenty-fifth in the same way: first all of them in the order of their names and in the weak mode, as a rebuild does,

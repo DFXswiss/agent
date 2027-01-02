@@ -31,7 +31,9 @@ Every `hub.request` line counts, and the maximum holds for every single request 
 fed log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time
 of the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with a
 duration that is not over its `max_ms` (it writes one decimal) counts as `ROUNDED` more than that maximum, so the hub's
-verdict holds for a maximum of any decimals. An endpoint whose newest
+verdict holds for a maximum of any decimals. The line names that maximum with ten digits, so the entered duration is
+judged by the maximum of the endpoint's own row: it is over that one too, at every magnitude (`judged`). An endpoint
+whose newest
 line is not newer than its row keeps the row, except that the slower one of two logs that end with the same request
 stays; a measured route the file does not hold yet is added. So feeding the same log twice, in any order of its lines,
 or an older one, changes nothing (a time in the future, from a wrong clock, counts as older). What is no route of the
@@ -197,8 +199,12 @@ OVER = re.compile(r"\smax_ms=(?P<max>\S+)\s+budget=over(?:\s|$)")
 """The hub's own flag of a request over its maximum, which also marks one its duration rounds down to it."""
 ROUNDED = 0.01
 """What a flagged request whose written duration is not over its maximum gets more than that maximum: the hub writes the
-duration with one decimal and the maximum as the list says it, so the request took less than 0.05 ms more than it
-wrote, and this value keeps its row over the maximum, whatever decimals that one has (`measurement`)."""
+duration with one decimal, so the request took less than 0.05 ms more than it wrote, and this value keeps its row over
+the maximum, whatever decimals that one has (`above`)."""
+WRITTEN = 0.05
+"""How much longer a request can have taken than its line says: the hub writes the duration with one decimal. A flagged
+request whose written duration is within the maximum of its row was over that maximum when the maximum is at most this
+much more than the written duration (`judged`)."""
 WORK_LINE = re.compile(r"^(?P<at>\S+)\s.*?\bhub\.measured\s+work=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)")
 """A timestamped `hub.measured` line of a test: its timestamp, the name of the work and its duration in ms."""
 VOLUME_MARK = " scene=volume"
@@ -501,10 +507,33 @@ def measurement(line: str) -> Row | None:
         return None
     limit = None if (over := OVER.search(line)) is None else entries.maximum(over.group("max"))
     if limit is not None and float(ms) <= limit:
-        ms = f"{limit + ROUNDED:.2f}"  # two decimals take at most 0.005 off, so it stays over any maximum
+        ms = above(limit)
     method = found.group("method") if found.re is LINE else WORK
     # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
     return Row(f"{method} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
+
+
+def above(maximum: float) -> str:
+    """A duration in ms over this maximum, as little over it as the file can say: `ROUNDED` more with two decimals,
+    which take at most 0.005 off, and where a number of that size cannot hold so small a step, the next number it can
+    hold. What it returns reads back as a number over the maximum, at every magnitude and precision."""
+    step = math.nextafter(maximum, math.inf)
+    return next(text for text in (f"{maximum + ROUNDED:.2f}", f"{step:.2f}", repr(step)) if float(text) > maximum)
+
+
+def judged(line: str, limits: Mapping[str, Row]) -> Row | None:
+    """The measurement of a line (`measurement`) with the maximum of the row of its endpoint in `limits` (`limited`),
+    else None. The line names its maximum with ten digits and its duration with one decimal, so a request the hub flags
+    over its maximum can read as within the maximum of its own row: it is entered over that one (`above`) when the
+    written duration reaches it (`WRITTEN`). A request flagged by another maximum than the row has, which its written
+    duration cannot reach, stays as the line says it."""
+    row, found = measurement(line), LINE.match(line) or WORK_LINE.match(line)
+    if row is None or found is None or row.endpoint not in limits:
+        return row
+    held: Row = limited(row, limits[row.endpoint])
+    if OVER.search(line) is None or not within(held) or held.maximum > float(found.group("ms")) + WRITTEN:
+        return held
+    return held._replace(duration_ms=above(held.maximum))
 
 
 def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
@@ -530,19 +559,18 @@ def fed(
 ) -> tuple[dict[str, Row], dict[str, Count], int]:
     """What the log `lines` says of every endpoint: the duration of its slowest request with the time of its newest one,
     the counts of its requests, and the count of `hub.request` lines that were skipped. Each request is judged by the
-    maximum of its endpoint in the rows `limits`. It keeps no line, so a log of any length can be fed."""
+    maximum of its endpoint in the rows `limits` (`judged`). It keeps no line, so a log of any length can be fed."""
     rows: dict[str, Row] = {}
     counts: dict[str, Count] = {}
     skipped = 0
     for line in lines:
         if not REQUEST.search(line):
             continue
-        row = measurement(line)
+        row = judged(line, limits)
         if row is None or row.measured_at is None:
             skipped += 1
             continue
         name = row.endpoint
-        row = limited(row, limits.get(name))
         held, seen = rows.get(name, row), counts.get(name, Count(name, 0, 0, row.measured_at))
         last = row if newer(row, seen) else seen
         assert last.measured_at is not None

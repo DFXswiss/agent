@@ -31,6 +31,8 @@ PENDING = frozenset(
     {
         "audit_wait_lock_order",
         "audit_wait_outbox",
+        "audit_wait_sign_in_places",
+        "sign_in_places",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
@@ -75,7 +77,7 @@ WRITTEN = (
     ("org_member", "task_attention"),
 )
 """Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
-ALONE = frozenset({"core_head_write_newest"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",

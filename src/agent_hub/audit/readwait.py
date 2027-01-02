@@ -139,8 +139,12 @@ So do those of the question of a device's CI controller for its check runs (ADR-
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
 decides is `hub.ci_creation` with its history).
 
+So do those of a device's report of its automatic sign-ins (`SIGN_IN_PLACES_ROUTE`, the check widened in migration
+`20270102113500_audit_wait_sign_in_places`); the route writes no audit row of its own (what it decides is
+`hub.sign_in_place`, `agent_hub.requests.places`).
+
 So do those of a device's outbox push and of the question for its answer (ADR-048; `OUTBOX_ROUTES`, the check widened in
-migration `20270102100500_audit_wait_outbox`): a push that only brings telemetry writes no row of its own, and the
+migration `20270102191500_audit_wait_outbox`): a push that only brings telemetry writes no row of its own, and the
 answer `queued` leaves before the push has written any. The rows the items of a push write are appended as before, in
 its turn.
 
@@ -288,9 +292,12 @@ migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wai
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
+SIGN_IN_PLACES_ROUTE = ("POST", "/v1/device/sign-in-places")
+"""A device's report of its automatic sign-ins, whose write log rows wait here (05-runner.md section 11.3,
+`agent_hub.requests.places`, migration `20270102113500_audit_wait_sign_in_places`)."""
 OUTBOX_ROUTES = (("POST", "/v1/device/outbox"), ("POST", "/v1/device/outbox/answer"))
 """The outbox push of a device and the question for its answer, whose write log rows wait here (ADR-048,
-`agent_hub.outbox.later`, migration `20270102100500_audit_wait_outbox`)."""
+`agent_hub.outbox.later`, migration `20270102191500_audit_wait_outbox`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -314,6 +321,7 @@ ROUTES = (
     PR_INVOLVEMENT_ROUTE,
     *SEARCH_ROUTES,
     CI_REPORTS_ROUTE,
+    SIGN_IN_PLACES_ROUTE,
     *OUTBOX_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
