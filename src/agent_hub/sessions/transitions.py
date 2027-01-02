@@ -306,7 +306,8 @@ def taken(connection: Connection, session: SessionRow, state: str, at: datetime,
     of the device's outbox and once more with it (`agent_hub.outbox.ahead`), and the session may have gone on since.
     The same step is one of the same device with the same state and the same device time; the session's transitions are
     read by their primary key, and only for a step that changes no state: one the state machine refuses, or the current
-    state again."""
+    state again. A `failed` needs no such look: nothing follows it, so its second copy names the state the session is
+    in."""
     return (
         state in STARTUP and connection.execute(TAKEN, (session.id, state, at, str(reported_by))).fetchone() is not None
     )
@@ -574,6 +575,12 @@ def _details(
     return {key: value for key, value in found.items() if value is not None or key in resets}
 
 
+def _refused(session: SessionRow, state: str, result: str, *, ahead: bool) -> bool:
+    """Whether the state machine refused the step, or it is the failure, ahead of the outbox, of a session that is past
+    its start: the end of a session that worked follows its older items."""
+    return result == REFUSED or (ahead and state == FAILED and result == ALLOWED and session.state not in STARTUP)
+
+
 def apply(
     connection: Connection,
     session_id: UUID | str,
@@ -636,10 +643,11 @@ def apply(
         raise HubError("forbidden")
     details = _details(agent_version, model_access, model_id, resets)
     result = (resync_step if resync else step)(session.state, state)
-    again = result == REFUSED or (result == SAME and not resync)  # a resync reports the whole current state
+    refused = _refused(session, state, result, ahead=ahead)
+    again = refused or (result == SAME and not resync)  # a resync reports the whole current state
     if again and reported_by is not None and taken(connection, session, state, at, reported_by):
-        return Applied(changed=False, state=session.state, taken=result == REFUSED, repeated=result == SAME)
-    if result == REFUSED:
+        return Applied(changed=False, state=session.state, taken=refused, repeated=result == SAME)
+    if refused:
         raise TransitionRefused(session.state, state)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:

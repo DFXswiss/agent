@@ -513,6 +513,34 @@ def test_an_overrun_the_row_has_left_hands_its_time_to_no_later_one(tmp_path: Pa
     assert text == HEADER + f"GET /v1/me,630.0,2026-12-24T10:00:00.000Z,{until}\n"
 
 
+@pytest.mark.parametrize(
+    ("maximum", "ms", "budget", "entered"),
+    [
+        ("500.03", "500.0", "over", "500.04"),  # 500.04 ms, which the hub writes with one decimal
+        ("500.04", "500.0", "over", "500.05"),
+        ("500.001", "500.0", "over", "500.01"),
+        ("500", "500.0", "over", "500.01"),
+        ("500.03", "500.0", "ok", "500.0"),
+        ("500.03", "620.0", "over", "620.0"),
+    ],
+)
+def test_a_request_flagged_over_a_maximum_of_any_decimals_stays_over_it_and_keeps_the_time(
+    tmp_path: Path, maximum: str, ms: str, budget: str, entered: str
+) -> None:
+    """The hub judges the unrounded duration: its verdict holds also where the written one lies below the maximum."""
+    fixed = f"{maximum},It waits."
+    path = tmp_path / "response-times.csv"
+    path.write_text(FULL + f"GET /v1/me,860.9,{AT},{UNTIL},{fixed}\n", encoding="utf-8")
+    flagged = line("2026-12-24T10:00:00Z", "GET", "/v1/me", f"{ms} max_ms={maximum}", budget=budget)
+    row = times.measurement(flagged)
+    assert row is not None
+    assert row.duration_ms == entered
+    assert times.within(row._replace(max_ms=maximum)) == (budget == "ok")
+    assert times.main(["--file", str(path)], stdin=io.StringIO(flagged)) == 0
+    until = "" if budget == "ok" else UNTIL
+    assert path.read_text(encoding="utf-8") == FULL + f"GET /v1/me,{entered},2026-12-24T10:00:00.000Z,{until},{fixed}\n"
+
+
 REAL = "2026-12-24T08:58:05.583Z"
 """When production measured its value in the tests of `--keep-production`."""
 

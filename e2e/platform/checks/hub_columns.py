@@ -691,6 +691,7 @@ core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sh
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
   attempts:number tried_at:time place:number free_at:time
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
+  pushed_from:time pushed_until:time deleted_from:time deleted_until:time judged_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
@@ -778,6 +779,7 @@ core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
   refused:codes next_step:code silent_since:time retired_at:time retired_session:uuid
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
+  offered_seconds:number
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number unsettled:json
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
@@ -962,6 +964,7 @@ hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clea
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
+  writable:codes writes_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time

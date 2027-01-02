@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from agent_platform import workvm
+from agent_platform import outfile, workvm
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -234,14 +234,9 @@ def _directory(output: str) -> None:
 
 
 def _write(output: str, name: str, data: bytes) -> dict[str, Any]:
-    """`data` into `output/name` (created or replaced, mode 0600, never through a link)."""
+    """`data` as the new file `output/name` (`outfile`)."""
     path = os.path.join(output, name)
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-    except OSError:
-        raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None
+    outfile.write(path, data)
     return {"file": path, "bytes": len(data)}
 
 

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27), on the owner's decision of that day.
 It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) points 2 and 5, [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md), [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) and [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) points 4 and 5.
+Amended by [ADR-5456](5456-the-hub-starts-the-task-that-repairs-an-ignored-row.md) (2027-01-02): the hub starts the task that `task.capture` assigned to the row.
 It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)

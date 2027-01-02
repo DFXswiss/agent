@@ -469,6 +469,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "report_job_disk": True,
         "transition_resets": True,
         "starts_ahead": True,
+        "start_steps_ahead": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
