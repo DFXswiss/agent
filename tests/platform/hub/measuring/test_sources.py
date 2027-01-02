@@ -247,7 +247,8 @@ def test_a_vm_that_has_its_source_goes_on_and_its_results_are_entered(scene: Mov
     assert fetched(scene) == 1
     scene.desk.execute(
         "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds, waits_since)"
-        " VALUES (gen_random_uuid(), %s, %s, 'test', 'waiting', 4, 50, %s)",
+        " VALUES (%s, %s, %s, 'test', 'waiting', 4, 50, %s)",
+        uuid7(),
         scene.desk.org,
         run,
         scene.now(),
