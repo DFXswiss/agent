@@ -56,7 +56,7 @@ def test_pr_show_names_who_goes_first_and_when_the_turn_comes(tool: Tool, hub: H
     }
     assert link["auto_merge_line"] == WORDS
     [asked] = [each for each in hub.requests if each.path == path]
-    assert asked.query == {"repo": "octo/repo", "number": "5", "state": "live", "limit": "1"}
+    assert asked.query == {"repo": "Octo/Repo", "number": "5", "state": "live", "limit": "1"}
 
 
 @pytest.mark.parametrize(
