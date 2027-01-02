@@ -829,7 +829,7 @@ REQUESTS = 50_000
 
 
 @pytest.mark.timing
-def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_100_ms(
+def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`finish.in_ring` with `RING` open pull requests in one ring, more than one page, and

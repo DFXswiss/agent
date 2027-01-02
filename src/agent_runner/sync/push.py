@@ -945,7 +945,9 @@ class Pusher:
             return PushOutcome(more=True)
         if divided:
             return await self._undivide(pushed, first)
-        if (self.conflict_repairable or self._open) and resync.combined(entry["item_kind"], entry["body"]):
+        # with a hole before it, a question about the item would not hold (`_walk`), and nothing repairs the conflict
+        asks = first == pushed + 1 and (self.conflict_repairable or self._open)
+        if asks and resync.combined(entry["item_kind"], entry["body"]):
             return await self._ask(pushed, first, COMBINED, DIFFERS, outbox.MET)
         return await self._repair(pushed, first)
 
