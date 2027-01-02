@@ -112,9 +112,10 @@ every hub process) ends a session that stays longer:
   a session it names `working` works and is never ended here; one it names in another state than the hub reads has
   moved on (`moved_on`), and its limit runs out `HELD_SECONDS` later at the earliest, so a device whose outbox never
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
-  judged as above. A subagent the hub reads in its start chain and the device names `idle` or `suspended` has ended its
-  first turn, whose reports still wait in the outbox: it is never ended here, as the hub watches no resting subagent
-  (`rests`, seventh addendum of 2027-01-02). A waiting session the device names waiting again may have taken its prompt
+  judged as above. A subagent the hub reads in its start chain and the device names `idle` or `suspended` is past its
+  start - its first turn ended or waits for the model -, and the reports of that still wait in the outbox: it is never
+  ended here, as the hub watches no resting subagent (`rests`, seventh addendum of 2027-01-02). A
+  waiting session the device names waiting again may have taken its prompt
   and ended the turn meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`),
   and a time after the prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its
   limit back as long (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays unseen there
@@ -509,8 +510,9 @@ def moved_on(state: str, named: str | None) -> bool:
 
 
 def rests(state: str, depth: int, named: str | None) -> bool:
-    """The device names a subagent waiting (`named`) which the hub still reads in its start chain (`state`): its first
-    turn is over and the reports of it are late. The hub watches no resting subagent, so this one is left alone too."""
+    """The device names a subagent waiting (`named`) which the hub still reads in its start chain (`state`): it is past
+    its start - its first turn ended or waits for the model -, and the reports of that are late. The hub watches no
+    resting subagent, so this one is left alone too."""
     return depth > 0 and state in STARTUP and named in WAITING
 
 

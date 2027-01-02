@@ -43,24 +43,35 @@ def _cutoff(now: datetime) -> datetime:
     return now - timedelta(seconds=NONCE_WINDOW_SECONDS)
 
 
-INSERT = (
+_ROW = (
     "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) SELECT %s, %s, %s"
     " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+_ONCE = (
     " ON CONFLICT (key_id, nonce) DO UPDATE SET seen_at = EXCLUDED.seen_at"
     " WHERE hub.request_nonce.seen_at < %s RETURNING 1"
 )
+INSERT = _ROW + _ONCE
 """The nonce, and in the same statement `synchronous_commit` off for its transaction only (`set_config` with
 `is_local`; the subquery is evaluated before the row is inserted, and the setting is read at the commit; in autocommit
 the statement is its transaction): no round trip of its own (module docstring, "No wait for the disk"). A row of the
 same key and nonce inside the window answers no row (a replay); one past the window (the last parameter, the cutoff)
 is replaced, as if the purge job had removed it already."""
+INSERT_FOR_DEVICE = f"{_ROW} WHERE EXISTS (SELECT 1 FROM device){_ONCE}"
+"""`INSERT` as a part of a statement that names the key's holder `device` (`agent_hub.device.keys.RESOLVE_AND_RECORD`):
+without that row no nonce is recorded."""
+
+
+def parameters(key_id: str, nonce: str, now: datetime) -> tuple[str, str, datetime, datetime]:
+    """The parameters of `INSERT` and `INSERT_FOR_DEVICE`."""
+    return (key_id, nonce, now, _cutoff(now))
 
 
 def insert_nonce(pool: ConnectionPool[psycopg.Connection[Any]], key_id: str, nonce: str, now: datetime) -> bool:
     """Record a nonce; False when the key ID used it within the window (a replay). One statement in autocommit whose
     commit does not wait for the disk (module docstring); the pooled connection is handed back as it was lent."""
     with single(pool) as connection:
-        inserted = connection.execute(INSERT, (key_id, nonce, now, _cutoff(now))).fetchone()
+        inserted = connection.execute(INSERT, parameters(key_id, nonce, now)).fetchone()
     return inserted is not None
 
 

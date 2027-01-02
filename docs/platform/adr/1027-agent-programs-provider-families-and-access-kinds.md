@@ -224,9 +224,10 @@ The accesses of the first and of the second agent program are treated the same: 
 - **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).
   Until its first session is placed it counts as one placement on that access; from then on its placement counts, so neither a retry nor a placement that ended counts twice.
   A captured task without a session does not count.
-  The choices of tasks that start at the same time are made one after the other under an advisory lock (`CHOICE_LOCK`), each until its task is stored.
-  A subagent's choice counts the tasks stored so far without that lock, because its registration already holds the audit lock.
-  The same holds for the task the hub creates to repair a red branch ([ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md)): it misses a creation that chose and did not store its task yet, so at worst two equal accesses get their tasks unevenly.
+  The choice of a task that starts holds the locks of the access decision until its task is stored: the audit lock, then the access lock (`access.lock_placements`, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 4).
+  So choices and placements at the same time are made one after the other, and the second one counts what the first one assigned (#5737).
+  A subagent's choice and the one for the task the hub creates to repair a red branch ([ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md)) run under the audit lock their callers hold, which a creation holds while it chooses, so they count each other too.
+  They take no access lock, because the placement lock their callers take later comes before it ([ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md)); they miss only the placement of a waiting session that did not commit yet.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
   `hub.task_combination.model_by_default` says whether the task's model came from the admin-set default, so a repeated request without a model stays the same request after the default changed.
@@ -962,8 +963,7 @@ Decided by the pull request, each with its reason:
    While every subscription of its owner's organizations is a logged-out one, the owner's own subscriptions choose the program, but never an own API key or DFX access: without one it waits for a login of either program.
    Beside a logged-out one of the second program that an organization holds or a person released for it, the first program is pinned because its walk takes no session onto that record, whatever the crossing says.
 8. **The renewed choice takes no lock of its own.**
-   It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
-   The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.
+   It runs under its task's lock and so under the global audit lock, which a creation holds while it chooses (section 5): the renewed choices and those of new tasks are made one after the other and count each other (#5737).
 
 ## Amendment (2026-12-31, pull request #4899): a model of DFX access alone decides the access kind
 

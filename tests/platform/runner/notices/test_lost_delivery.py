@@ -1183,10 +1183,49 @@ def test_what_the_registrations_named_is_kept_in_their_order_and_bounded() -> No
     sent = acting.sent_with(sent, third, [LATE])
     assert [acting.named_by(sent, one) for one in (first, second, third.upper())] == [[KEY], [KEY], [LATE]]
     assert acting.named_by(None, first) is None
-    for index in range(acting.SENT_ITEMS):
-        sent = acting.sent_with(sent, delivery._attempt(), [(KEY, LATE)[index % 2]])
+    later = [(delivery._attempt(), [KEY, (THIRD, NEWEST)[index % 2]]) for index in range(acting.SENT_ITEMS)]
+    for attempt, covers in later:
+        sent = acting.sent_with(sent, attempt, covers)
     assert len(sent) == acting.SENT_ITEMS
-    assert acting.named_by(sent, first) is None  # pushed out: the list of what all named stays
+    # the earliest ones and the newest one exactly; of the three that share an entry only what all of them named
+    assert [acting.named_by(sent, one) for one in (first, second, third)] == [[KEY], [KEY], [LATE]]
+    exact = [covers for _attempt, covers in later]
+    assert [acting.named_by(sent, attempt) for attempt, _covers in later] == [*exact[:-4], *[[KEY]] * 3, exact[-1]]
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["refused", "lost"])
+def test_many_changed_retries_do_not_forget_what_the_taken_registration_named(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """The first registration never reaches the guest. The second one brings a further row and the guest takes it, but
+    its answer is lost. Then more retries than `SENT_ITEMS`, each with other rows, are refused (`id_conflict`) or lost
+    on their way, before the runner reads the acceptance of the second one. Red before: they pushed it out, so the
+    further row was not reported and woke the session a second time."""
+    _named(monkeypatch, True)
+    retries = acting.SENT_ITEMS + 2
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        rows: list[tuple[str, ...]] = [(), (LATE,), *[((), (THIRD,))[index % 2] for index in range(retries)]]
+        listings = [[{**_order(*marks)[0], "text": f"{TEXT} {index}"}] for index, marks in enumerate(rows)]
+        found = hub([*listings, []], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for index in range(len(rows)):
+            lost = index == 0 or (index > 1 and not refused)
+            env.failure = UNSENT if lost else None
+            assert await delivery.run_once(ctx) == 1
+        assert (len(env.prompts), env.refused) == (1, retries if refused else 0)
+        async with pool.connection() as conn:
+            query = "SELECT jsonb_array_length(notice_attempts) FROM runner.platform_prompt WHERE prompt_id = %s"
+            kept = await (await conn.execute(query, (PROMPT,))).fetchone()
+        assert kept == (2 if refused else acting.SENT_ITEMS,)
+        await _acceptance(pool, ctx, env.attempts[1])
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found)[-1] == ("delivered", [KEY, LATE])
+
+    _run(store_dsn, body)
 
 
 def test_a_new_job_beside_a_refused_list_is_not_handed_twice(
@@ -1678,6 +1717,120 @@ def test_a_refusal_read_while_the_answer_is_not_stored_yet_releases_the_jobs(
         assert await delivery.run_once(ctx) == 1
         assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
         assert acting.RETRIES == {}
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["read after the commit", "stored by the commit"])
+def test_a_refusal_stays_when_only_the_reply_to_the_commit_of_the_answer_was_lost(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    """The guest answers the second registration `id_conflict`, and storing that is committed, but the runner gets an
+    error in place of the reply. The refusal of the first registration, whose attempt is bound again by then, marks the
+    row, or the lost commit had stored it. Red before: storing the answer once more cleared that refusal, so the second
+    job waited for `PENDING_S` of rest instead of going at once. What the refused registration named is in
+    `notice_attempts` neither after the lost commit nor after the answer is stored once more."""
+    _named(monkeypatch, True)
+    query = (
+        "SELECT notice_attempt::text, refused_at IS NOT NULL, notice_attempts FROM runner.platform_prompt"
+        " WHERE prompt_id = %s"
+    )
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Shut(pool, answers=False)
+        late = _jobs(LATE, prompt=LATE)
+        hub([_jobs(KEY, LATE), _jobs(KEY), *[late] * 2], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        opened = env.transaction
+        lost: list[bool] = []
+
+        @asynccontextmanager
+        async def transaction() -> AsyncIterator[AsyncConnection[Any]]:
+            async with opened() as conn:
+                yield conn
+            if delivery.memory(ctx).unstored and not lost:  # it stored the guest's answer
+                lost.append(True)
+                raise OperationalError("no reply to the commit")
+
+        monkeypatch.setattr(env, "transaction", transaction)
+        rig(Locking(env))
+        assert await delivery.run_once(ctx) == 1
+        first = env.attempts[0]
+        env.shuts = kept  # then the answer is stored only after the refusal was read
+        assert await delivery.run_once(ctx) == 1
+        assert lost == ([] if kept else [True])
+        await _refusal(pool, ctx, first)
+        env.reopen()
+        if kept:
+            assert await delivery.run_once(ctx) == 1
+        named = [{"first": first, "last": first, "covers": [KEY, LATE]}]
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, True, named)
+        assert (len(lost), len(delivery.memory(ctx).unstored), len(env.prompts)) == (1, 1, 1)
+        env.answers = True
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+        assert (delivery.memory(ctx).unstored, acting.RETRIES) == ({}, {})
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, True, named)
+
+    _run(store_dsn, body)
+
+
+def test_an_acceptance_read_before_the_answer_is_stored_once_more_keeps_what_the_session_got(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest took the first registration with both jobs, the second one never reached it, and it answers the third
+    one `id_conflict`. Storing that is committed, but the reply to the commit is lost. The journal reads the acceptance
+    of the first registration, and then the answer is stored once more: it names only the job all lists had in common,
+    and the prompt keeps both. So the second job is reported and handed to nobody."""
+    _named(monkeypatch, True)
+    query = "SELECT notice_covers::text[], notice_attempts FROM runner.platform_prompt WHERE prompt_id = %s"
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        found = hub(
+            [_jobs(KEY, LATE), _jobs(KEY), _jobs(KEY, THIRD), _jobs(LATE, prompt=LATE)], [{"state": "open"}, TAKEN]
+        )
+        await _idle(pool)
+        ctx = _context()
+        opened = env.transaction
+        lost: list[bool] = []
+
+        @asynccontextmanager
+        async def transaction() -> AsyncIterator[AsyncConnection[Any]]:
+            async with opened() as conn:
+                yield conn
+            if delivery.memory(ctx).unstored and not lost:  # it stored the guest's answer
+                lost.append(True)
+                raise OperationalError("no reply to the commit")
+
+        async def stored() -> Any:
+            async with pool.connection() as conn:
+                return await (await conn.execute(query, (PROMPT,))).fetchone()
+
+        monkeypatch.setattr(env, "transaction", transaction)
+        rig(Locking(env))
+        assert await delivery.run_once(ctx) == 1
+        env.failure = UNSENT
+        assert await delivery.run_once(ctx) == 1
+        env.failure = None
+        assert await delivery.run_once(ctx) == 1
+        assert (env.refused, lost, len(delivery.memory(ctx).unstored)) == (1, [True], 1)
+        first, second, _third = env.attempts
+        named = [
+            {"first": first, "last": first, "covers": [KEY, LATE]},
+            {"first": second, "last": second, "covers": [KEY]},
+        ]
+        assert await stored() == ([KEY], named)
+        await _acceptance(pool, ctx, first)
+        assert await stored() == ([KEY, LATE], None)
+        assert await delivery.run_once(ctx) == 1
+        assert (delivery.memory(ctx).unstored, acting.RETRIES) == ({}, {})
+        assert await stored() == ([KEY, LATE], None)
+        assert _reported(found)[1:] == [("delivered", [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT]
 
     _run(store_dsn, body)
 

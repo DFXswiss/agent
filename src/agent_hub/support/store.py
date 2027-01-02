@@ -13,25 +13,24 @@
   (`support_access_due`, told once by the job `agent_hub.support.jobs`), for one workgroup or many at once;
 - `owed` gives the rotations a release owes after a person left support: a stored wrap of the **current** epoch of a
   released workgroup to a recipient that is neither a reader of the org log nor in the roster (derived from the
-  stored data, never a flag); `mark_pending` adds them to `org.rotation_pending` of every org with a release after a
-  platform-log append (`agent_hub.orgs.projection.update_org` adds them on every org append);
+  stored data, never a flag), `owed_of` those of many orgs at once. The job `support.tell_people` adds them to
+  `org.rotation_pending` of every org with a release after a change of the roster (`agent_hub.support.people`), and
+  `agent_hub.orgs.projection.update_org` on every org append;
 - `drop_wraps` deletes the stored wraps of a workgroup to recipients outside the org log (support persons) when its
   release ends.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
-from psycopg.types.json import Jsonb
 
 from agent_hub.db.arrays import uuid_array
 from agent_hub.log.platform import PlatformState
-from agent_hub.log.rotation import as_json
 from agent_hub.log.state import WG, OrgState, Roster, Scope
 
 Connection = psycopg.Connection[Any]
@@ -143,30 +142,31 @@ def released(connection: Connection, org: UUID | str) -> list[tuple[str, str]]:
     return [(str(wg), str(access)) for wg, access in rows]
 
 
+_WRAPPED = (
+    "SELECT k.id, w.recipient_id FROM unnest(%s::uuid[], %s::integer[]) AS k(id, epoch) CROSS JOIN LATERAL"
+    " (SELECT DISTINCT recipient_id FROM hub.key_wrap WHERE scope = 'wg' AND scope_id = k.id AND epoch = k.epoch) w"
+)
+"""The recipients of the stored wraps of some workgroups, each at one epoch (`owed_of`)."""
+
+
 def owed(connection: Connection, state: OrgState, people: Roster) -> list[Scope]:
     """The released workgroups whose current epoch is wrapped to a recipient outside the log's readers and the
     roster (a person that left support), sorted."""
-    found: list[Scope] = []
-    for wg in sorted(state.support):
-        readers = set(state.readers(WG, wg))
-        rows = connection.execute(
-            "SELECT DISTINCT recipient_id FROM hub.key_wrap WHERE scope = 'wg' AND scope_id = %s AND epoch = %s",
-            (wg, state.epoch(WG, wg)),
-        ).fetchall()
-        if any(str(r[0]) not in readers and str(r[0]) not in people for r in rows):
-            found.append((WG, wg))
-    return found
+    return owed_of(connection, [state], people)[0]
 
 
-def merge_pending(connection: Connection, org: UUID, scopes: Iterable[Scope]) -> None:
-    """Add scopes to `org.rotation_pending` (under the org row lock)."""
-    row = connection.execute("SELECT rotation_pending FROM hub.org WHERE id = %s FOR UPDATE", (org,)).fetchone()
-    stored = {(str(item["scope"]), str(item["scope_id"])) for item in (row[0] if row is not None else [])}
-    merged = stored | set(scopes)
-    if merged != stored:
-        connection.execute(
-            "UPDATE hub.org SET rotation_pending = %s WHERE id = %s", (Jsonb(as_json(frozenset(merged))), org)
-        )
+def owed_of(connection: Connection, states: Sequence[OrgState], people: Roster) -> list[list[Scope]]:
+    """`owed` of many organizations, each at the place of its state: one statement however many they are and however
+    many workgroups they released, none without a release (ADR-1191)."""
+    epochs = {wg: state.epoch(WG, wg) for state in states for wg in state.support}
+    wrapped: dict[str, set[str]] = {wg: set() for wg in epochs}
+    if epochs:
+        for wg, recipient in connection.execute(_WRAPPED, (uuid_array(epochs), list(epochs.values()))).fetchall():
+            wrapped[str(wg)].add(str(recipient))
+    return [
+        [(WG, wg) for wg in sorted(state.support) if wrapped[wg].difference(people, state.readers(WG, wg))]
+        for state in states
+    ]
 
 
 def drop_wraps(connection: Connection, state: OrgState, wg: str) -> None:

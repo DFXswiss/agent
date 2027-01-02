@@ -26,7 +26,8 @@
   "triggers": [
     ["pr_link_milestones", "O", ["row", "insert", "delete"], "milestone_pr_state_kept"],
     ["pr_link_milestones_outcome", "O", ["row", "update"], "milestone_pr_state_kept"],
-    ["pr_link_state_new", "A", ["row", "insert"], "pr_link_state_new"]
+    ["pr_link_state_new", "A", ["row", "insert"], "pr_link_state_new"],
+    ["pr_link_task_part", "A", ["row", "insert", "delete", "update"], "pr_task_part_keep"]
   ],
   "notes": {
     "columns": [
@@ -43,7 +44,8 @@
     ],
     "triggers": [
       "the kept state of the link's pull request in its milestones (migration 20261226105659_milestone_pr_state)",
-      "pr_link_state_new: the row of a new link in hub.pr_link_state (migration 20261229143000_pr_link_state)"
+      "pr_link_state_new: the row of a new link in hub.pr_link_state (migration 20261229143000_pr_link_state)",
+      "the tasks that took part and their number follow every change at its commit (migration 20270102011538_pr_task_part)"
     ]
   }
 }
