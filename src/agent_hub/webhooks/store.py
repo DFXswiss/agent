@@ -445,7 +445,7 @@ FEED_HOOKS = (
 )
 """The active `owner` hooks' owners with their last delivery, read by key from the figures the feed's write keeps
 (`RECORD`), so a read of the feed never grows with the deliveries of the past (every device reads it after each hint).
-Until #PRNR it looked for each hook's last row in the feed itself. PostgreSQL walked the feed backwards by `seq` for it,
+Until #5665 it looked for each hook's last row in the feed itself. PostgreSQL walked the feed backwards by `seq` for it,
 and for a hook without deliveries for a day that was every row of that day, each time. An `app` hook names no owner
 whose webhooks are live, so it is not listed (ADR-2032 S2)."""
 
