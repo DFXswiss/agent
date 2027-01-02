@@ -3,7 +3,8 @@
 The step itself is `agent_hub.sessions.transitions.apply` (HUB-09) with the device as reporter: it checks
 `device:session` (`404 not_found` for an unknown session, `403 forbidden` for a session of another device), the reason
 of the state and the state machine (`400 request_invalid` for a refused step, which the push acknowledges as
-`rejected`, the result names the hub's state of the session, HOT-44); the current state again changes nothing. A
+`rejected`, the result names the hub's state of the session, HOT-44); the current state again changes no state, only
+what it says of the VM (`_correct_vm`) or the wait. A
 transition with `resync` (HOT-44) is the runner's full current state after such a refusal: the hub takes it from
 every state that has not begun to end (`agent_hub.sessions.derive.resync_step`). `at` is the device clock, the
 receive time is the push's. A transition that names its VM (`vm_id`, ADR-075: a workgroup may have several VMs on
@@ -81,10 +82,12 @@ _REPORTED = (
 )
 _ANSWER = (
     " RETURNING s.org_id, s.task_id, CASE WHEN NOT g.gone AND s.named_vm_id <> g.id AND g.id IS DISTINCT FROM"
-    " (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id) THEN s.named_vm_id END"
+    " (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id) THEN s.named_vm_id END,"
+    " g.id IS DISTINCT FROM (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id)"
 )
 """The third column is the VM the hub ordered, only where a runner that obeys the order reports another one than it
-reported before (`_reported`); the subquery reads the session as it was before the statement."""
+reported before (`_reported`); the fourth says whether the session had another VM or none before (`_correct_vm`). The
+subqueries read the session as it was before the statement."""
 SET_VM = _REPORTED + _ANSWER
 """The VM the device reports for the session: a fact after the event, no order. The order is `hub.session.named_vm_id`:
 
@@ -96,8 +99,8 @@ SET_VM = _REPORTED + _ANSWER
 FILL_VM = _REPORTED + " AND s.vm_id IS NULL AND s.ended_at IS NULL" + _ANSWER
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
 copy of a step cannot bring a former one back with it."""
-CORRECT_VM = _REPORTED + " AND s.vm_id IS DISTINCT FROM g.id AND s.ended_at IS NULL" + _ANSWER
-"""The same for a session with another VM as well, for the newest step alone (`_fill_vm`)."""
+CORRECT_VM = _REPORTED + " AND s.vm_id IS DISTINCT FROM g.id" + _ANSWER
+"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`)."""
 NOT_ORDERED = "session.vm_not_ordered"
 SHOWN_SQL = (
     f"SELECT 1 FROM hub.audit WHERE session_id = %s AND action = '{NOT_ORDERED}' AND detail->>'reported_vm_id' = %s"
@@ -159,15 +162,28 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
     `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brings."""
     if body.vm_id is None:
         return
-    correct = newest and not item.push.ahead and body.state != VM_READY
-    org = _reported(item, body, CORRECT_VM if correct else FILL_VM)
-    if org is not None:
-        item.effects.org_frame(org, "session", rows.session_frame(item.connection, body.session_id))
+    if newest and not item.push.ahead and body.state != VM_READY:
+        _correct_vm(item, body, CORRECT_VM)
+        return
+    found = _reported(item, body, FILL_VM)
+    if found is not None:
+        item.effects.org_frame(found[0], "session", rows.session_frame(item.connection, body.session_id))
 
 
-def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) -> UUID | None:
-    """Store the VM the device reports (`SET_VM`, `FILL_VM`, `CORRECT_VM`); the session's organization, None when the
-    statement changed nothing.
+def _correct_vm(item: ItemContext, body: SessionTransitionBody, statement: str) -> None:
+    """Give a session the VM the report of the state it is in names (`CORRECT_VM`, or `SET_VM` with the step itself),
+    and show it when it is another one. Its frame names the same newest transition as the frame of the step itself,
+    which `apply` read before: `vm_corrected` tells the page which of the two is the newer one, in whatever order they
+    arrive."""
+    found = _reported(item, body, statement)
+    if found is not None and found[1]:
+        frame = {**rows.session_frame(item.connection, body.session_id), "vm_corrected": True}
+        item.effects.org_frame(found[0], "session", frame)
+
+
+def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) -> tuple[UUID, bool] | None:
+    """Store the VM the device reports (`SET_VM`, `FILL_VM`, `CORRECT_VM`); the session's organization and whether the
+    session had another VM or none before, None when the statement changed nothing.
 
     Another VM than the ordered one from a runner that obeys the order is a defect of that runner: the order stays, and
     the hub shows it once per session and VM, however the reports alternate (`SHOWN_SQL`), as the audit row
@@ -176,7 +192,7 @@ def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) ->
     row = item.connection.execute(statement, (load.pin_roles(), body.vm_id, item.device, body.session_id)).fetchone()
     if row is None:
         return None
-    org, task_id, ordered = row
+    org, task_id, ordered, other = row
     shown = ordered is None or item.connection.execute(SHOWN_SQL, (body.session_id, body.vm_id)).fetchone() is not None
     task = None if shown else read_task(item.connection, task_id)
     if task is not None:
@@ -191,7 +207,7 @@ def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) ->
             session_id=UUID(body.session_id),
             device_id=UUID(str(item.device)),
         )
-    return cast(UUID, org)
+    return cast(UUID, org), bool(other)
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
@@ -232,10 +248,10 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+    item.effects.extend(applied.effects)
     if body.vm_id is not None:
-        _reported(item, body, SET_VM)
+        _correct_vm(item, body, SET_VM)
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:
         remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5
-    item.effects.extend(applied.effects)
