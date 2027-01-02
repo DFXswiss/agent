@@ -341,6 +341,24 @@ def test_the_order_of_another_device_is_answered_as_an_id_nobody_has(red: Red) -
     assert red.orders()[0][3] is False
 
 
+def test_the_device_of_an_earlier_session_gets_the_answer_of_an_id_nobody_has(red: Red) -> None:
+    """Red before: any past main session of the task counted, so the device it left was told that the ID is an order."""
+    task = _ordered(red)
+    first = red.started(task)
+    [notice] = red.notices()
+    later = red.elsewhere(task)
+    _task, own = red.task()
+
+    def answers(key: str) -> list[tuple[int, Any]]:
+        covered = ([key], [own], [key, own])
+        return [red.report({"id": key, "covers": covers}, by) for covers in covered for by in (first, later, own)]
+
+    assert answers(notice["id"]) == answers(new_id())
+    assert red.notices() == []
+    listed = red.ops.fleet.client(red.ops.scene.other_device).get("/v1/device/notices").json()["notices"]
+    assert [(item["id"], item["session_id"]) for item in listed if item["kind"] == "note"] == [(notice["id"], later)]
+
+
 def test_an_order_taken_back_is_not_handed(red: Red) -> None:
     task = _ordered(red)
     red.started(task)

@@ -9,9 +9,11 @@ looks`) and nobody waits for its hourly look.
   tasks that took part in it (`hub.pr_involvement`);
 - `task.mode` (`task_id`): a working mode of the task changed.
 
-Two more wake the job that starts the tasks which repair an entry of a repository's lists
-(`agent_hub.tasks.repair_starts`, ADR-5456) and read nothing: `task.repair_captured`, such a task was captured, and
-`pulls.lists`, a list of `develop` was stored anew or its repository listed (`agent_hub.pulls.redbranch.told`).
+Four more wake the job that starts the tasks which repair an entry of a repository's lists
+(`agent_hub.tasks.repair_starts`, ADR-5456) and read nothing: `task.repair_captured`, such a task was captured;
+`pulls.lists`, a list of `develop` was stored anew, its repository listed or its coordination changed
+(`agent_hub.pulls.redbranch.told`, `agent_hub.pulls.sync`); `task.repairs`, a task opened again or has another handling
+or rights profile; and `log.appended`, somebody's access to a workgroup may have changed.
 
 One statement per event kind reads the tasks by an index of the event's own key, on the notification worker
 (`agent_hub.notifications.signals`), so no request waits for it. Only a key that is not pending queues a piece of work,
@@ -32,6 +34,7 @@ from uuid import UUID
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.notifications import signals as worker
+from agent_hub.sessions.taskstate import REPAIRS_SIGNAL
 from agent_hub.tasks import looks, repair_starts, repairs
 from agent_hub.tasks.pending import REST
 
@@ -122,4 +125,6 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "task.mode": [on_mode],
     repairs.CAPTURED_SIGNAL: [on_repairs],
     "pulls.lists": [on_repairs],
+    REPAIRS_SIGNAL: [on_repairs],
+    "log.appended": [on_repairs],
 }

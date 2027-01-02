@@ -1469,6 +1469,7 @@
   },
   "src/agent_hub/notices/row_repair.py": {
    "ESCAPED_MAX": "size",
+   "JUDGED_MAX": "page",
    "LIST_MAX": "answer"
   },
   "src/agent_hub/notifications/pings.py": {

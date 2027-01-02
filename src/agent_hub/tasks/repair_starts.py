@@ -10,23 +10,28 @@ repository that is open and never had a main session or a prompt:
   last run did not pass (`hub.core_list_row`, ADR-2784); so is a captured one after that day.
 
 Each of these has its event, after which the job looks at once (`look`): the registration of the operation, and the
-store of a list of `develop`, also by the mirror process (`agent_hub.pulls.redbranch.told`). Only the hour passes
-without an event, so the job also looks every `INTERVAL_SECONDS`. What that look finds although an event named it
-(`_report`) is a defect of the event's path (E-105), and it is logged.
+store of a list of `develop`, also by the mirror process (`agent_hub.pulls.redbranch.told`). So has every change that
+may let the hub start a task again or no longer (`agent_hub.tasks.signals`). Only time passes without an event - the
+hour, the day of a capture, the end of an ignore -, so the job also looks every `INTERVAL_SECONDS`, and at the next of
+these times itself when that comes sooner (`repair_due.NEXT`): a list stored right after it does not date the wait then,
+and no gap passes unseen. What the timed look finds although an event named it (`_report`) is a defect of the event's
+path (E-105), and it is logged.
 
 At most `AT_ONCE` of these tasks are at work in an organization at the same time, counted by every main session of such
 a task, also one the platform started after a failure. The end of a turn or a session gives the place back and wakes
 the job (`answer`). A session that could take its order and did not within `UNTAKEN` holds no place. A task that gets no
-place says so in its record with the beginning of the wait (`_say`, KONZEPT E-106).
+place waits for one: this job alone decides that and since when (`repair_due.waits`) and stores the beginning in
+`hub.task_attention.repair_since`, until the pass that finds the wait over (`_say`, KONZEPT E-106). The record of the
+task reads it there.
 
 A task is started once and never again by this job: a main session of any kind ends the rule. A session that fails
 before its order is done is started again by the platform's own attempts, which count the order like a prompt
 (`agent_hub.sessions.prompts.order_unanswered`), within their limits.
 
 The session is the one a person's first prompt creates (`handling.task.on_first_start`, `openpulls.store.start_main`),
-for the owner of the task, within the bounds of `agent_hub.tasks.repair_due.allowed`: the owner must still write in the
-workgroup, and the session that named the task bounds it. The hub has no key, so it writes no prompt: the order
-is a notice (`agent_hub.notices.row_repair`), and `answer` names the devices to tell. Nothing is stored for any of it:
+for the owner of the task, within the bounds of `agent_hub.tasks.repair_due`: the owner must still write in the
+workgroup, and a session that named the task bounds it. The hub has no key, so it writes no prompt: the order
+is a notice (`agent_hub.notices.row_repair`), and `answer` names the devices to tell. Nothing is stored for the start:
 the session's first transition holds the reason `ROW_REPAIR_REASON`, and its first turn ends the order.
 
 Each start runs in a transaction of its own that waits for a lock only for a moment (`agent_hub.jobs.turns`).
@@ -43,12 +48,13 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention import derive as attention
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import REPAIR_PLACE
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import watch
 from agent_hub.db.pool import transaction
 from agent_hub.handling import task as handling
-from agent_hub.jobs import wake
+from agent_hub.jobs import next_pass, wake
 from agent_hub.jobs.turns import HOLDING_MS, REFUSED, Turns, bound
 from agent_hub.openpulls.store import prompt_lock, start_main
 from agent_hub.sessions.effects import Effects
@@ -72,22 +78,27 @@ QUEUED = timedelta(seconds=30)
 BUSY_AGAIN_S = 5.0
 """The pause before the job tries a task again that another writer held."""
 STARTED, BUSY, FULL, GONE, NO_RIGHT = "started", "busy", "full", "gone", "no_right"
-_DUE = (
-    "SELECT t.id, t.org_id, d.named_at, d.operations FROM (SELECT r.task_id, min(r.assigned_at) AS since,"
-    f" min({repair_due.NAMED_AT}) AS named_at, array_agg(r.operation_id) AS operations FROM {repair_due.ROWS}"
-    f" WHERE (%(task)s::uuid IS NULL OR r.task_id = %(task)s) AND {repair_due.DUE}"
-    " GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id"
-    " WHERE NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt')"
-    " ORDER BY d.since, t.id"
-)
-"""The tasks to start, the longest assigned first, each with its organization, when an event made it due, NULL where
-only the hour did, and the operations that assigned it; of `task` alone for the check under its lock."""
-_UNSAID = (
-    "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) AND (category, reason) <> (%s, %s)"
-    " ORDER BY task_id"
-)
-"""The tasks whose record does not say yet that they wait for a place."""
+
+
+def _due_sql(asked: str) -> str:
+    """SQL: the tasks to start whose assignments fulfil `asked`, the longest assigned first, each with its organization,
+    when an event made it due, NULL where only the hour did, and the operations that assigned it."""
+    return (
+        "SELECT t.id, t.org_id, d.named_at, d.operations FROM (SELECT r.task_id, min(r.assigned_at) AS since,"
+        f" min({repair_due.NAMED_AT}) AS named_at, array_agg(r.operation_id) AS operations FROM {repair_due.ROWS}"
+        f" WHERE {asked} AND {repair_due.DUE}"
+        f" GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id WHERE {repair_due.free_sql('t.id')}"
+        " ORDER BY d.since, t.id"
+    )
+
+
+_DUE = _due_sql("r.task_id IS NOT NULL")
+"""All of them, out of every assignment of a task."""
+_DUE_OF = _due_sql("r.task_id = %(task)s")
+"""One task, for the check under its lock, by the index `entry_repair_task`."""
+_SAID = f"SELECT task_id FROM hub.task_attention WHERE repair_since IS NOT NULL OR reason = '{REPAIR_PLACE[1]}'"
+"""The tasks with a stored wait for a place, or with one that a hub before the column wrote into the record alone, by
+the partial index `task_attention_repair`, whose condition this is."""
 _RESTS = "s.state IN ('idle', 'suspended', 'stopping', 'stopped', 'failed')"
 _AT_WORK = (
     "SELECT count(DISTINCT s.task_id) FROM hub.session s WHERE s.org_id = %(org)s AND s.depth = 0"
@@ -97,19 +108,20 @@ _AT_WORK = (
 )
 """The tasks of this job with a main session that starts or works, without those whose session does not take its order;
 by the index `session_live`."""
-_NEWEST = (
+NEWEST = (
     "s.depth = 0 AND s.id = (SELECT n.id FROM hub.session n"
     " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
 )
+"""SQL over `hub.session s`: the newest main session of its task."""
 WAITING = (
-    f"{_NEWEST} AND s.state = 'prompt_delivering' AND {NO_TURN_SQL} AND {ROW_ORDER_SQL}"
+    f"{NEWEST} AND s.state = 'prompt_delivering' AND {NO_TURN_SQL} AND {ROW_ORDER_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.state <> 'closed')"
 )
 """SQL over `hub.session s`: the newest main session of an open task this job started waits for the order and never had
 a turn."""
 _ANSWER = (
     f"SELECT s.device_id, {WAITING}, {_RESTS} FROM hub.session s"
-    f" WHERE s.task_id = ANY(%s) AND {_NEWEST} AND {ROW_REPAIR_SQL}"
+    f" WHERE s.task_id = ANY(%s) AND {NEWEST} AND {ROW_REPAIR_SQL}"
 )
 LEFT: Turns[UUID] = Turns(JOB)
 """The tasks another transaction's lock left over."""
@@ -146,8 +158,9 @@ def answer(connection: Connection, task_ids: Sequence[UUID]) -> tuple[set[UUID],
 
 
 def _due(connection: Connection, now: datetime, task: UUID | None = None) -> dict[UUID, Due]:
-    """`_DUE`, in the order of the starts."""
-    return {row[0]: Due(*row[1:]) for row in connection.execute(_DUE, {"now": now, "task": task}).fetchall()}
+    """`_DUE`, in the order of the starts; `task`: of this one alone (`_DUE_OF`)."""
+    query = _DUE if task is None else _DUE_OF
+    return {row[0]: Due(*row[1:]) for row in connection.execute(query, {"now": now, "task": task}).fetchall()}
 
 
 def _report(due: dict[UUID, Due], seen: set[UUID] | None, now: datetime) -> None:
@@ -200,21 +213,30 @@ def _start(context: Any, task_id: UUID, now: datetime, wait_ms: int) -> str | No
 
 
 def _say(context: Any, waiting: Sequence[UUID], now: datetime) -> None:
-    """The records of the tasks that got no place say so, with the beginning of the wait (KONZEPT E-106;
-    `agent_hub.attention.store` derives them). A start changes the record with the task, and a wait that ended otherwise
-    is found by `attention.recheck`, which looks at every record that goes on by itself."""
+    """Store since when each task that got no place waits for one, and end each stored wait that is over: the task
+    started, its row left the list or passed, or the hub may not start it any more (`repair_due.waits`, KONZEPT E-106).
+    The records follow in the same transaction. Each pass looks at all of them, so the event that ends a wait also ends
+    its record. The look takes no lock and decides nothing: another hub may have written since. What it would change is
+    decided again under the audit lock, by the time and the rows of that moment, and that answer is written."""
     with transaction(context.pool) as connection:
-        found = connection.execute(_UNSAID, (list(waiting), *attention.REPAIR_PLACE)).fetchall()
-    unsaid = [task_id for (task_id,) in found]
-    for start in range(0, len(unsaid), SAID_TOGETHER):
-        part, effects = unsaid[start : start + SAID_TOGETHER], Effects()
+        said = {task_id for (task_id,) in connection.execute(_SAID).fetchall()}
+    looked = sorted(said.union(waiting))
+    for start in range(0, len(looked), SAID_TOGETHER):
+        part, effects = looked[start : start + SAID_TOGETHER], Effects()
         try:
             with transaction(context.pool) as connection:
-                changed = attention_store.moved(connection, part, now)
-            if changed:
+                found = repair_due.waits(connection, part, now)
+                changed = [task for task, wait in found.items() if not wait.stored]
+                # a hub of the release before may have written the record of a wait that goes on
+                others = attention_store.moved(connection, [task for task in found if task not in changed], now)
+            if changed or others:
                 with transaction(context.pool) as connection:
                     bound(connection, HOLDING_MS)
-                    attention_store.refresh_all(connection, changed, now, effects)
+                    wait_audit_lock(connection)
+                    at = context.clock()
+                    decided = repair_due.waits(connection, changed, at) if changed else {}
+                    begun = {task: wait.since for task, wait in decided.items()}
+                    attention_store.repair_waits(connection, begun, others, at, effects)
         except REFUSED:
             wake(JOB, after=BUSY_AGAIN_S)
             return
@@ -248,8 +270,11 @@ def run(context: Any) -> dict[str, int]:
                 if kind == FULL:
                     full.add(org)
                     waiting.append(task_id)
-    if waiting:
-        _say(context, waiting, now)
+    _say(context, waiting, now)
+    with transaction(context.pool) as connection:
+        changes = cast(tuple[datetime | None], connection.execute(repair_due.NEXT, {"now": now}).fetchone())[0]
+    if changes is not None:  # counted from the end of this pass, as `next_pass` does
+        next_pass(JOB, (changes - context.clock()).total_seconds())
     if BUSY in counted:
         wake(JOB, after=BUSY_AGAIN_S)
     if counted:

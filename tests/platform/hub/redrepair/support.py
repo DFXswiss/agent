@@ -235,6 +235,20 @@ class Red(World):
         self.move(session, state)
         return session
 
+    def elsewhere(self, task: str, state: str = "prompt_delivering") -> str:
+        """The task's main session ended, and its next one waits in `state` on the scene's other device."""
+        self.move(self.main(task), "stopped")
+        self.clock.advance(1)
+        session, desk = uuid7(), self.ops.desk
+        desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s)",
+            *(session, task, desk.org, desk.wg, self.ops.scene.writer.id, self.ops.scene.other_device.id),
+            *(state, self.clock()),
+        )
+        self.move(session, state)
+        return session
+
     def handed(self, task: str, state: str = "prompt_delivering") -> str:
         """The device hands the one open message to the task's session, which works on it; its text."""
         session = self.started(task, state)

@@ -64,6 +64,10 @@ _OPEN: LiteralString = (
     f" AND {WATCHED})) AND " + _NEWEST + " ORDER BY o.ordered_at, o.id LIMIT %s"
 )
 """From the device's waiting sessions, then one probe of `core_branch_repair_order_open` each."""
+_TAKES: LiteralString = (
+    "SELECT 1 FROM hub.core_branch_repair_order o JOIN hub.session s ON s.task_id = o.task_id"
+    " WHERE o.id = %s AND s.device_id = %s AND s.depth = 0 AND " + _NEWEST
+)
 _HANDED: LiteralString = (
     "SELECT o.delivered_at IS NOT NULL, o.failed_at IS NOT NULL, s.org_id, s.wg_id, s.task_id, o.repair_id, o.kind,"
     " o.attempt, e.branch_id FROM hub.core_branch_repair_order o JOIN hub.session s ON s.task_id = o.task_id"
@@ -214,13 +218,10 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
 
 
 def takes(connection: Any, device: UUID, key: UUID) -> bool:
-    """Whether the notice `key` of the kind `note` is one of these messages for a main session of the calling device.
-    Every other ID is answered as an unknown note."""
-    asked = (
-        "SELECT 1 FROM hub.core_branch_repair_order o WHERE o.id = %s AND EXISTS (SELECT 1 FROM hub.session s"
-        " WHERE s.task_id = o.task_id AND s.device_id = %s AND s.depth = 0)"
-    )
-    return connection.execute(asked, (key, device)).fetchone() is not None
+    """Whether the notice `key` of the kind `note` is one of these messages for a task whose newest main session runs on
+    the calling device, as `_HANDED` asks it. Every other ID is answered as an unknown note, also to the device of an
+    earlier session of the task."""
+    return connection.execute(_TAKES, (key, device)).fetchone() is not None
 
 
 def outcome(

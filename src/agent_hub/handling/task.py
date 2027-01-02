@@ -40,7 +40,7 @@ from agent_hub.profiles.model import ORCHESTRATOR as HOSTED
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import REPAIRS_SIGNAL, Actor, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
 POINTER = "/handling"
@@ -225,4 +225,5 @@ def change(
     _role_switch(connection, task, handling, stored[1], actor=actor, now=now, switches=switches, catalog=catalog)
     row = rows.task_json(connection, task.id) or {}
     effects.org_frame(task.org_id, "task", row)
+    effects.signal(REPAIRS_SIGNAL)
     return {"task": row}

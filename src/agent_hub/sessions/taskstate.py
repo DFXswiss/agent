@@ -77,6 +77,10 @@ LINKS_SIGNAL = "task.links"
 `task_id`): it closed or opened again (`_write_states`), another person is responsible for it
 (`agent_hub.tasks.fields.update`), an obligation of it opened or moved on (`agent_hub.tasks.completion.report`), or a
 device's replay of its link marked links same (`agent_hub.contexts.store.link_pr`)."""
+REPAIRS_SIGNAL = "task.repairs"
+"""A task changed in what decides whether the hub may start it for the repair of an ignored row (`agent_hub.tasks.
+repair_due`, no identifiers): it opened again (`_write_states`), or it has another handling (`agent_hub.handling.task`)
+or rights profile (`agent_hub.profiles.routes`)."""
 RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
 """The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
 outside them."""
@@ -313,7 +317,8 @@ def _write_states(
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
     and record the signal `task.state` of each in their order, with `LINKS_SIGNAL` for one that closes or opens again
-    (never for a change between two open states, which no link depends on). `activity` also sets their
+    (never for a change between two open states, which no link depends on), and `REPAIRS_SIGNAL` once where one opens
+    again. `activity` also sets their
     `last_activity_at` to `now` in the same statement (`close_tasks`): a second update of the same rows would run the
     triggers of `hub.task` (its row history) once more for every task. `since` is the `state_at` of a state that began
     before this write (`derive.TaskState.since`); the transition keeps `now`. The waits are emptied: `refresh_task`
@@ -344,6 +349,8 @@ def _write_states(
         effects.signal(SIGNAL, task_id=task.id, state=state)
         if (task.state == CLOSED) != closed:
             effects.signal(LINKS_SIGNAL, task_id=task.id)
+    if not closed and any(task.state == CLOSED for task in tasks):
+        effects.signal(REPAIRS_SIGNAL)
     return [TaskRow(task.id, task.org_id, task.wg_id, task.owner_id, state, reason) for task in tasks]
 
 

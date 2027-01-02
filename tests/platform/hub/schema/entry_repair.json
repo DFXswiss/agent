@@ -12,7 +12,8 @@
   ],
   "primary_key": ["repo_id", "list", "entry"],
   "indexes": [
-    "(asking_task_id, assigned_at DESC)"
+    "(asking_task_id, assigned_at DESC)",
+    "(task_id, assigned_at DESC, repo_id, list, entry)"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -24,6 +25,9 @@
     ],
     "primary_key": [
       "one target per entry of a core repository (ADR-2778)"
+    ],
+    "indexes": [
+      "the assignments of the task that repairs them (ADR-5456, migration 20270102084100_entry_repair_task)"
     ],
     "writer": [
       "taken over by the entry's next target, never deleted (E-66, migration 20261225111114_entry_repair)"
