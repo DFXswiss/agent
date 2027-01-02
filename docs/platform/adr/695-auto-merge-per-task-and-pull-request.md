@@ -1450,6 +1450,27 @@ Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable co
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
 There is no new feature switch; the owner asked for none.
 
+## Addendum of 2027-01-02: a link whose auto-merge is not in effect says why and who set it
+
+On 2027-01-02 finished pull requests stayed open with an `off` that sessions had set for their persons, and their links showed neither a state nor a reason nor who it was.
+Others changed rules documents alone and waited for a release, but the reason alternated with `not_read_yet`, and no place named the whole command.
+No merge condition changes here: an `off` stays a hold, and a merge still needs fresh facts.
+
+- **Who holds it.** A link's answer carries `auto_merge_held` beside the unchanged `auto_merge` (contracts/changes/PR-LINK-HELD.md, `agent_hub.automerge.holding`): the `off` that holds the pull request with its person, time, origin and last reason before, the closed task, or the head that waits for a release.
+  Of several `off` the own one is named first, then one of the same workgroup, then the newest; of another workgroup's link no task ID is told.
+- **Beside, not inside.** Released agent tools and pages refuse a row whose `auto_merge` holds an unknown key and ignore an unknown key of the row.
+  So the field is new and optional on the row, and both clients leave out a form of it they do not know.
+- **Stored with the row** ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `contexts.link_states` reads the holders, one statement only for links set `off` and one only for those of closed tasks; no request and no decision reads them.
+- **Through what.** `hub.pr_link_auto_merge.set_via` and the audit detail `via` of `pr.auto_merge_setting` say `person` or `session`.
+  The actor stays the person, and the hosted orchestrator, which sets with its user's word (ADR-1528), counts as the person.
+- **A reason that rests on the files of the head stays** (`protected_path`, `rules_mixed`, `rules_release`; `store._holds_rules`) while the facts of the same head are only too old, without an audit row or a notice.
+  A new head ends it, and so does the release of the head for `rules_release`.
+- **The command.** `pr show`, the page and the notice of the session name `agent-platform pr release-rules` with the repository, the number and the exact head; the notice still says that no session gives the release ([ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md)).
+
+Data: hub migration `20270102151500_pr_link_auto_merge_via` adds the nullable column after its lock step `20270101060002_auto_merge_setting_lock_order`; no row changes, and null means set before the column.
+A hub rolled back to before the column leaves it as it is when it changes a setting, so `via` of such a row may name the setting before.
+There is no feature switch.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

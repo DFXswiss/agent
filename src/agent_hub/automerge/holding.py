@@ -12,9 +12,9 @@ held said nothing of who set it. Beside that unchanged view stands, by the first
 3. `rules_release` - the head waits for the release of its rules documents (ADR-4767): `head_sha`, so that a client can
    name the command with the exact head.
 
-1 and 2 carry `reason`, the last reason the hub stored while it still decided the link, null without one or where it
-spoke of an older head. A link that ended, is merged, or whose order is open has none of them: its view says what it is.
-Any other wait says its reason in the view.
+1 and 2 carry `reason`, the last reason the hub stored while it still decided the link, null without one or where it is
+the stop of an older head. A link that ended, is merged, or whose order is open has none of them: its view says what it
+is. Any other wait says its reason in the view.
 
 The job `contexts.link_states` stores the field with the rest of a row (KONZEPT E-101), so no request works it out. It
 decides nothing: a merge reads `store.PULL_OFF` and its siblings.
@@ -74,7 +74,7 @@ def _kind(link: store.Link, view: dict[str, Any]) -> str | None:
 
 
 def _last(link: store.Link) -> str | None:
-    """The last reason the hub stored of the link, None where it spoke of an older head (`store.Link.lapsed`)."""
+    """The last reason the hub stored of the link, None for the stop of an older head (`store.Link.lapsed`)."""
     return None if link.state is None or link.lapsed else link.state.reason
 
 

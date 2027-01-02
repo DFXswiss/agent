@@ -8,6 +8,10 @@
 //   production, or a bug fix). It is shown once the link is set (`on`/`off`), in effect or has a state; a link with
 //   the default setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser
 //   computes no state (KONZEPT E-58).
+// - what holds auto-merge where that line cannot say it (`autoMergeHeld`, contracts/changes/PR-LINK-HELD.md): the line of
+//   a link whose pull request is set `off` names who set it, through a session or not, and when, and that of a closed
+//   task says so, also with the default setting. "Details" adds whose link it is, the last reason the hub stored before,
+//   and for rules documents the one command that releases exactly this commit (`HeldDetails`).
 // - for a person with write access to the workgroup, and for an admin of the organization while the workgroup is not
 //   archived (`PullRow`), "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
 //   off or by default, and the optional extra conditions (GitHub approvals, named checks, a quiet time after the last
@@ -18,21 +22,29 @@ import {
   AUTO_MERGE_SETTINGS,
   type AutoMerge,
   type AutoMergeDetail,
+  type AutoMergeHeld,
   type AutoMergeSetting,
   type ConditionsInput,
   conditionsOf,
   hasNextStep,
   inputOf,
+  releaseCommand,
   setAutoMerge,
 } from '../../core/pulls/autoMerge';
+import { formatClock, localTimeZone } from '../../core/i18n';
 import type { PullLink } from '../../core/pulls/state';
 import { endedOf } from '../../core/pulls/view';
 import { sendErrorCode } from '../../core/tasks/send';
+import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
+import { COPIED_MS } from '../calm/NameWithId';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
+import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
+import { personName } from '../names/names';
+import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ReadDetailText } from './ReadDetail';
 
@@ -47,8 +59,80 @@ const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = {
 };
 
 /** Whether the row shows the line (module comment). */
-export const shownLine = (autoMerge: AutoMerge): boolean =>
-  autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null;
+export const shownLine = (autoMerge: AutoMerge, held?: AutoMergeHeld): boolean =>
+  autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null || held !== undefined;
+
+type Stopped = Exclude<AutoMergeHeld, { readonly kind: 'rules_release' }>;
+
+/** Who set the pull request `off`, by name, and when; or since when its task is closed (module comment). */
+function HeldBy({ org, held }: { readonly org: string; readonly held: Stopped }) {
+  const { t, locale } = useI18n();
+  // read once: it only decides whether the time needs its date
+  const now = useNow(false);
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const time = formatClock(Date.parse(held.at), { locale, timeZone: localTimeZone(), now });
+  const words =
+    held.kind === 'task_closed'
+      ? t('pulls.auto-merge.held.task_closed', { time })
+      : t(held.via === 'session' ? 'pulls.auto-merge.held.off.session' : 'pulls.auto-merge.held.off', {
+          name: personName(t, directory, held.by),
+          time,
+        });
+  return (
+    <span
+      className="min-w-0 text-gray-700 [overflow-wrap:anywhere]"
+      data-testid="pulls.auto-merge.held"
+      data-held={held.kind}
+      data-by={held.kind === 'off' ? held.by : undefined}
+      data-via={held.kind === 'off' ? (held.via ?? '') : undefined}
+    >
+      {words}
+    </span>
+  );
+}
+
+/** In the row's "Details": whose link is set `off`, the last reason the hub stored before, or the command that releases
+ *  the rules documents of exactly this commit (module comment). Nothing where the line says all of it. */
+function HeldDetails({ link, held }: { readonly link: PullLink; readonly held: AutoMergeHeld }) {
+  const { t } = useI18n();
+  if (held.kind === 'rules_release') {
+    // a row without its address names no repository, so no command
+    if (link.pull === null || link.autoMerge?.reason !== 'rules_release') return null;
+    const command = releaseCommand(link.pull, held.headSha);
+    return (
+      <div className="flex min-w-0 flex-col gap-1" data-testid="pulls.auto-merge.release">
+        <p>{t('pulls.auto-merge.release')}</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <code className="min-w-0 rounded bg-gray-100 px-2 py-1 text-xs [overflow-wrap:anywhere]">{command}</code>
+          <CopyButton
+            icon
+            text={command}
+            label={t('pulls.auto-merge.release.copy')}
+            title={t('pulls.auto-merge.release.copy')}
+            status={{ copied: t('pulls.auto-merge.release.copied'), failed: t('pulls.auto-merge.release.failed') }}
+            resetMs={COPIED_MS}
+            testId="pulls.auto-merge.release.copy"
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      {held.kind === 'off' && held.link !== 'own' && (
+        <p data-testid="pulls.auto-merge.held.link" data-link={held.link}>
+          {t(`pulls.auto-merge.held.link.${held.link}`)}
+        </p>
+      )}
+      {held.reason !== null && (
+        <p data-testid="pulls.auto-merge.held.last" data-reason={held.reason}>
+          {t('pulls.auto-merge.held.last', { reason: t(`pulls.auto-merge.reason.${held.reason}`) })}
+        </p>
+      )}
+    </>
+  );
+}
 
 /** The words of the line: the state alone ("Auto-merge: waiting") and the whole line with its reason, when the hub
  *  names one the row does not say already (`said`; null: none), and what comes next where the reason has a next step
@@ -76,7 +160,17 @@ function useLineWords(
   return { short, full: t('pulls.auto-merge.line.next', { line, next }) };
 }
 
-function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; readonly said: string | null }) {
+function AutoMergeLine({
+  org,
+  autoMerge,
+  held,
+  said,
+}: {
+  readonly org: string;
+  readonly autoMerge: AutoMerge;
+  readonly held: AutoMergeHeld | undefined;
+  readonly said: string | null;
+}) {
   const { t } = useI18n();
   const { short, full } = useLineWords(autoMerge, said);
   const tone = autoMerge.state === null ? 'neutral' : TONE[autoMerge.state];
@@ -105,6 +199,7 @@ function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; rea
           </span>
         </>
       )}
+      {held !== undefined && held.kind !== 'rules_release' && <HeldBy org={org} held={held} />}
       {autoMerge.detail !== null && <AutoMergeDetailText detail={autoMerge.detail} />}
       {autoMerge.refusals > 0 && (
         <span className="text-gray-700" data-testid="pulls.auto-merge.refusals">
@@ -258,26 +353,26 @@ function Settings({ link }: { readonly link: PullLink }) {
  *  of them (the calm row shows the line on its second line and the settings in its details, ADR-796). `said`: the
  *  reason the row says already of the pull request itself (its unknown state); the line does not repeat it. */
 export function AutoMergeBlock({
+  org,
   link,
   writer,
   part,
   said,
 }: {
+  readonly org: string;
   readonly link: PullLink;
   readonly writer: boolean;
   readonly part: 'line' | 'settings';
   readonly said: string | null;
 }) {
   const { t } = useI18n();
-  const autoMerge = link.autoMerge;
+  const { autoMerge, autoMergeHeld: held } = link;
+  const line = autoMerge !== undefined && shownLine(autoMerge, held);
   return (
     <>
-      {part === 'line' && autoMerge !== undefined && shownLine(autoMerge) && (
-        <AutoMergeLine autoMerge={autoMerge} said={said} />
-      )}
-      {part === 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
-        <AutoMergeReason autoMerge={autoMerge} said={said} />
-      )}
+      {part === 'line' && line && <AutoMergeLine org={org} autoMerge={autoMerge} held={held} said={said} />}
+      {part === 'settings' && line && <AutoMergeReason autoMerge={autoMerge} said={said} />}
+      {part === 'settings' && line && held !== undefined && <HeldDetails link={link} held={held} />}
       {part === 'settings' && writer && link.pull !== null && endedOf(link) === null && (
         <Disclosure summary={t('pulls.auto-merge.open')} testId="pulls.auto-merge.settings">
           <Settings link={link} />

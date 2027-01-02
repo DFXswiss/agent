@@ -1605,6 +1605,19 @@ def test_an_outcome_whose_tell_names_no_head_is_told_without_it(sha: Any) -> Non
     assert f"The hub merged pull request {REPO}#5 at head {automerge.UNKNOWN_HEAD}:" in text
 
 
+@pytest.mark.parametrize(("sha", "named"), [(HEAD, f" --head {HEAD}"), (None, ""), ("not a sha", "")])
+def test_the_release_of_rules_documents_is_named_with_its_command(sha: Any, named: str) -> None:
+    """An admin of the repository releases exactly the head (ADR-4767): the notice names the one command that does it, with
+    the head where the hub names it, and still says that no session gives the release."""
+    tell = {"event": "waiting", "reason": "rules_release", "code": None, "head_key": HEAD_KEY, "head_sha": sha}
+    text = automerge.tell_text(tell, REPO, 5)
+    assert text is not None
+    assert f"agent-platform pr release-rules --repo {REPO} --pr 5{named}" in text
+    assert named or "--head" not in text
+    assert "no session gives that release" in text
+    assert "{" not in text
+
+
 @pytest.mark.parametrize(
     "tell",
     [None, {"event": "ordered"}, {"event": "waiting", "reason": "draft"}, {"event": "waiting", "reason": None}],

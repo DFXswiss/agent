@@ -24,7 +24,8 @@
 //   move a link to no other task, workgroup, origin or pull request. A row
 //   without a body (an older runner: `legacy`), without the epoch's key or whose body does not open keeps its
 //   metadata and shows "details unavailable" with its task. A row may carry the link's `auto_merge` as the hub decided
-//   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. A row may carry
+//   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. What holds it
+//   (`auto_merge_held`, PR-LINK-HELD) only explains the row: a form the browser does not know is left out. A row may carry
 //   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
 //   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
 //   malformed one or an unknown reason refuses the row like a malformed `watch`. A row carries nothing of auto-fix
@@ -100,7 +101,7 @@ import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
 import { readAutoFix } from './autoFix';
-import { isAutoMergeField, parseAutoMerge } from './autoMerge';
+import { isAutoMergeField, parseAutoMerge, parseAutoMergeHeld } from './autoMerge';
 import { queryKey, rereadQueries } from './queries';
 
 /** Links per page of a list (the hub's default; at most 200). */
@@ -134,6 +135,8 @@ interface LinkRow {
   readonly outcome_at: string | null;
   /** The link's auto-merge (ADR-695); absent from a hub before it. */
   readonly auto_merge?: unknown;
+  /** What holds it where `auto_merge` cannot say it (PR-LINK-HELD); absent where nothing does and from an older hub. */
+  readonly auto_merge_held?: unknown;
   /** The merge state the platform keeps (ADR-608, `pr_watch`); null before the first report, absent from some forms. */
   readonly watch?: unknown;
   /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
@@ -306,6 +309,7 @@ export async function openLink(
   const sessionId = row.session_id ?? null;
   const linkedBy = row.linked_by ?? null;
   const autoMerge = parseAutoMerge(row.auto_merge);
+  const autoMergeHeld = parseAutoMergeHeld(row.auto_merge_held);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
   const obligation = parseObligation(row.obligation) ?? null;
@@ -320,6 +324,7 @@ export async function openLink(
     outcome: row.outcome,
     outcomeAt: row.outcome_at,
     ...(autoMerge === null ? {} : { autoMerge }),
+    ...(autoMergeHeld === null ? {} : { autoMergeHeld }),
     ...(watch === null ? {} : { watch }),
     ...(untold === null ? {} : { untold }),
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),

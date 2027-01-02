@@ -9246,7 +9246,7 @@
       ]
     },
     "pr_link_auto_merge_last": {
-      "description": "contracts/changes/PR-LINK-HELD.md: the last reason the hub stored while it still decided the link; null without one, or where it spoke of an older head",
+      "description": "contracts/changes/PR-LINK-HELD.md: the last reason the hub stored while it still decided the link; null without one, or where it is the stop of an older head",
       "anyOf": [
         {
           "$ref": "#/$defs/auto_merge_reason"

@@ -14,6 +14,8 @@ import {
   inputOf,
   isAutoMergeField,
   parseAutoMerge,
+  parseAutoMergeHeld,
+  releaseCommand,
   setAutoMerge,
 } from '../../../src/core/pulls/autoMerge';
 import { isLinkRow, loadLinks } from '../../../src/core/pulls/links';
@@ -179,6 +181,96 @@ describe('the link’s auto_merge', () => {
     const [first, second] = linkList(state, listKey(t.wg, TASK)).ids.map((id) => state.links[id]!);
     expect(first!.autoMerge).toMatchObject({ setting: 'on', state: 'waiting', reason: 'checks' });
     expect(second).not.toHaveProperty('autoMerge');
+  });
+});
+
+describe('what holds the auto-merge of a link (contracts/changes/PR-LINK-HELD.md)', () => {
+  const AT = '2027-01-02T00:51:00.000Z';
+  const OFF = { kind: 'off', link: 'own', by: IDENTITY, at: AT, via: 'person', task_id: TASK, reason: 'guard' };
+  const CLOSED = { kind: 'task_closed', at: AT, reason: null };
+  const RELEASE = { kind: 'rules_release', head_sha: 'a'.repeat(40) };
+
+  it('reads who set it off, a closed task and the head to release', () => {
+    expect(parseAutoMergeHeld(OFF)).toEqual({
+      kind: 'off',
+      link: 'own',
+      by: IDENTITY,
+      at: AT,
+      via: 'person',
+      taskId: TASK,
+      reason: 'guard',
+    });
+    expect(parseAutoMergeHeld({ ...OFF, link: 'other', via: 'session', reason: null })).toMatchObject({
+      link: 'other',
+      via: 'session',
+      reason: null,
+    });
+    expect(parseAutoMergeHeld({ ...OFF, link: 'other_workgroup', via: null, task_id: null })).toMatchObject({
+      link: 'other_workgroup',
+      via: null,
+      taskId: null,
+    });
+    expect(parseAutoMergeHeld(CLOSED)).toEqual({ kind: 'task_closed', at: AT, reason: null });
+    expect(parseAutoMergeHeld(RELEASE)).toEqual({ kind: 'rules_release', headSha: 'a'.repeat(40) });
+  });
+
+  it('reads nothing from a form it does not know', () => {
+    const { by: _by, ...withoutPerson } = OFF;
+    for (const wrong of [
+      undefined,
+      null,
+      'off',
+      {},
+      { kind: 1 },
+      { kind: 'toString' },
+      { ...OFF, kind: 'frozen' },
+      { ...OFF, extra: 1 },
+      withoutPerson,
+      { ...OFF, by: 'Ada' },
+      { ...OFF, by: 5 },
+      { ...OFF, at: 'soon' },
+      { ...OFF, at: null },
+      { ...OFF, via: 'agent' },
+      { ...OFF, link: 'x' },
+      { ...OFF, task_id: null },
+      { ...OFF, task_id: 'x' },
+      { ...OFF, link: 'other_workgroup' },
+      { ...OFF, reason: 'because' },
+      { ...CLOSED, reason: 'because' },
+      { ...RELEASE, head_sha: 'a'.repeat(39) },
+      { ...RELEASE, head_sha: null },
+    ]) {
+      expect(parseAutoMergeHeld(wrong), JSON.stringify(wrong)).toBeNull();
+    }
+  });
+
+  it('names the command that releases exactly one head', () => {
+    expect(releaseCommand({ repo: 'Org/App', number: 7 }, 'a'.repeat(40))).toBe(
+      `agent-platform pr release-rules --repo Org/App --pr 7 --head ${'a'.repeat(40)}`,
+    );
+  });
+
+  it('keeps it on the opened link, leaves an unknown form out with the row kept, and drops it on a new setting', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 } });
+    const other = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const off = { ...MERGE, setting: 'off', effective: false, state: null, reason: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [
+        { ...row, auto_merge: off, auto_merge_held: OFF },
+        { ...other, auto_merge: off, auto_merge_held: { ...OFF, kind: 'frozen' } },
+      ],
+      next_cursor: null,
+    }));
+    await loadLinks(t.context, t.org, t.wg, TASK);
+    const state = t.store.getState().pulls;
+    const [first, second] = linkList(state, listKey(t.wg, TASK)).ids.map((id) => state.links[id]!);
+    expect(first!.autoMergeHeld).toMatchObject({ kind: 'off', by: IDENTITY });
+    expect(second!.autoMerge).toMatchObject({ setting: 'off' });
+    expect(second).not.toHaveProperty('autoMergeHeld');
+    // the answer to a new setting says nothing of who held it before
+    setLinkAutoMerge(t.store, first!, parseAutoMerge(MERGE)!);
+    expect(t.store.getState().pulls.links[idOf(first!)]).not.toHaveProperty('autoMergeHeld');
   });
 });
 

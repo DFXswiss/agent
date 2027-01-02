@@ -338,6 +338,33 @@ def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoin
     assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None] * 4
 
 
+def test_the_list_names_who_holds_a_link_as_the_read_of_it_does(checkpoints: Checkpoints) -> None:
+    """The pass stores what holds a link with its row (`automerge.holding`), so the list and the read of one link say
+    the same; the next pass takes it back with the setting."""
+    task, _session = checkpoints.outbox.session()
+    links = [linked(checkpoints, task, number) for number in (1, 2)]
+    for link in links:
+        tied(checkpoints, link)
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer.id
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, set_via)"
+        " VALUES (%s, 1, %s, 'off', '{}', %s, now(), 'session')",
+        desk.wg,
+        links[0],
+        writer,
+    )
+    link_pass(checkpoints)
+    rows = {row["tag"]: row.get("auto_merge_held") for row in page(checkpoints, state="open")["items"]}
+    assert rows[links[1]] is None
+    found = rows[links[0]]
+    assert (found["kind"], found["link"], found["by"], found["via"]) == ("off", "own", writer, "session")
+    status, one = error(checkpoints.scene.reader.browser.get(f"{path(checkpoints)}/1/{links[0]}"))
+    assert (status, one["auto_merge_held"]) == (200, found)
+    desk.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit'")
+    link_pass(checkpoints)
+    assert [row.get("auto_merge_held") for row in page(checkpoints, state="open")["items"]] == [None, None]
+
+
 def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(
     checkpoints: Checkpoints, published: publish.MemoryPublisher
 ) -> None:

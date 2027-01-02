@@ -216,13 +216,16 @@ export function addLink(store: Store, link: PullLink): void {
   });
 }
 
-/** The hub's new auto-merge of a link (ADR-695) replaces the one it had; a link no longer loaded stays out. */
+/** The hub's new auto-merge of a link (ADR-695) replaces the one it had, and what held the old one goes with it: the
+ *  answer does not name it, the row read after the frame `pr_links` does (PR-LINK-HELD). A link no longer loaded stays
+ *  out. */
 export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMerge): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const known = state.links[id];
     if (known === undefined) return state;
-    return { ...state, links: { ...state.links, [id]: { ...known, autoMerge } } };
+    const { autoMergeHeld: _held, ...rest } = known;
+    return { ...state, links: { ...state.links, [id]: { ...rest, autoMerge } } };
   });
 }
 

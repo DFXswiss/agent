@@ -5,7 +5,8 @@ production's.
 - `POST /v1/device/pr-watch`: the report's prefetch reads `reads.rows` for its candidates (one statement for every
   link, over each link's newest involvement row with a core pull request's task link, the repository and the pull
   request) and writes the reason with its `reason_detail`; measured with a report without facts, with facts, and one
-  that alternates between them (every call a new reason: the state row, its audit row and the notice change).
+  that alternates between them (every call a new reason: the state row, its audit row and the notice change), and with
+  facts that are only too old of a head that waits for the release of its rules documents (the reason stays).
 - `GET /v1/workgroups/{wg}/pr-links` and `GET /v1/device/pr-watch`: the link reads, which select `reason_detail`.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: a person's setting, which answers the link's
   `auto_merge` with its detail; set by an admin without write access of their own.
@@ -36,7 +37,9 @@ link reads of a person) and `test_read_reasons_watch_timing.py` (the device's re
 from __future__ import annotations
 
 import gc
+import itertools
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -226,6 +229,24 @@ def prepare(
 
         return call
 
+    def rules() -> Callable[[], Any]:
+        """The head changes only rules documents: its first report decides on fresh facts, every later one on facts that
+        are only too old, which keep the reason (`store._holds_rules`) after the read of the head's release."""
+        only = Jsonb({"heavy_rows_v2": "success", **kept, "checks": "success", "rules_files": "only"})
+        ages = itertools.chain([timedelta(0)], itertools.repeat(timedelta(days=1)))
+
+        def call() -> Any:
+            hub.clock.advance(1)
+            owner.execute(
+                "UPDATE hub.core_pull_facts SET facts = %(facts)s, head_sha = %(head)s, built_at = %(at)s"
+                " WHERE number = %(number)s AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
+                {"facts": only, "head": head, "at": hub.clock() - next(ages), "number": NUMBER, "repo": REPO},
+            )
+            answer = ok(device.post(TARGET, json=sent, extensions=NOT_CONTRACT))["items"][0]["auto_merge"]
+            assert (answer["state"], answer["reason"]) == ("waiting", "rules_release"), answer
+
+        return call
+
     # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
     owner.execute(
         "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
@@ -242,6 +263,7 @@ def prepare(
         "POST /v1/device/pr-watch (no facts)": report(False),
         "POST /v1/device/pr-watch (facts)": report(True),
         "POST /v1/device/pr-watch (no facts and facts in turn)": report(),
+        "POST /v1/device/pr-watch (rules documents, facts too old)": rules(),
         f"POST /v1/device/pr-watch ({len(many['items'])} candidates)": report(True, many),
         "GET /v1/workgroups/{wg}/pr-links": lambda: ok(reader.get(links, extensions=NOT_CONTRACT)),
         "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200": lambda: ok(
@@ -325,6 +347,7 @@ REPORTS = (
     "POST /v1/device/pr-watch (no facts)",
     "POST /v1/device/pr-watch (facts)",
     "POST /v1/device/pr-watch (no facts and facts in turn)",
+    "POST /v1/device/pr-watch (rules documents, facts too old)",
 )
 MANY = "POST /v1/device/pr-watch ("
 """The beginning of the name of the report of `CANDIDATES` links (its count follows)."""

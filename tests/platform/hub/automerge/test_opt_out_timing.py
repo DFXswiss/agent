@@ -13,7 +13,8 @@ their pull request, as in production: the planner's estimate of a workgroup's li
 
 Measured, each call asserted below the maximum (ADR-1191 section 1): the facts of a batch of open links
 (`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
-stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
+stores) and what the rows show of their auto-merge (`store.views`) with who set the `off` that holds them
+(`holding.shown`, the same job), the links of a report of 50 links (`store.links`,
 `_LINKS` with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK` and
 `store._TAKE_BACK_NAMED`, each rolled back after each call), and a new involvement row with its task link of a link with
@@ -32,7 +33,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import store
+from agent_hub.automerge import holding, store
 from agent_hub.contexts import linkstates
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests
@@ -255,6 +256,12 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
         shown = [(epoch, tag) for _wg, epoch, tag in batch]
         measured["the auto-merge of a batch of open links"] = timed(
             lambda: store.views(connection, UUID(str(scene.wg)), shown)
+        )
+        # every link of the batch is open, a part of them held by an `off` of their own or of another link
+        named = holding.shown(connection, UUID(str(scene.wg)), shown)
+        assert {"own", "other"} <= {row["auto_merge_held"]["link"] for row in named.values() if "auto_merge_held" in row}
+        measured["what holds the auto-merge of a batch of open links"] = timed(
+            lambda: holding.shown(connection, UUID(str(scene.wg)), shown)
         )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))

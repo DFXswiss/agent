@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import personacts, prrules
+from agent_platform import personacts, prrules, pulls
 from agent_platform.errors import PlatformError
 
 from .conftest import Tool
@@ -68,6 +68,15 @@ def test_a_named_head_is_passed_on_as_named(tool: Tool, releases: Releases) -> N
     found = tool.run(*ASKED, "--head", "b" * 40)[1]
     assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["stale_head"])
     assert releases.sent == [{"head_sha": "b" * 40}]
+
+
+@pytest.mark.parametrize("head", ["b" * 40, None])
+def test_the_command_pr_show_names_is_the_one_that_releases(tool: Tool, releases: Releases, head: str | None) -> None:
+    """What the line of a waiting pull request says (`pulls.release_command`) runs as it stands there."""
+    program, *args = pulls.release_command((REPO, 42), head).split()
+    code, found = tool.run(*args)
+    assert (program, code, found["outcome"]) == ("agent-platform", 0, "released")
+    assert releases.sent == [{"head_sha": head or HEAD}]
 
 
 @pytest.mark.parametrize("reason", sorted(set(prrules.TEXTS) - {"right_unread", *personacts.UNPROVEN}))

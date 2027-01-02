@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -279,6 +280,151 @@ def test_pr_show_and_list_carry_the_links_auto_merge(tool: Tool, hub: HubFake, a
     index(hub).rows[0]["auto_merge"] = {**MERGE, "reason": "because"}
     listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
     assert ([i["number"] for i in listed["links"]], listed["unverified"]) == ([6], 1)
+
+
+# --- what holds it (contracts/changes/PR-LINK-HELD.md) ---
+
+PERSON, TASK = uuid7(), uuid7()
+SET_OFF = {
+    "kind": "off",
+    "link": "own",
+    "by": PERSON,
+    "at": "2027-01-02T00:51:00.000Z",
+    "via": "person",
+    "task_id": TASK,
+    "reason": "guard",
+}
+CLOSED = {"kind": "task_closed", "at": "2027-01-02T00:51:00.000Z", "reason": None}
+RELEASE = {"kind": "rules_release", "head_sha": "a" * 40}
+NO_STATE = {**MERGE, "setting": "off", "effective": False, "state": None, "reason": None}
+PULL = ("Octo/Repo", 5)
+TAKE_BACK = f"agent-platform pr auto-merge --task {TASK} --pr Octo/Repo#5 inherit"
+RELEASE_COMMAND = f"agent-platform pr release-rules --repo Octo/Repo --pr 5 --head {'a' * 40}"
+
+
+def test_valid_held() -> None:
+    elsewhere = {**SET_OFF, "link": "other_workgroup", "task_id": None}
+    for right in (SET_OFF, {**SET_OFF, "via": None, "link": "other", "reason": None}, elsewhere, CLOSED, RELEASE):
+        assert pulls.valid_held(right) == right
+    for wrong in (
+        None,
+        "off",
+        {},
+        {"kind": 1},
+        {"kind": ["off"]},
+        {**SET_OFF, "kind": "frozen"},
+        {**SET_OFF, "extra": 1},
+        {key: value for key, value in SET_OFF.items() if key != "by"},
+        {**SET_OFF, "by": "Alice"},
+        {**SET_OFF, "at": "soon"},
+        {**SET_OFF, "via": "agent"},
+        {**SET_OFF, "link": "x"},
+        {**SET_OFF, "task_id": None},
+        {**SET_OFF, "link": "other_workgroup"},
+        {**SET_OFF, "reason": "because"},
+        {**CLOSED, "at": None},
+        {**CLOSED, "reason": "because"},
+        {**RELEASE, "head_sha": "a" * 39},
+        {**RELEASE, "head_sha": None},
+    ):
+        assert pulls.valid_held(wrong) is None, wrong
+
+
+@pytest.mark.parametrize(
+    ("held", "named", "says"),
+    [
+        (
+            SET_OFF,
+            {"task": TASK, "pull": PULL, "name": "Alice"},
+            " - this link was set off by Alice on 2027-01-02 00:51 UTC; the last reason before was guard; a person takes"
+            f" it back with: {TAKE_BACK}",
+        ),
+        (
+            {**SET_OFF, "link": "other", "via": "session", "reason": None},
+            {"task": TASK, "pull": PULL},
+            f" - another link of the pull request, of task {TASK}, was set off by {PERSON} through a session on"
+            f" 2027-01-02 00:51 UTC; a person takes it back with: {TAKE_BACK}",
+        ),
+        (
+            {**SET_OFF, "link": "other_workgroup", "via": None, "task_id": None, "reason": None},
+            {"task": TASK, "pull": PULL},
+            f" - a link of the pull request in another workgroup was set off by {PERSON} on 2027-01-02 00:51 UTC; a"
+            " person who may write in that workgroup takes it back there",
+        ),
+        # a link whose pull request the tool cannot open names no command
+        (
+            {**SET_OFF, "reason": None},
+            {},
+            f" - this link was set off by {PERSON} on 2027-01-02 00:51 UTC",
+        ),
+        (
+            CLOSED,
+            {"task": TASK, "pull": PULL},
+            " - its task is closed since 2027-01-02 00:51 UTC; the hub merges only for an open task",
+        ),
+    ],
+    ids=["own", "other-session", "other-workgroup", "locked", "task-closed"],
+)
+def test_auto_merge_line_names_who_holds_a_link(held: dict[str, Any], named: dict[str, Any], says: str) -> None:
+    """Red before: `Auto-merge: off (not in effect)` and nothing else."""
+    assert pulls.auto_merge_line(NO_STATE, held, **named) == f"Auto-merge: off (not in effect){says}"
+
+
+def test_auto_merge_line_names_the_command_that_releases_the_rules_documents() -> None:
+    """The one command that ends the wait, with the exact head; without one (an older hub) it releases the present head,
+    and without the pull request the line stays as it was."""
+    waiting, who = {**MERGE, "reason": "rules_release"}, pulls.AUTO_MERGE_PERSON["rules_release"]
+    line = "Auto-merge: waiting - rules_release"
+    assert pulls.auto_merge_line(waiting, RELEASE, pull=PULL) == f"{line} ({who} with: {RELEASE_COMMAND})"
+    command = "agent-platform pr release-rules --repo Octo/Repo --pr 5"
+    assert pulls.auto_merge_line(waiting, pull=PULL) == f"{line} ({who} with: {command})"
+    assert pulls.auto_merge_line(waiting) == f"{line} ({who})"
+
+
+def test_pr_show_names_the_person_who_holds_the_link(tool: Tool, hub: HubFake, account: User) -> None:
+    """`pr show` carries the field as the hub serves it and names the person by the verified names of the organization;
+    a form this tool does not know is left out, and the link stays."""
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    row = index(hub).rows[0]
+    row["auto_merge"] = NO_STATE
+
+    def shown() -> dict[str, Any]:
+        return dict(tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0])
+
+    row["auto_merge_held"] = {**SET_OFF, "by": account.id, "task_id": task}
+    found = shown()
+    assert found["auto_merge_held"] == row["auto_merge_held"]
+    assert " - this link was set off by " in found["auto_merge_line"]
+    assert f"--task {task} --pr Octo/Repo#5 inherit" in found["auto_merge_line"]
+    row["auto_merge_held"] = {**SET_OFF, "kind": "frozen"}
+    found = shown()
+    assert (found["auto_merge_held"], found["auto_merge_line"]) == (None, "Auto-merge: off (not in effect)")
+    row["auto_merge"], row["auto_merge_held"] = {**MERGE, "reason": "rules_release"}, RELEASE
+    assert RELEASE_COMMAND in shown()["auto_merge_line"]
+
+
+def test_the_holder_is_named_by_the_verified_names() -> None:
+    """Nothing is read for a link no `off` holds or whose pull request is locked."""
+    asked: list[str] = []
+
+    def names(org: str) -> SimpleNamespace:
+        asked.append(org)
+        return SimpleNamespace(members={PERSON: "Alice"})
+
+    account: Any = SimpleNamespace(names=names)
+    base = {"org_id": "org", "task_id": TASK, "repo": PULL[0], "number": PULL[1], "auto_merge": NO_STATE}
+    links = [
+        {**base, "auto_merge_held": SET_OFF, "auto_merge_line": "x"},
+        {**base, "auto_merge_held": None, "auto_merge_line": "x"},
+        {**base, "auto_merge_held": CLOSED, "auto_merge_line": "x"},
+        {**base, "auto_merge_held": SET_OFF, "auto_merge_line": "x", "repo": None, "number": None},
+    ]
+    pulls._with_holders(account, links)
+    assert asked == ["org"]
+    assert "was set off by Alice on" in str(links[0]["auto_merge_line"])
+    assert [link["auto_merge_line"] for link in links[1:]] == ["x"] * 3
 
 
 # --- pr auto-merge ---
