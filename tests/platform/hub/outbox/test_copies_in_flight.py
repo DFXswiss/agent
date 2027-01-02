@@ -4,7 +4,8 @@ second connection of the device pool and never waits for the `device_stream` row
 
 Held without a database, with work that waits until the test lets it finish: only a push of the same items of the same
 device and event loop waits; a push that fails or is cancelled leaves its copy to run on its own; a cancelled request
-leaves its transaction running and its copy waiting for the real end; nothing is kept once the pushes end. Held through
+leaves its transaction running and its copy waiting for the real end; the copy of a push that answered every item waits
+for no turn at the audit lock; nothing is kept once the pushes end. Held through
 the route: the copy is answered from the committed receipts, or stores the items itself when the first push failed.
 
 The measurement (`timing`): a device pushes a runner's mix and sends its copy as soon as the first push's transaction
@@ -24,10 +25,11 @@ from uuid import UUID
 import httpx
 import pytest
 
+from agent_hub.audit import turns
 from agent_hub.errors import HubError
 from agent_hub.outbox import copies, process, routes
 from agent_hub.outbox.bodies import RawItem
-from agent_hub.outbox.process import Outcome
+from agent_hub.outbox.process import Outcome, Result
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_early_items import Device, Runtime, _figures, busy  # noqa: F401 - busy: a fixture
@@ -155,6 +157,37 @@ def test_a_failed_push_fails_alone_and_its_copy_runs() -> None:
             await first
         copy.release.set()
         assert await second is copy.outcome
+        assert copies._RUNNING == {}
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_the_copy_of_an_answered_push_waits_for_no_turn(answered: bool) -> None:
+    """Both turns are taken when the original ends. Its copy reads the receipts beside them; one whose original left an
+    item without an answer may have to store it and waits."""
+
+    async def scene() -> None:
+        pushed = items(1, 2, kind="audit")
+        assert copies.announced(pushed)
+        original, copy = Work(2), Work(2)
+        original.outcome.results = [Result(seq, "ok") for seq in ((1, 2) if answered else (1,))]
+        busy = [Work(number) for number in range(turns.PUSHES.most)]
+        first = _start(original, pushed)
+        await _begun(original)
+        others = [_start(work, items(1, kind="audit"), UUID(int=number)) for number, work in enumerate(busy, 1)]
+        second = _start(copy, items(1, 2, kind="audit"))
+        await _settle()
+        original.release.set()
+        await first
+        for work in busy:  # the waiting one got the original's turn
+            await _begun(work)
+        await _settle()
+        assert copy.started.is_set() is answered
+        for work in (*busy, copy):
+            work.release.set()
+        assert await second is copy.outcome
+        await asyncio.gather(*others)
         assert copies._RUNNING == {}
 
     asyncio.run(scene())
