@@ -4,14 +4,13 @@
 The audit chain is seeded with `AUDIT_ROWS` rows, `hub.session` and `hub.vm` with `SESSIONS` and `VMS` rows, and
 `hub.session_transition` with `PER_SESSION` rows of each seeded session, all quieted. Each form runs `CALLS` pushes of
 these steps, each of a session set back to `requested`, measured at the hub from the request handed to the application
-to its last byte; every step from `vm_ready` on names its VM, as the runner does. The first report comes to a session with
-that VM, without one and with another one: in the last two it writes the VM and reads the session for a frame more
-(`handlers_session.CORRECT_VM`). The second copies are those of steps
-that came ahead: each is looked up among the transitions (`transitions.TAKEN`). Once the session works, they give it the
-VM it has not (`handlers_session.FILL_VM`); while it is still in the last of the steps, that one corrects its VM
-(`handlers_session.CORRECT_VM`). The pushes that only prepare a second copy count in no figure. Every push is held to
-the maximum of the endpoint; the suite's guard judges the statements. The figures, with the slowest statement of each
-form, are printed (`pytest -s`)."""
+to its last byte; every step from `vm_ready` on names its VM, as the runner does. The first report comes to a session
+with that VM, without one and with another one: in the last two it writes the VM and reads the session for a frame more
+(`handlers_session.CORRECT_VM`). The second copies are those of steps that came ahead: each is looked up among the
+transitions (`transitions.TAKEN`). Once the session works, they give it the VM it has not (`handlers_session.FILL_VM`);
+while it is still in the last of the steps, that one corrects its VM (`handlers_session.CORRECT_VM`). The pushes that
+only prepare a second copy count in no figure. Every push is held to the maximum of the endpoint; the suite's guard
+judges the statements. The figures, with the slowest statement of each form, are printed (`pytest -s`)."""
 
 from __future__ import annotations
 

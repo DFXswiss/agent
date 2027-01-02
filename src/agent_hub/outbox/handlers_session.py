@@ -64,8 +64,8 @@ CORRECT_VM = (
     SET_VM + " AND s.vm_id IS DISTINCT FROM %s"
     " RETURNING s.org_id, (extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
 )
-"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`). The clock is read while the
-row is locked, so it puts the corrections of one session in their order, also those of two pushes at once."""
+"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`). The clock is read while
+the row is locked, so it puts the corrections of one session in their order, also those of two pushes at once."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
