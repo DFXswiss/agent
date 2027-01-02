@@ -414,6 +414,13 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
     return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
+def rerun_unread(found: dict[str, Any] | None, triage: bool) -> bool:
+    """`machine.Facts.rerun_unread`: the fact `triage` of the usable facts says that it names no run only because a read
+    failed (`checks.triage`, "Unread"). Facts of an older build do not say it: none of their runs is started again."""
+    judged = found.get("triage") if found is not None and triage else None
+    return isinstance(judged, dict) and judged.get("unread") is True
+
+
 _REVIEWS = {
     records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
     f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
@@ -1784,6 +1791,7 @@ def _facts_of(
         overlap=basemerge.taken(kept) if prepared and kept is not None else None,
         overlap_pending=prepared and not usable,
         rerun=rerun,
+        rerun_unread=rerun_unread(kept, triage),
         **(_hub_reruns(connection, pull, kept, switches) if ci == "failure" and rerun else {}),
         stale=stale,
         light=light_workflows,
