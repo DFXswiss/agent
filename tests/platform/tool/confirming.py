@@ -4,12 +4,15 @@ person who decides."""
 
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from agent_runner.crypto.encoding import format_time, parse_time
+from agent_platform.batch import make_wrap
+from agent_runner.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import WrapSlot
 
 from .conftest import Tool
 from .hubfake import HubFake, Json, Request, User
@@ -53,7 +56,9 @@ class Confirming:
             hub.add_route("GET", STATES + r"/(?P<ident>[0-9a-f-]+)", self.one)
 
     def gate(self, body: Json | None, request: Request) -> tuple[Any, ...] | None:
-        found = next((row for row in self.rows if row.body == request.raw and row.state not in ("used", "expired")), None)
+        found = next(
+            (row for row in self.rows if row.body == request.raw and row.state not in ("used", "expired")), None
+        )
         if found is None:
             found = Row(request.raw, datetime.now(UTC) + timedelta(minutes=5))
             self.rows.append(found)
@@ -83,6 +88,18 @@ class Confirming:
     def sent(self) -> list[bytes]:
         """The bodies of every rotation the hub received."""
         return [request.raw for request in self.hub.requests if (request.method, request.path) == ROTATE]
+
+
+def browser_rotates(hub: HubFake, user: User, at: datetime, *devices: str) -> None:
+    """Another client of the user makes the next epoch at the hub's time `at`, for the user and `devices`."""
+    epoch, key = user.cred_epoch + 1, secrets.token_bytes(32)
+    principals = hub.orgs[private_org(hub, user)].log.state.principals
+    kems = {user.id: user.identity.public()["kem"], **{device: principals[device].kem for device in devices}}
+    for recipient, kem in kems.items():
+        slot = WrapSlot("cred", user.id, epoch, recipient)
+        wrap = make_wrap(user.identity, slot, b64u_decode(kem, 32), key)
+        hub.wraps.append({**wrap, "wrapped_by": user.id, "created_at": format_time(at)})
+    user.cred_epoch = epoch
 
 
 def owe_a_rotation(tool: Tool, hub: HubFake, user: User) -> tuple[str, str, datetime]:

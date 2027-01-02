@@ -44,11 +44,10 @@ the refused rotation is kept for as long as the confirmation lives, and the next
 confirmed, if it would make the same rotation itself (`_confirmed`, `stepmemory`). `credentials rotate` waits for the
 decision and looks at no memory.
 
-`--force`
-rotates without a loss. The rotation's own new epoch (or another client's) raises the bound above such an epoch, so it
-opens again for what is still sealed under it; neither the further steps nor `follow_replacements` re-sign a record
-under it, because they re-sign only under an epoch the user, the actor or an active agent wrapped to the actor
-(`Account.vouched_epochs`, ADR-082 section 9.15).
+`--force` rotates without a loss. The rotation's own new epoch (or another client's) raises the bound above an epoch a
+former agent wrapped, so that one opens again for what is still sealed under it; neither the further steps nor
+`follow_replacements` re-sign a record under it, because they re-sign only under an epoch the user, the actor or an
+active agent wrapped to the actor (`Account.vouched_epochs`, ADR-082 section 9.15).
 
 The rotation: a fresh `CK_{e+1}`, wrapped for the user, the user's active agents and every device entitled now; every
 record re-encrypted by the actor under it (same ID and kind, `version + 1`; a record of an agent of the user, also of
@@ -427,8 +426,10 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     recipients = sorted(cred_readers(view.states, user, _excluded(view.platform, view.states)))
     replaced = [{"id": str(header["id"]), "sig": sig} for header, _body, sig in opened]
     with contextlib.nullcontext() if account.steps is None else account.steps.held():
-        kept = _confirmed(account, epoch, recipients, replaced)
-        _post(account, _sealed(account, view, epoch, recipients, opened, replaced) if kept is None else kept)
+        rotation = _confirmed(account, epoch, recipients, replaced)
+        if rotation is None:
+            rotation = _sealed(account, view, epoch, recipients, opened=opened, replaced=replaced)
+        _post(account, rotation)
     account.refresh_wraps()
     remember_handled(account, _every(groups))
     return {
@@ -446,6 +447,7 @@ def _sealed(
     view: _View,
     epoch: int,
     recipients: Sequence[str],
+    *,
     opened: Sequence[tuple[dict[str, Any], object, str]],
     replaced: Sequence[dict[str, str]],
 ) -> dict[str, Any]:

@@ -71,6 +71,7 @@ Within the margin, from 300 seconds before the start of the epoch to 300 seconds
 - the lost device is not among them.
 
 Everything else stays owed as before, and a loss more than 300 seconds after the start is owed whatever the holders say.
+The same rule settles the loss of a device that never got the key of the newest epoch, also when nobody rotated: there is no key to take away from it.
 
 What bounds the attempts:
 

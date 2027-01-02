@@ -1,5 +1,5 @@
 """The upkeep of the agent tool and the person's step confirmation through the served hub (ADR-5858). The person revoked
-an agent that held the credential key, so every command that writes owes a rotation, which the hub asks the person about:
+an agent that held the credential key, so every command that writes owes a rotation, which the person has to confirm:
 `task start` runs without a wait, several processes leave one confirmation, a confirmed one takes effect with the next
 command, and a declined or expired one is followed by no second request of a command that waits."""
 

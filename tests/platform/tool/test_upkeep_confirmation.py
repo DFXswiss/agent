@@ -11,6 +11,7 @@ import sys
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,8 +22,9 @@ from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
 from agent_platform.state import Home
+from agent_platform.stepmemory import StepMemory
 
-from .confirming import Confirming, owe_a_rotation
+from .confirming import Confirming, browser_rotates, owe_a_rotation
 from .conftest import Tool
 from .hubfake import HubFake, User
 from .teams import assign
@@ -32,7 +34,8 @@ def forbid_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     def waited(seconds: float) -> None:
         raise AssertionError(f"the tool waited {seconds} s")
 
-    monkeypatch.setattr("agent_platform.hub.time.sleep", waited)
+    # the client's clock alone: `subprocess` of the same process waits with `time.sleep` too
+    monkeypatch.setattr("agent_platform.hub.time", SimpleNamespace(sleep=waited))
 
 
 def while_waiting(monkeypatch: pytest.MonkeyPatch, act: Callable[[], None]) -> list[float]:
@@ -44,7 +47,7 @@ def while_waiting(monkeypatch: pytest.MonkeyPatch, act: Callable[[], None]) -> l
         if len(waits) == 1:
             act()
 
-    monkeypatch.setattr("agent_platform.hub.time.sleep", sleep)
+    monkeypatch.setattr("agent_platform.hub.time", SimpleNamespace(sleep=sleep))
     return waits
 
 
@@ -110,8 +113,19 @@ def test_a_confirmed_step_takes_effect_with_the_next_command(
     assert json.loads((tool.home / "steps.json").read_text())["steps"] == {}
 
 
-@pytest.mark.parametrize("name", ["epoch", "wraps", "replaced"])
-def test_a_kept_body_of_another_rotation_is_not_sent(tool: Tool, hub: HubFake, account: User, name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("epoch", 9),
+        ("wraps", [{"recipient_id": "x"}]),
+        ("wraps", None),
+        ("wraps", [7]),
+        ("replaced", [{"id": "x", "sig": "y"}]),
+    ],
+)
+def test_a_kept_body_of_another_rotation_is_not_sent(
+    tool: Tool, hub: HubFake, account: User, name: str, value: object
+) -> None:
     """The confirmed body is no second path: when this check would rotate otherwise, it asks for its own rotation."""
     owe_a_rotation(tool, hub, account)
     gate = Confirming(hub)
@@ -120,9 +134,7 @@ def test_a_kept_body_of_another_rotation_is_not_sent(tool: Tool, hub: HubFake, a
     path = tool.home / "steps.json"
     stored = json.loads(path.read_text())
     ((key, entry),) = stored["steps"].items()
-    body = json.loads(entry["body"])
-    other = {"epoch": 9, "wraps": [*body["wraps"], {"recipient_id": "x"}], "replaced": [{"id": "x", "sig": "y"}]}
-    stored["steps"][key]["body"] = json.dumps({**body, name: other[name]})
+    stored["steps"][key]["body"] = json.dumps({**json.loads(entry["body"]), name: value})
     path.write_text(json.dumps(stored))
     assert step(tool.run("status")[1])["reason"] == "confirmation_required"
     assert [row.body for row in gate.rows] == gate.sent
@@ -174,6 +186,25 @@ def test_sessions_that_share_a_home_leave_one_confirmation(tool: Tool, hub: HubF
     assert len(gate.sent) == 1
 
 
+def test_a_rotation_made_while_waiting_for_the_lock_asks_nobody(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another session rotated after this one decided that it has to: no request for an epoch that exists already."""
+    _wg, _device, lost = owe_a_rotation(tool, hub, account)
+    gate = Confirming(hub)
+    taken = StepMemory._lock
+
+    def late(self: StepMemory) -> int | None:
+        if account.cred_epoch == 1:
+            browser_rotates(hub, account, lost + timedelta(seconds=25))
+        return taken(self)
+
+    monkeypatch.setattr(StepMemory, "_lock", late)
+    code, answer = tool.run("status")
+    assert (code, account.cred_epoch) == (0, 2), answer
+    assert (gate.rows, gate.sent) == ([], [])
+
+
 def test_an_unassigned_device_does_not_hold_the_command(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -215,6 +246,7 @@ def test_only_a_confirmed_step_is_sent_again(
     hub: HubFake,
     account: User,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     old: bool,
     decision: str,
     reason: str | None,
@@ -320,10 +352,12 @@ def test_the_command_may_wait_again_after_the_upkeep_failed(
 
     monkeypatch.setattr(upkeep, "prepare", broken)
     try:
-        for run in (lambda: upkeep.around(opened, dict), lambda: upkeep.sync(opened)):
-            with pytest.raises(RuntimeError):
-                run()
-            assert (opened.steps, opened.client.wait_confirmation) == (None, True)
+        with pytest.raises(RuntimeError):
+            upkeep.around(opened, lambda: {})
+        assert (opened.steps, opened.client.wait_confirmation) == (None, True)
+        with pytest.raises(RuntimeError):
+            upkeep.sync(opened)
+        assert (opened.steps, opened.client.wait_confirmation) == (None, True)
     finally:
         opened.close()
     assert seen == [True, True, True, True]

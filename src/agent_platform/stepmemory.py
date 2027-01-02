@@ -144,7 +144,7 @@ class StepMemory:
         return steps if isinstance(steps, dict) else {}
 
     def _store(self, key: str, entry: Mapping[str, Any] | None) -> None:
-        """Keep `entry` for `key` (None: forget it), and nothing that is over. A write that fails loses a memory only."""
+        """Keep `entry` for `key` (None: forget it) and nothing that is over; a write that fails loses a memory only."""
         now = datetime.now(UTC)
         before = self._entries()
         after = {name: found for name, found in before.items() if name != key and _usable(found, now)}

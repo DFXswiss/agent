@@ -3,34 +3,17 @@ times of 2027-01-01, and the cases in which the check stays owed."""
 
 from __future__ import annotations
 
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from agent_platform import credkey
-from agent_platform.batch import make_wrap
 from agent_platform.credkey import Loss, OwnKey
-from agent_runner.crypto.encoding import b64u_decode, format_time
-from agent_runner.crypto.log.wraps import WrapSlot
 
-from .confirming import ROTATE, owe_a_rotation
+from .confirming import ROTATE, browser_rotates, owe_a_rotation
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .teams import private_org
-
-
-def browser_rotates(hub: HubFake, user: User, at: datetime, *devices: str) -> None:
-    """Another client of the user makes the next epoch at the hub's time `at`, for the user and `devices`."""
-    epoch, key = user.cred_epoch + 1, secrets.token_bytes(32)
-    principals = hub.orgs[private_org(hub, user)].log.state.principals
-    kems = {user.id: user.identity.public()["kem"], **{device: principals[device].kem for device in devices}}
-    for recipient, kem in kems.items():
-        slot = WrapSlot("cred", user.id, epoch, recipient)
-        wrap = make_wrap(user.identity, slot, b64u_decode(kem, 32), key)
-        hub.wraps.append({**wrap, "wrapped_by": user.id, "created_at": format_time(at)})
-    user.cred_epoch = epoch
 
 
 def clock(monkeypatch: pytest.MonkeyPatch, ahead: timedelta) -> None:
