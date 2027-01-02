@@ -89,9 +89,13 @@ LAST = ("task view delete", "task close", "wg archive", "member remove", "org le
 RESTORE = {
     "task view rename": 'agent-platform task view rename --org <org_id> --view "Security list" --name Security',
 }
-# Commands whose example waits for a device's answer for its default `--wait` (60 s), which the device double never
-# gives: the wait is cut to one second, as a written `--wait` is (the wait itself is not under test).
-SHORT_WAIT = ("mac restore",)
+# Commands whose example waits for a device for its default `--wait` (`mac restore` 60 s for its answer, `browser open`
+# 600 s until the sandbox's session has one), which the device double never gives: the wait is cut to one second, as a
+# written `--wait` is (the wait itself is not under test).
+SHORT_WAIT = ("mac restore", "browser open")
+# The longest default `--wait` in seconds a command outside `SHORT_WAIT` may have: a longer one could use up the time
+# limit of a whole part.
+LONGEST_WAIT = 60
 # Commands whose `<session_id>` is the live session of the account (`live_session`), not a well-formed unknown one:
 # the hub refuses an unknown agent of a booking as `request_invalid` (`agent_hub.macbooking.routes`). The other
 # examples keep an unknown session, which they refuse on the merits.
@@ -200,6 +204,10 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(name in found and "--wait" not in found[name] for name in SHORT_WAIT)
+    # a command that waits long by default is named here, before its example uses up the time of its part
+    waits = {name: parser.get_default("wait") for name, parser in lookup.walk(cli.build_parser())}
+    long = {name for name, wait in waits.items() if isinstance(wait, int | float) and wait > LONGEST_WAIT}
+    assert {name for name in long - set(EXCEPTIONS) if "--wait" not in found[name]} <= set(SHORT_WAIT)
     assert all(name in found and "<session_id>" in found[name] for name in LIVE_SESSION)
     assert set(OWN_FORM) <= set(found) - set(EXCEPTIONS)
     assert all(placeholder in found[name] for name, values in OWN_FORM.items() for placeholder in values)
