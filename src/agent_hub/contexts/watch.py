@@ -2553,11 +2553,13 @@ UNTOLD_EVENT = "untold"
 _AUDITED = (
     "SELECT c.n FROM unnest(%s::uuid[], %s::text[], %s::int[], %s::text[], %s::timestamptz[]) WITH ORDINALITY"
     " AS c(task_id, tag, epoch, reason, since, n) WHERE EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = c.task_id"
-    " AND a.action = %s AND a.target_id = c.tag AND a.at >= c.since AND a.detail ->> 'event' = %s"
+    f" AND a.action = '{AUDIT}' AND a.target_id = c.tag AND a.at >= c.since AND a.detail ->> 'event' = '{UNTOLD_EVENT}'"
     " AND a.detail ->> 'reason' = c.reason AND (a.detail ->> 'epoch')::int = c.epoch)"
 )
 """The positions (from 1) of the candidates `(task, tag, epoch, reason, since)` that were audited with their reason
-since the time they count from, under the audit lock (`untold_link`: one candidate, its link)."""
+since the time they count from, under the audit lock (`untold_link`: one candidate, its link). The action and the event
+are literals, so every plan can take the partial index `audit_untold`; no other index leads to the rows of a task
+without its organization."""
 
 
 def _refresh_tasks(connection: Connection, conflicted: set[UUID]) -> list[UUID]:
@@ -2742,7 +2744,7 @@ def untold_link(
     [(row, shown)] = candidates
     task_id, reason = cast(UUID, row[14]), shown["reason"]
     columns = ([task_id], [row[2]], [row[1]], [reason], [_since(row)])
-    if connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall():
+    if connection.execute(_AUDITED, columns).fetchall():
         return None
     append_audit(
         connection,

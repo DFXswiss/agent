@@ -677,9 +677,7 @@ def test_without_the_indexes_the_statements_read_every_row_of_the_sessions(volum
     with volume.admin() as admin:
         for name in DEFINITIONS:
             admin.execute(f"DROP INDEX hub.{name}")
-        # `audit_session` as it was then (`0001_hub`): since migration `20261226174500_audit_scope_indexes` it carries
-        # the action as well, and a read of the refusals takes them from that index alone
-        admin.execute("DROP INDEX hub.audit_session")
+        # `audit_session` as it was then (`0001_hub`); migration `20270101225714_audit_scope_ranges` dropped it
         admin.execute("CREATE INDEX audit_session ON hub.audit (session_id, seq DESC) WHERE session_id IS NOT NULL")
     with volume.connect(volume.writer_role) as writer:
         writer.execute("SET LOCAL enable_seqscan = off")  # the plan the hub got at production size, on small tables too

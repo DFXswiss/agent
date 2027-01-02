@@ -81,17 +81,20 @@ _READY: LiteralString = (
     " AND state IN ('prompt_delivering', 'idle', 'suspended')"
 )
 """Since when the session could take an order."""
+_ACT: LiteralString = "task_id = %(task)s AND actor_kind NOT IN ('hub', 'device') AND NOT starts_with(action, 'read.')"
 _USED: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.event WHERE task_id = %(task)s AND kind = 'prompt')"
-    " OR EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %(task)s AND actor_kind NOT IN ('hub', 'device')"
-    " AND NOT starts_with(action, 'read.'))"
+    f" OR EXISTS (SELECT 1 FROM hub.audit WHERE org_id = %(org)s AND {_ACT})"
+    f" OR EXISTS (SELECT 1 FROM hub.audit WHERE org_id IS NULL AND {_ACT})"
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s)"
     " OR EXISTS (SELECT 1 FROM hub.core_pull_task WHERE task_id = %(task)s)"
     " OR EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = %(task)s AND (s.depth > 0 OR EXISTS"
     " (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')))"
 )
 """Whether a person or a session did anything with the task: a prompt, an act of anybody but the hub and a device, an
-operation, a pull request, a subagent or a turn. Who only looked at it did nothing."""
+operation, a pull request, a subagent or a turn. Who only looked at it did nothing. The task's audit rows lie in two
+indexes: those with its organization in `audit_org_task_ranges`, and in `audit_task_unplaced` those without one, as the
+refused request of a member that names nothing but the task (`agent_hub.audit.placement`)."""
 _NEWEST: LiteralString = (
     "SELECT s.id, s.state, s.device_id, (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
     " GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until) FROM hub.session s"
@@ -293,7 +296,7 @@ def discard(connection: Connection, order: Attempt | None, now: datetime, hub: H
     if not prompt_lock(connection, order.task_id) or not watch._task_free(connection, order.task_id, write=True):
         return False
     task = cast(TaskRow, lock_task(connection, order.task_id))
-    used = cast(tuple[bool], connection.execute(_USED, {"task": task.id}).fetchone())[0]
+    used = cast(tuple[bool], connection.execute(_USED, {"task": task.id, "org": task.org_id}).fetchone())[0]
     if task.state == CLOSED or used:
         return True
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the tasks area imports the contexts area

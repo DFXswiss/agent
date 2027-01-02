@@ -5,9 +5,9 @@ every single run at a volume beyond production's, and none scans a table that gr
   pass: row `WORK step_wake.missed`. Measured with the stored cursor of an ordinary pass, with the look-back of the
   first pass ever, which has no stored cursor yet (a later process goes on from the stored one), and with a cursor that
   is `OUTAGE` old, as after a long stop of the hub.
-- `steps._turn_read`, which the same job asks once before it gives up a wake: figures of the same row, for a session
-  with one in `AUDIT_EVERY` of `AUDITS` audit rows and no read of the step among them, so it looks through all the rows
-  it may.
+- `steps._turn_read`, which the same job asks once before it gives up a wake: figures of the same row, for a step the
+  session read in one of `AUDIT_EVERY` of `AUDITS` audit rows, each read failed, so it looks through all the rows it
+  may.
 - `steps.read_open`, which every read of a step asks that a device reports through its outbox: figures of the same row.
 - `attention.store.read_inputs_all`, which every refresh of a task's record runs, for a main session with `WAKES`
   undelivered pings and for a batch of tasks: row `WORK step_wake.attention`.
@@ -63,11 +63,11 @@ TASKS = 50
 """Tasks of one refresh of many records."""
 OUTAGE = timedelta(hours=12)
 AUDITS = 200_000
-"""Audit rows, one in `AUDIT_EVERY` of main session 3, whose last turn a prompt of the platform began."""
+"""Audit rows, one in `AUDIT_EVERY` a read of `READ_STEP` by main session 3, whose last turn a prompt of the platform
+began."""
 AUDIT_EVERY = 100
-"""Main session 3 has 2,000 audit rows, twice what the lookup may read, scattered among those of other sessions. With a
-larger share of all rows than any session of a hub has, such as every second one, the planner rather walks down the
-primary key than through `audit_session`."""
+"""The step has 2,000 reads, twice what the lookup may look through, scattered among those of other steps."""
+READ_STEP = UUID("0193cccc-0000-7000-8000-000000000003")
 SEEDED = (
     "hub.audit",
     "hub.task",
@@ -165,14 +165,16 @@ _WAKES = (
     " FROM generate_series(1, %(wakes)s) AS n"
 )
 _AUDITS = (
-    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, session_id, target_kind, target_id, prev_hash, hash)"
+    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, session_id, target_kind, target_id, prev_hash,"
+    " hash)"
     " SELECT n, date_trunc('milliseconds', %(now)s - make_interval(secs => (%(audits)s - n) * 0.01)), 'session',"
-    " 'read.session.get_operation', 'ok',"
+    " 'read.session.get_operation', CASE WHEN n %% %(audit_every)s = 0 THEN 'failed' ELSE 'ok' END, %(org)s,"
     " md5('main-' || CASE WHEN n %% %(audit_every)s = 0 THEN 3 ELSE n END)::uuid, 'operation',"
-    " md5('other-' || n)::uuid::text, CASE WHEN n > 1 THEN repeat('0', 64) END,"
+    " CASE WHEN n %% %(audit_every)s = 0 THEN %(read_step)s ELSE md5('other-' || n)::uuid::text END,"
+    " CASE WHEN n > 1 THEN repeat('0', 64) END,"
     " encode(sha256(('row-' || n)::bytea), 'hex') FROM generate_series(1, %(audits)s) AS n"
 )
-"""Reads of other operations only: none proves the wake the lookup asks for."""
+"""Failed reads of the step and reads of other ones: none proves the wake the lookup asks for."""
 _IDS = "SELECT n, md5(%s::text || n)::uuid FROM generate_series(%s::int, %s::int) AS n ORDER BY n"
 
 
@@ -202,6 +204,7 @@ def _seed(database: HubDatabase) -> None:
         "wakes": WAKES,
         "audits": AUDITS,
         "audit_every": AUDIT_EVERY,
+        "read_step": str(READ_STEP),
         "platform": PLATFORM_TURN,
     }
     with database.admin(autocommit=False) as admin, admin.transaction():
@@ -302,13 +305,14 @@ def test_the_lookup_of_a_turn_before_a_wake_is_given_up_at_volume(hub_pool: Pool
     with hub_pool.connection() as connection:
         connection.autocommit = True
         [session] = _ids(connection, "main-", 3, 3)
-        step, written = str(_v7()), FIXED_NOW - timedelta(hours=1)
-        values = steps._turn_params(session, steps.OPERATION, step, written)
+        [(org,)] = connection.execute("SELECT org_id FROM hub.session WHERE id = %s", (session,)).fetchall()
+        step, written = str(READ_STEP), FIXED_NOW - timedelta(hours=1)
+        values = steps._turn_params(org, session, steps.OPERATION, step, written)
         plan = _plan(connection, steps._TURN_SQL, values)
         assert not [scan for scan in SCANNED if scan in plan], plan
-        assert "audit_session" in plan, plan
-        assert steps._turn_read(connection, session, steps.OPERATION, step, written) is False
-        read = partial(steps._turn_read, connection, session, steps.OPERATION, step, written)
+        assert "audit_org_target_action_newest" in plan, plan
+        assert steps._turn_read(connection, org, session, steps.OPERATION, step, created=written) is False
+        read = partial(steps._turn_read, connection, org, session, steps.OPERATION, step, created=written)
         figure(MISSED_WORK, _slowest(read), "the turn of a wake about to be given up")
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:

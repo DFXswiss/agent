@@ -610,6 +610,27 @@ def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: s
     assert any(row[0].endswith(definition) for row in rows), rows
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "audit_agent",
+        "audit_org_session",
+        "audit_org_target_newest",
+        "audit_org_target_wg",
+        "audit_org_task",
+        "audit_session",
+        "audit_task",
+    ],
+)
+def test_the_audit_keeps_no_index_another_one_replaces(owner: psycopg.Connection[Any], name: str) -> None:
+    """Every audit row writes an entry into each index it belongs to, so one that serves no read of its own is gone."""
+    found = owner.execute(
+        "SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = 'hub' AND tablename = 'audit'"
+    ).fetchall()
+    assert ("audit_pkey",) in found
+    assert (name,) not in found
+
+
 def _check_values(connection: psycopg.Connection[Any], table: str, column: str) -> str:
     rows = connection.execute(
         "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'c'",

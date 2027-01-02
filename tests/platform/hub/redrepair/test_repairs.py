@@ -1055,8 +1055,9 @@ def test_a_task_a_person_only_looked_at_is_closed_when_its_order_reached_nobody(
     assert red.task_of(task)[0] == "closed"
 
 
-@pytest.mark.parametrize("used", ["person", "session", "pull"])
+@pytest.mark.parametrize("used", ["person", "refused", "session", "pull"])
 def test_a_task_somebody_used_stays_open_when_its_order_reached_nobody(red: Red, used: str) -> None:
+    """`refused`: a person tried to change the task; the audit row of the refusal names the task and no organization."""
     red.task(12, state="closed")
     red.broken(12)
     assert red.pass_() == {"ordered": 1}
@@ -1064,6 +1065,13 @@ def test_a_task_somebody_used_stays_open_when_its_order_reached_nobody(red: Red,
     if used == "person":
         fields = red.ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "normal"})
         assert fields.status_code == 200, fields.text
+    elif used == "refused":
+        fields = red.ops.scene.writer.browser.put(
+            f"/v1/tasks/{task}/fields", json={"urgency": "no such one"}, extensions={"contract": False}
+        )
+        assert fields.status_code == 400, fields.text
+        rows = red.rows("SELECT org_id FROM hub.audit WHERE task_id = %s AND action = 'request.refused'", task)
+        assert [row[0] for row in rows] == [None]
     elif used == "session":
         red.started(task, "working")
     else:

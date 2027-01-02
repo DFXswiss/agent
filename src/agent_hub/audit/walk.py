@@ -45,15 +45,15 @@ the next page goes on there, so no row is lost or repeated.
 **Only readable rows.** Every range holds rows the reader may read and no other, so nothing of the answer - the rows,
 where a page ends, its cursor, a total - tells that others exist. The key of each index begins with the organization: a
 row of another one, or of none, that names the same workgroup, task, session, actor or person lies in no range, and one
-of these the organization does not know has an empty range. An admin reads every row of the organization; a task or a
-session is one range per workgroup its rows name (`places_statement`) and one of its rows without. A member who is no
-admin reads the rows of the workgroups the member reads and own actions, so every run is made of ranges of these
-workgroups and one of the member's own. What another row can still change is time alone: how long the database takes for
-a step decides whether a page takes a further one.
+of these the organization does not know has an empty range. An admin reads every row of the organization; a task, a
+session or a target is one range per workgroup its rows name (`places_statement`) and one of its rows without. A member
+who is no admin reads the rows of the workgroups the member reads and own actions, so every run is made of ranges of
+these workgroups and one of the member's own. What another row can still change is time alone: how long the database
+takes for a step decides whether a page takes a further one.
 
-**Target.** Only a member's list with `target` comes here: the rows of the target in each readable workgroup and the
-member's own actions on it, from which `counted` also takes the total of a history. An admin reads every
-row of the target, so its newest ones are a window that tells nothing
+**Target.** A member's list with `target` goes down the rows of the target in each readable workgroup and the member's
+own actions on it, from which `counted` also takes the total of a history. An admin's goes down all rows of the target,
+unless `action` names a single action: those rows have an index of their own, read as one window
 (`agent_hub.audit.query.target_window_statement`).
 
 **Jump.** For an admin `_jump` finds the newest row of the organization in the window below a position from the index
@@ -151,9 +151,8 @@ class Kind:
     """A kind of index range: its index, whose key is the organization, the columns `key` and `seq`, newest first; the
     columns beside it by which its entries are filtered before a row is read from the table; the condition of a partial
     index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`. It does where another
-    index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_session`
-    and `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass.
-    `audit_org_target_newest` yields that of own actions on a target, but holds `seq > 0`, which no search states.
+    index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_actor`
+    that of a member's own actions, each with every other row of them to pass.
     `weight`: a step reads that part of its entries, so that wide ones fill no more blocks than those of the others."""
 
     index: str
@@ -172,25 +171,25 @@ WG = Kind("audit_wg", ("wg_id",), frozenset({"at"}))
 WG_ACTION = Kind("audit_wg_action", ("wg_id", "action"), frozenset({"at"}))
 ACTOR = Kind("audit_actor", ("actor_id",), _PLACED)
 PERSON = Kind("audit_on_behalf_of", ("on_behalf_of",), _TIMED)
-TASK = Kind("audit_org_task", ("task_id", "wg_id"), _TIMED, negated=True)
-SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED, negated=True)
+TASK = Kind("audit_org_task_ranges", ("task_id", "wg_id"), _TIMED, negated=True)
+SESSION = Kind("audit_org_session_ranges", ("session_id", "wg_id"), _TIMED, negated=True)
 OWN_TASK = Kind("audit_own_task", ("actor_id", "task_id"), _PLACED, PERSONS, negated=True)
 OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS, negated=True)
-TARGET = Kind("audit_org_target_wg", ("target_id", "wg_id"), _TIMED, negated=True, weight=2)
-"""The rows of a target in a workgroup; those without one are in no such range. A target is a text: an entry takes some
+TARGET = Kind("audit_org_target_ranges", ("target_id", "wg_id"), _TIMED, negated=True, weight=2)
+"""The rows of a target in a workgroup or without one. A target is a text: an entry takes some
 150 bytes, so 5,000 of them fill 100 blocks (V49.PR4070)."""
 OWN_TARGET = Kind("audit_own_target", ("actor_id", "target_id"), _PLACED, PERSONS, negated=True, weight=2)
 _NARROW = {"session": (SESSION, OWN_SESSION), "task": (TASK, OWN_TASK), "target": (TARGET, OWN_TARGET)}
-"""The filters whose rows are ranges by workgroup, with those of a member's own actions, that of the fewest rows first;
-`target` for a member alone."""
+"""The filters whose rows are ranges by workgroup, with those of a member's own actions, that of the fewest rows
+first."""
 _TEXTS = frozenset({"action", "target_id"})
 """The key columns that are text; every other one is an ID."""
 _BY_ACTOR = (ACTOR, OWN_TASK, OWN_SESSION, OWN_TARGET)
 """The ranges of a member's own actions, which no count of a workgroup holds (`_top`)."""
 
 Range = tuple[Kind, tuple[Any, ...]]
-"""A range: its kind and the values of its key. The last one may be None: the rows of a task or a session without a
-workgroup."""
+"""A range: its kind and the values of its key. The last one may be None: the rows of a task, a session or a target
+without a workgroup."""
 Run = tuple[Range, ...]
 Head = tuple[int, datetime]
 """The newest entry of a range: its `seq` and its time."""
@@ -204,7 +203,7 @@ def _workgroup(of: Range) -> UUID | None:
 
 @dataclass(frozen=True)
 class Asked:
-    """What a page asks for: the filters by name (`agent_hub.audit.query.FILTERS`, `target` only with a `reader`), the
+    """What a page asks for: the filters by name (`agent_hub.audit.query.FILTERS`), the
     time window `since <= at < until`, and every condition of a row in SQL (`clauses`, `params`). `reader`: None for an
     admin, else the member and the workgroups of the organization the member reads."""
 
@@ -301,10 +300,10 @@ def occurring(
     return None if len(rows) > RANGES else {(wg, action): (seq, at) for wg, action, seq, at in rows}
 
 
-def places_statement(org: UUID, kind: Kind, value: UUID) -> tuple[str, dict[str, Any]]:
-    """The statement that finds the workgroups the organization's rows of a task or a session (`kind`) name, one probe
-    of its index each and at most one more than `RANGES`, and its parameters. The order names `(- seq)` as well:
-    `audit_wg` yields that of the workgroups alone, with every other row of them to pass."""
+def places_statement(org: UUID, kind: Kind, value: UUID | str) -> tuple[str, dict[str, Any]]:
+    """The statement that finds the workgroups the organization's rows of a task, a session or a target (`kind`) name,
+    one probe of its index each and at most one more than `RANGES`, and its parameters. The order names `(- seq)` as
+    well: `audit_wg` yields that of the workgroups alone, with every other row of them to pass."""
     rows = f"SELECT a.wg_id FROM hub.audit AS a WHERE a.org_id = %(org)s AND a.{kind.key[0]} = %(value)s AND a.wg_id"
     first = "ORDER BY a.wg_id, (- a.seq) LIMIT 1"
     return (
@@ -316,7 +315,7 @@ def places_statement(org: UUID, kind: Kind, value: UUID) -> tuple[str, dict[str,
 
 
 def narrow_run(connection: Connection, asked: Asked, name: str) -> Run | None:
-    """The run of the filter `task`, `session` or, for a member, `target`: its rows in each of the page's workgroups and
+    """The run of the filter `task`, `session` or `target`: its rows in each of the page's workgroups and
     a member's own, for an admin those of every workgroup they name and those without one; None when they name more than
     `RANGES`."""
     kind, mine = _NARROW[name]
@@ -1218,11 +1217,11 @@ def every_entry(asked: Asked) -> Asked:
 
 def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: str) -> tuple[str, list[Any]]:
     """The statement that reads `columns` of the rows from `low` to `high` in the ranges of `task_run`, each row once,
-    and its parameters: per workgroup a range of `audit_org_task`, and of a member's own actions those outside of these
-    workgroups from `audit_own_task`. The member is that of the run, never `Asked.own`: another filter of the page may
-    keep none of these actions, but they count among the newest rows of the task. The places are bounds of `(- seq)`,
-    which no other index of these columns holds: with `seq` a table without statistics was read by all rows of the
-    workgroup between them (`audit_wg`)."""
+    and its parameters: per workgroup a range of `audit_org_task_ranges`, and of a member's own actions those outside of
+    these workgroups from `audit_own_task`. The member is that of the run, never `Asked.own`: another filter of the page
+    may keep none of these actions, but they count among the newest rows of the task. The places are bounds of `(-
+    seq)`, which no other index of these columns holds: with `seq` a table without statistics was read by all rows of
+    the workgroup between them (`audit_wg`)."""
     places = [values[1] for kind, values in run if kind is TASK]
     known = [place for place in places if place is not None]
     rows = f"SELECT {columns} FROM hub.audit WHERE org_id = %s AND task_id = %s"

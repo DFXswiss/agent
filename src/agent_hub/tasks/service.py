@@ -300,7 +300,8 @@ def _same_combination(
 
 
 IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
-"""Served by the index `audit_task (task_id, seq DESC)`: only the audit rows of the one task are read."""
+"""Served by the partial index `audit_task_history`, which holds the rows `task.create` of a task: the action is a
+literal, so every plan can take it, and no other audit row of the task is read."""
 
 
 def _was_imported(connection: Connection, task_id: UUID) -> bool:

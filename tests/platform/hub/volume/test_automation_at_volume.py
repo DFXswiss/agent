@@ -514,9 +514,11 @@ MOVERS = engine.WINDOW
 MOVER_HISTORY = 200
 OTHER_ROWS = 200_000
 _ROWS = (
-    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)"
+    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, target_kind, target_id,"
+    " detail, prev_hash, hash)"
     " SELECT top.seq + g, date_trunc('milliseconds', %(at)s::timestamptz), 'hub', 'task.fields', 'ok', %(org)s,"
-    " %(wg)s, (%(tasks)s::uuid[])[1 + (g - 1) %% cardinality(%(tasks)s::uuid[])], {detail},"
+    " %(wg)s, (%(tasks)s::uuid[])[1 + (g - 1) %% cardinality(%(tasks)s::uuid[])], 'task',"
+    " (%(tasks)s::uuid[])[1 + (g - 1) %% cardinality(%(tasks)s::uuid[])]::text, {detail},"
     " md5((top.seq + g - 1)::text) || md5((-(top.seq + g - 1))::text),"
     " md5((top.seq + g)::text) || md5((-(top.seq + g))::text)"
     " FROM generate_series(1, %(rows)s) g CROSS JOIN (SELECT max(seq) AS seq FROM hub.audit) top"

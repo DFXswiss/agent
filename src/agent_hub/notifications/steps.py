@@ -174,11 +174,11 @@ READS = {OPERATION: "read.session.get_operation", SUBAGENT: "read.session.get_su
 reports with the step it read as the target."""
 READ_KINDS = {action: kind for kind, action in READS.items()}
 READ_ROWS_MAX = 1_000
-"""How many of the session's newest audit rows are looked through for that read."""
+"""How many of the newest reads of the step are looked through for one of the session in that turn."""
 _TURN_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM (SELECT a.action, a.result, a.target_id, a.at FROM hub.audit a"
-    " WHERE a.session_id = %(session)s ORDER BY a.seq DESC LIMIT %(rows)s) a"
-    " WHERE a.action = %(read)s AND a.target_id = %(ref)s AND a.result = 'ok'"
+    "SELECT EXISTS (SELECT 1 FROM (SELECT a.session_id, a.result, a.at FROM hub.audit a"
+    " WHERE a.org_id = %(org)s AND a.target_id = %(ref)s AND a.action = %(read)s ORDER BY (- a.seq) LIMIT %(rows)s) a"
+    " WHERE a.session_id = %(session)s AND a.result = 'ok'"
     # one push gives all its items one time, so a read of the same push may be one of before the turn: `read_open`
     # judges those in their order when they arrive
     " AND a.at > w.received_at) FROM hub.session_transition w"
@@ -187,8 +187,10 @@ _TURN_SQL = (
     " AND (w.at >= %(created)s OR w.received_at - w.at <= %(late)s) ORDER BY w.received_at LIMIT 1"
 )
 """The first turn a prompt of the platform started after the ping was written, and whether the session read the result
-of the step since (`session_transition_working`, `audit_session`). A turn of before that a device away reports late is
-none: it began before the ping by the clock of the device and arrived more than `LATE` after that time."""
+of the step since (`session_transition_working`, `audit_org_target_action_newest`: the reads of one step, never the
+other rows of the session). The organization is that of the session: a reported read takes its organization from there
+(`agent_hub.outbox.handlers_audit`). A turn of before that a device away reports late is none: it began before the ping
+by the clock of the device and arrived more than `LATE` after that time."""
 READ_OPEN_SQL = (
     "SELECT p.id, p.kind, p.ref, COALESCE(p.step_ended_at, p.created_at) FROM hub.session_ping p"
     " CROSS JOIN LATERAL (SELECT w.at, w.received_at FROM hub.session_transition w WHERE w.session_id = p.session_id"
@@ -702,10 +704,11 @@ def _stop_asking(connection: Connection, ping: UUID, reason: str, now: datetime)
     )
 
 
-def _turn_params(session: UUID, kind: str, ref: str, created: datetime) -> dict[str, Any]:
+def _turn_params(org: UUID, session: UUID, kind: str, ref: str, created: datetime) -> dict[str, Any]:
     from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - as in `holds_sql`
 
     return {
+        "org": org,
         "session": session,
         "read": READS[kind],
         "ref": ref,
@@ -716,10 +719,13 @@ def _turn_params(session: UUID, kind: str, ref: str, created: datetime) -> dict[
     }
 
 
-def _turn_read(connection: Connection, session: UUID, kind: str, ref: str, created: datetime) -> bool | None:
-    """Whether the session read the result of the step `ref` in or after a turn of the platform that began after the
-    ping was written at `created`; None when no such turn began (module docstring, "What proves")."""
-    row = connection.execute(_TURN_SQL, _turn_params(session, kind, ref, created)).fetchone()
+def _turn_read(
+    connection: Connection, org: UUID, session: UUID, kind: str, ref: str, *, created: datetime
+) -> bool | None:
+    """Whether the session of the organization `org` read the result of the step `ref` in or after a turn of the
+    platform that began after the ping was written at `created`; None when no such turn began (module docstring, "What
+    proves")."""
+    row = connection.execute(_TURN_SQL, _turn_params(org, session, kind, ref, created)).fetchone()
     return None if row is None else bool(row[0])
 
 
@@ -752,7 +758,7 @@ def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
 
     ping, session, kind, ref, created, attempts = row[:6]
     device, org, wg, task = row[7:11]
-    read = _turn_read(connection, session, kind, ref, created)
+    read = _turn_read(connection, org, session, kind, ref, created=created)
     if read or (read is not None and ping != second_id(session, kind, ref, row[15])):
         asked = _settle(connection, row, read, now, effects)
         attention.refresh(connection, task, now, effects)

@@ -81,4 +81,5 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
 - **No archive at all:** a wrong removal of the last checkpoint could not be taken back within the hours in which someone notices it.
 - **A job for the class `event-contents-2026-12`:** the owner decided it as one run by hand after a look at its dry run ([ADR-111](111-bounded-hub-storage.md)).
 - **No `audit.repeat` rows:** they are the only record of how often something was read ([ADR-063](063-audit-completeness-and-volume.md) section 3).
-- **Dropping `audit_wg`, `audit_org`, `audit_actor` or `audit_org_target_newest`:** the audit view, the process analysis and the filter by target read through them; a rare read is still a read.
+- **Dropping `audit_wg`, `audit_org` or `audit_actor`:** the audit view and the process analysis read through them; a rare read is still a read.
+- **Dropping the index of the filter by target without a replacement:** the filter reads through it; `audit_org_target_ranges` (migration `20270101225715_audit_target_merged`) serves the reads of `audit_org_target_newest` and `audit_org_target_wg` in one index.

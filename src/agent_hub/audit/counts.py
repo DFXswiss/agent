@@ -100,6 +100,23 @@ _NAMED = f"""SELECT one.action AS name, greatest(min(one.first_seq), max(parts.r
    AND action >= %(action)s AND action < %(action)s || '/' AND {_ACTION} OFFSET 0) AS one GROUP BY 1"""
 """The actions of the filter in these parts: `/` follows `.` in the order of the column (collation "C")."""
 _PAGE = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
+_OF_WORKGROUP = {
+    "before": "seq < %(before)s::bigint",
+    "folded": "seq <= %(folded)s::bigint",
+    "behind": "seq > %(folded)s::bigint",
+    "part": "seq >= part.low AND seq <= part.high",
+    "newest": "ORDER BY seq DESC",
+}
+_OF_SCOPE = {
+    "before": "(- seq) > - %(before)s::bigint",
+    "folded": "(- seq) >= - %(folded)s::bigint",
+    "behind": "(- seq) < - %(folded)s::bigint",
+    "part": "(- seq) >= - part.high AND (- seq) <= - part.low",
+    "newest": "ORDER BY (- seq)",
+}
+"""The bounds and the order of a page, newest first, as the indexes of a workgroup hold them (`audit_wg`,
+`audit_wg_action`) and as those of a task and a session do (`audit_org_task_ranges`, `audit_org_session_ranges`): the
+same rows, but an index gives its order and takes a bound only in its own words."""
 
 
 def _kept(columns: str, only: str, table: str = "hub.audit_count", parts: Sequence[int] = WIDTHS) -> str:
@@ -158,7 +175,7 @@ def scoped(
     their number, largest first (ties by the values), at most `limit`.
 
     The index of the task or of the session carries every column of the count, so its rows are counted from the index
-    alone (`20261226174500_audit_scope_indexes`); only `task.rank`, whose spread rows no list shows (`query.HIDDEN`), is
+    alone (`20270101225714_audit_scope_ranges`); only `task.rank`, whose spread rows no list shows (`query.HIDDEN`), is
     read from the table."""
     where = "org_id = %(org)s AND wg_id = %(wg)s AND at >= %(since)s AND at < %(until)s"
     where += "" if task is None else " AND task_id = %(task)s"
@@ -181,8 +198,9 @@ def _newest(window: str, scope: str) -> str:
     """The `seq` of the newest counted rows of the occurring actions, at most a page per action or, in a task or
     session, in all. Only an index is read: just `task.rank`, whose spread rows no list shows, is looked up in
     the table."""
-    where = f"org_id = %(org)s AND wg_id = %(wg)s{window}{scope} AND seq <= %(folded)s::bigint"
-    ranges = "AND seq >= part.low AND seq <= part.high ORDER BY seq DESC"
+    of = _OF_SCOPE if scope else _OF_WORKGROUP
+    where = f"org_id = %(org)s AND wg_id = %(wg)s{window}{scope} AND {of['folded']}"
+    ranges = f"AND {of['part']} {of['newest']}"
     every = []
     for which, only in (("<> 'task.rank'", ""), ("= 'task.rank'", f" AND {HIDDEN}")):
         if scope:
@@ -242,22 +260,24 @@ def page(
     )
     scope = "" if task is None else " AND task_id = %(task)s"
     scope += "" if session is None else " AND session_id = %(session)s"
-    window = " AND at >= %(since)s AND at < %(until)s AND seq < %(before)s::bigint"
+    of = _OF_SCOPE if scope else _OF_WORKGROUP
+    window = f" AND at >= %(since)s AND at < %(until)s AND {of['before']}"
     rows = f"SELECT {COLUMNS} FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN}{window}{scope}"
-    newest = "ORDER BY seq DESC LIMIT %(limit)s"
+    newest = f"{of['newest']} LIMIT %(limit)s"
     if action is None:
         found = (
             f"SELECT {_PAGE} FROM {_PART} CROSS JOIN LATERAL"
-            f" ({rows} AND seq >= part.low AND seq <= part.high AND seq <= %(folded)s::bigint {newest}) AS page"
+            f" ({rows} AND {of['part']} AND {of['folded']} {newest}) AS page"
         )
     else:
         found = (
-            f"SELECT {_PAGE} FROM (SELECT seq FROM ({_newest(window, scope)}) AS known {newest}) AS named"
+            f"SELECT {_PAGE} FROM (SELECT seq FROM ({_newest(window, scope)}) AS known"
+            " ORDER BY seq DESC LIMIT %(limit)s) AS named"
             f" CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.audit WHERE seq = named.seq) AS page"
         )
     return connection.execute(
         f"SELECT {_PAGE} FROM ({found}"
-        f" UNION ALL ({rows}{only} AND seq > %(folded)s::bigint {newest})) AS page ORDER BY page.seq DESC"
+        f" UNION ALL ({rows}{only} AND {of['behind']} {newest})) AS page ORDER BY page.seq DESC"
         " LIMIT %(limit)s",
         params,
     ).fetchall()
