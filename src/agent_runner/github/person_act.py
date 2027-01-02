@@ -50,9 +50,9 @@ be written, and a draft once more with GitHub's answer to Ready.
 never followed by a blind repeat: the hub's own facts show what came of it.
 
 The answer is `{step: "done", outcome, login?}`; the outcome also goes to the hub as a plain code beside the sealed
-answer: `done`; `act_not_connected`; `act_no_access` (GitHub gives the account no right, or the access the act was given with ended); `act_refused` (GitHub refused
-it, for example a check it requires); `act_stale` (the pull request or its conditions moved); `act_invalid`;
-`act_unclear`.
+answer: `done`; `act_not_connected`; `act_no_access` (GitHub gives the account no right, or the access the act was
+given with ended); `act_refused` (GitHub refused it, for example a check it requires); `act_stale` (the pull request
+or its conditions moved); `act_invalid`; `act_unclear`.
 """
 
 from __future__ import annotations

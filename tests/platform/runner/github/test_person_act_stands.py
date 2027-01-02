@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import account_check, person_act
+from agent_runner.credentials import acting
+from agent_runner.github import account_check, ops, person_act
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 Json = dict[str, Any]
@@ -102,8 +103,8 @@ def acted(
     async def client(_context: Any, _body: Any, _user: Any) -> AsyncIterator[GitHub]:
         yield github
 
-    patch.setattr(person_act.acting, "opened_for_approval", opened)
-    patch.setattr(person_act.ops, "client_of", client)
+    patch.setattr(acting, "opened_for_approval", opened)
+    patch.setattr(ops, "client_of", client)
     patch.setattr(person_act, "_full", lambda _flow: logs.full)
     flow = SimpleNamespace(person=person, body=dict(BODY), id="r1", context=None, user="alice", service=logs)
     try:
