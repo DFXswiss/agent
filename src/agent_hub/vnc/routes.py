@@ -22,6 +22,11 @@ person holds the screens it asked for itself for its user (ADR-106 section 3b), 
 of another agent. The client end ends with its key: a revoked agent or an ended session keeps no open screen
 (`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
 happens in `agent_hub.vnc.relay`.
+
+The same two WebSockets carry the steps and answers of `browser.operate` (ADR-5285): the person's tool operates a
+sandbox browser. Its tunnel follows the same rules with two differences: an agent paired to a platform session may
+hold the client end of its own request, since nothing opens on a computer, and no pass exists for it. Its audit rows are
+`browser_operate.connect` and `browser_operate.close`.
 """
 
 from __future__ import annotations
@@ -56,6 +61,9 @@ from agent_hub.vnc.passes import PASS_BYTES, PASS_SECONDS, PASSES
 
 router = HubRouter()
 KIND = "vnc.open"
+OPERATE = "browser.operate"
+AUDIT_PREFIX = {KIND: "vnc", OPERATE: "browser_operate"}
+"""The kinds whose tunnels these routes carry and the area of their audit actions (`relay.Tunnels.run`)."""
 PASS_HEADER = "Agent-Screen-Pass"
 
 
@@ -63,19 +71,19 @@ def hub_context(websocket: WebSocket) -> HubContext:
     return cast(HubContext, websocket.app.state.hub)
 
 
-def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str = KIND) -> store.RequestRow:
-    """The active root request `request_id` of `kind` (`not_found` for anything else; also for the terminal tunnels of
-    `agent_hub.terminal.routes`)."""
+def open_root(connection: Any, request_id: UUID | None, now: datetime, *kinds: str) -> store.RequestRow:
+    """The active root request `request_id` of one of `kinds` (`not_found` for anything else; also for the terminal
+    tunnels of `agent_hub.terminal.routes`)."""
     row = None if request_id is None else store.load(connection, request_id)
-    if row is None or row.kind != kind or row.follows or not row.active(now):
+    if row is None or row.kind not in kinds or row.follows or not row.active(now):
         raise HubError("not_found")
     return row
 
 
-def holder(principal: Principal) -> str | None:
+def holder(principal: Principal, row: store.RequestRow) -> str | None:
     """Who the connecting key acts as (`actor`): the user or the user's agent with its own identity; None for an agent
-    paired to a platform session, which holds no screen."""
-    return None if session_paired(principal) else actor(principal).id
+    paired to a platform session, which holds no screen (`require_computer`)."""
+    return None if row.kind == KIND and session_paired(principal) else actor(principal).id
 
 
 def require_computer(principal: Principal, row: store.RequestRow) -> None:
@@ -86,13 +94,19 @@ def require_computer(principal: Principal, row: store.RequestRow) -> None:
 
 
 def client_row(
-    connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, sender: str | None
+    connection: Any,
+    user: UUID,
+    request_id: UUID | None,
+    now: datetime,
+    *kinds: str,
+    sender: Callable[[store.RequestRow], str | None],
 ) -> store.RequestRow:
     """The request of the client end (module docstring); `sender`: who the connecting key acts as (`holder`)."""
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, *kinds)
     if row.user_id != user:
         raise HubError("not_found")
-    if sender is None or json.loads(row.envelope)["header"]["user"] != sender:
+    acting = sender(row)
+    if acting is None or json.loads(row.envelope)["header"]["user"] != acting:
         raise HubError("forbidden")
     return row
 
@@ -101,7 +115,7 @@ def device_row(
     connection: Any, device: UUID, request_id: UUID | None, now: datetime, root_key: bytes = b""
 ) -> store.RequestRow:
     """The request of the device end (module docstring)."""
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, *AUDIT_PREFIX)
     if row.device_id != device or not store.serves(connection, device, row, root_key):
         raise HubError("not_found")
     return row
@@ -171,6 +185,7 @@ async def _tunnel(
         row.id,
         seconds=seconds,
         audit=auditor(context, row),
+        prefix=AUDIT_PREFIX[row.kind],
         key=key,
         valid=None if key is None else valid,
     )
@@ -180,12 +195,14 @@ async def _tunnel(
 async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, request: str) -> None:
     """The owner's end of a VNC tunnel: a key that acts as the one who signed the request, or the helper on the
     person's computer with the pass the person's web page gave it."""
-    user, sender = user_id(principal), holder(principal)
+    user = user_id(principal)
     token = websocket.headers.get(PASS_HEADER)
 
     def find(connection: Any, request_id: UUID | None, now: datetime) -> store.RequestRow:
         if token is None:
-            return client_row(connection, user, request_id, now, sender=sender)
+            return client_row(
+                connection, user, request_id, now, *AUDIT_PREFIX, sender=lambda row: holder(principal, row)
+            )
         return passed_row(connection, user, request_id, token, now)
 
     await _tunnel(websocket, relay.CLIENT, request, find, principal.key_id)
@@ -194,7 +211,7 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, reque
 def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
     with transaction(context.pool) as connection:
-        row = client_row(connection, user, parse_id(request), now, sender=str(user))
+        row = client_row(connection, user, parse_id(request), now, KIND, sender=lambda _row: str(user))
     return {"pass": b64u_encode(PASSES.issue(row.id, now)), "expires_in": PASS_SECONDS}
 
 
@@ -207,7 +224,7 @@ async def issue_pass(_body: Empty, request: str, principal: CurrentPrincipal, co
 def passed_row(connection: Any, user: UUID, request_id: UUID | None, token: str, now: datetime) -> store.RequestRow:
     """The user's request whose unused pass is `token` (only the person's own identity gets one, `_issue`); the pass is
     used up."""
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, KIND)
     if row.user_id != user:
         raise HubError("not_found")
     try:

@@ -783,13 +783,19 @@ def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrat
         device,
     )
     scene.desk.execute("UPDATE hub.ci_check SET url = %s, base_url = %s, url_at = now()", LINK, BASE_LINK)
-    heads = iter([row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")])
+    scene.desk.execute("UPDATE hub.ci_head SET base_sha = %s", MERGE_BASE)
+    heads = [row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")]
+    given_up: list[Any] = []
 
     def renewed() -> None:
+        given_up.append(heads[len(given_up)])
         with scene.hub.pool.connection() as connection:
-            assert store._renew_base(connection, next(heads), now) == [device, device]
+            assert store._renew_base(connection, given_up[-1], now) == [device, device]
 
     _each_call("the merge base of a head whose two checks wait on a device with their links, given up", renewed)
+    cleared = {row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head WHERE base_sha IS NULL")}
+    assert given_up
+    assert cleared == set(given_up)
 
 
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
@@ -1366,6 +1372,29 @@ def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(sce
     assert kept == [(stage, "repository_task") for stage in ("accepted", "ended", "ended")]
 
 
+@pytest.mark.parametrize("taken_over", [True, False])
+def test_a_head_from_before_its_ground_was_kept_without_its_acceptance_is_booked_as_the_pull_request_stands(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, taken_over: bool
+) -> None:
+    """Who is responsible for the pull request changes while its checks run, and no audit row names the head."""
+    if taken_over:
+        nobody_leads(scene)
+    else:
+        scene.review()
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_audit", lambda *_args: None)
+        scene.turn()
+    assert audit_rows(scene.desk, "ci.job") == []
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    if taken_over:
+        scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task if taken_over else None)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    assert kept == [("ended", "pull_request" if taken_over else "repository_task")] * 2
+
+
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
     """The hub took the head under an open task, a device's controller came back, and then the task was closed."""
     scene.turn()
@@ -1535,14 +1564,64 @@ def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) 
     assert scene.report(orders["format"], "ended")["state"] == "ended"
 
 
-def test_a_check_with_the_link_of_its_head_alone_waits_for_both(scene: Scene) -> None:
-    """A hub from before the merge base kept a fresh link of the head; its successor takes the placed check over."""
+def test_an_order_with_the_link_of_its_head_alone_is_never_claimed_and_is_replaced(scene: Scene) -> None:
+    """A hub from before the merge base gave a device an order without one, and its successor takes the placed check
+    over: the device's claim is refused before and after the links come, and the check runs under a new order."""
     scene.review()
     scene.turn()
+    held = {order["check"]["name"]: order["id"] for order in scene.orders()}
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
-    assert jobs.links(scene.context) == 2  # at once, not when the kept link is old
-    assert [order["base"] for order in scene.orders()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    client = scene.checkpoints.client()
+
+    def refused() -> None:
+        for ident in held.values():
+            answer = client.post("/v1/device/ci-placements/report", json={"id": ident, "state": "running"}).json()
+            assert answer["claimed"] is False
+
+    refused()
+    assert jobs.links(scene.context) == 0  # links would make the order the device holds one that may be claimed
+    refused()
+    scene.turn()
+    fresh = {order["check"]["name"]: order for order in scene.orders()}
+    assert [order["base"] for order in fresh.values()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh.values()} & set(held.values())
+    refused()
+    runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
+    assert [tuple(row) for row in runs] == [(1, 1, "cancelled", "superseded"), (2, 1, "queued", None)]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_an_order_from_before_the_merge_base_is_replaced_also_while_the_hub_does_not_lead(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    held = {order["id"] for order in scene.orders()}
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    scene.asks()
+    assert not jobs.leads(scene.context)
+    scene.turn()
+    fresh = scene.orders()
+    assert [order["base"] for order in fresh] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh} & held
+
+
+def test_a_check_claimed_with_the_link_of_its_head_alone_goes_on(scene: Scene) -> None:
+    """Its claim was at the hub before the update, and no pass took it into the check yet."""
+    scene.review()
+    scene.turn()
+    orders = {order["check"]["name"]: order for order in scene.orders()}
+    scene.report(orders["format"], "running")
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    jobs.plan(scene.context)
+    assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
+    assert scene.report(orders["format"], "ended")["state"] == "ended"
+
+
+def test_a_check_with_the_link_of_its_head_alone_leaves_its_device_when_no_link_comes(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     scene.github.linked = False
     scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))

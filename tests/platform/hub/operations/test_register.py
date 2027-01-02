@@ -485,6 +485,9 @@ CORE_PULL_TABLES = (
     # ADR-3794 (migration `20261228095911_core_run_check`): the check run that shows a dispatched run on a head of a
     # pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_run_check",
+    # ADR-3826, fourth amendment (migration `20261231205000_core_base_move`): the newest move of a branch of a listed
+    # core repository (`repo_id` references `hub.core_repo`, `org_id` set), its name and a number only
+    "core_base_move",
     # ADR-695, addendum of 2026-12-29 (migrations `20261229120000_owner_head_writes` and
     # `20261229160000_core_default_head`): the heads the platform's writes published on a branch of a listed core
     # repository and the line of its default branch's delivered heads (`repo_id` references `hub.core_repo`, `org_id`

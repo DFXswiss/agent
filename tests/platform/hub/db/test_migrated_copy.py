@@ -85,16 +85,20 @@ def test_a_copy_for_other_roles_leaves_a_living_copy_as_it_is() -> None:
             assert writer.execute("SELECT count(*) FROM hub.schema_version").fetchone() is not None
 
 
-def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The connection that makes the copy breaks after CREATE DATABASE: the copy goes all the same, so the template's
-    roles, which own it, can be dropped when the process ends."""
+@pytest.mark.parametrize("step", ["REVOKE ALL ON DATABASE", "CREATE DATABASE"])
+def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    """The connection that makes the copy breaks after CREATE DATABASE, or before its answer arrives: the copy goes all
+    the same, so the template's roles, which own it, can be dropped when the process ends."""
     template = migrated_template(admin_params(), shared=True)
     execute = psycopg.Connection.execute
     broken: list[str] = []
 
     def breaks(self: psycopg.Connection[Any], query: Any, *args: Any, **options: Any) -> Any:
         text = query.as_string(self) if isinstance(query, sql.Composable) else str(query)
-        if text.startswith("REVOKE ALL ON DATABASE"):
+        if text.startswith(step):
+            if step == "CREATE DATABASE":
+                execute(self, query, *args, **options)  # the server makes it, its answer is lost
+                assert len(owned()) == len(before) + 1
             broken.append(text)
             self.close()
         return execute(self, query, *args, **options)

@@ -91,6 +91,7 @@ NEXT: dict[str, str] = {
     "no_write_access": "The user has no write access to this workgroup; ask an admin of the organization for it.",
     "not_inviter": "Only a user with the platform role `inviter` can do this.",
     "device_request_failed": "The device did not finish the request; see `failure`, then start it again.",
+    "browser_failed": "The browser did not do what the command asked; `reason` and `message` say why.",
     "rotation_pending": (
         "A member left and the key of this organization or workgroup must change before anything new is written "
         "there (see `scope`, `scope_id`); this user may not change it. Ask an admin (or a writer of the workgroup) to "
@@ -1303,6 +1304,47 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "controller's next poll or expires within an hour, and then the command may be run again. "
         "Where this answer has a `wg_id`, `agent-platform pr ci-starts <pull> --wg <wg_id>` shows the start."
     ),
+    ("hub_refused", "release_review_session"): (
+        "An agent acting as a session of a task starts no review of a release, so that no session orders its own "
+        "review; nothing was started. The user, their local agent or their hosted orchestrator starts it with this "
+        "command."
+    ),
+    ("hub_refused", "release_review_no_grant"): (
+        "You have no live grant to merge this repository into `main` in a workgroup you write in, or not in the one "
+        "named; nothing was started. `agent-platform merge grants --wg <wg_id>` shows the grants; an admin of the "
+        "organization gives one with `agent-platform merge grant-set`. Then run the command again."
+    ),
+    ("hub_refused", "release_review_not_kept"): (
+        "The hub keeps no such release pull request `staging` -> `main` of a listed, coordinated repository in an "
+        "organization of yours; nothing was started. Check `--pull`, `--repo` and `--org`."
+    ),
+    ("hub_refused", "release_review_not_open"): (
+        "The pull request is not open, or the hub does not know its head as the repository's own yet; nothing was "
+        "started. `agent-platform release reviews --pull <n>` shows what the hub keeps."
+    ),
+    ("hub_refused", "release_review_stale_head"): (
+        "The pull request has another head than the one named; nothing was started. Read the state again with "
+        "`agent-platform release reviews --pull <n>` and start the review of the present head."
+    ),
+    ("hub_refused", "release_review_stale_base"): (
+        "The tip of `main`, the range or the earlier review changed between the read and the start; nothing was "
+        "started. Run the command again: it reads the hub's values anew."
+    ),
+    ("hub_refused", "release_review_exists"): (
+        "A review of this type runs at this head or has passed; no second one was started. "
+        "`agent-platform release reviews --pull <n>` shows it. A review that stopped without a result counts as "
+        "unfinished after a quarter of an hour and is then replaced by a new start."
+    ),
+    ("hub_refused", "release_review_records_off"): (
+        "The hub takes no release records, so a review could not record its result; nothing was started. An operator "
+        "of the platform turns the records on."
+    ),
+    ("hub_refused", "release_review_not_offered"): (
+        "The hub offers no start of this review now: it does not know the tip of `main` or the head as the "
+        "repository's own yet, takes no release records, or does not name you the earlier review the new one adds "
+        "to; nothing was sent. `agent-platform release reviews --pull <n>` shows the state; run the command again "
+        "when `can_start` is true."
+    ),
     ("hub_refused", "ci_start_session"): (
         "An agent acting as a session of a task starts no checks here; nothing was started. A session runs ended "
         "checks again with its operation `ci.rerun`. A start is ordered by the user, their local agent or their hosted "
@@ -1695,9 +1737,84 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub refused the file for good (the organisation's attachment quota, its size or the right to write the "
         "task); nothing was sent."
     ),
+    ("device_request_failed", "not_joined"): (
+        "The hub did not take this tool's end of the screen, also not at a second request: `hub_status` is its last "
+        "answer (0: none; 403: the request had ended), `failure` the device's own word (`waiting`: none). The sandbox "
+        "stays as it is; run the command again in a moment."
+    ),
     ("device_request_failed", "timeout"): (
         "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
         "<task_id>` shows whether the session still runs)."
+    ),
+    ("browser_failed", "action_failed"): (
+        "The action did not work: `message` says why and `failed` shows the page as it is now; `steps` are those that "
+        "ran before it. Correct the step and go on from there; the browser stays open."
+    ),
+    ("browser_failed", "no_browser"): (
+        "The session has no open browser (`message`): it was closed or its idle time ran out. Open one, "
+        "`agent-platform browser open`, or `agent-platform browser open --session <session_id>` in the same session."
+    ),
+    ("browser_failed", "step_invalid"): (
+        "The device does not take this step: a value is missing, of the wrong form, or two of them exclude each other. "
+        "See the command's `--help`, for several steps `agent-platform browser run --help`; nothing of the step ran."
+    ),
+    ("browser_failed", "refused"): "The device refused the step; `message` says why. Nothing of the step ran.",
+    ("browser_failed", "answer_invalid"): (
+        "The device sent an answer this tool does not know: update the tool, then run the command again."
+    ),
+    ("browser_failed", "not_offered"): (
+        "The session's device did not take the request; `failure` says why: `no_session` (the session does not run "
+        "there, or its task is not your user's), `timeout` (no answer in time), `upstream_unreachable` (the device "
+        "could not reach the hub). Look at the session with `agent-platform session show --session <session_id>`, then "
+        "run the command again; nothing ran."
+    ),
+    ("browser_failed", "conversation_ended"): (
+        "The connection to the session's device ended before the answer came; `failure` is the device's word for it. "
+        "`hub_status` is there when the hub refused this tool's end (0: no answer). With `may_have_run` true the step "
+        "may have run: look at the page with `agent-platform browser snapshot --session <session_id>` before you "
+        "repeat it. The browser stays open until its idle time."
+    ),
+    ("browser_failed", "session_not_started"): (
+        "The sandbox did not start: `session_state` is how far it came and `failure` the platform's reason (for "
+        "example `model_access_unavailable`: a session starts only for a user with access to a model, although no "
+        "model works in it). `task_closed` says whether the task made for it is closed again."
+    ),
+    ("invalid_argument", "steps"): (
+        "`browser run` reads a JSON list of 1 to 100 steps from stdin, for example "
+        '`[{"do": "navigate", "url": "https://example.com"}, {"do": "click", "target": "text=Sign in"}]`. Nothing ran.'
+    ),
+    ("invalid_argument", "step_unknown"): (
+        "The step (`step`, from 1) names no command in `do`: navigate, snapshot, click, hover, type, select, press, "
+        "scroll, wait, screenshot, tabs, upload, download, evaluate or dialog. Nothing ran."
+    ),
+    ("invalid_argument", "step_field"): (
+        "The step misses the fields `fields`, or has them although its command takes none of that name. Nothing ran."
+    ),
+    ("invalid_argument", "step_file"): (
+        "A step names a file by its plain name, and the command line names its path: `--file <path>` for each file to "
+        "upload, each name once, 100 MiB together. Nothing ran."
+    ),
+    ("invalid_argument", "step_output"): (
+        "A step that saves a file needs `--output <directory>` on the command line. Nothing ran."
+    ),
+    ("invalid_argument", "type_source"): (
+        "`type` takes either a text or a vault item (`--item`, with `--field` for another field than `password`). "
+        "Nothing ran."
+    ),
+    ("invalid_argument", "item_ended"): (
+        "The vault item is revoked or expired, so it is not used. `agent-platform vault list` shows the items."
+    ),
+    ("invalid_argument", "item_url"): (
+        "The vault item names no https address in its field `url`, so no site may get its value: set it with "
+        "`agent-platform vault rotate --id <item_id> --merge` and the field `url` on stdin."
+    ),
+    ("invalid_argument", "item_field"): (
+        "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
+    ),
+    ("invalid_argument", "generate"): (
+        "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "
+        "kind that is not left out. `--symbols` takes printable characters that are no letter and no digit, and "
+        "`--username`, `--url`, `--length`, `--without` and `--symbols` go only with `--generate`. Nothing was stored."
     ),
     ("device_request_failed", "upstream_error"): (
         "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
