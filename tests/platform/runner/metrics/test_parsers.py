@@ -155,18 +155,20 @@ def test_cpu_time_failures(text: str) -> None:
 
 
 def test_processes_of_the_whole_host() -> None:
-    """The arguments keep their spaces; a process without a time is left out, one without arguments is not."""
+    """A command keeps its spaces; a process without a time is there without values, so a later round knows it."""
     text = (
         "    1     0   0.1  20480 12-00:00:00  10:00.25 /sbin/launchd\n"
         "\n"
-        "   20     1  37.5 143376       04:42   1:02.50 /opt/example/bin/limactl hostagent  one\n"
+        "   20     1  37.5 143376       04:42   1:02.50 /opt/an example/bin/two  words  \n"
         "   21     1   0.0      0           -   0:00.00 (gone)\n"
         "   22     1   0.0      0       00:01         - (gone)\n"
         "   23    20   0.0    512       00:01   0:00.01\n"
     )
     assert parsers.parse_processes(text) == {
         1: Process(0, ProcessStat(0.1, 20480 * 1024, 1036800), 600.25, "/sbin/launchd"),
-        20: Process(1, ProcessStat(37.5, 143376 * 1024, 282), 62.5, "/opt/example/bin/limactl hostagent  one"),
+        20: Process(1, ProcessStat(37.5, 143376 * 1024, 282), 62.5, "/opt/an example/bin/two  words"),
+        21: Process(1, None, None, "(gone)"),
+        22: Process(1, None, None, "(gone)"),
         23: Process(20, ProcessStat(0.0, 512 * 1024, 1), 0.01, ""),
     }
 

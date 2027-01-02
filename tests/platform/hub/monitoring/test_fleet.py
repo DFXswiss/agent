@@ -453,6 +453,16 @@ def test_the_sums_of_the_split_count_the_fresh_devices_that_measured_it() -> Non
     assert fleet._less(total, fleet.hardware_total(listed[:1])) == fleet.hardware_total(listed[1:])
 
 
+def test_a_sum_in_cores_less_a_part_is_never_below_zero() -> None:
+    """HOST-CPU-SPLIT: the noise of a subtraction is 0, never `-0.0`, which an answer would show; a whole number stays
+    one and may fall below 0, as the change of a count does (`figures_after`)."""
+    noise = 0.3 - (0.1 + 0.2)
+    assert noise < 0
+    assert str(round(noise, fleet.CORE_DECIMALS)) == "-0.0"  # what the sum was before
+    left = fleet._less({"a": 0.3, "b": 1.0, "c": 1, "d": None}, {"a": 0.1 + 0.2, "b": 1.5, "c": 2, "d": None})
+    assert str(left) == "{'a': 0.0, 'b': 0.0, 'c': -1, 'd': None}"
+
+
 @pytest.mark.parametrize("cut", [False, True])
 def test_an_older_runner_and_a_stale_sample_give_no_split(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool

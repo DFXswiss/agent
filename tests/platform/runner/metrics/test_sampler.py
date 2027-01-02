@@ -252,7 +252,7 @@ class MacRun(FakeRun):
         vm_time, store_time = self.times
         rows = [
             (92995, 1, vm_time, "com.apple.Virtualization.VirtualMachine"),
-            (50, 1, store_time, "/opt/example/bin/postgres -D /store"),
+            (50, 1, store_time, "/opt/example/bin/postgres"),
             *(
                 (row["pid"], 50, "0:00.00", "postgres: runner")
                 for row in self.harness.sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database()")
@@ -293,6 +293,29 @@ def test_the_cpu_of_a_mac_is_the_mean_between_two_rounds_and_split(harness: Harn
     sent = [item["samples"][0] for item in items]
     assert [(one["cpu_ratio"], one["cpu_vm_ratio"], one["cpu_platform_ratio"]) for one in sent] == values
     assert [call for call in calls if call[0] == "/bin/ps"] == [list(hostcpu.PS_ARGV)] * 2
+
+
+def test_a_process_table_that_raises_costs_the_split_and_not_the_round(harness: Harness) -> None:
+    harness.add_golden()
+
+    class Raising(FakeRun):
+        def __call__(self, argv: Sequence[str], timeout: float) -> Any:
+            if list(argv) == list(hostcpu.PS_ARGV):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+            return super().__call__(argv, timeout)
+
+    async def body(manager: VmManager) -> tuple[Any, str]:
+        ctx = context_for(harness, manager, None)
+        counters = iter([CpuTicks(idle=1000, total=4000), CpuTicks(idle=1600, total=5000)])
+        sampler = Sampler(ctx, tools(Raising(), cpu_ticks=lambda: next(counters), mac=True), wall=lambda: WALL)
+        await sampler.tick()
+        harness.clock.now += 15
+        return (await sampler.tick()).device.values, ctx.log.getvalue()
+
+    values, log = harness.run(body)
+    assert (values.cpu_ratio, values.cpu_vm_ratio, values.cpu_platform_ratio) == (4.0, None, None)
+    assert values.mem_used_bytes is not None
+    assert log.count("runner.metrics processes_failed error=UnicodeDecodeError") == 2
 
 
 def check_cpu(vm_entry: Any) -> None:

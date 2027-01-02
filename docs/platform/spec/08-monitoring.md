@@ -63,12 +63,18 @@ Two more figures of the device sample, in cores over the same time, say who used
 - `cpu_platform_ratio`: the runner's service with every process it waited for (`getrusage`), the host agents of the VMs, their ssh connection masters and the runner's own PostgreSQL.
 
 The processes come from one `ps` of the whole host per round, which also gives the `%cpu` and the elapsed time of the workgroup VMs.
+It reads the command of each process, never its arguments, and no byte of a process name fails the round.
 A process that is the same as in the round before adds its difference, a new one its whole time, and one that ended nothing.
-No process counts twice: the runner never waits for those taken from `ps`.
+New is a PID that was not there in the round before, or one with less CPU time than then; the age of a process says nothing, because it changes when the wall clock is set.
+A process whose CPU time `ps` did not give in one of the two rounds adds nothing.
+No process counts twice: the runner never waits for those taken from `ps`, and a host agent or connection master counts once launchd is its parent.
 A figure is null, never 0, in the first round of a runner, when its source gave nothing in one of the two rounds, when its counters went backwards and when no time passed; both parts are null on a host that is no Mac.
+A part above what all cores can give between the two rounds, by the monotonic clock, is null as well.
+When the processes cannot be read, only the two parts are null, and the rest of the device sample is taken.
 The limits:
 
 - what a process used after the last round before its end is missing, and so is one that began and ended between two rounds, unless the runner waited for it;
+- a PID used again by a process with more CPU time than the one before adds only the difference;
 - a helper of the runner that ran over several rounds counts in the round in which it ended;
 - the sources are read one after the other, so the two parts can exceed `cpu_ratio` by a little.
 

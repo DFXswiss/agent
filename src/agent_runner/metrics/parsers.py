@@ -12,7 +12,7 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |
 | `ps -o pid=,%cpu=,rss=,etime= -p <pids>` | `parse_ps` | `ProcessStat` per PID |
-| `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,args=` | `parse_processes` | `Process` per PID, of every account |
+| `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,comm=` | `parse_processes` | `Process` per PID, of every account |
 | `top -l 1 -stats pid,mem -pid <pid> ...` | `parse_top_mem` | physical footprint bytes per PID (`phys_footprint`) |
 | `nettop -P -L 1 -x -J bytes_in,bytes_out` | `parse_nettop` | received/transmitted bytes per PID |
 | guest `GET /v1/metrics` | `parse_guest_metrics` | `GuestMetrics` (the guest is untrusted, 00-overview.md B4) |
@@ -246,25 +246,29 @@ def parse_cpu_time(text: str) -> float:
 @dataclass(frozen=True)
 class Process:
     parent: int
-    stat: ProcessStat
-    cpu_seconds: float
-    args: str
+    stat: ProcessStat | None
+    cpu_seconds: float | None
+    """CPU time since the process began; None, like `stat`, when the kernel gave no time for it."""
+    command: str
 
 
 def parse_processes(text: str) -> dict[int, Process]:
-    """Every process of `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,args=`. A process for which the kernel gives
-    no time (`-`) is left out; any other unknown line refuses the whole output."""
+    """Every process of `ps -axww -o pid=,ppid=,%cpu=,rss=,etime=,time=,comm=`. A process for which the kernel gives
+    no time (`-`) is there without values; any other unknown line refuses the whole output. Only a line feed ends a
+    line: a name may hold the other characters `str.splitlines` takes for an end."""
     found: dict[int, Process] = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         parts = line.split(None, 6)
         if not parts:
             continue
         if len(parts) < 6:
             raise ProbeError("ps")
+        parent, command = _int(parts[1]), parts[6].rstrip() if len(parts) > 6 else ""
         if "-" in (parts[4], parts[5]):
+            found[_int(parts[0])] = Process(parent, None, None, command)
             continue
         [(pid, stat)] = parse_ps(" ".join((parts[0], *parts[2:5]))).items()
-        found[pid] = Process(_int(parts[1]), stat, parse_cpu_time(parts[5]), parts[6] if len(parts) > 6 else "")
+        found[pid] = Process(parent, stat, parse_cpu_time(parts[5]), command)
     if not found:
         raise ProbeError("ps")
     return found

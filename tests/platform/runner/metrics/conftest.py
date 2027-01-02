@@ -58,7 +58,7 @@ async def inline(function: Callable[..., Any], *args: Any) -> Any:
 
 def tools(run: FakeRun, **overrides: Any) -> Tools:
     """The fake tools of a host that is no Mac and whose tick counters stand still, on every machine the tests run."""
-    fixed: dict[str, Any] = {"cpu_ticks": lambda: CpuTicks(idle=8150, total=9560), "mac": False}
+    fixed: dict[str, Any] = {"cpu_ticks": lambda: CpuTicks(idle=8150, total=9560), "cpus": 10, "mac": False}
     return Tools(run=run, blocking=inline, **(fixed | overrides))
 
 

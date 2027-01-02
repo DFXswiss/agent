@@ -113,7 +113,7 @@ async def host_values(
     wanted = [pid for pid in [*vz.values(), *agents.values()] if pid is not None]
     stats: Mapping[int, ProcessStat] = {}
     if table is not None:
-        stats = {pid: table[pid].stat for pid in wanted if pid in table}
+        stats = {pid: stat for pid in wanted if pid in table and (stat := table[pid].stat) is not None}
     elif wanted:
         argv = (PS, "-o", PS_FORMAT, "-p", parsers.pids_text(wanted))
         stats = await probe(tools, argv, parsers.parse_ps, ANY_EXIT_0_1) or {}

@@ -5,13 +5,14 @@ rounds that have no figure."""
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from agent_runner.metrics import device, hostcpu
+from agent_runner.metrics import device, hostcpu, probes
 from agent_runner.metrics.hostcpu import HostCpu, Reading, Values
 from agent_runner.metrics.parsers import Process, ProcessStat, parse_processes
 from agent_runner.vm.hostload import MACH_WRAP, CpuTicks
@@ -25,13 +26,13 @@ VZ = (
     "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/"
     "com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
 )
-AGENT = "/opt/example/bin/limactl hostagent --pidfile /lima/one/ha.pid --socket /lima/one/ha.sock one"
+AGENT = "/opt/example/bin/limactl"
 MUX = "ssh: /lima/one/ssh.sock [mux]"
-POSTGRES = "/opt/example/bin/postgres -D /var/example/store"
+POSTGRES = "/opt/example/bin/postgres"
 
 
-def process(args: str, cpu: float, *, age: int = 100, parent: int = 1) -> Process:
-    return Process(parent, ProcessStat(0.0, 0, age), cpu, args)
+def process(command: str, cpu: float, *, age: int = 100, parent: int = 1) -> Process:
+    return Process(parent, ProcessStat(0.0, 0, age), cpu, command)
 
 
 STORE = {50: process(POSTGRES, 20.0), 51: process("postgres: runner store [local] idle", 4.0, parent=50)}
@@ -45,8 +46,9 @@ def reading(
     ticks: CpuTicks | None = None,
     usage: float = 0.0,
     backend: int | None = 51,
+    started: float | None = None,
 ) -> Reading:
-    return Reading(clock, ticks, usage, table, backend)
+    return Reading(clock if started is None else started, clock, ticks, usage, CORES, table, backend)
 
 
 def between(before: Reading, now: Reading, usage: float = 0.0) -> Values:
@@ -138,21 +140,74 @@ def test_the_split_adds_the_time_of_each_process_since_the_round_before() -> Non
     assert found.platform == 0.7
 
 
-def test_a_reused_pid_counts_as_new_and_a_changed_title_does_not() -> None:
-    before = {**STORE, 10: process(VZ, 50.0), 11: process(VZ, 1.0), 21: process("ssh -F /lima/one/ssh.config", 40.0)}
+def test_a_reused_pid_counts_as_new_and_a_changed_title_or_parent_does_not() -> None:
+    before = {
+        **STORE,
+        10: process(VZ, 50.0),
+        20: process(AGENT, 60.0, parent=7),  # its starter still waits for it
+        21: process("ssh", 40.0, parent=20),
+    }
     now = {
         **STORE,
         10: process(VZ, 2.0, age=3),  # less time than before: another process
-        11: process(VZ, 4.0, age=3),  # more time, but younger: another process too
-        21: process(MUX, 41.0, age=110),  # the same process under the title of a connection master
+        20: process(AGENT, 62.0, age=110),  # the same one, launchd's child since its starter ended
+        21: process(MUX, 41.0, age=110),  # the same one under the title of a connection master
     }
     found = between(reading(0, before), reading(10, now))
-    assert (found.vms, found.platform) == (0.6, 0.1)
+    assert (found.vms, found.platform) == (0.2, 0.3)
+
+
+def test_a_wall_clock_set_back_makes_no_process_new() -> None:
+    """The age of every process shrinks when the wall clock is set back; the times of a day stay what they were."""
+    day = 86400.0
+    before = {
+        50: process(POSTGRES, day, age=9000),
+        51: process("postgres: runner", 5.0, age=9000, parent=50),
+        10: process(VZ, 3 * day, age=9000),
+        11: process(VZ, 2 * day, age=3),
+        20: process(AGENT, day, age=9000),
+    }
+    now = {
+        pid: replace(found, stat=ProcessStat(0.0, 0, 0), cpu_seconds=(found.cpu_seconds or 0) + 5)
+        for pid, found in before.items()
+    }
+    found = between(reading(0, before), reading(10, now))
+    assert (found.vms, found.platform) == (1.0, 1.5)
+
+
+def test_a_process_without_a_time_in_one_of_the_rounds_adds_nothing() -> None:
+    def unread(command: str) -> Process:
+        return Process(1, None, None, command)
+
+    host = HostCpu(lambda: 0.0)
+    host.measure(reading(0, {**STORE, 10: process(VZ, 900.0), 11: unread(VZ), 20: unread(AGENT)}))
+    second = host.measure(
+        reading(10, {**STORE, 10: process(VZ, 910.0), 11: process(VZ, 70.0), 20: process(AGENT, 80.0)})
+    )
+    assert (second.vms, second.platform) == (1.0, 0.0)  # never the 70 s and 80 s of their lives
+    third = host.measure(reading(20, {**STORE, 10: unread(VZ), 11: process(VZ, 75.0), 20: process(AGENT, 81.0)}))
+    assert (third.vms, third.platform) == (0.5, 0.1)
+
+
+def test_a_part_above_what_all_cores_can_give_is_not_measured() -> None:
+    """18 cores for 10 s are 180 s: a new PID with more did not use it in this round, and the part is no figure."""
+    before = {**STORE, 20: process(AGENT, 1.0)}
+    full = between(reading(0, before), reading(10, {**before, 10: process(VZ, 180.0)}))
+    assert (full.vms, full.platform) == (18.0, 0.0)
+    over = between(reading(0, before), reading(10, {**before, 10: process(VZ, 180.5)}))
+    assert (over.vms, over.platform) == (None, 0.0)  # the other part is still one
+    helper = between(reading(0, before), reading(10, {**before, 21: process(MUX, 181.0), 10: process(VZ, 1.0)}))
+    assert (helper.vms, helper.platform) == (0.1, None)
+    reaped = between(reading(0, before, usage=1.0), reading(10, before, usage=182.0))
+    assert (reaped.vms, reaped.platform) == (0.0, None)
+    # the two tables may lie apart by the time the sources took: a busy host is no fault, and never above its cores
+    slow = between(reading(0, before, started=-1), reading(10, {**before, 10: process(VZ, 185.0)}))
+    assert slow.vms == 18.0
 
 
 def test_a_helper_the_daemon_reaped_counts_once() -> None:
     """A probe the daemon started is in `getrusage` after its end; while it runs, its row in `ps` is no part."""
-    helper = {**STORE, 30: process("/usr/sbin/lsof -F pn", 2.0, parent=7)}
+    helper = {**STORE, 30: process("/usr/sbin/lsof", 2.0, parent=7), 31: process(AGENT, 9.0, parent=7)}
     host = HostCpu(lambda: 0.0)
     host.measure(reading(0, STORE, usage=10.0))
     assert host.measure(reading(10, helper, usage=10.0)).platform == 0.0
@@ -186,23 +241,37 @@ def test_which_processes_count_as_what() -> None:
         1: process("/sbin/launchd", 1.0),
         2: process(VZ, 1.0),
         3: process("com.apple.Virtualization.VirtualMachine", 1.0),
-        4: process("grep com.apple.Virtualization.VirtualMachine", 1.0),
+        4: process("com.apple.Virtualization.VirtualMachine.other", 1.0),
         5: process(AGENT, 1.0),
-        6: process("/opt/example/bin/limactl --debug hostagent one", 1.0),
-        7: process("/opt/example/bin/limactl list --json", 1.0),
+        6: process("limactl", 1.0),
+        7: process(AGENT, 1.0, parent=99),  # a call of the daemon: in `getrusage` once it ended
         8: process(MUX, 1.0),
         9: process("ssh: /home/example/.ssh/other [mux]", 1.0),
-        60: process("/opt/other/postgres -D /elsewhere", 1.0),  # another PostgreSQL of the host
+        11: process("/usr/bin/ssh", 1.0),
+        12: process("/usr/bin/ssh", 1.0, parent=99),
+        13: process("/usr/sbin/sshd", 1.0),
+        60: process("/opt/other/postgres", 1.0),  # another PostgreSQL of the host
         **STORE,
     }
     assert hostcpu.vm_pids(table) == {2, 3}
-    assert hostcpu.platform_pids(table, 51) == {5, 6, 8, 50, 51}
+    assert hostcpu.platform_pids(table, 51) == {5, 6, 8, 11, 50, 51}
 
 
-def test_the_table_of_ps_carries_what_the_split_needs() -> None:
-    table = parse_processes(f"  10     1  37.5 1383216 01-02:04:42  93:12.50 {VZ}\n")
-    assert hostcpu.vm_pids(table) == {10}
+def test_ps_is_asked_for_commands_and_never_for_arguments() -> None:
+    assert hostcpu.PS_ARGV[-1].split(",")[-1] == "comm="
+    assert not {"args", "command"} & {name.rstrip("=") for name in hostcpu.PS_ARGV[-1].split(",")}
+
+
+def test_a_process_name_of_any_bytes_leaves_the_table_whole() -> None:
+    """Through the real start of a probe: a byte that is no UTF-8 and the characters `str.splitlines` ends a line at."""
+    rows = f"  10 1 37.5 1383216 01-02:04:42 93:12.50 {VZ}\n".encode()
+    rows += b"  11 1 0.0 12 00:05 0:01.00 \xff\xfe\x80 name\n  12 1 0.0 12 00:05 0:02.00 a\x0b\x1c\xe2\x80\xa8b\n"
+    script = f"import sys; sys.stdout.buffer.write({rows!r})"
+    table = asyncio.run(probes.probe(probes.Tools(), [sys.executable, "-c", script], parse_processes))
+    assert table is not None
+    assert (set(table), hostcpu.vm_pids(table)) == ({10, 11, 12}, {10})
     assert table[10].cpu_seconds == 93 * 60 + 12.5
+    assert table[11].command == "\ufffd\ufffd\ufffd name"
 
 
 def test_the_usage_of_this_process_only_grows() -> None:

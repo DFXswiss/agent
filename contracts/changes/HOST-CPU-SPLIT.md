@@ -12,7 +12,7 @@ Storage: hub migration `20270102160500_host_cpu_split.sql` (the columns `cpu_vm_
 - `outbox/objects.json#/$defs/metric_sample`: the optional `cpu_vm_ratio` and `cpu_platform_ratio`, for `entity_kind` `device` only (the hub refuses a value on any other sample).
   `cpu_vm_ratio` is the CPU of the processes that run the VMs of the host, of every account.
   `cpu_platform_ratio` is the CPU of the runner's own processes: its service with every process it waited for, the host agents and connections of its VMs, and its store.
-  Both are cores over the same interval as `cpu_ratio`, and null in the first round, where a source gave nothing and on a host that is no Mac.
+  Both are cores over the same interval as `cpu_ratio`, and null in the first round, where a source gave nothing, above what all cores can give in the interval and on a host that is no Mac.
 - `api/device-state.response.json`: `report_host_cpu`, always true from this hub; absent from an older hub.
 
 ## The platform overview

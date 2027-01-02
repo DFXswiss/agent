@@ -33,6 +33,8 @@ def test_run_probe_runs_the_argv_and_maps_failures() -> None:
     assert (done.returncode, done.stdout) == (0, "ok\n")
     assert probes.run_probe(["/nonexistent/run15-tool"], 5.0).returncode == 127
     assert probes.run_probe([sys.executable, "-c", "import time; time.sleep(5)"], 0.2).returncode == 124
+    undecodable = [sys.executable, "-c", r"import sys; sys.stdout.buffer.write(b'a\xffb\n')"]
+    assert probes.run_probe(undecodable, 5.0).stdout == "a\ufffdb\n"
 
 
 def test_a_probe_the_process_bound_refuses_is_a_failed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,8 +266,10 @@ def test_host_values_take_the_table_of_the_round_instead_of_their_own_ps(tmp_pat
     found = asyncio.run(vm.host_values(tools(run), [one], table))["wp-test-arp-1"]
     assert (found.vz_pid, found.cpu_ratio, found.uptime_seconds) == (92995, 0.375, 93882)
     assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/usr/bin/top", "/usr/bin/nettop"]
-    gone = asyncio.run(vm.host_values(tools(run), [one], {}))["wp-test-arp-1"]
-    assert (gone.cpu_ratio, gone.uptime_seconds) == (None, None)
+    gaps: list[dict[int, Process]] = [{}, {92995: Process(1, None, None, "vz")}]  # gone, or without a time
+    for without in gaps:
+        gone = asyncio.run(vm.host_values(tools(run), [one], without))["wp-test-arp-1"]
+        assert (gone.cpu_ratio, gone.uptime_seconds) == (None, None)
 
 
 def test_the_memory_of_a_vm_is_its_footprint_never_its_rss(tmp_path: Path) -> None:

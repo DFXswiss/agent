@@ -35,9 +35,12 @@ ProbeRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 
 def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run `argv` (list form) with `timeout` through `agent_runner.spawner` (`posix_spawn`); a missing binary answers
-    127, a timeout 124 (the child is killed), a start the spawner refused (its process bound) 126: nothing ran."""
+    127, a timeout 124 (the child is killed), a start the spawner refused (its process bound) 126: nothing ran. A byte
+    that is no UTF-8 - a process may give itself any name - is replaced and fails nothing."""
     try:
-        return spawner.run(list(argv), capture_output=True, text=True, check=False, timeout=timeout)
+        return spawner.run(
+            list(argv), capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=timeout
+        )
     except FileNotFoundError:
         return subprocess.CompletedProcess(list(argv), 127, "", f"{argv[0]}: not found")
     except subprocess.TimeoutExpired:
@@ -65,6 +68,8 @@ class Tools:
     is_mount: Callable[[str], bool] = os.path.ismount
     cpu_ticks: Callable[[], CpuTicks | None] = field(default_factory=cpu_reader)
     """The host's CPU tick counters, read in this process (`vm.hostload`); None when they cannot be read."""
+    cpus: int = os.cpu_count() or 1
+    """The host's logical CPUs: the most its processes can use (`metrics.hostcpu.cores`)."""
     mac: bool = sys.platform == "darwin"
     """The host is a Mac: only there its CPU time is split by process (`metrics.hostcpu`)."""
 

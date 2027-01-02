@@ -4457,7 +4457,9 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(shown).toHaveTextContent(/^CPU in use byVMs 3\.20 · Platform 0\.40 · Rest of the host 0\.60 cores$/);
     expect(shown).toHaveAttribute('data-measured', 'true');
     expect(within(shown).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    // each sentence is a paragraph of its own (`Info`), so the two never run into each other
     const texts = infoTexts('platform-fleet.device.cpu-split.info', shown);
+    expect(texts).toHaveLength(2);
     expect(texts[0]).toMatch(/^Cores used on average between the last two measurements/);
     expect(texts[1]).toMatch(/^“Not measured” means/);
     // an offline device with a sample the hub still counts as fresh: greyed as its last report

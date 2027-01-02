@@ -1366,14 +1366,14 @@ def marks_of(rows: Iterable[tuple[Any, ...]]) -> Marks:
 
 def _less(total: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
     """`total` less `part`, figure by figure (their nested counts as well); a figure without a value keeps none, and one
-    in cores keeps its `CORE_DECIMALS`."""
+    in cores keeps its `CORE_DECIMALS` and is never below 0, nor the `-0.0` the noise of a subtraction rounds to."""
     left: dict[str, Any] = {}
     for key, value in total.items():
         if isinstance(value, dict):
             left[key] = _less(value, part[key])
         else:
             rest = None if value is None else value - (part[key] or 0)
-            left[key] = round(rest, CORE_DECIMALS) if isinstance(rest, float) else rest
+            left[key] = max(0.0, round(rest, CORE_DECIMALS)) if isinstance(rest, float) else rest
     return left
 
 

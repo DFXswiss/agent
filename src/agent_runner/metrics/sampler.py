@@ -189,14 +189,20 @@ class Sampler:
 
     async def _reading(self, reads: Any) -> hostcpu.Reading:
         """The cumulative CPU counters of this round (`metrics.hostcpu`), the ones of this process together right after
-        the process table."""
+        the process table. Whatever fails at the table costs only the split of the CPU by process, never the round."""
+        started = self._clock()
         table: dict[int, Process] | None = None
         backend: int | None = None
         if self.tools.mac:
-            async with reads.connection() as conn:
-                backend = conn.info.backend_pid
-            table = await probe(self.tools, hostcpu.PS_ARGV, parse_processes)
-        return hostcpu.Reading(self._clock(), self.tools.cpu_ticks(), self.host_cpu.usage(), table, backend)
+            try:
+                async with reads.connection() as conn:
+                    backend = conn.info.backend_pid
+                table = await probe(self.tools, hostcpu.PS_ARGV, parse_processes)
+            except Exception as exc:
+                self.line(f"processes_failed error={type(exc).__name__}")
+        return hostcpu.Reading(
+            started, self._clock(), self.tools.cpu_ticks(), self.host_cpu.usage(), self.tools.cpus, table, backend
+        )
 
     async def snapshot(self) -> Snapshot:
         context = self.context
