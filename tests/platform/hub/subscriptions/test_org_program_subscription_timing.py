@@ -50,6 +50,7 @@ from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.models.support import stored_models
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
@@ -501,6 +502,8 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     shown = member.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["decision"]["chosen"]
     assert shown["subscription_id"] == record_id  # `usable_by` names the record to the member
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
+    for reader in (admin, member):  # the rows the job `models.lists` keeps, which the requests read (ADR-5092)
+        status(stored_models(studio.hub, reader, studio.org), 200)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
     figures = {

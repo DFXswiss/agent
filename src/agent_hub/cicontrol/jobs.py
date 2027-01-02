@@ -175,6 +175,9 @@ class Pass:
     def follow(self) -> None:
         self._change(store.follow, self.context.clock())
 
+    def former(self) -> None:
+        self._change(store.replace_former, self.context.clock())
+
     def queue(self) -> None:
         heads: set[UUID] = set()
         self._change(store.queue, self.context.clock(), heads, waiting=heads)
@@ -236,6 +239,7 @@ def plan(context: Any) -> int:
         found.follow()  # before the starts: a rerun of a check that just ended finds its end
         if led:
             found.starts()
+        found.former()
         found.queue()
     finally:  # also after a failure: what was changed before it is committed
         if found.held_up:

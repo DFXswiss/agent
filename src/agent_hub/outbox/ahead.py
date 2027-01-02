@@ -5,16 +5,18 @@ stood in the device's outbox behind every older item, so on a device whose outbo
 waited half an hour. The runner therefore sends the steps of the start, `vm_assigning` and `vm_ready`, once more in a
 push of their own (`ahead`), which names nothing else, and they stay in the outbox as well.
 
-- **Nothing of the queue changes.** The push neither reads nor moves the stream position, writes no receipt and never
-  asks for an item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the
-  queue as before. The device's stream row is not locked, so neither push waits for the other.
+- **Nothing of the queue changes.** The push does not move the stream position, writes no receipt and never asks for an
+  item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the queue as before.
+  It reads the position only to name it in its answer (`POSITION`), without a lock on the device's stream row, so
+  neither push waits for the other.
 - **The order within the session stays.** `process` takes the steps of one session in the order of their `origin_seq`
   through the same handlers as the queue, in one transaction; the runner leaves out none that the hub has not
   acknowledged.
 - **Nothing counts twice.** When a step comes again - with the queue, or because the answer of this push was lost - the
   hub finds it among the session's transitions by its state and its device time and changes nothing
-  (`agent_hub.sessions.transitions.taken`). It is then answered `replayed`, which says only that the hub has it: the
-  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`).
+  (`agent_hub.sessions.transitions.taken`). While the session is still in the state of the step it is answered `ok`,
+  else `replayed`, which says only that the hub has it: the session may have ended since, and the runner reads its state
+  (`agent_runner.sync.confirm`).
 - **A withdrawn session stays withdrawn.** The state machine refuses the step of a session the hub ended, or placed on
   another device; the answer names the hub's state. Nothing is stored or audited for it here: its item in the queue is
   refused and audited as before.

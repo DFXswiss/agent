@@ -213,6 +213,64 @@ def test_the_order_within_a_session_is_kept(harness: Harness) -> None:
     run(body)
 
 
+def test_steps_the_hub_has_acknowledged_are_not_sent_ahead(harness: Harness) -> None:
+    """The position is known and nothing of the start lies behind it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            env.hub.stores = None
+            await env.sync.pusher.drain()
+            requests = len(env.hub.requests)
+            await env.sync.pusher.start_ahead(sid)
+            assert len(env.hub.requests) == requests
+            assert "start_ahead" not in env.log()
+
+    run(body)
+
+
+@pytest.mark.parametrize("fault", ["missing", "number", "status", "reseal", "no list", "no object"])
+def test_a_signed_answer_that_does_not_fit_the_steps_confirms_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """The signature holds and the results do not name each step once: the start waits for the queue."""
+
+    def broken(results: list[dict[str, Any]]) -> Any:
+        first, second = results
+        return {
+            "missing": [second],
+            "number": [first, {**second, "origin_seq": second["origin_seq"] + 1}],
+            "status": [first, {**second, "status": "done"}],
+            "reseal": [first, {**second, "status": "reseal"}],
+            "no list": {"results": results},
+            "no object": [first, "ok"],
+        }[fault]
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            answer = env.hub.ahead
+
+            def ahead(items: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+                status, found = answer(items)
+                return status, {**found, "results": broken(found["results"])}
+
+            monkeypatch.setattr(env.hub, "ahead", ahead)
+            waiting = asyncio.ensure_future(env.sync.pusher.confirmations.outcome(sid))
+            async with asyncio.timeout(8):
+                while "start_ahead_failed" not in env.log():
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+            assert not waiting.done()
+            assert f"start_ahead_failed session_id={sid} error=HubTransportError" in env.log()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    run(body)
+
+
 def test_a_position_not_known_yet_sends_nothing_ahead(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:

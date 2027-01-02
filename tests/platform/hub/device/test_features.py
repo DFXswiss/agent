@@ -97,12 +97,12 @@ from or to it, without `wait.self_pull` it sends it every hint, without `vnc` it
 change of a task's model and no parallel subscriptions there."""
 
 
-@pytest.mark.parametrize("bound", [48, 52, 56, 60, 64, 72])
+@pytest.mark.parametrize("bound", [48, 52, 56, 60, 64, 72, 80])
 def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.MonkeyPatch, bound: int) -> None:
     """Mixed versions: a hub still on an earlier `MAX_FEATURES` (released after or rolled back behind the runners; 52
-    since ADR-1776, 56 since ML-20, 60 since `mac.refusal`, 64 since `log.capacity`, 72 before `subscriptions.own`)
-    refuses no longer announcement. It keeps the first sorted tokens and cuts the others, which end with `LAST`; an
-    announcement within its bound stays whole."""
+    since ADR-1776, 56 since ML-20, 60 since `mac.refusal`, 64 since `log.capacity`, 72 before `subscriptions.own`, 80
+    before `notice.checks_unread` and the two of the agents in the log) refuses no longer announcement. It keeps the
+    first sorted tokens and cuts the others, which end with `LAST`; an announcement within its bound stays whole."""
     ordered = tuple(sorted(FULL))
     monkeypatch.setattr(features, "MAX_FEATURES", bound)
     kept = features.parse_features(",".join(FULL))
@@ -110,9 +110,10 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     cut = ordered[bound:]
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
-    assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    # cut by a hub of 48, and since `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) sort before it also by
-    # one of 52
+    assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
+    # `hold.files` (ADR-4767), `log.agent_access` (ADR-4880) and `browser.operate` (ADR-5285) sort before these two: a
+    # hub of 48 cuts the first, one of 52 or less the second; both hubs are older than the tokens they cut
+    assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
     assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
@@ -139,11 +140,11 @@ def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
 
 
 def test_the_bound_takes_the_longest_valid_header_whole_and_cuts_only_beyond_it() -> None:
-    """At the bound: 80 tokens of 32 characters (2,639 bytes of header value) are kept whole; an 81st valid token is
+    """At the bound: 88 tokens of 32 characters (2,903 bytes of header value) are kept whole; an 89th valid token is
     cut, always the same one (the tokens are sorted first), never a token of a shorter list."""
     longest = [f"{i:02d}" + "x" * 30 for i in range(features.MAX_FEATURES)]
     header = ",".join(longest)
-    assert (len(header), features.MAX_FEATURES) == (2639, 80)
+    assert (len(header), features.MAX_FEATURES) == (2903, 88)
     assert features.parse_features(header) == tuple(longest)
     extra = "zz" + "x" * 30
     assert features.parse_features(",".join([extra, *longest])) == tuple(longest)
