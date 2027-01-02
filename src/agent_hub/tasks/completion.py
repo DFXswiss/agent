@@ -11,10 +11,10 @@ outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An it
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
 another session's, answers `found: false` and changes nothing; so does one whose link became another session's while the
 report waited for its locks (`_displaced`, contracts/changes/PR-LINK-CREATOR.md). A device named in a valid central
-certificate (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran on a platform
-device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked as for the
-own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing; a change is
-audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
+certificate (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran
+on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked
+as for the own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing;
+a change is audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
 request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of the
 task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
