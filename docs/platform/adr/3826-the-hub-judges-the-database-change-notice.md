@@ -385,7 +385,7 @@ What the fourth amendment says of waiting routes in its points 2, 4 and 5 is rep
    The refresh of the record ran under the audit lock in each of the three routes of a task, and planning its first statement took 10 to 60 ms beside a push, running it 0.1 ms.
    The statement is prepared at its first use now, no longer at its sixth (`agent_hub.attention.store._send_inputs`).
    The served hub prepares it on its connections before it serves; this is for a connection opened after a restart of the database or one that dropped the statement for others.
-   The test of the row borrows from the pools of the served hub since then, as the other timing tests of routes do, so it no longer measures connections production does not have.
+   The test of the row warms the connections of the routes since then, as the served hub does before it serves, so it no longer measures cold connections.
 6. **Rejected.**
    A `lock_timeout` in the route would answer with an error what is no error.
    A push in several transactions would let a read take a merge state for current that the push has outdated.

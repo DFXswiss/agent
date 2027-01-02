@@ -22,7 +22,8 @@ claim lock.
 Each time counts from before the holder's locking statement, so a figure holds that statement too and is more than the
 time of the request that was sent. It ends with the answer: the scheduler's worker places the session of a created or
 reopened task after it, as in production beside the other requests, and the client does not wait for it
-(`scheduler_hold.unwaited`). The routes borrow from the pools of the served hub (`hub_pool`).
+(`scheduler_hold.unwaited`). The timing test warms the routes' connections as the served hub does
+before it serves (`warm`); its whole pools would not fit into the memory of a measuring VM of one core.
 
 The figures before and after the holds were shortened and before and after the routes stopped waiting for them: see
 ADR-3826, fourth amendment, point 5, and fifth amendment.
@@ -53,7 +54,7 @@ from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import HubPool, open_pool, open_served_pool, transaction
+from agent_hub.db.pool import configure_warm, open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
@@ -399,17 +400,6 @@ class Bench:
 
 
 @pytest.fixture
-def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
-    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
-    tests: every connection is open and holds the plans of its rehearsal, as for the routes in production."""
-    opened = open_served_pool(parse_connection_string(migrated_db.writer_url))
-    try:
-        yield opened
-    finally:
-        opened.close()
-
-
-@pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> Iterator[Ops]:
     for kind in http_limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(http_limits.PER_MINUTE, kind, 10_000_000)
@@ -431,6 +421,20 @@ def pool(migrated_db: HubDatabase) -> Iterator[Any]:
         yield opened
     finally:
         opened.close()
+
+
+def warm(pool: Any) -> None:
+    """Every connection of the routes' pool replaced by a new one and warmed before it is lent, as the served hub warms
+    those of its lanes before it serves (`open_served_pool`, `configure_warm`): the seed used the former ones cold."""
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in held:
+        connection.close()
+        pool.putconn(connection)
+    opened = [pool.getconn() for _ in held]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
 
 
 def bench_of(ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> Bench:
@@ -459,6 +463,7 @@ def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maxim
 ) -> None:
     bench, over = bench_of(ops, pool, owner, monkeypatch), []
     quiet(migrated_db, *SEEDED)
+    warm(ops.hub.pool)
     for name, holder in {"push": bench.push, "reconciliation": bench.reconciliation, "read": bench.read}.items():
         slowest, rounds = Slowest(), []
         for _ in range(ROUNDS):
