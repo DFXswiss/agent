@@ -59,11 +59,13 @@ def restored(manager: sessions.SessionManager, context: ControlContext, client: 
 
 
 def at_rest(manager: sessions.SessionManager, context: ControlContext, state: str) -> Session:
-    """The restored session stopped and in ``state``, its files the test user's (as ``build_session`` leaves one)."""
+    """The restored session stopped and in ``state``. A ``suspended`` one keeps its account, which the next start
+    checks; any other is the test user's, as its files are (``build_session`` leaves one the same way)."""
     manager.stop(SESSION)
     session = context.state.session(SESSION)
     assert session is not None
-    resting = Session(SESSION, os.getuid(), "0" * 64, state, session.workspace, CID, "2026-11-21T10:00:00.000Z")
+    uid = session.uid if state == "suspended" else os.getuid()
+    resting = Session(SESSION, uid, "0" * 64, state, session.workspace, CID, "2026-11-21T10:00:00.000Z")
     context.state.save_session(resting)
     return resting
 
@@ -165,6 +167,7 @@ def test_an_archive_whose_work_directory_is_no_session_directory_of_this_guest_g
     conversation = base / "home" / ".claude" / "projects" / cwd_key(own) / f"{CID}.jsonl"
     assert conversation.read_bytes() == line(prompt("hello", own))
     assert shown.base(str(base)) == str(base)
+    assert sessions.credential_provisioned(context, SESSION)  # the program starts only now, with its launch file
     argv = json.loads(Path(session_paths.launch_dir, f"{SESSION}.json").read_text())["argv"]
     assert f"BindPaths={unit.session_dir(SESSION)}" in argv
     assert f"WorkingDirectory={unit.session_dir(SESSION)}/work" in argv

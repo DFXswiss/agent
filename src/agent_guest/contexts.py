@@ -1234,13 +1234,12 @@ def export_context(
             raise FilesError("state_conflict")
         # the work directory as the program names it: the conversation lies under its key, and the archive names it
         seen = shown.work(session.workspace)
-        slug = cwd_key(seen)
         base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
         codex = agent_kind == CODEX_KIND
         try:
             relative = rollout(base, claude_session_id, session.uid) if codex else None
             conversation = codex_conversation(relative, session.uid) if codex else None
-            settle(base, session, slug, clock or Settle(state=lambda: "working"), conversation)
+            settle(base, session, cwd_key(seen), clock or Settle(state=lambda: "working"), conversation)
         except BaseException:
             os.close(base)
             raise
@@ -1260,7 +1259,7 @@ def export_context(
                 if codex:
                     _rollout_transcript(part, base, relative)
                 else:
-                    _transcript(part, base, claude_session_id, slug)
+                    _transcript(part, base, claude_session_id, cwd_key(seen))
                 transcript_end = archive.offset
         finally:
             os.close(base)

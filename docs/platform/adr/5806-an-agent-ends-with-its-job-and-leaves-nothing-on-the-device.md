@@ -1,7 +1,8 @@
 # ADR-5806: An agent ends with its job and leaves nothing on the device
 
 Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-109](../KONZEPT.md#e-109)).
-This record decides the target and the order of the steps that reach it; it builds nothing, and each step after the first is a later pull request.
+This record decides the target and the order of the steps that reach it; the record itself builds nothing, and each step after the first is a later pull request.
+The section [The steps](#the-steps) names at each step what of it is built.
 It supersedes, for the target design, section 1 of [ADR-088](088-full-subagents-and-limits-as-settings.md) (a child lives until its main agent ends it).
 It amends [ADR-072](072-session-context-resume.md) (sections 1, 4 and 6) and [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) (addendum 1, point 7).
 It amends the pauses of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) (section 3 and its bounds), [ADR-062](062-prepaid-credit-and-usage-billing.md) (section 6) and [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) (section 4).
@@ -116,7 +117,9 @@ Each step is active in an environment once its state is deployed there.
 ## The steps
 
 This is the plan.
-Step 1 is this pull request; every further step is a later pull request of its own, in this order, and none of them is built yet.
+Step 1 is the pull request of this record, #5806; every further step follows in later pull requests, in this order.
+A step that is built, or a part of one, says so with its pull request; a step without such a sentence is not built yet.
+The first part of step 5 changes only how a conversation is restored and needs none of the steps before it, so it does not wait for them.
 Each step names what can be measured once it is deployed.
 
 1. **These rule texts.**

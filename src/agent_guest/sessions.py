@@ -1047,6 +1047,7 @@ class SessionManager:
         owned: list[str],
         model_id: str | None = None,
         profile: Mapping[str, Any] | None = None,
+        *,
         work: str | None = None,
     ) -> None:
         """The runtime's own files of a new session. ``work``: the work directory as the program will name it (None:
