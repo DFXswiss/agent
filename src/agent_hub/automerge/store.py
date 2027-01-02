@@ -92,12 +92,12 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   same reason is told where a gate rule, the gate's verdict, the migrations or an ignored row did not read and nothing
   else holds the head (`guard_unread`, `migrations_unread`), never after the reason it stands for. Facts a build of an
   earlier release kept do not say which of the two a `failure` is: `checks`, `guard` and `migrations` are told only
-  from the next build on (`tell_judged`). A verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`). The link
-  goes on showing `checks`, `guard` or `migrations`. An outcome names the head of its attempt, a waiting reason the
-  head of the report's facts. The device hands the notice to the link's live session; the hub never sees its text. A
-  closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then
-  it is not marked told. A device that did not announce `notice.checks_unread` is told the reason the link shows for
-  `UNREAD`, under the key of `UNREAD`.
+  from the next build on (`tell_judged`). A verdict of the gate that names a reason of its own stays `guard` also
+  beside what did not read (the fact `guard_refused`). The link goes on showing `checks`, `guard` or `migrations`. An
+  outcome names the head of its attempt, a waiting reason the head of the report's facts. The device hands the notice to
+  the link's live session; the hub never sees its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told
+  only to a device that announced `hold.files`; until then it is not marked told. A device that did not announce
+  `notice.checks_unread` is told the reason the link shows for `UNREAD`, under the key of `UNREAD`.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
   out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
@@ -368,9 +368,9 @@ FILE_HOLDS = frozenset({"rules_mixed", "rules_release", "files_unread"})
 `agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words`)."""
 UNREAD = checks.UNREAD
 """The reason of the notice alone for `checks`, the gate's verdict or the migrations while they did not read (`_blind`,
-module docstring, "Told"): never stored, shown or audited, and never a reason of `conditions.first_missing`. Only a runner that
-announced `notice.checks_unread` has a text for it (`agent_hub.device.features.CHECKS_UNREAD`); an older one is told the
-reason it stands for (`Decision.unread`)."""
+module docstring, "Told"): never stored, shown or audited, and never a reason of `conditions.first_missing`. Only a
+runner that announced `notice.checks_unread` has a text for it (`agent_hub.device.features.CHECKS_UNREAD`); an older one
+is told the reason it stands for (`Decision.unread`)."""
 UNREAD_MARK = f"_{UNREAD}"
 """The end of a `told_key` whose reason is none of `UNREAD_SPENT` while `UNREAD` may no longer be told for the head
 (`told_key_of`): the key names the last reason alone, so another reason in between would forget it."""
@@ -933,8 +933,8 @@ class Decision:
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
     facts")."""
     unread: str | None = None
-    """The reason `waiting` stands for while it is `UNREAD` (`checks`, `guard` or `migrations`), which an older runner is
-    told."""
+    """The reason `waiting` stands for while it is `UNREAD` (`checks`, `guard` or `migrations`), which an older runner
+    is told."""
     missing: str | None = None
     """The first missing condition of the decision, on which everything after it is decided (`_ready_failed`): the shown
     reason of a held draft (`State.reason`) names its hold instead of `draft`. None where the two are the same."""
@@ -1292,9 +1292,9 @@ def _gated(reason: str | None, facts: Facts) -> bool:
 
 
 def _blind(reason: str | None, facts: Facts) -> bool:
-    """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs, a gate rule or an ignored row did
-    not read and nothing that did is a failure, so nobody knows whether a check is red; or `reason` is the verdict of
-    the gate or the migrations, and that did not read itself (`guard_unread`, `migrations_unread`). A verdict of the
+    """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs, a gate rule or an ignored row
+    did not read and nothing that did is a failure, so nobody knows whether a check is red; or `reason` is the verdict
+    of the gate or the migrations, and that did not read itself (`guard_unread`, `migrations_unread`). A verdict of the
     gate that is red for a reason of its own (a head several pull requests share) stays `guard` (`guard_refused`);
     where nobody knows why it is red, it is told as `guard` once everything reads."""
     if reason == "migrations":

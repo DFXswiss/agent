@@ -2100,7 +2100,7 @@ def _jobs_path(repo: str, run: Mapping[str, Any]) -> str | None:
 
 
 JOBS_UNREAD, JOBS_OTHERS = "unread", "others"
-"""What `_jobs_of` says of a list of jobs that proves nothing: nobody knows what it holds, or it holds something else."""
+"""What `_jobs_of` says of a list of jobs that proves nothing: nobody knows what it holds, or it holds others."""
 
 
 async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | str:
@@ -2728,6 +2728,27 @@ def _part_red(
     )
 
 
+def _told_runs(
+    config: Mapping[str, Any], runs: list[dict[str, Any]], names: tuple[str, ...], left: LeftOut,
+    known: list[dict[str, Any]],
+) -> list[dict[str, Any]]:  # fmt: skip
+    """The check `runs` whose failure is one of the head (`checks.counting`); `known` are the workflow runs of the head
+    that read where the others did not."""
+    ignored = _obj(config.get("lifecycle")).get("ignored_workflows", [])
+    settled = {run["suite"] for run in known if run["path"] not in ignored}
+    return checks.counting(runs, names, ignored=left.ignored, settled=settled)
+
+
+def _undecided(
+    both: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, left: LeftOut, verdicts: frozenset[str]
+) -> bool:
+    """Whether nobody knows what a failed or skipped check run of the lists `both` belongs to: they or the workflow runs
+    did not read, or whether the base deleted its workflow did not (`checks.doubted`)."""
+    if both is None or left.ignored is None:
+        return True
+    return checks.doubted(both[0], verdicts=verdicts, ignored=left.ignored, unsure=left.unsure)
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, default: str, verdicts: frozenset[str], triage: bool = False,
@@ -2782,7 +2803,6 @@ async def _check_facts(
         _swallow(error)
         migrations = None
     checks_fact, light_missing, unread = "failure", False, both is None
-    counted: list[dict[str, Any]] = []  # the check runs whose failure is one of the head (`checks.counting`)
     # without the lists nobody knows the verdict on the rows either
     owes = heavyrows.owes(repo, pull, asked=verified_rows)
     alone = checks.light_unseen() if owes else {}
@@ -2818,8 +2838,6 @@ async def _check_facts(
             read, rules, repo, head, ignored_names=ignored_names, runs=runs, others=others, check_runs=both[0],
             cut=cut, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config, known=known_runs,
         )  # fmt: skip
-        settled = {run["suite"] for run in known_runs if run["path"] not in ignored_names}
-        counted = checks.counting(both[0], names, ignored=left.ignored, settled=settled)
         if left.ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, left.ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -2827,9 +2845,14 @@ async def _check_facts(
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
             **checks.workflow_red(
-                workflows, names, known_runs if runs is None else runs, both[0], verdicts=verdicts,
-                ignored=left.ignored, unsure=left.unsure,
-            ),  # fmt: skip
+                workflows,
+                names,
+                known_runs if runs is None else runs,
+                both[0],
+                verdicts=verdicts,
+                ignored=left.ignored,
+                unsure=left.unsure,
+            ),
         }
         details = check_details.with_workflows(
             {
@@ -2850,13 +2873,9 @@ async def _check_facts(
             if lists is not None
         )
         if both is None
-        else rows == "failure" or alone[checks.WORKFLOW_RED] is True or checks.red_checks(counted, both[1], verdicts)
-    )
-    # nobody knows whether a check is red: a list did not read, or what a failed or skipped run of one belongs to
-    blind = (
-        unread
-        or left.ignored is None
-        or (both is not None and checks.doubted(both[0], verdicts=verdicts, ignored=left.ignored, unsure=left.unsure))
+        else rows == "failure"
+        or alone[checks.WORKFLOW_RED] is True
+        or checks.red_checks(_told_runs(config, both[0], names, left, known_runs), both[1], verdicts)
     )
     facts: dict[str, Any] = {
         check_details.KEY: details,
@@ -2882,7 +2901,7 @@ async def _check_facts(
             else {}
         ),
         **({LIGHT_UNREAD: True} if unread else {}),
-        **({checks.UNREAD: True} if blind and not red else {}),
+        **({checks.UNREAD: True} if not red and (unread or _undecided(both, left, verdicts)) else {}),
         **({leftovers.KEY: sorted(heavy)} if heavy else {}),
     }
     if triage and head_lists is not None and merge_lists is not None:
@@ -3162,10 +3181,10 @@ TELL_VERSION = "unread-named"
 are `failure` only because something did not read (`rules.checks.UNREAD`, `rules.checks.GUARD_UNREAD`,
 `MIGRATIONS_UNREAD`). A build of an earlier release said `failure` alone."""
 TELL_CHECK = "tell_check"
-"""The kept fact of the version (`TELL_VERSION`), written by every build. Facts without the current one are decided on as
-ever, but none of the three reasons is told from them (`conditions.Facts.tell_judged`, `store._told`): the next build of
-the head, due within `REBUILD_S` or `REBUILD_UNMERGEABLE_S` anyway, says which it is. So a deployment makes no build due
-and tells no failed read as a red check. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
+"""The kept fact of the version (`TELL_VERSION`), written by every build. Facts without the current one are decided on
+as ever, but none of the three reasons is told from them (`conditions.Facts.tell_judged`, `store._told`): the next build
+of the head, due within `REBUILD_S` or `REBUILD_UNMERGEABLE_S` anyway, says which it is. So a deployment makes no build
+due and tells no failed read as a red check. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 EVIDENCE_VERSION = "heavy-checks-at-base-tip"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
@@ -3622,8 +3641,6 @@ async def build(
     # `proven`: what the rules of the gate prove beside lists that did not read, for the notice alone (`_gate_holds`)
     verdicts, proven = rules["policy"].own_verdicts(base_ref), set[str]()
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref, proven=proven)
-    if checks.GUARD_UNREAD in proven:
-        facts[checks.GUARD_UNREAD] = True
     # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
     # which does not follow the branch, and never by the base's name (ADR-3826)
     tip, definition = await _at_tip(read, repo, base_ref)
@@ -3635,7 +3652,7 @@ async def build(
         notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
-    facts.update(found)
+    facts.update(found, **({checks.GUARD_UNREAD: True} if checks.GUARD_UNREAD in proven else {}))
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)

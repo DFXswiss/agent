@@ -475,7 +475,7 @@ async def light_passes(
                 return True
         runs = app_runs_of(await head_runs(read, repo, head)) if found.checks else ()
         if proven is not None:
-            # a run without a job checked nothing: it holds the head until a start brings a result, and proves no failure
+            # a run without a job checked nothing: it holds the head until a start brings a result and proves no failure
             worked = [run for run in workflows if not without_job(run)]
             if light.judge(found, worked, runs)["failure"]:
                 proven.add(LIGHT_FAILED)

@@ -583,7 +583,8 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
     failed = half_read(lost, run_(name, conclusion, ident=13))
     red = name == "check" or conclusion == "neutral"
     seen, tells = shows(checkpoints, failed, running=False)
-    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", not red, [told("checks") if red else None, None])
+    assert (seen["checks"], checks.UNREAD in seen) == ("failure", not red)
+    assert tells == [told("checks") if red else None, None]
     assert shows(checkpoints, failed, running=False)[1] == [None, None]
 
 
@@ -857,7 +858,7 @@ def test_every_other_reason_is_told_from_the_facts_of_an_earlier_build(checkpoin
 
 
 PATH = ".github/workflows/check.yml"
-ENDED ={"path": PATH, "status": "completed", "conclusion": "success", "order": ("2026-12-15T10:00:00Z", 1, 1)}
+ENDED = {"path": PATH, "status": "completed", "conclusion": "success", "order": ("2026-12-15T10:00:00Z", 1, 1)}
 
 
 @pytest.mark.parametrize(

@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules.read import HOLDING
 from agent_hub.pulls.github_app import GitHubAppError
@@ -434,14 +435,14 @@ def test_a_failed_read_is_a_failure_as_on_the_device(repo: str, code: str, kind:
     proven: set[str] = set()
     lost = Read(GitHubAppError(code), GitHubAppError(code))
     assert asyncio.run(hub.guard_of(lost, repo, HEAD, "develop", proven=proven)) == mine
-    assert proven == {hub.GUARD_UNREAD}
+    assert proven == {checks.GUARD_UNREAD}
 
 
 def test_a_verdict_whose_newest_run_is_not_known_did_not_read() -> None:
     proven: set[str] = set()
     read = Read([run("1", conclusion="failure"), run(1, conclusion="success")], [])
     found = asyncio.run(hub.guard_of(read, "DFXswiss/agent", HEAD, "develop", proven=proven))
-    assert (found, proven) == (("failure", "approval"), {hub.GUARD_UNREAD})
+    assert (found, proven) == (("failure", "approval"), {checks.GUARD_UNREAD})
 
 
 @pytest.mark.usefixtures("shipped_policy")

@@ -20,7 +20,7 @@ import pytest
 
 from agent_cli import a38_errors
 from agent_hub.automerge import hubfacts
-from agent_hub.automerge.rules import gate, guard, migrations, policy
+from agent_hub.automerge.rules import checks, gate, guard, migrations, policy
 from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from agent_runner.github import merge as device_merge
 from agent_runner.github.client import GitHubError
@@ -431,7 +431,7 @@ def test_the_gate_of_another_head_and_a_held_read() -> None:
     assert proven == set()  # another head is a refusal
     client.answers[f"/repos/{gate_cases.REPO}/commits/{gate_cases.HEAD}/status"] = GitHubError("unreachable")
     assert run(gate.gate_passes(read, "o/r", 7, gate_cases.HEAD, **named)) is False
-    assert proven == {gate.GATE_UNREAD}
+    assert proven == {checks.GATE_UNREAD}
     client.answers[f"/repos/{gate_cases.REPO}/commits/{gate_cases.HEAD}/status"] = GitHubError("rate_limited")
     with pytest.raises(GitHubAppError):
         run(gate.gate_passes(read, "o/r", 7, gate_cases.HEAD, gated=True, login=gate_cases.LOGIN))
@@ -558,7 +558,7 @@ def test_a_held_light_read_is_raised() -> None:
     client.answers[f"/repos/{gate_cases.REPO}/pulls/{gate_cases.NUMBER}"] = GitHubError("unreachable")
     args = (gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD)
     assert run(gate.light_passes(Read(client), *args, proven=proven)) is False
-    assert proven == {gate.LIGHT_UNREAD}
+    assert proven == {checks.LIGHT_UNREAD}
     client.answers[f"/repos/{gate_cases.REPO}/pulls/{gate_cases.NUMBER}"] = GitHubError("rate_limited")
     with pytest.raises(GitHubAppError):
         run(gate.light_passes(Read(client), gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD))

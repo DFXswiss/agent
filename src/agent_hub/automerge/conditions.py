@@ -359,11 +359,12 @@ class Facts:
     """`guard` is `failure` because the verdict did not read (`rules.checks.GUARD_UNREAD`): asked only by what the task
     is told (`store._blind`), by no condition."""
     migrations_unread: bool = False
-    """`migrations` is `failure` because they did not read (`hubfacts.MIGRATIONS_UNREAD`): asked only by what the task is
-    told (`store._blind`), by no condition."""
+    """`migrations` is `failure` because they did not read (`hubfacts.MIGRATIONS_UNREAD`): asked only by what the task
+    is told (`store._blind`), by no condition."""
     tell_judged: bool = True
     """The build named what did not read (`hubfacts.TELL_CHECK`): without it nobody knows whether a `failure` of
-    `checks`, `guard` or `migrations` is one, so the task is not told of it yet (`store._told`); no condition asks it."""
+    `checks`, `guard` or `migrations` is one, so the task is not told of it yet (`store._told`); asked by no
+    condition."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
