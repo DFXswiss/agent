@@ -18,7 +18,7 @@ from agent_hub.scheduler import occupancy
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import frames, hints
 

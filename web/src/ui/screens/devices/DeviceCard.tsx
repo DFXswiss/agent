@@ -263,9 +263,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {/* rule E-78 point 6: the device's starts keep failing, the hub places no new session there (`StartFailing.tsx`) */}
           {hub !== null && <StartFailing failures={hub.start_failures} testId="devices.item.start-failing" />}
           {/* ADR-5880: it refused the start of a VM, and its figures have not changed since (`VmRefused.tsx`) */}
-          {hub !== null && (
-            <VmRefused device={row.id} refusal={hub.vm_refusal} testId="devices.item.vm-refused" />
-          )}
+          {hub !== null && <VmRefused device={row.id} refusal={hub.vm_refusal} testId="devices.item.vm-refused" />}
           {hub !== null && (
             <OperationsWaiting
               device={row.id}

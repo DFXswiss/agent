@@ -37,6 +37,8 @@ from agent_hub.scheduler.diskroom import CONTAINER_FREE, CONTAINER_STARTING, VM_
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
+Frames = tuple[tuple[UUID, dict[str, Any]], ...]
+"""The data of the frame `FRAME` for each organization (`frames`)."""
 REPORTS = "refusal_reports"
 """The device state field that tells a runner that this hub reads `refusal` of a failed transition and the counter
 `disk_container_starting_mib` of a heartbeat; an older hub refuses both."""
@@ -71,17 +73,18 @@ def reported_mib(resource: str, capacity: Mapping[str, Any]) -> int | None:
     return None if free is None else max(counters.count(free) - counters.count(capacity.get("memory_queued_mib")), 0)
 
 
-def record(connection: Connection, session_id: UUID | str, refused: Refused | None, now: datetime) -> bool:
-    """Store the refusal of the start of `session_id` by its device; whether a row was written. A device that does not
-    report the figure can show no change of it: its refusal is stored as ended, so it holds nothing back."""
+def record(connection: Connection, session_id: UUID | str, refused: Refused | None, now: datetime) -> Frames:
+    """Store the refusal of the start of `session_id` by its device; the `frames` to send after the commit, none when no
+    row was written. A device that does not report the figure can show no change of it: its refusal is stored as ended,
+    so it holds nothing back."""
     if refused is None:
-        return False
+        return ()
     row = connection.execute(
         "SELECT s.device_id, d.capacity FROM hub.session s JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s",
         (session_id,),
     ).fetchone()
     if row is None:
-        return False
+        return ()
     reported = reported_mib(refused.resource, row[1] or {})
     written = connection.execute(
         "INSERT INTO hub.vm_refusal (session_id, device_id, resource, need_mib, free_mib, reported_mib, refused_at,"
@@ -97,7 +100,7 @@ def record(connection: Connection, session_id: UUID | str, refused: Refused | No
             now if reported is None else None,
         ),
     ).fetchone()
-    return written is not None
+    return () if written is None else frames(connection, row[0])
 
 
 SETTLE_SQL = (
@@ -173,7 +176,7 @@ def newest(connection: Connection, devices: Sequence[str]) -> dict[str, dict[str
     }
 
 
-def frames(connection: Connection, device_id: UUID | str) -> tuple[tuple[UUID, dict[str, Any]], ...]:
+def frames(connection: Connection, device_id: UUID | str) -> Frames:
     """The frame `FRAME` with the newest refusal of the device for each organization that lists the device; the caller
     sends them after its commit."""
     from agent_hub.operations.waiting import ORGS_SQL  # noqa: PLC0415 - that package places with this one

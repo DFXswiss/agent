@@ -417,7 +417,8 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # the size and class of a new session VM there (its CPU, RAM and disk, `Candidate.fit`)
         f" w.session_vm_cpus, {vm_size.class_sql('d')},"
         # the CPU use of the newest measurement (`Candidate.cpu_short`): one probe of the history's primary key
-        " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
+        " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id"
+        " AND l.measured_at = d.load_measured_at),"
         # the refused VM starts the device's figures have not changed since (ADR-5880): a probe of `vm_refusal_open`
         f" {refusals.OPEN_SQL}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only

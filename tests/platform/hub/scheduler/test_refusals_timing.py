@@ -75,7 +75,8 @@ def test_the_statements_of_the_refused_starts_are_measured_at_production_volume(
                 figures.append(time.perf_counter() - started)
                 connection.rollback()
             measured(WORK, max(figures), f"{name}, slowest of {TRIES}")
-    assert (found["record"], found["settle, nothing ends"], found["settle, all end"]) == (True, False, True)
+    assert [org for org, _data in found["record"]] == [UUID(desk.scene.org)]
+    assert (found["settle, nothing ends"], found["settle, all end"]) == (False, True)
     assert [len(item.standing) for item in found["load.candidates"] if item.device_id == device.id] == [OPEN]
     assert len(found["newest"]) == PAGE
     assert [org for org, _data in found["frames"]] == [UUID(desk.scene.org)]

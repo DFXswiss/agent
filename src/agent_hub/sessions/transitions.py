@@ -582,6 +582,14 @@ def _refused(session: SessionRow, state: str, result: str, *, ahead: bool) -> bo
     return result == REFUSED or (ahead and state == FAILED and result == ALLOWED and session.state not in STARTUP)
 
 
+def _refused_start(
+    connection: Connection, session_id: UUID, refused: refusals.Refused | None, now: datetime, applied: Applied
+) -> None:
+    """Store what a device reported with a start it refused (ADR-5880), and show it to the open pages."""
+    for org, data in refusals.record(connection, session_id, refused, now):
+        applied.effects.org_frame(org, refusals.FRAME, data)
+
+
 def apply(
     connection: Connection,
     session_id: UUID | str,
@@ -664,9 +672,7 @@ def apply(
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)
-        if refusals.record(connection, session.id, refusal if checked == refusals.REASON else None, received_at):
-            for org, data in refusals.frames(connection, session.device_id):
-                applied.effects.org_frame(org, refusals.FRAME, data)
+        _refused_start(connection, session.id, refusal if checked == refusals.REASON else None, received_at, applied)
     now = received_at if clock is None or checked not in model_kinds.REASONS else max(received_at, clock())
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, now) if state == FAILED else (None, "", (False, None), None)

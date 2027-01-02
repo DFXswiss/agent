@@ -455,9 +455,7 @@ def heartbeat(
         if refusals.settle(connection, device_id, kept, now):  # the refused VM starts these figures end (ADR-5880)
             refused = refusals.frames(connection, device_id)
     revived = _revived(connection, device_id, now, capacity, device[2], figures=capacity, clock=clock)
-    return Heartbeat(
-        current=True, capacity_changed=changed or revived, returned=returned is not None, refused=refused
-    )
+    return Heartbeat(current=True, capacity_changed=changed or revived, returned=returned is not None, refused=refused)
 
 
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:

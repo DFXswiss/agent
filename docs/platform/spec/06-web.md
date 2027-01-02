@@ -2088,6 +2088,7 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   A task without a pinned combination walks its owner's settings, so its picker shows a model of DFX access only with the result the hub names for such a task (`unpinned` of the model: `state`, `until` and `selectable`; `unpinnedModels`), and the reason beside the chosen model of a closed task is read from the same list.
   The form "New task" never drops a model the person chose without a word.
   The hub stores the list before it is asked for (ADR-5092, 03-api.md §4): while it has stored none for the person (`computed_at` null), a line below the select says that the list is being prepared.
+  When a later read of such a list fails, the line gives way to the failure with "Reload", which reads the list again without a further frame: the hub sends none for a list that says the same.
   Every view that reads the list - this form, the model on "Details" (§5.2b), "Task handling" (§8.6) and the default agent of a workgroup - reads it again on the live frame `org_models` of its organization (03-api.md §5) and after a reconnect of the live channel; no timer reads it ([KONZEPT E-105](../KONZEPT.md#e-105)).
   Such a later read that fails leaves the list that is shown.
   While the list is not there, no stored model is replaced: a select keeps showing the stored or preset model by its ID, and the form sends the model of the workgroup's default agent as it is, which the hub judges from the data itself.
