@@ -4642,6 +4642,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "turn_finished",
                         "answered",
                         "conversation_renewed",
+                        "renewal_watched",
                     ],
                 }
             ],

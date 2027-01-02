@@ -38,7 +38,9 @@ stores `at`, the time of the guest's record, in the session row's column of that
 one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
-`agent_hub.sessions.overflow`. The action needs `session_id` too.
+`agent_hub.sessions.overflow`. The action needs `session_id` too. `renewal_watched`, which a runner that reports new
+conversations sends with each overflow and with its `at`, sets nothing on the session row: its audit row alone is the
+proof that decision reads (`RENEWAL_WATCHED`).
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
 {workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
@@ -87,6 +89,9 @@ FACT_COLUMNS = {
 """The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`). A new
 conversation leaves the former one's overflow behind as a finished compaction does, so both share a column; the audit
 row tells them apart."""
+RENEWAL_WATCHED = "renewal_watched"
+"""The one fact without a column: this overflow came from a runner that reports a new conversation, to a hub that
+takes the report (`agent_hub.sessions.overflow`)."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {
     "partial": "workspace_partial",
@@ -168,6 +173,8 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
         return
     if body.session_id is None:
         raise HubError("request_invalid")
+    if body.detail["fact"] == RENEWAL_WATCHED:
+        return  # the audit row of the base handler is all of it
     column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
     item.connection.execute(
         # a column of the closed `FACT_COLUMNS`; an older report arriving late never replaces a newer one

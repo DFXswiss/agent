@@ -1506,10 +1506,29 @@ def test_what_is_the_programs_request_for_a_summary() -> None:
 
 def test_an_event_without_data_is_left_out_of_an_answer_during_a_shortening() -> None:
     meter = responses_usage.WindowMeter(status=200)
-    meter.feed(b'event: ping\n\ndata: {"type":"response.created"}\n\n')
+    meter.feed(b'event: ping\n\ndata: {"type":"response.completed"}\n\n')
     meter.finish()
     assert not meter.unread
-    assert meter.events == [{"type": "response.created"}]
+    assert meter.events == [{"type": "response.completed"}]
+
+
+@pytest.mark.parametrize(
+    ("status", "answer", "unread"),
+    [
+        (200, b'event: ping\n\ndata: {"type":"response.created"}\n\n', True),
+        (200, b"", True),
+        (200, b'data: {"type":"response.created"}\n\ndata: {"type":"response.incomplete"}\n\n', False),
+        (200, b'data: {"type":"response.failed"}\n\n', False),
+        (500, b'data: {"type":"response.created"}\n\n', True),
+        (500, b"", False),  # an error without a body keeps its status
+    ],
+)
+def test_a_stream_without_the_end_of_its_response_is_cut_off(*, status: int, answer: bytes, unread: bool) -> None:
+    """Review 2 of #5501: one that ended right after a whole `response.created` passed as a complete answer."""
+    meter = responses_usage.WindowMeter(status=status)
+    meter.feed(answer)
+    meter.finish()
+    assert meter.unread is unread
 
 
 def test_an_event_too_large_to_read_makes_the_answer_unread(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1547,6 +1566,7 @@ CALL = {"type": "function_call", "name": "exec_command", "arguments": "{}", "cal
         (b'data: {"item":1}\n\n', "unread"),
         (b'data: {"type":"Not A Type"}\n\n', "unread"),
         (b'data: {"type":"response.completed"}', "unread"),
+        (b'data: {"type":"response.created"}\n\n', "unread"),
     ],
 )
 def test_an_answer_that_may_call_a_tool_never_reaches_the_program_during_a_shortening(
@@ -1631,7 +1651,7 @@ def test_an_answer_too_large_or_not_to_be_written_again_is_refused_during_a_shor
     reason: str,
 ) -> None:
     monkeypatch.setattr(relay_gateway, "WINDOW_ANSWER_BYTES", limit)
-    relayed.answer = b'data: {"type":"response.created","n":' + number + b"}\n\n"
+    relayed.answer = b'data: {"type":"response.completed","n":' + number + b"}\n\n"
     status, raw = post(api_port, OPENAI, SUMMARY, SENT)
     refused_answer(shortened, status, raw, reason, capsys.readouterr().err)
 

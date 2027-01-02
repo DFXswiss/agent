@@ -706,6 +706,9 @@ class _CodexRunning:
     (``_resume_piped``)."""
     adopted: bool = False
     """It stands for the worker of the former control process (``_adopt``), not for one of this process."""
+    resting: bool = False
+    """(Under the manager's lock.) Its unit reached its lifetime between two turns and the session will rest: from then
+    on ``submit_codex`` refuses every prompt (``_finish_codex_worker``)."""
 
 
 @dataclass
@@ -1731,8 +1734,10 @@ class SessionManager:
         how = self._piped_end(session_id, running) if failed and not told else None
         with self._lock:
             session = self.context.state.session(session_id)
-            # read while what a person typed is still open and the session has its worker (`waits_resumed`)
+            # read while what a person typed is still open and the session has its worker (`waits_resumed`); one step
+            # with the refusal of every later prompt, which no turn of this worker would take (`submit_codex`)
             rests = how is not None and how.rests and session is not None and self._between_turns(session)
+            running.resting = rests
         self._refuse_typed(running)
         if running.protocol is not None:
             running.protocol.teardown()  # closes the terminal's connections too
@@ -1747,7 +1752,7 @@ class SessionManager:
                 ended = True
             session = self.context.state.session(session_id)
             if how is not None and not stopped and session is not None and session.state not in ENDED_STATES:
-                if rests:
+                if running.resting:
                     self._rest(session)
                 else:
                     self._fail(session, how.cause(session.state == "agent_starting"), how.details)
@@ -1994,7 +1999,8 @@ class SessionManager:
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
         prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
-        that is being stopped or suspended refuses it: its worker takes none any more."""
+        that is being stopped or suspended, or whose ended worker decided that it rests (``_CodexRunning.resting``),
+        refuses it: its worker takes none any more."""
         with self._lock:
             if self.agent_kind(session_id) == "claude":
                 return False
@@ -2008,6 +2014,8 @@ class SessionManager:
                 if running is None and session is not None and session_id in self._found:
                     running = self._adopt(session)  # a prompt right after a restart of the control process
             if running is None or session is None or session.state in ENDED_STATES:
+                raise SessionError("state_conflict")
+            if running.resting and not running.stop.is_set():  # a reload that stopped it goes on with its prompts
                 raise SessionError("state_conflict")
             if prompt_id in running.queued or any(prompt_id == waiting for waiting, _text in running.handed):
                 return True

@@ -38,6 +38,9 @@ Producer: the runner; consumer: the hub.
   Added 2027-01-02: `fact` `conversation_renewed` - a `session.state` record that repeats the state of a session at work or at rest and names another conversation: a person began a new one in the terminal.
   The hub stores its time like the one of `compaction_finished`, so the former conversation's overflow ends nothing.
   An older hub rejects that one item and decides as before; an older runner never sends it.
+  Added 2027-01-02: `fact` `renewal_watched` - sent with each `overflow` and with its `at`: the runner that carried this overflow reports `conversation_renewed` too.
+  The hub keeps it in the audit row only and ends a `suspended` session only for an overflow that came with it; an `idle` one it ends as before.
+  An older hub rejects that item as well, and an older runner never sends it, so after such an overflow the suspended session is left alone, also once both are newer.
   So the runner version rises by the raise file `runner_raises/PR-5501.json` of both packages (kind `rule`); the minimum runner version stays.
   Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.

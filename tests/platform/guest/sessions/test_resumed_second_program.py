@@ -1,5 +1,7 @@
-"""U-RUN-model: the journal a session of the second program really writes over a pause and a resume, read by the
-runner's handlers and its observers of a refused turn (`model.retry`) and of a subagent (`subagents.session_state`).
+"""The journal a session of the second program really writes over a pause and a resume, read by the runner's handlers
+and its observers of a refused turn (`model.retry`) and of a subagent (`subagents.session_state`). It needs both sides
+and lies with the guest's: this run imports the guest's session sources already, a run of the runner does not
+(`tests/platform/heavy-suites.json`).
 
 Review 2 of #5156: the guest reported a resumed conversation that waits for a prompt as `idle`, which is the end of a
 turn for the runner: each resume dropped the retries of a refused turn with their counts and ended a subagent's open
@@ -29,37 +31,33 @@ from agent_runner.sessions.consume import VmJournal
 from agent_runner.subagents import instructions
 from agent_runner.subagents import session_state as child_state
 from agent_runner.vm import records as vm_records
-from tests.platform.guest.conftest import (  # noqa: F401 - the guest's fixtures
-    clock,
-    context,
-    contracts_dir,
-    control,
-    crypto_lib,
-    guest_config,
-    guest_env,
-    own_group,
-    quick_server_stop,
-    short_tmp,
-)
-from tests.platform.guest.sessions.conftest import (  # noqa: F401 - the guest's fixtures
-    SESSION,
-    fake_system,
-    manager,
-    session_paths,
-    terminal_sockets,
-    tmux_runner,
-)
+from tests.platform.guest.sessions.conftest import SESSION
 from tests.platform.guest.sessions.test_codex_lifecycle import state_of, wait_for
 from tests.platform.guest.sessions.test_codex_session_kinds import (
     relay_upstream,  # noqa: F401 - the same stand-ins as in the guest's suite
     rollouts_of_this_user,  # noqa: F401
 )
 from tests.platform.guest.sessions.test_piped_suspend import SteeredLauncher, ends, launched, prompted, resumed
-
-from ..sessions.kit import session_id
-from .fallback_kit import T0, FKit, fallback_kit, listed, on_platform, state
-from .kit import ALICE, model_env
-from .test_retry import FIRST, at, child_of, row, started
+from tests.platform.runner.conftest import (  # noqa: F401 - the runner's fixtures, for this file only
+    _archive_workers,
+    _cluster_programs,
+    _elected_at_an_older_hub,
+    _host_memory_unmeasured,
+    _no_core_list_read,
+    _no_terminal_left_attached,
+    _no_wait_for_the_next_order,
+    _records_switch_off,
+    _task_keys,
+    audit_rows_the_hub_stores,
+    migrated_dsn,
+    runner_pg_admin,
+    runner_template,
+)
+from tests.platform.runner.model.conftest import store_dsn  # noqa: F401
+from tests.platform.runner.model.fallback_kit import T0, FKit, fallback_kit, listed, on_platform, state
+from tests.platform.runner.model.kit import ALICE, model_env
+from tests.platform.runner.model.test_retry import FIRST, at, child_of, row, started
+from tests.platform.runner.sessions.kit import session_id
 
 ASKED = "01a1ee56-5e00-7001-8f1b-340691d99f31"
 """The prompt whose turn the provider refuses; for the child the operation that instructs it."""
@@ -89,10 +87,7 @@ class Second:
 
 
 @pytest.fixture
-def second(
-    manager: sessions.SessionManager,  # noqa: F811
-    context: ControlContext,  # noqa: F811
-) -> Second:
+def second(manager: sessions.SessionManager, context: ControlContext) -> Second:
     """An idle session after its first turn, which the runner has read."""
     found = Second(manager, context, launched(manager, context))
     found.unread()
@@ -129,7 +124,10 @@ async def facts(found: FKit) -> list[str]:
     return [item["detail"]["fact"] for item in audits if item["action"] == "session.context_fact"]
 
 
-def test_a_pause_between_two_refusals_keeps_the_retry_and_its_count(store_dsn: str, second: Second) -> None:
+def test_a_pause_between_two_refusals_keeps_the_retry_and_its_count(
+    store_dsn: str,  # noqa: F811
+    second: Second,
+) -> None:
     """The first hand-over after a resume fails: the row stays due and the continuation follows once the agent is ready.
     Every further refusal counts on, so the bound of the retries is reached however often the session is paused."""
 
@@ -171,7 +169,10 @@ def test_a_pause_between_two_refusals_keeps_the_retry_and_its_count(store_dsn: s
     run(store_dsn, body)
 
 
-def test_a_resume_leaves_the_instruction_of_a_subagent_open(store_dsn: str, second: Second) -> None:
+def test_a_resume_leaves_the_instruction_of_a_subagent_open(
+    store_dsn: str,  # noqa: F811
+    second: Second,
+) -> None:
     async def ended(found: FKit) -> datetime | None:
         async with found.env.pool.connection() as conn:
             instruction = await instructions.get(conn, ASKED)

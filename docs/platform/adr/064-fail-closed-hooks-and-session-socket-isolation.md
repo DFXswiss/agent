@@ -136,6 +136,9 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
 - Since 2027-01-02 the hub's rule below holds for a `suspended` session too, of either agent program.
   A session may be paused 300 s after its turn while others wait for room (`agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`), before the 600 s below have passed, and would otherwise never be ended.
   A session paused for a reason (credit, budget, model quota, model switch) stays apart, because its device continues it.
+  A suspended session is ended only where the hub can know that a new conversation would have been reported to it: its runner sends `renewal_watched` with each overflow and with the same `at`, and the hub looks for the audit row of the newest overflow's time.
+  An older runner sends no such fact and an older hub stores none, so a session suspended after such an overflow is left alone as before, also once the device and the hub are newer.
+  That holds while neither goes back to an older version between the overflow and the new conversation.
 - The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle` (or rests `suspended`), had an overflow and whose
   newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
   client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new

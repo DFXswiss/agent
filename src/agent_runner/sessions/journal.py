@@ -60,6 +60,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
+  With each overflow goes a second item of the same time, `renewal_watched`: this runner also reports a new
+  conversation. The hub ends a suspended session only for an overflow that came with it, because after one of an older
+  runner it cannot know whether the person has begun a new conversation since.
 - The moved-target check (ADR-497, ADR-1316 P9b decision D-5): a `session.state idle` of a main session's normal turn
   end that names `moved_target` - the version of the hub's rule the final text matched in the guest - also becomes the
   outbox audit `session.target_moved {rule, at}` (`target_moved`); the runner only carries it, never the text, and
@@ -119,6 +122,8 @@ TURN_FINISHED = "turn_finished"
 ANSWERED = "answered"
 """The fact of a `usage` record with `context_answered` (`agent_runner.model.usage`)."""
 RENEWED = "conversation_renewed"
+RENEWAL_WATCHED = "renewal_watched"
+"""Goes with every `OVERFLOW`: the runner that carried it reports `RENEWED` too (module docstring)."""
 RENEWABLE = ("idle", "working")
 """The states of a session, as the runner knows it, whose person can begin a new conversation (`renewed`)."""
 REPEATED = ("prompt_delivering", "working", "idle")
@@ -602,6 +607,7 @@ async def guest_error(journal: Any, conn: AsyncConnection[Any], record: JournalR
     await session_event(conn, journal.env.outbox, session, kind="session.error", body=body, ts=_ts(record, journal))
     if code == "context_overflow":
         await context_fact(journal, conn, session, OVERFLOW, record)
+        await context_fact(journal, conn, session, RENEWAL_WATCHED, record)
     if code == "credential_missing":
         gateways.credential_missing(journal.env, session)
 

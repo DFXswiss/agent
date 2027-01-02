@@ -11,6 +11,7 @@ import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from agent_hub.contexts import outbox as handlers
 from agent_hub.crypto.encoding import format_time
@@ -37,9 +38,10 @@ def stored(checkpoints: Checkpoints, session: str) -> dict[str, Any]:
 def test_every_fact_of_the_contract_has_its_column() -> None:
     """Each fact the runner may carry (`contracts/audit/session.context_fact.json`, among them `answered`) is stored in
     a column `agent_hub.sessions.overflow` reads, of its own but for a new conversation: it leaves the overflow behind
-    as a finished compaction does."""
+    as a finished compaction does. Only the mark of an overflow's runner has none (`RENEWAL_WATCHED`)."""
     schema = json.loads((Path(__file__).parents[4] / "contracts/audit/session.context_fact.json").read_text("utf-8"))
-    assert set(handlers.FACT_COLUMNS) == set(schema["properties"]["fact"]["enum"])
+    assert {*handlers.FACT_COLUMNS, handlers.RENEWAL_WATCHED} == set(schema["properties"]["fact"]["enum"])
+    assert handlers.RENEWAL_WATCHED not in handlers.FACT_COLUMNS
     assert handlers.FACT_COLUMNS["answered"] == "answered_at"
     assert len(set(handlers.FACT_COLUMNS.values())) == len(handlers.FACT_COLUMNS) - 1
     assert handlers.FACT_COLUMNS["conversation_renewed"] == handlers.FACT_COLUMNS["compaction_finished"]
@@ -81,6 +83,32 @@ def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Chec
     # a report of an older time that arrives late never replaces the newer one
     outbox.statuses(fact(checkpoints, len(handlers.FACT_COLUMNS) + 1, session, "overflow", FIRST))
     assert stored(checkpoints, session)["overflow_at"] == LATER
+
+
+def test_the_mark_of_an_overflow_proves_it_by_its_audit_row_alone(checkpoints: Checkpoints) -> None:
+    """`renewal_watched` changes no column and no grace; its stored row proves exactly the overflow of its time. An
+    overflow without one - of an older runner, or after an older hub rejected the mark - stays unproven, and so does a
+    newer overflow after a proven one."""
+    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
+    _task, session = outbox.session()
+
+    def proven() -> bool:
+        with desk.hub.pool.connection() as connection:
+            return overflow._watched(connection, [UUID(session)]) == {UUID(session)}
+
+    assert [status for _seq, status, _error in outbox.statuses(fact(checkpoints, 1, session, "overflow", FIRST))] == [
+        "ok"
+    ]
+    before = stored(checkpoints, session)
+    assert not proven()
+    desk.hub.clock.advance(1)
+    assert outbox.statuses(fact(checkpoints, 2, session, handlers.RENEWAL_WATCHED, FIRST)) == [(2, "ok", None)]
+    assert stored(checkpoints, session) == before
+    assert proven()
+    outbox.statuses(fact(checkpoints, 3, session, "overflow", LATER))
+    assert not proven()
+    outbox.statuses(fact(checkpoints, 4, session, handlers.RENEWAL_WATCHED, LATER))
+    assert proven()
 
 
 def test_one_push_keeps_the_guests_order(checkpoints: Checkpoints) -> None:

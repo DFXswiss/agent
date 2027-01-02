@@ -257,6 +257,49 @@ def test_a_text_typed_in_the_terminal_is_a_prompt_on_its_way(
     assert (last["state"], last["reason"], answers) == ("failed", "agent_exited", [None])
 
 
+@pytest.mark.parametrize("state", ["idle", "prompt_delivering"])
+@pytest.mark.parametrize("reloaded", [False, True])
+def test_a_prompt_that_comes_while_a_resting_worker_is_taken_down_is_refused(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, state: str, reloaded: bool
+) -> None:
+    """Review 2 of #5501: the worker had decided to rest and let go of the lock for the teardown, a registered prompt
+    was answered as taken, and the session was suspended with nobody to run it. It is refused as for a session being
+    suspended, so the runner hands it over after the resume. A reload that stopped the worker still gets it on."""
+    worker = idle_worker(manager, context)
+    worker.start = replace(worker.start, resume=THREAD)
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state=state, claude_session_id=THREAD))
+    manager._write_meta(SESSION, {**manager._meta(SESSION), "rest_at_limit": True})
+    fake_system.ends[unit.UNIT_PREFIX + SESSION] = {"runtime_limit": True}
+    worker.started = manager.monotonic() - LIMITS["runtime_max_sec"]
+    torn_down, prompted_then = threading.Event(), threading.Event()
+
+    def teardown() -> None:
+        torn_down.set()
+        assert prompted_then.wait(5)
+
+    protocol: Any = SimpleNamespace(teardown=teardown)
+    worker.protocol = protocol
+    ending = threading.Thread(target=manager._finish_codex_worker, args=(SESSION, worker, True))
+    ending.start()
+    try:
+        assert torn_down.wait(5)
+        if reloaded:
+            worker.stop.set()
+            prompted(manager, context, FOLLOW_UP, "Go on.")
+        else:
+            PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Go on.", None)
+            with pytest.raises(sessions.SessionError, match="state_conflict"):
+                manager.submit_codex(SESSION, FOLLOW_UP, "Go on.")
+    finally:
+        prompted_then.set()
+        ending.join(5)
+    assert not ending.is_alive()
+    assert state_of(context) == (state if reloaded else "suspended")
+    assert worker.prompts.qsize() == (1 if reloaded else 0)
+
+
 def test_a_pause_interrupts_and_suspends_and_the_waiting_prompt_runs_once_after_the_resume(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:

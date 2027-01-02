@@ -767,7 +767,7 @@ def test_the_facts_of_the_second_programs_conversation_reach_the_hub_as_the_firs
         assert reader.skipped == 0, found.lines
         facts = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
         named = [fact["detail"]["fact"] for fact in facts]
-        assert named == ["overflow", "turn_failed", "compaction_started", "compaction_finished"]
+        assert named == ["overflow", "renewal_watched", "turn_failed", "compaction_started", "compaction_finished"]
 
     run(rig, body)
 
@@ -795,10 +795,12 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
         facts = [item["detail"] for item in audits if item["action"] == "session.context_fact"]
         assert [found["fact"] for found in facts] == [
             "overflow",
+            "renewal_watched",
             "turn_failed",
             "compaction_started",
             "compaction_finished",
         ]
+        assert facts[0]["at"] == facts[1]["at"]  # by it the hub knows which overflow the second one vouches for
         times = {record.ts for record in found.guest.records}
         assert {found["at"] for found in facts} <= times  # the guest's record time: the hub orders the facts by it
         assert {(item["session_id"], item["target_id"], item["result"]) for item in audits} == {(sid, sid, "ok")}
@@ -837,7 +839,7 @@ def test_a_new_conversation_after_an_overflow_is_a_fact_without_a_further_turn(
         found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
         found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", claude_session_id=CLAUDE_ID))
         found.guest.emit(sid, "session.state", state(repeated, claude_session_id=CLAUDE_ID))
-        before = ["overflow", "turn_failed"]
+        before = ["overflow", "renewal_watched", "turn_failed"]
         assert await facts() == before
         found.guest.emit(sid, "session.state", state(repeated, claude_session_id=OTHER_CLAUDE_ID))
         assert await facts() == [*before, "conversation_renewed"]

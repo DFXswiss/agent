@@ -206,7 +206,8 @@ def calls_a_tool(body: Mapping[str, Any]) -> bool:
 class WindowMeter(ResponsesMeter):
     """Reads the answer to a request forwarded outside a confirmed turn (``relay_gateway._window_answer``): every event
     or the JSON object is kept as parsed, for the program gets nothing but these, and checked for a tool call. What
-    cannot be read, or may be cut off, is ``unread``, by the rules of the first program's (``gateway.UsageMeter``)."""
+    cannot be read, or may be cut off, is ``unread``, by the rules of the first program's (``gateway.UsageMeter``); so
+    is a stream without an event that ends the response (``END_EVENTS``), also when its last event is whole."""
 
     def __init__(self, *, status: int) -> None:
         super().__init__(status=status)
@@ -233,5 +234,7 @@ class WindowMeter(ResponsesMeter):
             self.tool_call = self.tool_call or calls_a_tool(self.answer)
             self.unread = self.unread or not self.answer or self._reader.marked or self._reader.unread
         else:
-            self.unread = self.unread or self._reader.unfinished
+            ended = any(event["type"] in END_EVENTS for event in self.events)
+            bare_error = self.status >= 400 and not self.events  # an error answer without a body keeps its status
+            self.unread = self.unread or self._reader.unfinished or not (ended or bare_error)
         super().finish()

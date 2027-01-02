@@ -15,7 +15,12 @@ restart of the guest's API process) - and the hub's receive time of the newest o
 - is `idle`, or `suspended` only because it rests, on an online device and not marked interrupted. While sessions wait
   for room a device pauses a resting session after `agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`, before the grace
   below has passed. One paused for a reason of its own (a credit, budget, model-quota or model-switch pause, not in
-  `recovery.REST_PAUSES`) is left: its device continues it,
+  `recovery.REST_PAUSES`) is left: its device continues it. A suspended one is ended only when its newest overflow came
+  with the fact `renewal_watched` of the same time (`_WATCHED_SQL`, read from the audit rows): then its runner reports
+  a new conversation the person begins, and this hub takes the report. Without it - an overflow of an older runner,
+  also when the device was upgraded since, or one an older hub received - the person may have left that conversation
+  unnoticed, and the session could be resumed: it is left alone. The proof holds as long as neither the hub nor the
+  runner goes back to an older version between the overflow and the new conversation,
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
@@ -54,11 +59,12 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.contexts.outbox import CONTEXT_FACT, RENEWAL_WATCHED
 from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load
 from agent_hub.sessions import prompts, recovery
-from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, WORKING
+from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, SUSPENDED, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
@@ -90,11 +96,18 @@ DUE_SQL = (
 """SQL over `hub.session s`: the session's conversation stays too long (module docstring); the parameter is
 `now - GRACE_SECONDS`."""
 _CANDIDATES = (
-    f"SELECT s.id, s.task_id FROM hub.session s WHERE {DUE_SQL} AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
+    f"SELECT s.id, s.task_id, s.state FROM hub.session s WHERE {DUE_SQL} AND s.device_id IS NOT NULL"
+    f" AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
     " AND p.last_heartbeat_at > %s)"
     " ORDER BY s.created_at, s.id"
 )
+_WATCHED_SQL = (
+    "SELECT s.id FROM hub.session s WHERE s.id = ANY(%s) AND EXISTS (SELECT 1 FROM hub.audit a"
+    f" WHERE a.session_id = s.id AND a.action = '{CONTEXT_FACT}' AND a.detail ->> 'fact' = '{RENEWAL_WATCHED}'"
+    " AND a.detail ->> 'at' = to_char(s.overflow_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))"
+)
+"""Of the given sessions those whose newest overflow came with `renewal_watched` (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -107,10 +120,18 @@ class Overflowed:
     state: str
 
 
+def _watched(connection: Connection, session_ids: list[UUID]) -> set[UUID]:
+    """`_WATCHED_SQL` of the sessions."""
+    if not session_ids:
+        return set()
+    return {found for (found,) in connection.execute(_WATCHED_SQL, (session_ids,)).fetchall()}
+
+
 def _locked(
     connection: Connection, task_id: UUID, session_id: UUID, now: datetime
 ) -> tuple[TaskRow, Overflowed] | None:
-    """The task and the session, both locked `SKIP LOCKED`, when the session is still due; None otherwise."""
+    """The task and the session, both locked `SKIP LOCKED`, when the session is still due, a suspended one only with
+    the proof of `_watched`; None otherwise."""
     task = connection.execute(
         "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
         " FOR NO KEY UPDATE SKIP LOCKED",
@@ -125,7 +146,10 @@ def _locked(
     ).fetchone()
     if found is None:
         return None
-    return TaskRow(*task), Overflowed(*cast(tuple[UUID, UUID, int, str], found))
+    session = Overflowed(*cast(tuple[UUID, UUID, int, str], found))
+    if session.state == SUSPENDED and not _watched(connection, [session.id]):
+        return None
+    return TaskRow(*task), session
 
 
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
@@ -171,8 +195,12 @@ def run(context: Any) -> int:
                 load.online_after(now, context.config.device_online_seconds),
             ),
         ).fetchall()
+        # asked here too, so a session that is left alone takes no audit lock in every pass
+        watched = _watched(connection, [session_id for session_id, _task, state in found if state == SUSPENDED])
     ended = 0
-    for session_id, task_id in found:
+    for session_id, task_id, state in found:
+        if state == SUSPENDED and session_id not in watched:
+            continue
         effects = Effects()
         with transaction(context.pool) as connection:
             ended += handle(connection, task_id, session_id, context.clock(), effects)

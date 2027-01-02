@@ -14,6 +14,9 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.contexts.outbox import CONTEXT_FACT, RENEWAL_WATCHED
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.sessions import overflow, recovery
@@ -38,6 +41,27 @@ def facts(desk: Desk, session: str, **times: datetime | None) -> None:
     for column, value in times.items():
         desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", value, session)
     desk.execute("UPDATE hub.session SET context_fact_received_at = %s WHERE id = %s", desk.hub.clock(), session)
+
+
+def watched(desk: Desk, session: str, at: datetime) -> None:
+    """The stored audit row of `renewal_watched`, which a runner that reports new conversations sends with the overflow
+    of that time (`agent_hub.contexts.outbox`)."""
+    ((org, wg, task),) = desk.rows("SELECT org_id, wg_id, task_id FROM hub.session WHERE id = %s", session)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        append_audit(
+            connection,
+            AuditRow(
+                at=desk.hub.clock(),
+                actor_kind="device",
+                action=CONTEXT_FACT,
+                result="ok",
+                org_id=org,
+                wg_id=wg,
+                task_id=task,
+                session_id=UUID(session),
+                detail={"fact": RENEWAL_WATCHED, "at": format_time(at)},
+            ),
+        )
 
 
 def too_long(desk: Desk) -> tuple[str, str, datetime]:
@@ -123,6 +147,7 @@ def test_a_session_paused_for_room_within_the_grace_is_still_ended(
     `PRESSURE_IDLE_SECONDS`, half of the grace. The hub ends it all the same once the grace passed and starts the next
     attempt, of either agent program; one paused for a reason of its own is its device's to continue."""
     task, first, at = too_long(desk)
+    watched(desk, first, at)
     if program is not None:
         desk.execute(
             "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
@@ -151,8 +176,38 @@ def test_a_session_paused_for_room_within_the_grace_is_still_ended(
     assert reconciled(published) == [desk.session(first)["device_id"]]
 
 
+@pytest.mark.parametrize("case", ["old_runner", "runner_upgraded_later", "hub_deployed_later", "older_overflow"])
+def test_a_suspended_session_is_left_where_a_new_conversation_could_have_stayed_unknown(desk: Desk, case: str) -> None:
+    """Review 2 of #5501: the person leaves the too-long conversation, nobody tells the hub, and the session - which
+    could be resumed - was ended for it. An older runner never reports a new conversation, an older hub rejected the
+    report with the mark of the overflow, and neither a later upgrade of the device nor a later deploy of the hub makes
+    the lost one known. The mark of an older overflow proves nothing about a newer one."""
+    task, first, at = too_long(desk)
+    if case == "older_overflow":
+        watched(desk, first, at - timedelta(seconds=30))
+    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
+    desk.walk(first, "suspended", device=placed(desk, first))
+    if case == "runner_upgraded_later":
+        desk.execute("UPDATE hub.device SET runner_version = '999999' WHERE id = %s", desk.session(first)["device_id"])
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    if case == "hub_deployed_later":  # the facts this hub gets from now on carry the mark, of their own times
+        watched(desk, first, desk.hub.clock())
+    assert run(desk) == 0
+    assert [row[1:3] for row in mains(desk, task)] == [("suspended", None)]
+    with desk.hub.pool.connection() as connection:  # and once more under the lock
+        assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    facts(desk, first, overflow_at=at + timedelta(seconds=1))
+    watched(desk, first, at + timedelta(seconds=1))  # an overflow the hub would have learnt the end of
+    desk.hub.clock.advance(GRACE)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "context_overflow")
+
+
 def test_a_paused_session_whose_conversation_fits_again_is_left(desk: Desk) -> None:
     _task, first, at = too_long(desk)
+    watched(desk, first, at)
     facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
     desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
     desk.walk(first, "suspended", device=placed(desk, first))
