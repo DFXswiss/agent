@@ -43,6 +43,9 @@ describe('targets', () => {
 
   it('accept only well-formed person rows', () => {
     expect(isPersonRow(person(OWNER))).toBe(true);
+    // the counts a newer hub names
+    expect(isPersonRow({ ...person(OWNER), pending: 0, unknown: 2 })).toBe(true);
+    expect(isPersonRow({ ...person(OWNER), unknown: -1 })).toBe(false);
     expect(isPersonRow(null)).toBe(false);
     expect(isPersonRow({ ...person(OWNER), owner_id: '' })).toBe(false);
     expect(isPersonRow({ ...person(OWNER), owner_id: 7 })).toBe(false);

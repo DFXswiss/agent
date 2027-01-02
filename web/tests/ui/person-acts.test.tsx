@@ -12,6 +12,7 @@ import { ACT_FAILURES, nameAccount, PROOF_MS } from '../../src/core/personacts/a
 import { frames } from '../../src/core/store/slices/repos';
 import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
+import { FollowUps } from '../../src/ui/shell/FollowUps';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   ACT_ID,
@@ -386,6 +387,11 @@ describe('the section', () => {
     await waitFor(() =>
       expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
     );
+  });
+
+  it('leaves no place for failed steps while none failed', async () => {
+    mount(await taskWorld(), [{ path: '/', element: <FollowUps /> }], '/');
+    expect(screen.queryByTestId('shell.followups')).toBeNull();
   });
 
   it('keeps the acts it shows when the hub does not take the name of the account', async () => {

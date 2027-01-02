@@ -475,6 +475,8 @@ def test_the_tests_of_develops_history_run_where_it_is_fetched() -> None:
     """Only the guards fetch develop's history, so the tests that read it run with them and in no other job."""
     dealt = pieces(TOOL.listed()["platform"])
     assert {TOOL.file_of(test) for test in dealt[TOOL.GUARDS]} == set(TOOL.HISTORY_TESTS)
+    readers = {name for name in TOOL.HISTORY_TESTS if '"origin/develop"' in (ROOT / name).read_text("utf-8")}
+    assert "tests/platform/test_ci_workflows.py" in readers
 
 
 def test_the_two_jobs_of_the_consistency_tests_take_about_the_same_time() -> None:

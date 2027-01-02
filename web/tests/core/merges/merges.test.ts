@@ -261,6 +261,13 @@ describe('the tree of the merge conditions', () => {
     await expect(loadConditions(context(client), WG, 'DFXswiss/agent', 42)).rejects.toThrow();
   });
 
+  it('takes an entry of a hub that names no refresh as one that is not read again', () => {
+    const [first, ...rest] = metPoints() as [RawEntry, ...RawEntry[]];
+    const { refreshing: _, ...older } = first;
+    const found = treeOf(treeAnswer([older as RawEntry, ...rest]), 'DFXswiss/agent', 42)!;
+    expect(found.points[0]!.refreshing).toBe(false);
+  });
+
   it('refuses an answer of another pull request or out of form', () => {
     const [first, ...rest] = metPoints() as [RawEntry, ...RawEntry[]];
     const withFirst = (changes: Record<string, unknown>) => treeAnswer([{ ...first, ...changes } as RawEntry, ...rest]);
