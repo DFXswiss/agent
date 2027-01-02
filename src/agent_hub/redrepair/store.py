@@ -131,12 +131,13 @@ _ORDER: LiteralString = (
 
 @dataclass(frozen=True)
 class Step:
-    """What a pass did with a cause: the state it wrote, `left` or `busy`, the device to tell of a notice, and the
-    organization whose page shows it."""
+    """What a pass did with a cause: the state it wrote, `left` or `busy`, the device to tell of a notice, the
+    organization whose page shows it, and the task whose session the repair now names as waiting for its start."""
 
     kind: str
     device: UUID | None = None
     org: UUID | None = None
+    waits: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -415,7 +416,8 @@ def _wait_named(turn: _Turn, held: Repair, order: Attempt) -> Step:
     waits = orders.starting(turn.connection, order, turn.now)
     if waits == (held.reason == orders.WAITS_FOR_START):
         return Step(LEFT)
-    return _state(turn, ORDERED, orders.WAITS_FOR_START if waits else turn.case.reason, since=held.since)
+    step = _state(turn, ORDERED, orders.WAITS_FOR_START if waits else turn.case.reason, since=held.since)
+    return replace(step, waits=order.task_id) if waits else step
 
 
 def _develop_green(turn: _Turn) -> bool:
