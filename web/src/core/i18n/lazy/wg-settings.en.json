@@ -87,7 +87,7 @@
   "auto-merge.account.other": "A company account that is not offered for this workgroup",
   "auto-merge.account.hint": "A company account of the organization, so that the author, the reviewers and the merger stay apart.",
   "hub-leads.title": "Hub leads pull requests",
-  "hub-leads.intro": "On: the hub switches the working mode “Coordinator” on for the task of every open pull request of this workgroup and leads it to the merge. Off: the hub switches the mode on for no task; where it is already on, it stays on until a person switches it off. A person can always switch the mode off for a single task. It is off until an admin switches it on.",
+  "hub-leads.intro": "On: the hub switches the working mode “Coordinator” on for the task of every open pull request of this workgroup and leads it to the merge. Off: the hub switches the mode on for no task and off again where it switched it on itself; those sessions then lead their pull requests themselves. Where a person chose the mode, it stays on. A person can always switch the mode off for a single task. It is off until an admin switches it on.",
   "hub-leads.loading": "Loading the setting…",
   "hub-leads.on": "On since {since}: the hub leads the open pull requests of this workgroup.",
   "hub-leads.on-untimed": "On: the hub leads the open pull requests of this workgroup.",

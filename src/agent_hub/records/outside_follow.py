@@ -9,15 +9,16 @@ changed holds after their commit (`agent_hub.records.outside_hold`). A setting t
 `settle`, so that it stays within its maximum response time.
 
 What else changes it, or ends the hold `held:opt_out` (`agent_hub.merging.requests.RELEASE`) or `held:not_admin`
-(`ADMIT`) - a name of a link, a mark, a task that worked on the pull request, a merged or removed link, a person who
-became an admin - is written by `settle` right after: each of these writers wakes the job `outside_hold.FOLLOW_JOB`
-after its commit (`outside_hold.wake`), and so do every setting and every change of the admins, whether or not they
-moved a hold themselves. So the open page shows it within a second (KONZEPT E-105) and no request waits for it. `settle`
-goes on until nothing is left, one transaction of at most `FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the
-other, so what a setting or a role left beyond these follows at once as well.
+(`ADMIT`) - a name of a link, a mark, a task that worked on the pull request, a merged or removed link, a watch row or
+a title that ties a link to another pull request, a person who became an admin - is written by `settle` right after:
+each of these writers wakes the job `outside_hold.FOLLOW_JOB` after its commit (`outside_hold.wake`), and so do every
+setting and every change of the admins, whether or not they moved a hold themselves. So the open page shows it within a
+second (KONZEPT E-105) and no request waits for it. `settle` goes on until nothing is left, one transaction of at most
+`FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the other, so what a setting or a role left beyond these follows
+at once as well.
 
-No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` says whether such a row is left
-(`LEFT`), and the job looks again until it is free (`agent_hub.records.outside_merge.follow`). Its timed pass is only
+No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` names such rows (`LEFT`), and the
+job looks again until they are free (`agent_hub.records.outside_merge.follow`). Its timed pass is only
 the safety net for a wake a stopped hub lost, and what it corrects is logged as a defect of the event path.
 
 The module stands apart from `outside_hold`, which the merging area's own modules import: it takes the `off` of a link
@@ -26,6 +27,8 @@ from `agent_hub.merging.requests`, and both writers above load it when they run.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
@@ -69,18 +72,20 @@ UNJUDGED: LiteralString = (
 `pull_record_pull_unjudged`); such a hold shows a person until `outside_merge.judge_again` has judged it."""
 LEFT: LiteralString = (
     requests.OFFS
-    + " SELECT EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " SELECT p.id FROM hub.pull_record_pull p WHERE "
     + requests.RELEASED
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + _ADMITTED
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + _OTHER
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + UNJUDGED
-    + ")"
 )
-"""Whether a row still has to follow: one another transaction held while the statements above passed over it, or one
-changed since. The same conditions in the same ranges, without a lock."""
+"""The rows that still have to follow: those another transaction held while the statements above passed over them, and
+those changed since. The same conditions in the same ranges, without a lock."""
+NO_JIT: LiteralString = "SET LOCAL jit = off"
+"""Before `LEFT`, for its transaction alone: a statement that names every row counts as so dear that PostgreSQL compiles
+it, which took 255 of 282 ms with one unnamed link `off` for more than 1,000 rows (#5711)."""
 
 
 class Settled(NamedTuple):
@@ -88,10 +93,21 @@ class Settled(NamedTuple):
 
     ended: list[UUID]
     """The rows whose hold it ended."""
-    followed: list[UUID]
-    """The rows whose `by_person` it wrote again."""
-    left: bool
-    """Whether a row still has to follow (`LEFT`)."""
+    left: frozenset[UUID]
+    """The rows that still have to follow (`LEFT`)."""
+
+
+Written = Callable[[Iterable[UUID]], None]
+"""Names the rows a transaction has written, called in it right before its commit."""
+Change = Callable[[], AbstractContextManager[Written]]
+"""Opens around a transaction of its own and gives its `Written`; an error that leaves it says that nothing of it was
+kept."""
+
+
+@contextmanager
+def unnamed() -> Iterator[Written]:
+    """The `Change` of a caller that does not ask which rows were written."""
+    yield lambda _rows: None
 
 
 def follow(connection: Any, org: UUID | None) -> list[UUID]:
@@ -100,22 +116,28 @@ def follow(connection: Any, org: UUID | None) -> list[UUID]:
     return [row[0] for row in connection.execute(FOLLOW, {"org": org}).fetchall()]
 
 
-def settle(pool: Any, org: UUID) -> Settled:
+def still(pool: Any, org: UUID) -> frozenset[UUID]:
+    """The rows of `org` that still have to follow (`LEFT`), read in a transaction of its own."""
+    with transaction(pool) as connection:
+        connection.execute(NO_JIT)
+        return frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
+
+
+def settle(pool: Any, org: UUID, change: Change = unnamed) -> Settled:
     """End the holds of `org` whose reason is gone and let who can merge the others follow, each transaction announced
-    after its commit, until one leaves nothing beyond its limits."""
+    after its commit, until one leaves nothing beyond its limits. Each names its rows to `change`, a row whose hold
+    ended and whose `by_person` was written again in the same one once."""
     ended: list[UUID] = []
-    followed: list[UUID] = []
     while True:
-        with outside_hold.announced(pool, follow=False) as connection:
+        with change() as written, outside_hold.announced(pool, follow=False) as connection:
             released = [
                 [row[0] for row in connection.execute(statement, {"org": org}).fetchall()]
                 for statement in (requests.RELEASE, ADMIT)
             ]
             other = follow(connection, org)
-        ended += [row for rows in released for row in rows]
-        followed += other
+            over = [row for rows in released for row in rows]
+            written(dict.fromkeys([*over, *other]))
+        ended += over
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break
-    with transaction(pool) as connection:
-        [(left,)] = connection.execute(LEFT, {"org": org}).fetchall()
-    return Settled(ended, followed, bool(left))
+    return Settled(ended, still(pool, org))

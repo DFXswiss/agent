@@ -1301,7 +1301,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
   - State: done
 - Action: pr-rules-release
-  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the own merge there of such an admin, which needs the right to merge on GitHub, is the release by that act)
   - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
@@ -1968,6 +1968,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end`
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
+  - Actions: home-overview
+- Route: `GET /v1/me/attention/organizations`
   - Actions: home-overview
 - Route: `GET /v1/me/open-steps`
   - Actions: open-steps
@@ -2841,6 +2843,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:step_invalid
   - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
+  - Kind: built
+- Step: next:item_length
+  - Way without a person: `vault rotate --id --merge` with a shorter value for that field on stdin (1 to 4096 UTF-16 units, sealed with the item's address at most 24,576 bytes), or the step again with another field of the item
   - Kind: built
 - Step: next:not_offered
   - Way without a person: `session show --session`, then the command again

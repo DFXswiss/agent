@@ -14,7 +14,8 @@ the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`li
 coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
 hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
 starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head) and the
-newest start of that head (`live.STARTS`),
+newest start of that head (`live.STARTS`), the second starts of lost light runs (`live.RESTARTED`, `RUN` of one head,
+last of all and beside `HISTORY` more intents with their runs and `FEED` more changes),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`) and what orders the reads of a branch (`_branch_order`), the view the
@@ -45,6 +46,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
+from agent_hub.prflow.plan import LIMITED_TRIES, TIME_LIMIT
 from agent_hub.pulls import handoff as pulls_handoff
 from agent_hub.pulls import moves as pulls_moves
 from agent_hub.pulls import store as pulls_store
@@ -66,7 +68,15 @@ CHANGES = 2_000
 TASKS = 5_000
 CLOSED = 2_000
 DRIVERS = 20
+HISTORY = 400_000
+"""More intents beside those of `_seed` for `live.RESTARTED`, about 500,000 in all: some 85 for each of the about 5,800
+numbers DFXswiss/agent had given by 2027-01-02. The row count of production itself was not read."""
+FEED = 1_000_000
+"""More changes of the pull requests beside those of `_seed`, as many as `test_parity_timing.py` seeds (`CHANGED`)."""
+REOPENED = 20
 PLANNED = {
+    "HISTORY": 5_000,
+    "FEED": 10_000,
     "PULLS": 300,
     "OLD": 10_000,
     "RUN": 400,
@@ -337,6 +347,66 @@ def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[A
     _each_call("read_done of unclear attempts", lambda: store.read_done(writer, pull, now, live=True))
 
 
+def _second_starts(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    now: datetime,
+    migrated_db: HubDatabase,
+) -> None:
+    """The second starts of lost light runs of a head (`live.RESTARTED`), `RUN` of them, each claimed and done, more
+    than a head ever gets (`plan.RESTARTS`), in the open cycle after `REOPENED` reopenings. The three tables it reads
+    hold a whole history then: `HISTORY` more intents, each with its claim and its outcome, and `FEED` more changes of
+    the pull requests. The last step of the test, so no other statement is measured beside these rows."""
+    number = PULLS // 5
+    head, at = f"{number:040x}", now - timedelta(minutes=5)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, 1 + n %% %s, lpad(to_hex(1 + n %% %s), 40, '0'), 'ci_recover',"
+        " encode(sha256(('y' || n)::bytea), 'hex'), 'live', '{\"cycle\": \"0\", \"records\": \"true\"}', %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, PULLS, now - timedelta(days=3), HISTORY),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('y' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, now - timedelta(days=3), HISTORY),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, 1 + n %% %s, %s::timestamptz - n * interval '1 second',"
+        " CASE WHEN n %% 20 = 0 THEN 'draft' ELSE 'ci' END, 'false', 'true', 'read'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, now - timedelta(days=1), FEED),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s::timestamptz - n * interval '1 minute', 'reopened', 'open',"
+        " 'reconcile' FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, number, now - timedelta(hours=1), REOPENED),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, 'ci_recover', encode(sha256(('z' || n)::bytea), 'hex'), 'live',"
+        " jsonb_build_object('cycle', %s::text, 'records', 'true', 'reason', 'time_limit'), %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, number, head, str(REOPENED), at, RUN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('z' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, at, RUN),
+    )
+    quiet(migrated_db, "hub.core_pull_intent", "hub.core_pull_intent_run", "hub.core_pull_change")
+    assert live.restarted(writer, repo, number, head) == (at, RUN)
+    place = {"repo": repo, "number": number, "head": head, "reason": TIME_LIMIT, "tries": LIMITED_TRIES}
+    plan = writer.execute("EXPLAIN " + live.RESTARTED, place).fetchall()
+    _enters(plan, "core_pull_intent_pull", "(repo_id = ", "(number = ", "(head_sha = ")
+    _each_call("newest second start", lambda: live.restarted(writer, repo, number, head))
+
+
 def _draft_changes(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     """The draft and ready changes of a pull request since a Ready (`facts.DRAFT_CHANGES`), of a pull request with
     `CHANGES` such changes beside as many other ones (`_seed`): since the newest, and since before all of them."""
@@ -528,6 +598,7 @@ def _statements(
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`
     for label, read in (("pending read beside the marked starts", params), ("pending page beside them", page)):
         _each_call(label, partial(_pending, writer, read))
+    _second_starts(writer, owner, repo, now, migrated_db)
 
 
 @pytest.mark.usefixtures("planned")
@@ -538,6 +609,7 @@ def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_
 
 
 @pytest.mark.timing
+@pytest.mark.timeout(1200)  # the seed of about 2.5 million rows and its vacuum, not the measured calls, take the time
 def test_every_statement_of_the_live_job_and_its_assessor_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:

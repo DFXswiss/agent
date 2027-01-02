@@ -18,6 +18,7 @@ import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
 import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { nav } from '../../src/ui/screens/repos/nav';
+import { Verdicts } from '../../src/ui/screens/repos/verdicts';
 import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { AT, COUNTS, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
@@ -1298,6 +1299,38 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     }
   });
 
+  it('names the task of a repair without its number while the hub knows none', async () => {
+    const t = await taskWorld();
+    const repair = {
+      state: 'ordered',
+      reason: 'x',
+      since: AT,
+      attempt: 1,
+      attempts: 3,
+      task: { id: 'task-1', number: null },
+      run_id: null,
+      pull: null,
+      shares: null,
+    };
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([{ ...code, repair }]) })]));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches`);
+    expect(await screen.findByTestId('repos.repair.task')).toHaveTextContent(/^Task$/);
+  });
+
+  it('orders the entries behind the red branches by their name', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () => summary([summaryRepo({ branches: many(true) })]));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?sort=name`);
+    const names = () => screen.queryAllByTestId('repos.evidence').map((row) => row.firstChild!.textContent!);
+    await waitFor(() => expect(names().length).toBeGreaterThan(1));
+    expect(names()).toEqual([...names()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
+  });
+
+  it('shows no verdict where nothing is red', async () => {
+    render(wrap(await taskWorld(), <Verdicts red={{ judged: [], unjudged: [] }} />));
+    expect(screen.queryByTestId('repos.verdicts')).toBeNull();
+  });
+
   it('lists everything behind the red branches on its page, narrowed by the filters of the address', async () => {
     const t = await taskWorld();
     const state: ReturnType<typeof serveSummary> = serveSummary(t, () => {
@@ -1446,6 +1479,35 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
     expect(screen.getByTestId('repos.evidence.capped')).toBeInTheDocument();
     expect(screen.queryByTestId('repos.evidence.empty')).toBeNull();
+  });
+
+  it('says what the hub leaves out only where the filters leave that branch and cause', async () => {
+    const t = await taskWorld();
+    const [full] = branches([{ ...rows, entries_total: 300 }, code]);
+    const green = staging!.light;
+    const shown = [
+      { ...develop, light: green },
+      { ...staging, light: full!.light },
+      { ...main, light: green },
+    ];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    // the list of the green branch is whole: no entry matches, and not only none of the loaded ones
+    const other = mount(t, `${path}?branch=main`);
+    expect(await screen.findByTestId('repos.evidence.all.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.evidence.capped')).toBeNull();
+    expect(screen.queryByTestId('repos.evidence.all.intro')).toBeNull();
+    other.unmount();
+    for (const [query, capped] of [
+      ['?branch=staging&cause=code', false],
+      ['?branch=staging&cause=rows', true],
+      ['', true],
+    ] as const) {
+      const page = mount(t, `${path}${query}`);
+      expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('repos.evidence.capped') !== null).toBe(capped);
+      page.unmount();
+    }
   });
 
   it('names a branch without a verdict whose checks failed, also from an older hub', async () => {

@@ -53,6 +53,8 @@ touches that is not renewed or did not pass fails it on develop, staging and mai
 `scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
 fails the run (ADR-3427). So does `scripts/page_times.py --touched`: a change of the held pages or of the list of the
 page times fails the run while a row of that list is due or over its bound and not ignored (ADR-3753).
+`scripts/ci_workflow_table.py check` fails the run for an error of the CI workflow table and a limit of it the change
+itself brings; what develop already has is an open defect it names (ADR-3816).
 """
 
 from __future__ import annotations
@@ -81,9 +83,10 @@ GUARDS = "guards"
 whose two lists read the history these guards fetch."""
 PIECES = ("1/2", "2/2")
 """The pieces of `platform` that share the other listed tests (`dealt`), each a job of platform-pr-check."""
-HISTORY_TESTS = ("tests/platform/test_runner_raises_guard.py",)
+HISTORY_TESTS = ("tests/platform/test_ci_workflows.py", "tests/platform/test_runner_raises_guard.py")
 """The listed tests that read develop's history of this checkout. The jobs of `PIECES` check out one commit and fetch
-nothing, so these run with the guards, which fetch it; in GitHub Actions the test fails where the history is missing."""
+nothing, so these run with the guards, which fetch it; where it is missing in GitHub Actions, the test of the runner
+raises fails, and that of the recorded starts holds a change for errors develop already has."""
 UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 """A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
 RAISE_GUARD = ("scripts/runner_raises.py",)
@@ -94,6 +97,7 @@ TOUCHED_GUARDS = {
     "heavy test runs": ("scripts/due_tests.py", "check"),
     "inventory entries": ("scripts/inventory_additions.py",),
     "page times": ("scripts/page_times.py", "--touched"),
+    "CI workflow table": ("scripts/ci_workflow_table.py", "check", "--base", "origin/develop"),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})

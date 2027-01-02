@@ -560,6 +560,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
   in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
   ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
+  **Geändert durch [E-112](#e-112)** (2027-01-02): A work VM that has done its work is deleted completely; only one its session expressly ordered kept is stored centrally at the hub and can be opened again on any device.
 
 <a id="e-09"></a>
 
@@ -1062,7 +1063,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
 - **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
-  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein, und die von ihm selbst eingeschalteten schaltet er wieder aus; eine, die eine Person gewählt hat, bleibt an ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachträge „Whether the hub leads is a setting of the workgroup“ und „The way back“).
 
 <a id="e-33"></a>
 
@@ -2042,6 +2043,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
   gegangen ist, wie bei der Hauptsession.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Nothing is paused any more; an attached terminal holds the end of the agent while it is attached.
   Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
   einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks).
   Wortlaut:
@@ -2938,6 +2940,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
   Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
+  **Geändert durch [E-112](#e-112)** (2027-01-02): The local files of a session are stored centrally, each once; what git holds is kept as a reference and not as a second copy, and git data lies in the Git mirror.
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -3215,6 +3218,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
   Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
   Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session moves; only the start of a successor is placed.
   Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
 - **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
@@ -3489,6 +3493,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
   Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
   Since 2026-12-30 that exception is gone with its start rule ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
+  **Sharpened by [E-113](#e-113)** (2027-01-02): The subject of the software on the operating system of a device is its VMs alone; it decides and judges nothing about a session, and its last lock refuses only an order about a VM ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)).
   **Geschärft durch [E-96](#e-96)** (2026-12-22): Was nach ADR-820 §3 physisch auf dem Gerät bleibt, liegt im Starter von Lima-VMs oder in einer VM, nie in einem weiteren Programm auf macOS ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-77"></a>
@@ -4313,6 +4318,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
      Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
+     **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session stays on or moves off such a device; a follow-up starts a successor on a device with the minimum version.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
@@ -4473,11 +4479,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
   11. **Das eigene Update eines Runner-Geräts (Auftraggeber, 2026-12-26).**
-      Einzige Ausnahme von den Punkten 1 bis 3 und 7: Ein Runner-Gerät der Plattform lädt seine eigene freigegebene Version direkt von GitHub, prüft vor der Installation ihre Signatur und ihre Prüfsumme und holt sonst nichts von GitHub.
+      Exception to points 1 to 3 and 7: a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and its checksum before it installs, and gets nothing else from GitHub.
       Den Weg beschreibt [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14; er ist auch die Ausnahme von [E-96](#e-96) Punkt 5.
+  12. **The Git mirror in the local network (owner, 2027-01-02).**
+      Addition to points 1 and 3: it is no violation when the Git mirror in the local network ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) fetches the Git objects and refs of the covered repositories from GitHub and requests the access token for that.
+      The mirror stores and answers no data about pull requests, reviews or checks; for them the Agent database stays the only source (point 2).
+      The refs of pull request heads it fetches with them are Git refs and no such data.
+      Every other read of the mirror at GitHub stays excluded.
+      This point does not decide whether the mirror is switched on.
 - **Wortlaut:** Zu Punkt 11, die Frage: „Dürfen die Runner-Geräte ihr freigegebenes Update direkt von GitHub holen?
   Ich empfehle Ja, nur dafür (#2774).“ – die Antwort auf diese und zwei weitere Empfehlungen zusammen: „mach alles vollständig!“
   (Entscheid des Auftraggebers vom 2026-12-26.)
+  On point 12: the owner's decision of 2027-01-02, given here in the document's own words.
 - **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
   Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
   Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
@@ -4605,6 +4618,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
 - **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+  **Sharpened by [E-113](#e-113)** (2027-01-02): The launcher manages Lima VMs and nothing inside them; which VM a session runs in and whether a VM has room for it is never its matter ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)).
   What an operation reads from the Git mirror of the local network leaves the device with the operation, as what it reads from GitHub does ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-97"></a>
@@ -5020,6 +5034,185 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
 - **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
 
+<a id="e-109"></a>
+
+### E-109 – An agent ends with its job: its history lies at the hub, and the runner device is left as it was
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One job, then the end.**
+     An agent gets a job, does the job, and is then ended.
+  2. **Nothing is paused.**
+     No agent has a suspended state, and nothing of an agent is kept resting for a later use.
+  3. **The archive is central.**
+     The conversation history of an agent and everything else of it worth keeping is archived at the hub.
+  4. **The device looks as before.**
+     After the end the runner device looks exactly as it did before the agent started, and nothing of the agent is left on it.
+  5. **Every agent.**
+     The rule holds for every agent, a subagent and a main session alike.
+  6. **A follow-up starts a new agent.**
+     A further instruction, a wake-up, a review result or a merge starts a new agent from the archive at the hub.
+- **How it is read:**
+  - **The job of a subagent is done** when the turn of its newest instruction ended and settled and its result reached the parent.
+  - **The job of a main session is done** when its turn ended and its final archive is complete.
+  - **The hub decides every end**, and the device carries it out, because a device decides nothing ([E-76](#e-76)).
+  - **Nothing is lost by the end.**
+    The result text stays readable after the end.
+    The conversation history is archived at the hub before the device removes it.
+    The agent itself saves the work in its workspace by committing and pushing, because the hub stores no copies of code ([E-67](#e-67)).
+    The end names what was not saved and never drops it silently.
+    **Geändert durch [E-112](#e-112)** (2027-01-02): The platform stores the local files of a session centrally, so the work no longer depends on the agent committing and pushing.
+  - **"The device looks as before"** means that the agent's user, its directories, its unit, its token, its journal rows and its own VMs are gone.
+    A session VM that a workgroup shares stays only while another live agent needs it, and it is deleted afterwards.
+  - **Removing remains is no deletion of received data.**
+    What an agent leaves on a device is not data the hub received, so removing it once the archive is complete is not a deletion in the sense of [E-66](#e-66).
+    The archive at the hub is received data, and the software does not delete it.
+  - **A follow-up starts a successor from the archive**, and the parent keeps the identifier it holds.
+    A person's attached terminal holds the end while it is attached.
+  - **Every agent program is treated the same** ([E-81](#e-81), [E-100](#e-100)).
+    A program that cannot restore a conversation yet starts fresh with a reported note, until it can.
+    That note is a defect to be closed and no second rule for that program.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - What happens when the final export reports unsaved files: the end waits, one ordered turn commits and pushes, or the agent ends with the loss named.
+  - Whether a device may keep a cache of git objects that belongs to no agent.
+  - How long the archives of children stay at the hub.
+  - Whether reopening a window on an ended agent starts a successor.
+  - The time between the end of a turn and the end of a main session, until the cost of a restore is measured.
+  - How the final archive of the hosted orchestrator's session is sealed; this point was found while ADR-5806 was written and is no part of the decision.
+- **Bezug:** Changes interpretation [A10](#a-10): a subagent no longer keeps running after its turn; a further instruction reaches a successor that continues its conversation.
+  Keeps [Idee 26](#k-idee-26), [Idee 40](#k-idee-40) and [Idee 43](#k-idee-43): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Carries [Idee 39](#k-idee-39) further: the process ends and its sandbox is released with the end of each agent, not only at the confirmed close of the task, and logs, results and context stay.
+  Carries [E-62](#e-62) and [E-78](#e-78) further: a runner device holds nothing of an agent that has ended, not only nothing of a closed task.
+  Keeps [E-66](#e-66), [E-67](#e-67) and [E-76](#e-76) as read above.
+  Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
+  Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
+  Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
+- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+  The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+
+<a id="e-112"></a>
+
+### E-112 – A VM leaves nothing on its device, and everything of an agent session lies centrally, stored once
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **A test VM leaves nothing.**
+     When a test run has ended, everything of its VM is deleted completely.
+  2. **A work VM leaves nothing, unless its session ordered it kept.**
+     When a work VM has done its work, everything of it is deleted completely.
+     The one exception is a work VM that its session expressly ordered to be kept.
+  3. **A kept work VM is stored centrally.**
+     Once a kept work VM works no more, it is stored centrally at the hub.
+     The runner device is clean afterwards, and the VM can be opened again on any device.
+  4. **Everything of an agent session is stored.**
+     The context, the conversation history and the local files of an agent session are synchronized to the central store.
+     That happens fully automatically and always, without an order of the session.
+  5. **Git data lies in the Git mirror.**
+     What is git data is kept as git data in the central Git mirror and not in another store.
+  6. **Nothing is stored twice.**
+     Each piece of data is stored centrally once.
+- **How it is read:**
+  - **A test VM** is the VM of a test run of `test.run` ([Idee 27](#k-idee-27)).
+    The results, logs and exit codes of the run are stored centrally before the VM goes; they are the output of the run and no part of the VM.
+    The VM goes after a failed run as well.
+  - **A work VM** is the separate Ubuntu VM a session asks for ([E-08](#e-08)), the browser VM included.
+    It has done its work when the agent it belongs to has ended ([E-109](#e-109)) or has released it.
+  - **An express order** is an operation of the platform the session calls for that one VM.
+    No default, no setting of a workgroup or an organization and no inference from what the VM holds keeps a work VM.
+  - **Stored centrally** means the state that is needed to open the VM again: its disk.
+    The device deletes its copy only after the central store has confirmed that it holds the VM completely.
+    Until then the VM stays where it is, and a failed transfer is reported and never ends in a loss.
+  - **Clean** has the meaning of [E-109](#e-109): the device looks as it did before the VM started.
+  - **On any device** follows [E-78](#e-78) and [E-92](#e-92): a kept work VM belongs to no device, and the hub decides where it is opened ([E-76](#e-76)).
+  - **An agent session** is every agent, a main session and a subagent alike, of every agent program ([E-100](#e-100)).
+  - **Always** means during the work and not only at its end.
+    What a failing device can cost is at most what changed since the last completed synchronization ([Idee 44](#k-idee-44)).
+  - **The local files** are the files the session created or changed in its workspace and its home directory.
+    The platform stores them; the session does not have to commit or push for that.
+  - **Nothing twice** decides what is transferred.
+    A file whose content git already holds is not stored again: the central store keeps its reference (repository, commit, path).
+    Commits and other git objects a session made go to the Git mirror.
+    What is no git data is stored once in the central store.
+    A kept work VM is stored as what differs from the image it started from, and the image is not stored again with each VM.
+  - **Deleting a VM is no deletion of received data.**
+    What a VM holds on a device is not data the hub received, so removing it is no deletion in the sense of [E-66](#e-66).
+    What the central store holds is received data, and the software does not delete it of its own accord; a person may delete it.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - How the Git mirror takes git data that is not on GitHub: today it only reads from GitHub ([E-93](#e-93) point 12), and whether it is switched on is not decided.
+  - Where the central store for local files and kept work VMs lies, and which bounds it has.
+  - How often the synchronization runs, and therefore how much a failing device can cost at most.
+  - Whether files a command can rebuild (installed dependencies, build output) are synchronized or only named as rebuildable.
+  - Whether a kept work VM keeps only its disk or also its running processes.
+  - How long a kept work VM stays in the central store, how large it may be, and who pays for it.
+  - What measures that a kept work VM works no more.
+  - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
+  - How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
+  - What becomes of a credential a session itself put on the disk of a work VM, such as a released vault item or a login, when that VM is kept and stored.
+- **Bezug:** Keeps [Idee 27](#k-idee-27): a test VM is removed after its run, also after a failure, and the results stay.
+  Changes [E-08](#e-08) for the lifetime of a work VM: it no longer stays stopped on its device after an idle time, it is deleted or, on an express order, stored centrally.
+  Changes the sharpening of [E-67](#e-67) of 2026-12-12: the local files of a session are stored centrally, each once; git stays the holder of git data, and the central store keeps a reference and no second copy of what git holds.
+  Changes the reading of [E-109](#e-109) that the agent itself saves its work by committing and pushing: the platform stores the local files, so an end no longer reports unsaved files, and the first open point of E-109 falls away with the step that builds it.
+  Carries [Idee 39](#k-idee-39), [Idee 40](#k-idee-40) and [Idee 44](#k-idee-44) further: a session is restored with its local files and not only with its context.
+  Carries [E-50](#e-50) further: the work of a session lies centrally as well and on no single device.
+  Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
+  The sentence of [E-92](#e-92) that the hub stores no copy of code follows [E-67](#e-67) as changed here: it holds for the hub database, and the local files of a session lie in the central store.
+- **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+  The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
+<a id="e-113"></a>
+
+### E-113 – A runner device manages its Lima VMs and nothing inside them
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **The device manages VMs.**
+     The software on the operating system of a runner device has one subject: the Lima VMs of that device.
+     It creates, starts, stops and deletes a VM on the order of the hub, measures the device and each VM from outside, and reports what it measured and what it carried out.
+  2. **Nothing inside a VM is the device's matter.**
+     What runs inside a VM, a session, an agent, a command or a test, is never a subject of the software on the operating system of the device.
+     That software does not choose the VM a session runs in and does not judge whether a VM has room for a session.
+     It never admits, refuses, defers, queues, moves, passes over or repeats a session.
+  3. **The VM manages what runs in it.**
+     A session is started, run, ended and reported by the software inside its VM, which speaks to the hub itself.
+     Whether a VM can take one more session is known inside that VM and at the hub, and nowhere else.
+  4. **The hub names the VM.**
+     The hub decides in which VM a session runs and whether a new VM is needed for it, and each of its orders names that VM.
+     An order that names no VM is carried out by nobody, and no device fills the gap with a choice of its own.
+  5. **For want of room a device refuses only a VM.**
+     The one refusal for want of capacity left to a device is the order to create or start a VM that its hardware cannot hold at that moment, because memory or disk is short.
+     It refuses loudly, with the measured figures and the figure the VM needs, and the hub decides what follows.
+     A Mac also refuses a macOS VM beyond the number its licence allows, which is a limit of the VM as well.
+     These refusals are about the VM alone; nothing in them names, weighs or ranks a session.
+     Two refusals stay beside it, and neither weighs anything: an order that is incomplete or malformed is refused as such, and an order that fails the checks which protect the device against a dishonest hub is refused as such.
+  6. **No exception.**
+     Only the owner can change this rule.
+     What contradicts it today is an open deviation that is removed: it is no permission, it is set up nowhere anew and it is not extended.
+- **How it is read:**
+  - **"The device"** means the software of the platform on the operating system of a runner device: the runner of today and the launcher of [E-96](#e-96).
+    The software inside a VM is not meant, although the VM runs on the device.
+  - **Inside the VM, the hub still decides.**
+    Point 3 gives the software inside a VM the execution and the state of its sessions, and no policy: a choice, a threshold or an order of rank stays the hub's, as [E-76](#e-76) says for the guest agent.
+    Where a decision needs what only the VM can know, it is taken inside the VM and never on the operating system of the device ([E-96](#e-96) point 2).
+  - **Measuring is no judging.**
+    The device may report the memory, disk and load of a VM as it sees them from outside.
+    The sentence "this VM is full" is a judgement, and a device never forms it.
+  - **The refusal for want of room in point 5 is the last lock of [E-76](#e-76)**, narrowed to its subject.
+    For a session VM it names memory and disk and no cores: a device does not turn a placed session away for its CPU ([E-71](#e-71)).
+    Where the built state still answers for the CPU at the start of a VM of another kind, that is a limit of the VM, and this rule does not change it.
+    It guards against an order the hardware cannot carry out, and it is reached only when the state of the device changed after its last report.
+    A hub that sends orders into that lock again and again calculates differently from the device, and that difference is a defect of the hub.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Bezug:** Sharpens [E-76](#e-76) (a device decides nothing) and [E-96](#e-96) (only a minimal launcher of Lima VMs on macOS) by naming the subject of a device: VMs, never sessions.
+  Keeps [E-78](#e-78) (devices are interchangeable hosts of VMs) and [E-92](#e-92) (every VM is self-contained and placed independently).
+  Keeps [E-71](#e-71) and [E-84](#e-84): the hub places by what is really free, and the size of a VM is the hub's.
+  Goes together with [E-109](#e-109): once no agent rests, no resumed session has to be placed, and until then the place a session continues on is named by the hub like the place of a start.
+  Goes together with [E-112](#e-112): a VM leaves nothing on its device and what a session holds lies centrally, so nothing of a session binds it to a device or gives the device a say about it.
+- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps).
+  The items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07, VM-04, VM-05 and SE-02 in WP-LOAD, and VM-60).
+  What contradicts the rule today is listed under [Offene Abweichungen](#d-offen).
+  The rule texts of `CONTRIBUTING.md` and `REVIEW.md` come in a pull request of their own, because rules documents change only alone ([E-108](#e-108)).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5135,6 +5328,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A10 – Subagenten laufen weiter:** Ein Subagent bekommt Folge-Anweisungen seines Hauptagenten und läuft weiter,
   statt nach einem Turn zu enden ([Idee 26](#k-idee-26) „vollwertige Claude-Code-Session“, [E-11](#e-11),
   [A1](#a-1)).
+  **Geändert durch [E-109](#e-109)** (2027-01-02): A subagent is ended once its job is done; a further instruction starts a successor that continues its conversation from the archive at the hub.
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
@@ -5442,6 +5636,27 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
     [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
   - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
+- Regel / Stelle: [E-109](#e-109) An agent ends with its job
+  - Gebauter Stand heute: An agent outlives its job.
+    A subagent keeps running after its turn, is suspended when idle and is resumed by the next instruction, and a main session rests on its VM between two prompts.
+    The hub ends only a finished review subagent, and only where it leads the pull requests.
+    Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
+  - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
+  - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
+    A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.
+    The hub stores the conversation of a session as checkpoints and no local files; what git does not hold is lost with the VM and is named to the continued session.
+    The Git mirror is built and not switched on, and it only reads from GitHub.
+  - Schließt: the steps 2 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-78](#e-78), [E-113](#e-113) A runner device manages its Lima VMs and nothing inside them
+  - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session on five ways (start, start set up again, resume, subagent start and terminal wake), all of which end in `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
+    It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.
+    The hub sends only a preference for a VM (`vm_id_pref`); the device may take another VM, and the hub learns the VM only afterwards, with the report that it is ready.
+    The hub asks for less memory for a new session VM than the device's last lock does, so a device refuses starts the hub had just placed on it.
+    The device refuses a placed start for three more reasons of its own: it ranks the requests that compete on it and turns one away for its turn (`turn`, item SE-02), it gives up after waiting 30 seconds behind another start of the workgroup (`workgroup_busy`, item VM-60, which the inventory still lists as staying), and it has no ready image (`golden`).
+    Two further refusals carry a reason they did not measure: a start that waited 30 seconds for its turn to give room back is refused as `memory` without a new measurement (item VM-60), and a session whose preferred VM the device passed over is refused as `room` when the hub named no size.
+    This list names the paths found on 2027-01-02 and is not closed: every refusal of a placed start by the device that is no measured shortage of memory or disk, no licence limit, no CPU answer for a VM that is no session VM and no invalid order falls under the rule
+  - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the items of this rule in its packages WP-06, WP-07 and WP-LOAD, among them VM-04, VM-05 and SE-02), none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
@@ -5475,9 +5690,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
     Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
+    Since the decision of 2027-01-02 this is no gap ([E-93](#e-93) point 12).
     Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit.
     Ist eine App konfiguriert, fordert er je abgedecktem Repository ein Installations-Token an.
     Er liest, solange sein Dienst läuft, auch nachdem der Hub seine Adresse nicht mehr nennt; ohne laufenden Dienst liest er nichts.
+    The runners' reads of whole commits at GitHub remain a gap.
     Die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen: als Rückfall, und als einziger Weg für nicht abgedeckte Repositories, für Geräte einer Organisation und für einen Hub ohne Adresse des Spiegels.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
@@ -5619,6 +5836,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
+    The tasks that took part in a pull request lie stored with their order and number per key epoch of a workgroup (migration `20270102011538_pr_task_part`); a request that names several of these places with tasks still merges their stored rows and counts each task once (`agent_hub.contexts.took_part`).
+    This is an open deviation: the hub cannot see from the tags alone that they are one pull request, but devices and clients already name tags that belong together (`agent_hub.contexts.same`), and no order and number per pull request is stored from that yet.
+    The other organizations with tasks "Finished today" are an open deviation too: they are counted while the hub answers (`of=done` of `GET /v1/me/attention/organizations`, `agent_hub.attention.organizations`), because their day begins at the local midnight of the asking browser, which the hub does not store.
+    The numbers of every other situation are stored (migration `20270102011540_attention_org_total`).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area

@@ -242,6 +242,9 @@
       "_admit_negatives": "test",
       "admit_builder": "test"
     },
+    "agent_runner.crypto.log.wraps": {
+      "ACT_WINDOW": "format"
+    },
     "agent_runner.dfxdebug.client": {
       "TIMEOUT_SECONDS": "transport"
     },
@@ -363,6 +366,10 @@
     "agent_runner.login.sandbox": {
       "CALL_TIMEOUT": "transport",
       "TLS_TIMEOUT": "transport"
+    },
+    "agent_runner.login.slots": {
+      "PERIOD_S": "transport",
+      "RETRY_S": "transport"
     },
     "agent_runner.logrepeat": {
       "REMIND_S": "bound"
@@ -558,6 +565,12 @@
       "TIME_WINDOW_S": "crypto",
       "_STALE_ERRORS": "transport",
       "_retry_after": "format"
+    },
+    "agent_runner.sync.push": {
+      "SERIES_S": "transport"
+    },
+    "agent_runner.sync.starts": {
+      "AGAIN_S": "transport"
     },
     "agent_runner.sync.tasks": {
       "LISTEN_RETRY_S": "transport"

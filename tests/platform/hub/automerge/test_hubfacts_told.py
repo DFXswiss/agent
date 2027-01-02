@@ -267,7 +267,7 @@ def test_a_build_asked_for_once_more_wakes_the_job_when_it_is_due(monkeypatch: p
     [
         ([], []),
         (["waiting", "merged"], []),
-        (["readied"], ["prflow.ready"]),
+        (["readied"], ["pulls.ready", "prflow.ready"]),
         (["waiting", "ordered"], ["merging.execute"]),
     ],
 )
@@ -276,8 +276,10 @@ def test_a_decision_from_a_devices_report_wakes_its_writer(
 ) -> None:
     found: list[str] = []
     monkeypatch.setattr(hubdecide, "wake", found.append)
-    hubdecide.wake_writers(changes)
+    pull = (UUID(int=5), 1)
+    hubdecide.wake_writers(changes, [(pull, changes)])
     assert found == woken
+    assert set(TOLD.known()) == ({pull} if "readied" in changes else set())
 
 
 # ------------------------------------------------------------------------------------------------------ the builds
@@ -752,8 +754,7 @@ def test_the_facts_of_a_pull_request_from_a_fork_wake_the_job_that_marks_its_lin
     scene = told_scene(checkpoints, monkeypatch)
     _row(scene, support.NUMBER, **FINISHED)
     woken: list[str] = []
-    monkeypatch.setattr(hubfacts, "wake", woken.append)
-    assert hubfacts.LINK_STATES_JOB == linkstates.JOB
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
     assert lane(scene, built({**built().facts, "fork": fork})) == 1
     assert (linkstates.JOB in woken) is fork
 

@@ -11,8 +11,8 @@ Whatever may end the wait says `moved` after its commit: the end of an operation
 itself where it frees a place. Only while a request waits does that begin the executor's next pass now; otherwise it
 costs a comparison in memory, no statement and no pass. It decides nothing: what is due is read from the database.
 That pass looks at the requests that wait for the hub's facts, also at one looked at a moment ago (`news`, KONZEPT
-E-105), within the bounds of a pass (note 17 there: `executor.BASES_PER_PASS`, `executor.WAITING_PER_BASE`); without an
-event it does so only after `executor.FACTS_RECHECK_SECONDS`.
+E-105), within the bounds of a pass (note 17 there: `executor.BASES_PER_PASS`, `executor.WAITING_PER_BASE`), and so does
+the first pass of a process; without an event any other does so only after `executor.FACTS_RECHECK_SECONDS`.
 
 While a request waits, each pass of the executor asks the database whether one still does (`asks`, `learn`), and only
 then for waits that ran out while a freeze or a missing writer keeps it from claiming them (`executor._settle_overdue`).
@@ -96,6 +96,11 @@ def moved() -> bool:
 
 def news() -> bool:
     """Whether something moved since this was asked last. Asked by a pass before it reads the database: an event is told
-    after its commit, so the pass reads what it changed, and one that comes later begins the next pass."""
+    after its commit, so the pass reads what it changed, and one that comes later begins the next pass. The first pass
+    of a process does not know what moved before it nor what waits: for it something did, and a request is taken to wait
+    until the database answered (`learn`), so an event during that pass begins the next one too."""
+    if _began[0] is None:
+        waits()
+        _news[0] = True
     found, _news[0] = _news[0], False
     return found

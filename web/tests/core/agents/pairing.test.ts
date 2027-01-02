@@ -18,6 +18,7 @@ import {
 } from '../../../src/core/agents/pairing';
 import {
   agentCode,
+  certAccess,
   claim,
   claimHash,
   fingerprint,
@@ -125,7 +126,7 @@ describe('preparePairing', () => {
     expect(pairing.agentCode).toBeNull();
     expect(prepared.body.pairing_id).toBe(AGENT);
     expect(prepared.body.gen).toBe(2);
-    expect(prepared.agent).toEqual({ id: AGENT, pub: agent.public(), gen: 2, cert: prepared.body.cert });
+    expect(prepared.agent).toEqual({ id: AGENT, pub: agent.public(), gen: 2, cert: prepared.body.cert, access: null });
     await verifyCert(user.sigPublic(), prepared.body.cert, { agent: AGENT, pub: agent.public(), user: USER, gen: 2 });
     const anchor = await openUser(agent.kem, prepared.secret, AGENT, USER, prepared.body.user_ct);
     expect(anchor).toEqual({ ...user.public(), cert: prepared.body.cert });
@@ -142,6 +143,20 @@ describe('preparePairing', () => {
     expect(form.fields[1]![1]).toBe(USER);
     expect(form.fields[3]![1]).toBe('ROOT');
     expect(b64uDecode(form.fields[2]![1])).toEqual(prepared.secret.reveal((raw) => raw));
+  });
+
+  it('names the kind of access in the certificate and reads the shown kind from the signed bytes (ADR-4880)', async () => {
+    const { agent, link, body } = await setup();
+    const user = await Identity.generate();
+    // whatever the hub says about the kind is not looked at
+    const pairing = await lookupPairing(async () => ({ ...(body as object), access: 'full' }), link, ORIGIN);
+    const fields = { agent: AGENT, pub: agent.public(), user: USER, gen: 2 };
+    for (const access of ['full', 'session'] as const) {
+      const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2, access);
+      expect(prepared.agent.access).toBe(access);
+      expect(await certAccess(user.sigPublic(), prepared.body.cert, fields)).toBe(access);
+      expect(await codeOf(() => verifyCert(user.sigPublic(), prepared.body.cert, fields))).toBe('signature_invalid');
+    }
   });
 });
 
@@ -180,6 +195,17 @@ describe('confirmPairing', () => {
     ).toEqual([[bot.id, 1]]);
     // nothing was lost: no credential-key rotation
     expect(t.hub.rotations).toEqual([]);
+  });
+
+  it('states the kind of access beside the certificate that names it (ADR-4880)', async () => {
+    const t = await confirmWorld();
+    const bot = await actor('full bot');
+    t.world.add(bot);
+    const prepared = await preparePairing(pairingOf(bot), linkOf(bot), t.me.id, t.me.identity, ROOT, 1, 'full');
+    const { batches } = await confirmationBatches(t.context, prepared);
+    expect(batches.flatMap((batch) => batch.entries.map((entry) => entry.body))).toEqual([
+      expect.objectContaining({ type: 'agent_add', subject: bot.id, alongside: true, access: 'full' }),
+    ]);
   });
 
   it('adds a second orchestrator next to the first: nobody is replaced, nothing rotated (ADR-432)', async () => {

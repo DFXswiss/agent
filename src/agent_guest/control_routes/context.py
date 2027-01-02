@@ -7,10 +7,10 @@
   hub's rule, the same day's addendum: the hub stores no pictures; an order without it is ``400 request_invalid``,
   cause ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists (also ``suspended``,
   ``stopped`` and ``failed``: the directories are kept after the end). ``trees``
-  (``[{dir, files, format?, executable?}]``, the session's repositories with the blobs and, where the runner knows
-  them, the executable files of their newest commit): ``context.json`` names ``workspace: "none"`` and ``unsaved``,
-  what of the workspace git does not hold (``contexts.Unsaved``); without it
-  ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
+  (``[{dir, files, format?, executable? | executable_bits?}]``, the session's repositories with the blobs and, where
+  the runner knows them, the executable files of their newest commit, by name or as one bit per path):
+  ``context.json`` names ``workspace: "none"`` and ``unsaved``, what of the workspace git does not hold
+  (``contexts.Unsaved``); without it ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
   Unknown session ``404 not_found``; a session without conversation (or without a recorded task) ``409
   state_conflict``; a transcript over ``transcript_max_bytes`` ``413 size_exceeded``. The export first waits, bounded,
   for a quiet transcript -
@@ -27,8 +27,9 @@
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
-  session of this ID exists here). The stage also rewrites the transcript for the session's directory and records
-  its baseline, so the create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
+  session of this ID exists here). The stage also records the directory the session is shown under, replaces
+  paths of the transcript where that is needed (``contexts`` module docstring) and records its baseline, so the
+  create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
   ``suspended`` is ``409 state_conflict``; a staging root that is no directory ``503 unavailable`` with
   ``detail.cause`` ``stage_root_invalid``; a refused archive ``400 request_invalid`` (anything but regular files,
   directories and links inside ``work/``; transcript files of another conversation; a bad ``context.json``) or

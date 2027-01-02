@@ -32,6 +32,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { domainToASCII } = require('url');
 
 const NODE_MODULES = '/usr/local/lib/nodejs/lib/node_modules';
 const BROWSERS = '/opt/playwright-browsers';
@@ -112,7 +113,9 @@ function sleep(ms) {
 
 // ---- snapshot (runs inside a frame) -------------------------------------------------------------------------------
 
-function buildSnapshot(prefix) {
+// `covered`: the fields a vault secret was typed into. Each stands in the answer as a field with a fixed mask, whatever
+// it holds and whatever the page made of it; no name is read from one or from what contains it.
+function buildSnapshot({ prefix, covered }) {
   const LEAF = {
     link: true, button: true, textbox: true, searchbox: true, checkbox: true, radio: true, combobox: true,
     listbox: true, slider: true, spinbutton: true, switch: true, tab: true, menuitem: true, menuitemcheckbox: true,
@@ -142,6 +145,16 @@ function buildSnapshot(prefix) {
     if (typeof el.checkVisibility === 'function') return el.checkVisibility({ visibilityProperty: true });
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const holds = (el) => covered.some((field) => el === field || el.contains(field));
+  const inside = (el) => covered.some((field) => field !== el && field.contains(el));
+  const filled = (el) => Boolean(typeof el.value === 'string' ? el.value : el.textContent);
+  // the text of an element without what stands in a covered field
+  const textOf = (el) => {
+    if (inside(el) || covered.includes(el)) return '';
+    if (!holds(el)) return el.innerText || el.textContent;
+    const part = (node) => (node.nodeType === 3 ? node.data : node.nodeType === 1 ? textOf(node) : '');
+    return Array.from(el.childNodes).map(part).join(' ');
   };
   const roleOf = (el) => {
     const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0];
@@ -174,7 +187,7 @@ function buildSnapshot(prefix) {
       .split(/\s+/)
       .map((id) => document.getElementById(id))
       .filter(Boolean)
-      .map((node) => node.textContent)
+      .map((node) => (holds(node) || inside(node) ? textOf(node) : node.textContent))
       .join(' ');
   const nameOf = (el, role) => {
     const labelledby = el.getAttribute('aria-labelledby');
@@ -188,10 +201,11 @@ function buildSnapshot(prefix) {
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
       const type = (el.getAttribute('type') || '').toLowerCase();
       if (tag === 'input' && (type === 'button' || type === 'submit' || type === 'reset')) {
+        if (covered.includes(el)) return '';
         return clean(el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''), 200);
       }
       if (tag === 'input' && type === 'image') return clean(el.getAttribute('alt') || 'Submit', 200);
-      const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText || label.textContent) : [];
+      const labels = el.labels ? Array.from(el.labels).map(textOf) : [];
       const label = clean(labels.join(' '), 200);
       if (label) return label;
       const placeholder = clean(el.getAttribute('placeholder'), 200);
@@ -200,7 +214,7 @@ function buildSnapshot(prefix) {
     }
     if (tag === 'img') return clean(el.getAttribute('alt'), 200);
     if (tag === 'iframe' || tag === 'frame') return clean(el.getAttribute('title') || el.getAttribute('name'), 200);
-    let own = clean(el.innerText || el.textContent, 200);
+    let own = clean(textOf(el), 200);
     if (!own) {
       const image = el.querySelector('img[alt]');
       own = image ? clean(image.getAttribute('alt'), 200) : '';
@@ -216,6 +230,13 @@ function buildSnapshot(prefix) {
       line += ' [ref=' + ref + ']';
     }
     const tag = el.localName;
+    if (covered.includes(el)) {
+      if (tag === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'password') line += ' type=password';
+      if (filled(el)) line += ' value="••••"';
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' disabled';
+      lines.push(line);
+      return;
+    }
     if (role === 'heading') {
       const level = /^h[1-6]$/.test(tag) ? tag.slice(1) : el.getAttribute('aria-level') || '2';
       line += ' [level=' + level + ']';
@@ -267,8 +288,9 @@ function buildSnapshot(prefix) {
   const visit = (el) => {
     if (SKIP[el.localName]) return;
     if (el.localName !== 'slot' && !shown(el)) return;
-    const role = roleOf(el);
-    if (role && LEAF[role]) {
+    const role = covered.includes(el) ? 'textbox' : roleOf(el);
+    // an element around a covered field is no leaf: the field stands in the answer on its own
+    if (role && LEAF[role] && (covered.includes(el) || !holds(el))) {
       flush();
       emit(el, role);
       return;
@@ -298,6 +320,8 @@ function buildSnapshot(prefix) {
 const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
 const SECRET_LIMIT = 4096;
 const MASK = '••••';
+const SHORTER =
+  'The field takes fewer characters than the value of the vault item has, or replaces some of them: it was left empty.';
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
 const KEM_SUITE = Buffer.from('4b454d0020', 'hex');
 const HPKE_SUITE = Buffer.from('48504b45002000010002', 'hex');
@@ -417,6 +441,157 @@ function maskSecrets(value, forms) {
   return result;
 }
 
+const SEPARATOR_RE = /[.,:;/()+_'-]/; // what a field puts between the characters of a number or a date
+const DOT_RE = /[\u2022\u25cf\u2219*]/; // what a field shows in place of a character
+
+const STROKES = { '\u00d8': 'O', '\u0141': 'L', '\u0110': 'D', '\u0126': 'H', '\u0166': 'T', '\u00c6': 'AE', '\u0152': 'OE', '\u1e9e': 'SS' };
+
+// what the characters of `string` are compared by: without case, the accents and strokes of letters and the kinds of
+// quotes and dashes; an accent that stands alone is a character of its own. One character as typed may give several
+function compared(string) {
+  const letters = string.normalize('NFKC').normalize('NFD');
+  const plain = letters.replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1');
+  const alone = plain.replace(/ (?=\p{M})/gu, ''); // NFKC puts a space before an accent that stands alone
+  const quotes = alone.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201f]/g, '"');
+  const upper = quotes.replace(/[\u2010-\u2015\u2212]/g, '-').toUpperCase();
+  return Array.from(upper.replace(/[\u00d8\u0141\u0110\u0126\u0166\u00c6\u0152\u1e9e]/g, (letter) => STROKES[letter]));
+}
+
+// the characters of `string` as typed, each with what it is and whether it stands between others
+function typedOnes(string) {
+  const ones = Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(string), ({ segment }) => {
+    const forms = compared(segment);
+    const gap = forms.length === 1 && SEPARATOR_RE.test(forms[0]) ? 'separator' : 'other';
+    return { forms, length: segment.length, kind: /^\s+$/.test(segment) ? 'space' : gap };
+  });
+  const [from, to] = [ones.findIndex((one) => one.kind === 'other'), ones.findLastIndex((one) => one.kind === 'other')];
+  return ones.map((one, at) => ({ ...one, inner: one.kind !== 'other' && at > from && at < to }));
+}
+
+// whether every character of `value` is in `held` as often, in any order. Spaces may be gone; a separator between others
+// may be another one or a space while there are as many; a dot stands for one character as typed, a space too unless the
+// field shows its gaps. What the field adds makes up for nothing else
+function holdsEach(held, value) {
+  const left = new Map();
+  for (const form of compared(held)) left.set(form, (left.get(form) || 0) + 1);
+  // first what nothing else can stand for: a character of one form before one of several that hold it, a separator at an
+  // end before one between others
+  const order = (a, b) => a.forms.length - b.forms.length || a.inner - b.inner || b.length - a.length;
+  let [lost, separators, spaces, edge] = [0, 0, 0, 0]; // what is missing, in characters as typed
+  for (const one of typedOnes(value).sort(order)) {
+    const needed = new Map();
+    for (const form of one.forms) needed.set(form, (needed.get(form) || 0) + 1);
+    if ([...needed].every(([form, count]) => (left.get(form) || 0) >= count)) {
+      for (const [form, count] of needed) left.set(form, left.get(form) - count);
+    } else if (one.kind === 'space') {
+      if (one.inner) spaces += one.length;
+      else edge += one.length;
+    } else if (one.inner) separators += one.length;
+    else lost += one.length;
+  }
+  if (lost + separators === 0) return true;
+  let dots = 0;
+  for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
+  if (dots === 0) return lost === 0 && separators <= freeGaps(held, left); // the spaces are only gone
+  return lost + edge + Math.max(0, separators + spaces - freeGaps(held, left)) <= dots;
+}
+
+// how many separators and spaces between the characters of `held` no character of the value was found in; `left` is
+// what is over of `held`. One that was found is taken from anywhere else first
+function freeGaps(held, left) {
+  const inside = new Map();
+  for (const one of typedOnes(held)) if (one.inner) inside.set(one.forms[0], (inside.get(one.forms[0]) || 0) + 1);
+  let free = 0;
+  for (const [form, count] of inside) free += Math.min(count, left.get(form));
+  return free;
+}
+
+// whether every character of `value` but its spaces is in `held` as often, in any order and case: a text shorter than the
+// value is the whole of it in no other way
+function holdsPlainly(held, value) {
+  const plain = (string) => Array.from(string.normalize('NFKC').toUpperCase().replace(/\s+/g, ''));
+  const left = new Map();
+  for (const char of plain(held)) left.set(char, (left.get(char) || 0) + 1);
+  return plain(value).every((char) => {
+    const count = left.get(char) || 0;
+    left.set(char, count - 1);
+    return count > 0;
+  });
+}
+
+// a `(0)` right after the country code of a number (ITU-T E.164: one or two digits as listed, else three), which is not
+// dialled from abroad; anywhere else its zero is a digit of the number
+const SHORT_CODE = '1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]';
+const CODE = `(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)`;
+const TRUNK_RE = new RegExp(`^([\\s(]*(?:\\+|00)[\\s(]*${CODE}[\\s)./-]*)\\(\\s*0\\s*\\)`);
+const CODE_RE = new RegExp(`^${CODE}`);
+
+// the digits of a number, without a `(0)` right after its country code
+function digitsOf(string) {
+  return string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
+}
+
+// a number that begins with `+` or `00` and a country code: the code, and the digits behind it with and without their
+// first zeros; null for every other one
+function international(string) {
+  const [, sign] = /^[\s(]*(\+|00)/.exec(string) || [];
+  const all = sign ? digitsOf(string).slice(sign === '00' ? 2 : 0) : '';
+  const [code] = CODE_RE.exec(all) || [];
+  return code ? { code, rest: all.slice(code.length), own: all.slice(code.length).replace(/^0+/, '') } : null;
+}
+
+// whether `part` is at least six of `digits` in order, but not all
+function cutOf(part, digits) {
+  if (part.length < 6 || part.length >= digits.length) return false;
+  let at = 0;
+  for (const digit of digits) if (digit === part[at]) at += 1;
+  return at === part.length;
+}
+
+// whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
+function holdsAll(held, value) {
+  if (held.length < value.length && !holdsPlainly(held, value)) return false;
+  // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
+  // with three zeros is none
+  const [shown, typed] = [held, value].map((string) => string.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-'));
+  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digitsOf(typed).startsWith('000');
+  if (number && /^[\d\s./()+-]+$/.test(shown)) {
+    if (!typed.includes('+') && /\(\d+\)/.test(typed) && digitsOf(shown) === digitsOf(typed)) return true;
+    const [to, from] = [shown, typed].map(international);
+    const digits = digitsOf(typed);
+    const all = digits.replace(/^0+/, '');
+    const national = to && /^0[1-9]/.test(digits);
+    // one zero more in front: a country code when a space, a bracket or a `(0)` sets it apart, else the number filled up
+    if (national && digitsOf(shown) === `0${digits}`) {
+      const gap = /^\D*0[./-]/.test(typed) ? '[\\s()]' : '[\\s()./-]'; // a separator typed behind the zero stays there
+      return !TRUNK_RE.test(shown) && !new RegExp(`^[\\s(]*00${gap}*${to.code}[\\s()]`).test(shown);
+    }
+    // the area code is there only as the country code, and zeros behind it make up for none of it. Both stand in one piece,
+    // the country code behind a `+` or before a gap, so that no date is read as one; the codes 1 and 7 know no national zero
+    if (national && to.code.length > 1 && to.own !== '' && all.slice(to.code.length).replace(/^0+/, '') === to.own) {
+      const code = `[\\s()./-]*${to.code}`;
+      if (new RegExp(`^[\\s(]*(\\+${code}|00${code}[\\s()./-])`).test(shown) && new RegExp(`^[\\s(]*0${code}`).test(typed)) return false;
+    }
+    // the prefix that is not dialled from abroad is 06 in Hungary
+    if (national && to.code === '36' && to.own !== '' && `06${to.own}` === digits) return true;
+    // behind a national zero the digits begin with an area code, which the country code is not, also when it looks alike
+    const behind = national ? to.own : digitsOf(shown).replace(/^0+/, '');
+    if (/^[\s(]*(\+|00)/.test(shown) && behind.endsWith(all)) return true;
+    // the same country code, and at most a zero more behind it
+    if (to && from && to.code === from.code && to.own === from.own && to.rest.endsWith(from.rest)) return true;
+    if (to && cutOf(to.own, from ? from.own : all)) return false;
+  }
+  if (holdsEach(held, value)) return true;
+  // a field for e-mail addresses writes their domains in ASCII; a domain has no other ASCII character than these
+  const ascii = value.replace(/(?<=@)(?:[\w.-]|[^\x00-\x7f\s])+/gu, (domain) => domainToASCII(domain) || domain);
+  return ascii !== value && holdsEach(held, ascii);
+}
+
+// runs inside the page: the characters of the field are drawn as dots
+function coverField(el) {
+  el.style.setProperty('-webkit-text-security', 'disc', 'important');
+}
+
 // What a browser was used for, as files beside its profile: what a site keeps in the profile outlives every page and
 // this process. `expression`: `browser_evaluate` ran. `secret`: a vault secret was typed.
 function marked(name) {
@@ -462,6 +637,9 @@ function shownText({ documents, strings }) {
 }
 
 // ---- a check for humans (runs inside the page; the rules of `agent_runner.login.pages.CLASSIFY`) ------------------
+
+const PROVIDER_RE =
+  /^https?:\/\/(([^/]*\.)?(challenges\.cloudflare\.com|hcaptcha\.com)|(www\.)?(google\.com|recaptcha\.net)\/recaptcha)\//i;
 
 function findHumanCheck() {
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -524,6 +702,7 @@ class Browser {
     this.queue = Promise.resolve();
     this.pair = newKeyPair();
     this.secrets = []; // the forms of every vault secret typed so far, in this process only
+    this.fields = []; // every field one was typed into, with its frame, as long as its document lives
     for (const page of context.pages()) this.adopt(page, false);
     context.on('page', (page) => this.adopt(page, this.internal === 0));
   }
@@ -573,6 +752,11 @@ class Browser {
   // whether a picture of the page would show a vault secret, or cannot be checked for one
   async showsSecret(page) {
     if (!this.secrets.length) return false;
+    try {
+      await this.cover();
+    } catch (error) {
+      return true;
+    }
     const forms = this.secrets.map(asShown).filter(Boolean);
     for (const frame of page.frames()) {
       let session = null;
@@ -589,6 +773,31 @@ class Browser {
       }
     }
     return false;
+  }
+
+  // cover every field a vault secret was typed into, also one the page styled anew; what cannot be covered is an error
+  async cover() {
+    const entries = this.fields;
+    const gone = new Set();
+    for (const entry of entries) {
+      try {
+        await within(entry.field.evaluate(coverField), 1000);
+      } catch (error) {
+        // its document is gone: no page shows the field any more
+        if (!entry.frame.isDetached() && !/destroyed|closed|detached|disposed|navigat/i.test(String(error))) throw error;
+        gone.add(entry);
+      }
+    }
+    this.fields = this.fields.filter((entry) => !gone.has(entry));
+  }
+
+  covered(frame) {
+    return this.fields.filter((entry) => entry.frame === frame).map((entry) => entry.field);
+  }
+
+  learn(value) {
+    for (const form of secretForms(value)) if (!this.secrets.includes(form)) this.secrets.push(form);
+    this.secrets.sort((a, b) => b.length - a.length);
   }
 
   // the field a text typed at `element` goes into, as `fill` finds it: a label stands for its field
@@ -627,25 +836,62 @@ class Browser {
     if (origin !== secret.origin) {
       throw new Error(`The field belongs to ${origin || 'a page without an address'}, not to the vault item's ${secret.origin}.`);
     }
-    for (const form of secretForms(secret.value)) if (!this.secrets.includes(form)) this.secrets.push(form);
-    this.secrets.sort((a, b) => b.length - a.length);
+    const room = await field.evaluate((el) => (typeof el.maxLength === 'number' ? el.maxLength : -1));
+    if (room >= 0 && secret.value.length > room) {
+      await field.fill('', { timeout: ACTION_MS }); // also what stood in it before
+      throw new Error(SHORTER);
+    }
+    this.learn(secret.value);
     // covered before the value is in it, whatever type the page gives the field later
-    await field.evaluate((el) => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
+    this.fields.push({ field, frame });
+    await field.evaluate(coverField);
     separate(); // again with the mark, since a call that ran out of time may still run
     mark('secret');
     await field.fill(secret.value, { timeout: ACTION_MS }); // bound to this document: a page that moved on gets nothing
+    await this.readBack(field, secret.value);
     if (args.submit) {
       await field.press('Enter', { timeout: ACTION_MS });
       await this.settle(await this.page());
     }
   }
 
-  async humanCheck(page, ms) {
+  // what the page made of the value: a shortened one is taken out again, another writing of it is masked as well
+  async readBack(field, value) {
+    let held;
     try {
-      return await within(page.mainFrame().evaluate(findHumanCheck), ms);
+      held = await field.evaluate((el) => (typeof el.value === 'string' ? el.value : el.textContent));
     } catch (error) {
-      return null;
+      return; // the page moved on by itself
     }
+    if (held === value) return;
+    const whole = held !== '' && holdsAll(held, value);
+    // a shorter part of few letters would mask every text with them, unless it has every character of the value
+    if (whole || held.length >= Math.min(4, value.length) || (held !== '' && holdsPlainly(held, value))) this.learn(held);
+    if (whole) return;
+    await field.fill('', { timeout: ACTION_MS });
+    throw new Error(SHORTER);
+  }
+
+  // a check in the page or in a frame it shows; only the frames it shows count for the limit
+  async humanCheck(page, ms) {
+    let seen = 0;
+    const look = async (frame) => {
+      try {
+        // the widget of a provider is read from the page around it, which knows whether it was answered
+        if (frame.parentFrame() && PROVIDER_RE.test(frame.url())) return null;
+        for (let at = frame; at.parentFrame(); at = at.parentFrame()) {
+          const element = await at.frameElement();
+          const box = (await element.isVisible()) ? await element.boundingBox() : null;
+          if (!box || box.width < 16 || box.height < 16) return null;
+        }
+        seen += 1;
+        return seen > MAX_FRAMES + 1 ? null : await frame.evaluate(findHumanCheck);
+      } catch (error) {
+        return null;
+      }
+    };
+    const found = await Promise.all(page.frames().map((frame) => within(look(frame), ms).catch(() => null)));
+    return found.find(Boolean) || null;
   }
 
   pages() {
@@ -759,11 +1005,12 @@ class Browser {
       }
     }
     this.frames.set(page, frames);
+    await this.cover();
     const texts = new Map();
-    texts.set('main', await page.mainFrame().evaluate(buildSnapshot, 'e'));
+    texts.set('main', await page.mainFrame().evaluate(buildSnapshot, { prefix: 'e', covered: this.covered(page.mainFrame()) }));
     for (const [name, frame] of order) {
       try {
-        texts.set(name, await within(frame.evaluate(buildSnapshot, name + 'e'), 1500));
+        texts.set(name, await within(frame.evaluate(buildSnapshot, { prefix: name + 'e', covered: this.covered(frame) }), 1500));
       } catch (error) {
         texts.set(name, '- text "(frame not readable)"');
       }
@@ -1111,11 +1358,13 @@ function safeName(value) {
   return Buffer.byteLength(name) > 200 ? name.slice(0, 100) : name;
 }
 
+const DOWNLOADED = 'file';
+
 async function save(download) {
   const dir = path.join(DIR, 'downloads', `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const name = safeName(download.suggestedFilename());
-  const file = path.join(dir, name);
+  const name = safeName(download.suggestedFilename()); // told in the answer only: the file has a name of its own here
+  const file = path.join(dir, DOWNLOADED);
   await download.saveAs(file);
   const failure = await download.failure();
   if (failure) throw new Error(`The download failed: ${failure}`);
@@ -1470,7 +1719,7 @@ async function main(argv) {
   process.exit(2);
 }
 
-module.exports = { maskSecrets, newKeyPair, openSecret, secretForms };
+module.exports = { holdsAll, maskSecrets, newKeyPair, openSecret, secretForms };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {

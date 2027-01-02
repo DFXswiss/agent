@@ -131,7 +131,7 @@ from agent_platform import (
     urgencyhold,
 )
 from agent_platform.account import Account, KeyRing
-from agent_platform.agentnames import agent_fields, read_names, task_names
+from agent_platform.agentnames import agent_fields, name_events, read_names, without_names
 from agent_platform.deviceretire import retired_devices
 from agent_platform.diagnose import WAITING, chosen_access, hub_next, task_next, unfinished_beside, waits_of
 from agent_platform.errors import PlatformError
@@ -1050,15 +1050,14 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     ring = account.keys(org)
-    metas, unread = _opened(
-        account, (org, wg, task), scope_events(account, wg, {"kinds": "task.meta", "task": task}), ring
-    )
+    named = name_events(account, wg, task)
+    metas, unread = _opened(account, (org, wg, task), without_names(named), ring)
     tail = newest_events(account, wg, {"kinds": ",".join(CHAT_KINDS), "task": task}, count, before)
     events, skipped = _opened(account, (org, wg, task), tail.items, ring)
     titles = [e["body"].get("title") for e in metas if isinstance(e.get("body"), dict)]
     chat = latest_runs(events)
     keys = ("task_id", "org_id", "wg_id", "owner_id", "state", "state_reason", "created_at", "closed_at")
-    agents = task_names(account, org, wg, task)
+    agents = read_names(account, org, wg, task, items=named).agents
     sealed = tickets.newest_meta(metas).get(task, {})
     names = tickets.topics(account, org) if row.get("topic_id") else {}
     topic = row.get("topic_id")
@@ -1404,13 +1403,14 @@ def asks_person(answer: dict[str, Any]) -> bool:
     return row.get("state") in SETTLED and record_field(row, answer.get("attention"), "next_action") in ASKED_ACTIONS
 
 
-WAKES = frozenset({"wake_pending", "wake_unknown"})
-"""The reasons of the hub's attention record while it wakes the task's agent for the end of a step (ADR-4685)."""
+WAKES = frozenset({"wake_pending", "wake_unknown", "repair_place"})
+"""The reasons of the hub's attention record while it wakes the task's agent for the end of a step (ADR-4685), and while
+the task waits for a free place to be started for the repair of an ignored row (ADR-5456)."""
 
 
 def being_woken(answer: dict[str, Any]) -> bool:
     """Whether the hub is waking the agent of the task of `answer` (its `GET /v1/tasks/{task}`) for the end of a step it
-    waited for (`WAKES`)."""
+    waited for, or is to start its first one (`WAKES`)."""
     return record_field(answer["task"], answer.get("attention"), "reason") in WAKES
 
 
@@ -1462,7 +1462,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     A task whose agent the hub is waking for the end of a step (`being_woken`, ADR-4685) has not settled either: its
     session rests, but its next turn follows by itself. The wait goes on until that turn ended or the hub gave the wake
     up (`agent_reason` `wake_undelivered`); when the time runs out first, `timed_out` is true and `agent_reason` names
-    the wait.
+    the wait. So does one that waits for a free place to be started (`agent_reason` `repair_place`, ADR-5456).
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1522,6 +1522,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "next_after": after,
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(found) else {}),
         "next_action": record_field(row, found.get("attention"), "next_action"),
         **standstill(row, found.get("attention")),
         "waits": waits_of(row),

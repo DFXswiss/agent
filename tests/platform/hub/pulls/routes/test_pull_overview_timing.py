@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -159,7 +159,8 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
         listed: dict[UUID, list[UUID]] = {}
         for pull, repo in owner.execute(REPOS_OF, (org,)).fetchall():
             listed.setdefault(repo, []).append(pull)
-        shown.worked_out(owner, listed, pulls, now)  # the pass's note for a settlement after a save (`shown.PROVEN`)
+        # the pass's note for a settlement after a save (`shown.PROVEN`)
+        shown.worked_out(owner, listed, pulls, now)
         shown.settle(owner, ident, now, worked=pulls)
     quiet(database, *FACTS, "hub.core_repo_worked")
     return pulls
@@ -215,13 +216,74 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
     return tasks
 
 
+NOTES = 20
+"""The notes of a pass `noted` measures, each with a later listing, so each moves every row of
+`hub.core_repo_worked`."""
+
+
+def noted(pool: Any, now: datetime, orgs: int) -> list[float]:
+    """The note at the end of a pass of `coordinator.next_steps` over every open pull request of the `orgs`
+    organizations at the volume, all worked out (`nextstore._note_worked`: its transaction and its one statement
+    `shown.WORKED`, without a lock since Review 1 of #5337), `NOTES` times with a listing one second later each. The
+    seconds of each, whole; every repository is noted with the last listing."""
+    context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
+    with pool.connection() as connection:
+        rows = connection.execute(nextstore.OPEN).fetchall()
+    worked: dict[UUID, set[UUID]] = {}
+    for pull, org, _repo, _number in rows:
+        worked.setdefault(org, set()).add(pull)
+    found: list[float] = []
+    for step in range(1, NOTES + 1):
+        listed_at = now + timedelta(seconds=step)
+        began = time.perf_counter()
+        nextstore._note_worked(context, rows, worked, listed_at)
+        found.append(time.perf_counter() - began)
+    with pool.connection() as connection:
+        last = connection.execute("SELECT count(*), min(worked_at) FROM hub.core_repo_worked").fetchall()
+    assert last == [(REPOS * orgs, now + timedelta(seconds=NOTES))], last
+    print("the note of a pass, whole, in ms:", [round(seconds * 1000, 1) for seconds in found])
+    return found
+
+
+def first_save(
+    owner: psycopg.Connection[Any],
+    database: HubDatabase,
+    *,
+    pool: Any,
+    org: UUID,
+    now: datetime,
+    pulls: list[UUID],
+    whole: list[float],
+) -> float:
+    """The first save of the setting at the volume: no row of the organization yet and no row counted, so the run of the
+    job `coordinator.saved_settings` after it counts every repository from the passes' note (`shown.PROVEN`), with every
+    flip and figure (Review 2 of #5163). The longest of its statements in seconds (`settled`), the whole run in
+    `whole`."""
+    for statement in (
+        "DELETE FROM hub.core_pull_counted",
+        "UPDATE hub.core_pull_shown SET counted = false",
+        "UPDATE hub.core_pull_figure SET value = 0",
+    ):
+        owner.execute(statement)
+    quiet(database, *FACTS)
+    longest = settled(pool, org, now, pulls, whole=whole)
+    found = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted, counted_at"
+        " FROM hub.core_pull_counted WHERE org_id = %s",
+        (org,),
+    ).fetchall()
+    assert found == [(len(pulls), 0, None)], found  # counted at once; no pass checked this setting's figures yet
+    return longest
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
-    back. Then the run of the job `coordinator.saved_settings` after a save of a new order, after a save that added the
+    back. Then the run of the job `coordinator.saved_settings` after the first save of the setting, which counts every
+    row from the passes' note (`shown.PROVEN`), after a save of a new order, after a save that added the
     last repository back, and after saves of `SAVED_AT_ONCE` organizations at the volume in the same moment, from the
     stored state (`nextstore.settle_saved`): each statement below the maximum, and the whole run below one second, so
     the page of each reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105, Review 2
@@ -248,6 +310,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls)
     whole: list[float] = []
+    took["after a first save"] = first_save(owner, migrated_db, pool=pool, org=ident, now=now, pulls=pulls, whole=whole)
     for change, statement in {
         "after a save of a new order": "UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]",
         "after a save of a repository more": "UPDATE hub.core_pull_overview SET repos = repos[1:49]",
@@ -278,6 +341,8 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     # every repository counted, and the saved order stored by the job: the first organization saved a new order twice
     wanted = [(ident, 0, now, SETTING[2]), *((other, 0, now, SETTING[1]) for other in others)]
     assert sorted(found.fetchall()) == sorted(wanted)
+    notes = noted(pool, now, SAVED_AT_ONCE)
+    measured("coordinator.next_steps_note", max(notes), "the longest note of a pass, whole, at the volume")
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
     saving = max(seconds for name, seconds in took.items() if name.startswith("after"))
@@ -291,9 +356,17 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     assert max(whole) < 1.0, whole  # CONTRIBUTING E-105: within one second of the save
 
 
+PAGES = "running pass"
+"""The name of the thread of the running pass (`running_pass`), whose holds alone `timed_holds` measures."""
+STARTED_SECONDS = 60
+"""How long the test below waits for the running pass to hold its first pages before it fails: a pass that ended or
+hangs must not hang the test (Review 2 of #5163)."""
+
+
 def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., Any]:
-    """`shown.held` that adds the seconds each hold of a page lasted to `holds`, from the lock taken to its release; a
-    hold with a wait in the queue, the settlement's, is measured whole by its caller."""
+    """`shown.held` that adds the seconds each hold of a page of the running pass lasted to `holds`, from the lock taken
+    to its release: only those of the thread `PAGES`, so no settlement after a save counts as a page (Review 2 of
+    #5163); each settlement is measured whole by its caller."""
 
     @contextmanager
     def timed(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
@@ -302,10 +375,19 @@ def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., A
             try:
                 yield
             finally:
-                if not wait_ms:
+                if threading.current_thread().name == PAGES:
                     holds.append(time.perf_counter() - began)
 
     return timed
+
+
+def started(runner: threading.Thread, holds: list[float], pages: int) -> None:
+    """Wait until the running pass held `pages` pages, at most `STARTED_SECONDS`; fail when it ended before."""
+    deadline = time.monotonic() + STARTED_SECONDS
+    while len(holds) < pages:
+        assert runner.is_alive(), "the running pass ended before its pages"
+        assert time.monotonic() < deadline, f"the running pass held {len(holds)} pages in {STARTED_SECONDS} s"
+        time.sleep(0.01)
 
 
 def running_pass(hub: Any, pulls: list[UUID], org: UUID, stop: threading.Event) -> None:
@@ -339,15 +421,14 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     saves: list[float] = []
     runs: list[int] = []
     stop = threading.Event()
-    runner = threading.Thread(target=running_pass, args=(hub, pulls, ident, stop), daemon=True)
+    runner = threading.Thread(target=running_pass, args=(hub, pulls, ident, stop), name=PAGES, daemon=True)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(shown, "held", timed_holds(shown.held, holds))
         patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
         nextstore.SAVED.take()
         runner.start()
         try:
-            while len(holds) < 20:  # the pass runs
-                time.sleep(0.01)
+            started(runner, holds, 20)  # the pass runs
             for step in range(1, SAVES + 1):
                 began = time.perf_counter()
                 response = admin.put(path, json={"repos": SETTING[step:] + SETTING[:step]})
@@ -380,6 +461,7 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     job_summary(f"`routes/test_pull_overview_timing.py` (save during a running pass), to settled in ms: {wholes}")
     measured("coordinator.next_steps_page", max(holds), "the longest hold of the organization by a page of a pass")
     assert max(holds) < shown.WAIT_MS / 1000, pages
+    assert max(runs) == 1, wholes  # each settlement took the lock in its first run, no wake after a pause was needed
     assert max(saves) < 1.0, wholes  # CONTRIBUTING E-105: within one second of the save
 
 

@@ -274,8 +274,9 @@ class PullRef(BaseModel):
     """GitHub's ID of the pull request a creation or adoption created or took over (`result.id` of
     `github.create_pull_request`), for `created` and `adopted` only (another role is refused at `/pull/id`): kept with
     the task link of a core repository, so a later incarnation of the repository under the same name does not inherit
-    the creation by that ID, apart from the gaps the addendum names (`agent_hub.automerge.admins.creation_counts`,
-    ADR-695 addendum of 2026-12-31); absent from an older device."""
+    the creation by that ID while the hub holds the present pull request's ID
+    (`agent_hub.automerge.admins.creation_counts`, ADR-695 addenda of 2026-12-31 and 2027-01-02); absent from an older
+    device."""
 
 
 class InvolvementRequest(BaseModel):
@@ -612,14 +613,17 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         _answer, first = done
         if first is not None:
             context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-        if renamed:
-            linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
-        elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
-            linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
+        if renamed or counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+            # what the report changed of a link is in the lists after the next pass: begin it now; the lists' pages
+            # learn of a new reason, event or not. A link that moved may show its `off` on a link of any pull request
+            named = None if moved else [(UUID(item.wg_id), (item.epoch, item.tag)) for item in items]
+            linkstates.wake_to_tell(renamed, named)
+        if moved:
+            outside_hold.wake()  # an `off` of a link without a name holds only the pull request its watch row says now
         effects.flush()
         for result in counted:
             metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
-        hubdecide.wake_writers(counted)
+        hubdecide.wake_writers(counted, acted)
         for pull, events in acted:
             hubdecide.note_end(pull, events)
 
@@ -1135,9 +1139,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     counted = contained.on(context.config.features)
 
     def announce(replayed: bool) -> None:
-        effects.flush()  # the frames of a link the row made (`store.new_link`)
+        effects.flush()  # the frames of a link the row made (`store.new_link`), and the pass of its state
         if not replayed:
-            linkstates.wake()  # the row may have made a link or named its pull request
             outside_hold.wake()  # and its task worked on it
             if pull is not None:
                 merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
@@ -1441,7 +1444,8 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
             now=now,
         )
     if created:
-        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+        linkstates.ASKED.add(wg, [(body.epoch, body.tag)])  # also a link that ended and owes an obligation
+        linkstates.wake_named()  # after the commit: the asked task may watch the link of a closed task from now on
         outside_hold.wake()  # and it works on the pull request, so an `off` of its unnamed links holds it
     return created, row
 

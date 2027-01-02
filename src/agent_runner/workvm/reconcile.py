@@ -8,9 +8,9 @@ On every desired state of the hub:
 - **closed tasks**: a session listed with `task_closed: true` names a closed task; every VM of that task (task,
   session, run and browser VMs) is deleted at once with the reason `task_closed`, and its test runs end `cancelled`.
   A VM the hub placed on this device goes with its placement, which the hub ends with the task.
-- **credit**: on a platform device every running work VM of an organization whose credit is used up is stopped at
-  once (`credit_exhausted`: no RAM, no runtime billed); running test runs end `cancelled` within one poll
-  (`testrun.TestRuns`). The VM is deleted after the idle time unless the resumed session uses it again.
+- **credit**: on a platform device every running work VM of an organization whose credit is used up is deleted at
+  once (`credit_exhausted`: no RAM, no runtime billed, no disk kept; ADR-5782); running test runs end `cancelled`
+  within one poll (`testrun.TestRuns`). A resumed session gets a new VM with its next call.
 - **platform browser** (KOR-44): the browser sessions of a closed task close (`task_closed`) and those of an
   organization without credit close (`credit_exhausted`); their VMs go with them (`browser.Browsers`).
 
@@ -56,16 +56,17 @@ def closed_tasks(desired: Mapping[str, Any]) -> list[str]:
 
 
 async def credit_pass(workvms: WorkVms) -> list[str]:
-    """Stop the running work VMs of exhausted organizations (module docstring); returns their IDs. Only those on
-    other devices while the volume of the slot homes is away (`WorkVms.volume_away`): a stop that fails there deletes
-    the VM, and that deletion counts as done while the disk stays; the next desired state stops them."""
+    """End the running work VMs of exhausted organizations (module docstring; deleted, never kept stopped:
+    `WorkVms.retire`, ADR-5782); returns their IDs. Only those on other devices while the volume of the slot homes is
+    away (`WorkVms.volume_away`): a deletion there counts as done while the disk stays; the next desired state ends
+    them."""
     stopped: list[str] = []
     listed = records.placed if await workvms.volume_away() else records.every
     for vm in await listed(workvms.deps.db, "running"):
         if (
             vm.scope not in OWNED_SCOPES
             and workvms.deps.exhausted(vm.org_id)
-            and await workvms.stop(vm, reason="credit_exhausted")
+            and await workvms.retire(vm, reason="credit_exhausted")
         ):
             stopped.append(vm.id)
     return stopped

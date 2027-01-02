@@ -3000,6 +3000,8 @@ def test_the_job_of_a_red_check_holds_a_review_1_while_the_check_is_red(
     drives = _fixes(own)
     if own == "rerun":
         drives = (Drive((Standing(_at(-60), "rerun", "rerun_pending", None, A, own),)),)
+        if expected == NOTHING:  # no row says whether the re-run was lost, which holds the review also then
+            expected = ("not_judged", "reason_not_kept")
     history = _history("review_1", _intent("review_1"), LEFT, drives=drives, runs=runs)
     assert _judged("review_1", history) == [expected]
     if runs is not None:

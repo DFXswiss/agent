@@ -22,6 +22,7 @@ Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted
 Pull request #4743 built it.
 Amended on 2026-12-31 (#4680, section 4, "The base is taken in"): beside the merge the executor sends one more write, GitHub's merge of the base into the head of a finished pull request that is only behind.
 Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
+Amended on 2027-01-02, on the owner's order of that day: a merge never waits, and every wait inside the merge process is a priority 1 defect ([amendment](#amendment-of-2027-01-02-a-merge-never-waits)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -377,10 +378,26 @@ What existed before this decision:
   A request is created only for the head the hub's row names, GitHub keeps the head of a merged pull request and refuses a write pinned to another one, so a row with another head shows that no write of the request merged the pinned one, provided that head is the later one.
   It counts as later only where GitHub's time of the row (`hub.core_pull.updated_at`) is more than 5 seconds after the request was created (`LATER_SECONDS`; Review 2 of #5251): of two pushes in one second a late delivery may leave the earlier head in the row.
   Since the follow-up of #5291 it must also be more than 5 seconds after the last write of the request went out (`written_at`, kept right before every send, `executor._proof`): where another head was pushed and the pinned one put back before that write, the write may have merged the pinned head although the row still names the other one.
+  The check right before every send locks the request first, then asks what the write rests on, and keeps that time last in the same transaction, committed before the send (`executor._proof`; follow-up of #5402).
+  So whatever it waits for, a connection or the request's row, it waits for before it asks.
+  A request whose write kept no time, as one a hub before the column wrote, ends no doubt by a later head: it waits for the proof or the end of its wait.
+  Since the follow-up of #5562 the first claim of a request nothing changed since its creation sets `written_at` to that creation (`executor._UNTOUCHED`).
+  So a request the executor stopped with before its first send counts from its creation, and a later head ends it at once.
+  One with any change between its creation and its first claim, or in place of a request with an attempt, keeps no time and waits as above.
+  The limit: `written_at` holds only the writes of hubs that know the column.
+  Where a hub from before the column runs beside this one while a release starts, or comes back after it, and claims and writes the request after this one claimed it, its write leaves the earlier time.
+  A head pushed between the two and taken back before that write can then count as later and end the request `stale_head` although its merge went through.
+  The pull request itself stays merged and the hub's row of it says so; only the request names the wrong end.
+  This holds only for the requests such a hub writes, so it ends with the last of these hubs.
+  The comment of the migration `20270101221700_merge_request_written_at` still says that every request without a time counts from its creation; this note holds instead.
   A push in the seconds around the write therefore leaves the request waiting for the proof, for at most its 10 minutes.
   Any other row leaves the request waiting for the proof or the end of its wait, as before note 21.
   Before, only an entry gone from the merge queue without an earlier attempt ended so; every other request held the new head back for up to ten minutes.
   A row outside the core repositories ends no doubt this way, since its head may be a push a session registered.
+  Note 22: new with the follow-up of #5402.
+  The proof of a merge may become known while its writer still waits for GitHub's answer, when no request waits yet and the event begins no pass.
+  So an unclear answer reads the hub's facts under the claim before the request goes back (`executor._unclear`), and so does its last attempt before it ends `failed` (`executor._exhausted`): with the proof it ends `merged` in that pass.
+  The first pass of a process looks at every request that waits for the hub's facts, as a pass an event began does, and an event during it begins the next pass (`basewait.news`).
 
   Properties that hold for every order of these events:
 
@@ -419,6 +436,7 @@ What existed before this decision:
 - A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
 
 **The base is taken in** (amendment of 2026-12-31, #4680; `agent_hub.merging.basetake`, `agent_hub.automerge.basestate`).
+The waits named below describe the built state; since the [amendment of 2027-01-02](#amendment-of-2027-01-02-a-merge-never-waits) they are defects and no permission.
 
 - **The rule**: light checks hold for the state of the base their head contains.
   Where the base has since changed at least one file the pull request changes too, the hub does not merge on them: it merges the base into the head, the light checks of the new head run, and that head is merged.
@@ -489,7 +507,7 @@ What existed before this decision:
   A call refused for a moved head ends the request `stale_head` as every moved head does, not `base_refused`: the head may be the hub's own base merge whose answer was lost and whose push event is late.
 - **At most three in a row** until somebody pushes; then the pull request is not merged on the old result and shows the reason.
   An unsent order that is used again takes the next number after the calls made meanwhile.
-- **Place**: while a pull request takes the base in and its checks run, only those waiting requests of the same base wait that change one of its files; every other one goes on.
+- **Place** (built, and a defect since the amendment of 2027-01-02): while a pull request takes the base in and its checks run, only those waiting requests of the same base wait that change one of its files; every other one goes on.
   The older base merge goes first, so two never wait for each other, and each of several pull requests with one common file reaches its merge after one base merge.
   The place is held for 30 minutes at most, and it is free at once when the checks of the new head fail, the pull request closes or becomes a draft, or its request ends here.
   It is free too as soon as the facts of a head pushed since say that it is not the base merge: one with two parents, the ordered head and a commit of the base.
@@ -597,6 +615,20 @@ What existed before this decision:
 - **Reuse the merge orders for single requests**: an order covers every pull request of a person and lifts only `not_eligible`; a request is a single, pinned act with its own authority, and mixing both would blur who decided a merge.
 - **Grant by role (every write member may merge)**: an implicit grant, which the mandate excludes.
 - **Hand the merge account's token to the device for requests**: general token delegation, which the mandate excludes.
+
+## Amendment of 2027-01-02: a merge never waits
+
+The owner's rule of 2027-01-02 for every merge the hub makes:
+
+- A pull request that fulfils the merge conditions is merged in the pass that sees the last one fulfilled.
+- When the hub has to take the base in first (section 4), it does so at once, and it merges as soon as the light checks of that head are green.
+  The reviews hold over that merge ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews)), and none is asked for again.
+- No merge request waits in a queue until the base has moved on and its head is stale.
+  That covers the place of another pull request (`base_place`) and every other wait of section 4 whose cause lies in the merge process.
+- Every wait inside the merge process is a priority 1 defect.
+  The Agent API reports it with its cause and its beginning, and it is repaired, never accepted; a bound such as the 30 minutes of section 4 limits the harm and permits nothing.
+- No such wait are the light checks that run at the new head, and a merge condition that is not fulfilled: a missing release, a freeze, a hold or an opt-out a person set, or a conflict.
+- No condition of the merge is weakened: the executor still judges the head right before its write.
 
 ## Amendment (2026-12-18): Owner decision of 2026-12-18: a dedicated right
 

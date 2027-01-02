@@ -43,6 +43,8 @@ ORG = UUID("01930000-0000-7000-8000-000000000004")
 OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
 RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
 """Two more organizations: each organization's own writer decides where the hub writes for it."""
+ALLOWED_AT = datetime.fromisoformat("2026-12-31T10:00:00+00:00")
+"""The times of a build of the kept facts (`live._kept_runs`)."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
@@ -183,6 +185,43 @@ def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
     further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
     assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
     assert proves(None, {"records": "true"}, "ci_dispatch")
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["after the start before it", "without one"])
+def test_a_further_second_start_needs_facts_that_prove_the_whole_wait(
+    monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Whatever time the intent names: until `plan.CI_WAIT_SECONDS` after the start before it, and until the time of its
+    record where no start before it is found. No other start asks for it."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=12)
+    needed = at + timedelta(seconds=plan.CI_WAIT_SECONDS) if known else recorded
+    done = SimpleNamespace(restarted_at=at if known else None)
+    monkeypatch.setattr(store, "read_done", lambda *_args, **_named: done)
+    pull: Any = None
+
+    def waited(until: datetime | None, **detail: str) -> bool:
+        row = (ORG, ORG, 7, HEAD, "ci_recover", "k", {"records": "true", **detail}, recorded)
+        return live._waited_out(None, pull, row, dataclasses.replace(ALLOWING, proven_at=until))
+
+    named = {"reason": plan.TIME_LIMIT, plan.PROVEN: (at + timedelta(minutes=2)).isoformat()}
+    assert [waited(until, **named) for until in (None, needed - second, needed)] == [False, False, True]
+    assert waited(None, reason=plan.TIME_LIMIT)
+    assert waited(None, **{plan.NO_RUN: "true", plan.PROVEN: at.isoformat()})
+
+
+@pytest.mark.parametrize("further", [False, True], ids=["the second start", "the further one"])
+@pytest.mark.parametrize(
+    "kept",
+    [None, (None, ALLOWED_AT, ALLOWED_AT), (["passed"], ALLOWED_AT, ALLOWED_AT), ("passed", ALLOWED_AT, ALLOWED_AT)],
+    ids=["no facts", "null", "a list", "a text"],
+)
+def test_without_kept_details_a_second_start_leaves_no_workflow_out(
+    kept: tuple[Any, ...] | None, further: bool
+) -> None:
+    """No facts of the head, or ones whose details are null or no mapping, name no workflow that passed, runs or had its
+    second run."""
+    assert live._kept_going(kept, further=further) == ()
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"])
@@ -1297,6 +1336,53 @@ def test_the_hub_says_when_it_re_ran_a_head_itself(owner: psycopg.Connection[Any
     owner.execute(live._RUN, (uuid7(), ORG, _intent(owner, repo, "ci_rerun", clock()), "claimed", clock() + EARLIER))
     assert live.reran_at(owner, repo, 7, HEAD) == clock() + EARLIER
     assert live.reran_at(owner, repo, 7, NEXT) is None
+
+
+def test_the_hub_says_when_it_carried_out_a_second_start_of_lost_light_runs(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """`restarted`: the newest claim of a start that may have reached GitHub, and how many there were."""
+    repo = _seed(owner)
+
+    def start(outcome: str | None, at: datetime, *, records: bool = True, **marks: Any) -> None:
+        named = {"reason": "time_limit", "cycle": "0", **marks}
+        key = _intent(owner, repo, "ci_recover", at, records=records, **named)
+        if outcome is not None:
+            _ran(owner, key, outcome, at)
+
+    later = clock() + timedelta(minutes=9)
+    start(None, later)  # planned, not carried out
+    start("refused:unsent_timeout", later)
+    start("refused:limited_until", later)
+    start("done", later, records=False)  # one the comments asked for
+    start("done", later, reason=None)  # a recovery of a start that brought no run
+    start("done", later, cycle="1")
+    start("done", later, head=NEXT)
+    assert live.restarted(owner, repo, 7, HEAD) == (None, 0)
+    start("done", clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (clock(), 1)
+    start("refused:again_timeout", clock() + timedelta(minutes=2))
+    assert live.restarted(owner, repo, 7, HEAD) == (clock() + timedelta(minutes=2), 2)
+    _reopened(owner, repo, clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (later, 1)  # the one of the cycle that is open now
+
+
+def test_a_second_start_beyond_the_tries_of_the_rate_limit_counts_for_both_as_carried_out(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Red on the old state: the planner waited for the run of such a start, and the coordinator knew of none."""
+    repo = _seed(owner)
+    last = clock()
+    for number in range(1, plan.LIMITED_TRIES + 2):
+        last = clock() + timedelta(minutes=number)
+        key = _intent(owner, repo, "ci_recover", last, records=True, reason="time_limit", cycle="0")
+        _ran(owner, key, "refused:limited_until", last)
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        done = store.read_done(owner, pull, last, records=True, live=True)
+        expected = (last, 1) if number > plan.LIMITED_TRIES else (None, 0)
+        assert (done.restarted_at, done.restarts) == expected
+        assert live.restarted(owner, repo, 7, HEAD) == expected
 
 
 def test_the_hub_owns_the_re_run_only_with_both_switches_and_a_registered_writer(

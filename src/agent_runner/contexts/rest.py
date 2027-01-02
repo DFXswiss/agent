@@ -10,13 +10,20 @@ audit `session.rest {workspace, terminal, attaches}` once per rest and again whe
   this rest answered it. A checkpoint answers it, and so does a guest that refuses the export for its conversation
   alone (none, no complete turn, over its limit; `checkpoint.WORKSPACE_CAUSES`). A later request without an answer (the
   VM is gone) takes none away. While the first request of the rest is due nothing is sent, and one that was `dropped`
-  without an answer is made again every `AGAIN`;
+  without an answer is made again every `AGAIN`, never for a session that ended. An answer an update took back is asked
+  for again as soon as the report `unknown` that corrects it is queued (`recheck`, `store.mark_unanswered`);
 - `terminal`: whether a terminal is attached. `terminal.requests` stores each one before it is granted
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is
   due, because the person may have changed files, and the report after it says so;
 - `attaches`: how many terminals the session had until this report (the row's `terminal_attaches`). The hub got
   the number of each one before it was paired, and holds the task open until a report names it.
+
+A session that is or was the main orchestrator has no checkpoint, so its `workspace` is always `unknown`. An answer from
+before the pairing does not count, since the turns after it make no request, and a `git` reported before is corrected by
+the next round. After a terminal its report has `terminal` false, whether the terminal is still attached or not
+(`store.terminal_attached`): the hub keeps the task open either way. A request still due from before the pairing is
+never taken, so the report does not wait for it (`store.NEVER_TAKEN`).
 
 **A report is about the rest it was read in.** Each session has its own transaction, which locks its row and then reads
 it again. The end of a turn and the prompt that opens the next one write the same row in the transaction that queues
@@ -59,13 +66,16 @@ TERMINAL = "+terminal"
 AGAIN = timedelta(hours=1)
 """How long after a request that was dropped without an answer the next one is made (`store.mark_unanswered`)."""
 _STATE = (
-    f"CASE WHEN c.workspace_state = '{GIT}' AND NOT %(bound)s THEN '{UNKNOWN}'"
+    f"CASE WHEN {store.NEVER_TAKEN} OR (c.workspace_state = '{GIT}' AND NOT %(bound)s) THEN '{UNKNOWN}'"
     f" ELSE COALESCE(c.workspace_state, '{UNKNOWN}') END"
 )
+"""The answer a report gives. Decided when it is read, so it also holds for a session whose pairing kept an earlier
+answer in its row."""
 _RESTING = (
     "FROM runner.context_session c JOIN runner.session s ON s.id = c.session_id"
     " WHERE c.turn_ended AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
-    " AND CASE WHEN NOT c.terminal_open THEN (c.due_at IS NULL OR c.workspace_state IS NOT NULL)"
+    " AND CASE WHEN NOT c.terminal_open THEN (c.due_at IS NULL OR c.workspace_state IS NOT NULL"
+    f" OR {store.NEVER_TAKEN})"
     f" AND c.rest_reported IS DISTINCT FROM {_STATE}"
     f" WHEN s.id = ANY(%(attached)s::uuid[]) THEN c.rest_reported IS DISTINCT FROM {_STATE} || '{TERMINAL}'"
     " ELSE true END"

@@ -298,6 +298,7 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
             facts["triage"] = {**facts["triage"], "checks": "failure"}
             if red:  # no run of GitHub is behind it, so none can be started again
                 facts["triage"].update(red=True, rerun=[], going=False)
+                facts["triage"].pop("unread", None)  # whatever did not read, the head needs its fix
         alone = facts.get(checks.LIGHT_ALONE)
         if isinstance(alone, dict):  # while the rows are open the light checks are read there alone (ADR-3478)
             facts[checks.LIGHT_ALONE] = {**alone, "red": alone.get("red") is True or red, "checks": "failure"}

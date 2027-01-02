@@ -695,6 +695,46 @@ describe('the merge rules of the workgroup at the hub', () => {
     expect(await notice()).toHaveAttribute('data-state', 'stale');
   });
 
+  it('keeps what was typed while a save ran, on top of the saved settings', async () => {
+    const t = await opened();
+    let publish: (() => void) | null = null;
+    t.client.on(`PUT ${constraintsOf(t)}`, () => new Promise((resolve) => (publish = () => resolve({}))));
+    const field = () => screen.getByTestId('wg-settings.repositories');
+    fireEvent.change(field(), { target: { value: 'dfx/one' } });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    await waitFor(() => expect(publish).not.toBeNull());
+    fireEvent.change(field(), { target: { value: 'dfx/two' } });
+    await act(async () => publish!());
+    await waitFor(() => expect(screen.getByTestId('wg-settings.save')).toBeEnabled());
+    expect(field()).toHaveValue('dfx/two');
+    expect(screen.queryByTestId('wg-settings.conflict')).toBeNull();
+  });
+
+  it('reads the state after a refused save when a signal arrived while it ran', async () => {
+    const t = await opened();
+    t.client.on('POST /v1/events', () => {
+      answer(t, disputed(5));
+      changed(t);
+      expect(reads(t)).toHaveLength(1);
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    expect(reads(t)).toHaveLength(2);
+  });
+
+  it('keeps the shown settings when the newer ones of the hub cannot be read', async () => {
+    const t = await opened();
+    refuse(t, 'settings_stale');
+    answer(t, stale(42));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.constraints.superseded')).toBeVisible();
+    expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('dfx/agent');
+  });
+
   it('keeps a signal that arrives during an own save until its end', async () => {
     const t = await opened();
     t.client.on(`PUT ${constraintsOf(t)}`, () => {
@@ -742,6 +782,20 @@ describe('the merge rules of the workgroup at the hub', () => {
     changed(t);
     expect(await screen.findByTestId('wg-settings.constraints.unread')).toBeVisible();
     expect(failure()).toBeVisible();
+  });
+
+  it('publishes again while neither the state nor its event is known, and says why that failed', async () => {
+    const t = await failed();
+    t.client.on(`GET ${constraintsOf(t)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    changed(t);
+    expect(await screen.findByTestId('wg-settings.constraints.unread')).toBeVisible();
+    const before = reads(t).length;
+    fireEvent.click(publishButton());
+    await waitFor(() => expect(reads(t)).toHaveLength(before + 2));
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+    expect(failure()).toHaveTextContent('Service unavailable');
   });
 
   it('ends an own failure once the hub holds the merge rules of its event', async () => {

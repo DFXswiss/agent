@@ -20,7 +20,8 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
    `unlisted_at`, returning ones listed again. Once the pass committed, the job `pulls.red_branches` is told of the
    repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one. The
-   organization's browsers get the frame `pulls` with it (`agent_hub.pulls.frames`), also where no branch was red.
+   organization's browsers get the frame `pulls` with the commit itself (`agent_hub.pulls.frames.tell_org`), also where
+   no branch was red: no later pass finds the change again.
 
 An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
 `hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
@@ -151,7 +152,7 @@ ENDS_APART = (
     "SELECT k.id, k.github_id, g.app_id, g.app_slug, g.name, g.conclusion, g.as_of, k.status = 'completed',"
     " k.read_at > %(now)s, g.suite_id,"
     " COALESCE((SELECT s.workflow FROM hub.core_check s WHERE s.repo_id = k.repo_id AND s.head_sha = k.head_sha"
-    " AND s.kind = 'check_suite' AND s.github_id = g.suite_id ORDER BY s.id LIMIT 1), '')"
+    " AND s.kind = 'check_suite' AND s.github_id = g.suite_id ORDER BY s.id LIMIT 1), ''), g.written_at"
     " FROM hub.core_check k JOIN hub.core_repo r ON r.id = k.repo_id JOIN hub.gh_check_run g"
     " ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
@@ -162,19 +163,25 @@ ENDS_APART = (
 )
 """The unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`, each with what its end says, whether the row had ended, whether it was written after `now`, the suite of the
-run, and the workflow of that suite's row, else ''. For the `reader` also those that ended as passed, which may still
-wait for their place (`end_apart`). An end from before GitHub opened the run again ends nothing: the row's time then
-lies after it (`Ended`). Where the row has no time but the start's, an end that came after the row was written counts,
-whatever its time."""
+run, the workflow of that suite's row, else '', and when the mirror got the end. For the `reader` also those that ended
+as passed, which may still wait for their place (`end_apart`). An end from before GitHub opened the run again ends
+nothing: the row's time then lies after it (`Ended`). Where the row has no time but the start's, an end that came after
+the row was written counts, whatever its time."""
 END_APART = (
     "UPDATE hub.core_check k SET status = 'completed', conclusion = g.conclusion, completed_at = g.at,"
-    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s), name = g.name"
-    " FROM unnest(%(rows)s::uuid[], %(names)s::text[], %(conclusions)s::text[], %(ends)s::timestamptz[])"
-    " g(row, name, conclusion, at) WHERE k.id = g.row"
+    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s, g.came), name = g.name,"
+    " counted_at = CASE WHEN k.name = g.name THEN k.counted_at END,"
+    " known_at = CASE WHEN k.name = g.name THEN k.known_at END,"
+    " paired_at = CASE WHEN k.name = g.name THEN k.paired_at END"
+    " FROM unnest(%(rows)s::uuid[], %(names)s::text[], %(conclusions)s::text[], %(ends)s::timestamptz[],"
+    " %(came)s::timestamptz[]) g(row, name, conclusion, at, came) WHERE k.id = g.row"
 )
 """Write the end of each of the `rows` as `ENDS_APART` read it: the proof was judged on that one, and the mirror's own
-writer, which takes no lock of the head, may have stored a later one since. A row takes the name the end gives the run;
-no other row can have that key after `SPARE`, since the workflow is the run's."""
+writer, which takes no lock of the head, may have stored a later one since. The row of a run that did not
+pass dates from when the mirror got the end (`came`), so a read that asked GitHub before that still counts it; that of a
+pass does not, since it would supersede an older failure GitHub names. A row takes the name the end gives the run, and
+under another name than before it loses its marks (`agent_hub.pulls.store._marks`), which say nothing of its place
+there; no other row can have that key after `SPARE`, since the workflow is the run's."""
 SPARE = (
     "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
     " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
@@ -230,16 +237,21 @@ def own_displays(connection: Any, repo_id: UUID, head_sha: str, runs: Collection
 
 PROVE = (
     "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-    " github_id, started_at, completed_at, updated_at, read_at)"
+    " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at, paired_at)"
     " SELECT %(id)s, k.org_id, k.repo_id, k.head_sha, k.kind, %(workflow)s, k.name, k.status, k.conclusion,"
-    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at FROM hub.core_check k WHERE k.id = %(row)s"
+    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at, k.counted_at, k.known_at, k.paired_at"
+    " FROM hub.core_check k WHERE k.id = %(row)s"
     " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
     " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
-    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
+    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
+    " counted_at = GREATEST(EXCLUDED.counted_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END),"
+    " known_at = LEAST(EXCLUDED.known_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END),"
+    " paired_at = GREATEST(EXCLUDED.paired_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.paired_at END)"
     " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
 )
 """Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and
-not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
+not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one). It keeps the marks of the reads
+that named it beside another run of its name (`agent_hub.pulls.store._paired`)."""
 
 
 def end_apart(
@@ -265,15 +277,15 @@ def end_apart(
     passed ends but stays apart where the answer leaves it out, its start was written after `now` and its workflow is
     not known: nothing says whether it is the newer run of a check that GitHub names as failed, so it counts beside
     every other. The first read that asked after that start gives it its place, and the caller queues one; one that
-    asked before it and is written after that read finds both rows with one `read_at`
-    (`agent_hub.pulls.store._outrun`)."""
+    asked before it and is written after that read finds both rows counted by it (`counted_at`,
+    `agent_hub.pulls.store._beside`)."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended: dict[int, bool | None] = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
-    rows: list[tuple[UUID, str, str, datetime]] = []
+    rows: list[tuple[UUID, str, str, datetime, datetime]] = []
     gone: list[UUID] = []
     proven: list[tuple[UUID, str]] = []
     asked |= {"reader": answered is not None, "passed": list(derive.SUCCESS)}
-    for row_id, run, app_id, slug, name, conclusion, at, done, late, suite, workflow in connection.execute(
+    for row_id, run, app_id, slug, name, conclusion, at, done, late, suite, workflow, came in connection.execute(
         ENDS_APART, asked
     ).fetchall():
         shown = display.shown(app_id, slug, name)
@@ -284,16 +296,15 @@ def end_apart(
         left_out = answered is not None and run not in answered
         waits = left_out and check and late and not place and conclusion in derive.SUCCESS
         ended[run] = None if waits else check
-        rows.append((row_id, name, conclusion, at))
+        rows.append((row_id, name, conclusion, at, now if conclusion in derive.SUCCESS else came))
         if check and not waits:
             proven.append((row_id, place))
         if (check or shown) and not waits:
             gone.append(row_id)
     if rows:
-        ids, names, conclusions, ends = (list(column) for column in zip(*rows, strict=True))
-        connection.execute(
-            END_APART, {"now": now, "rows": ids, "names": names, "conclusions": conclusions, "ends": ends}
-        )
+        ids, names, conclusions, ends, came_at = (list(column) for column in zip(*rows, strict=True))
+        written = {"rows": ids, "names": names, "conclusions": conclusions, "ends": ends, "came": came_at}
+        connection.execute(END_APART, {"now": now} | written)
     for row_id, workflow in proven:
         connection.execute(PROVE, {"id": new_id(now), "row": row_id, "workflow": workflow})
     if gone:
@@ -516,15 +527,19 @@ def write_list(
     )
 
 
-def _tell(org_id: UUID | str, result: SyncResult) -> None:
-    """After the commit of a pass: where it listed or unlisted a branch, whatever its verdict, the organization's pages
-    read the branches again, and the job of the red branches ends the red phases of the ones it unlisted and judges the
-    ones it listed."""
+def _show(connection: Any, org_id: UUID | str, result: SyncResult) -> None:
+    """With the commit of a pass that listed or unlisted a branch, whatever its verdict, the organization's pages read
+    the branches again."""
+    if result.moved:
+        frames.tell_org(connection, UUID(str(org_id)))
+
+
+def _announce(result: SyncResult) -> None:
+    """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
+    judges the ones it listed."""
     from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
 
-    if result.moved:
-        frames.send([org_id])
-    told.announce(result.moved)
+    told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
 
 
 def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
@@ -553,8 +568,9 @@ def sync_repos(context: Any) -> SyncResult | None:
             now,
             overview_names=_locked_setting(connection, org_id),
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result
@@ -618,8 +634,9 @@ def sync_overview(context: Any) -> SyncResult | None:
             now,
             overview_names=names,
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result
