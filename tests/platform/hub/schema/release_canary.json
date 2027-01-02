@@ -20,14 +20,16 @@
     ["error_at", "timestamp with time zone"],
     ["stopped_at", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["agent_id", "uuid"]
   ],
   "primary_key": ["task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the canary task of a release request on one named device (ADR-1821 section 13, migration",
-      "20261224114757_release_canary)"
+      "20261224114757_release_canary); agent_id: the agent with full access that created it, which it ends with",
+      "(ADR-5312 section 3, migration 20270101195500_agent_production_acts)"
     ],
     "primary_key": [
       "a task is the canary of at most one release request (migration 20261224114757_release_canary)"

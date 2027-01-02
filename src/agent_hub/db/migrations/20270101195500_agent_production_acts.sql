@@ -2,6 +2,7 @@
 -- requires: 20261219165955_deploy_mailbox
 -- requires: 20261219170459_release_approvals
 -- requires: 20261224102037_release_review
+-- requires: 20261224114757_release_canary
 -- requires: 20261230080000_release_gesture
 -- requires: 20261231210000_agent_proof
 --
@@ -17,9 +18,12 @@
 -- - `hub.deploy_entry.by_agent`, `by_gen`: the agent that stored a signature entry.
 -- - `hub.release_approval` and `hub.release_approval_again`: `agent_id`, `agent_gen` and `proof_id` of an approval an
 --   agent gave on its own proof (`hub.agent_proof`).
+-- - `hub.release_canary.agent_id`: the agent that created the canary task of a release, which counts while that agent
+--   is not revoked (`agent_hub.release.canary`).
 --
 -- Additive: every column is nullable and empty in the existing rows, which stay as they are. The previous hub code
--- starts on this schema and never names the columns.
+-- starts on this schema and never names the columns. The tables are locked before, together with those of the other
+-- migrations of the release (20270101060005_agent_acts_lock_order).
 
 ALTER TABLE hub.agent
   ADD COLUMN approval_key_at timestamptz,
@@ -61,3 +65,5 @@ ALTER TABLE hub.release_approval_again
   ADD COLUMN agent_gen integer,
   ADD COLUMN proof_id uuid,
   ADD CONSTRAINT release_approval_again_agent_check CHECK ((agent_id IS NULL) = (proof_id IS NULL));
+
+ALTER TABLE hub.release_canary ADD COLUMN agent_id uuid;

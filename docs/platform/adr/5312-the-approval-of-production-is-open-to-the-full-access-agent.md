@@ -64,6 +64,9 @@ What ends:
 - **A deploy signature.** The hub hands the entry to no reader and no device any more, and it delivers no release approval.
 - **A release approval whose merge or rollout has not happened.** It counts no longer, at the approval route, at the executor's check right before its write and for the canary.
   A merge the executor has written stays.
+- **A canary task the agent created.** It stores its agent (`hub.release_canary.agent_id`) and counts only while that agent is not revoked (`production.not_of_revoked`, the rule of ADR-4749 section 7).
+  The rollout command binds it to no device, the scheduler places it on none, and the job of the canaries ends it with the reason `agent_revoked` and closes its task, before a device or on one.
+  A canary the person created themselves names no agent and stays.
 
 ### 4. The approval key of an agent (B2)
 
@@ -125,6 +128,7 @@ The agent sends the same body as the person without `credential_id`, in two roun
 A person and their agent are one approver, never two: an approval of an agent adds none beside an approval its person gave with a key of their own.
 
 The canary task of a release needs an approval of the caller that counts now; an agent's approval counts for its person.
+A canary an agent created ends with that agent (section 3).
 
 The person cannot take an approval of an agent over.
 It is a signature of the agent's key, and recording it as the person's own would make an act of an agent a gesture of the person.

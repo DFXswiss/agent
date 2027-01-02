@@ -211,7 +211,7 @@ central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids person_id:uuid@ids
   state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
   seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
-  updated_at:time
+  updated_at:time agent_id:uuid
 release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
   base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
   findings:number record_id:uuid closing:flag created_at:time updated_at:time posted_at:time

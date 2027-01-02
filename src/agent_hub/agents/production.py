@@ -25,7 +25,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -78,6 +78,13 @@ def alive(agent: str, gen: str) -> str:
         f"({agent} IS NULL OR EXISTS (SELECT 1 FROM hub.agent live WHERE live.id = {agent}"
         f" AND live.state = 'active' AND live.gen IS NOT DISTINCT FROM {gen}))"
     )
+
+
+def not_of_revoked(column: LiteralString) -> LiteralString:
+    """The SQL condition that the agent `column` names is not revoked, true for a row that names none: nothing a revoked
+    agent left open takes effect (ADR-4749 section 7). `OFFSET 0` keeps the read of the agent by its primary key per
+    row. For an item that waits for a later step and stores its agent alone, as the canary of a release does."""
+    return "NOT EXISTS (SELECT 1 FROM hub.agent ea WHERE ea.id = " + column + " AND ea.state = 'revoked' OFFSET 0)"
 
 
 def key_line(sig_pub: bytes) -> str:

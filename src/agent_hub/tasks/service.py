@@ -653,6 +653,14 @@ def _release_of(
     return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
 
 
+def _agent_of(principal: Principal | None) -> UUID | None:
+    """The agent that signed the request, None for a browser session: what a canary stores beside its person
+    (`canary.attach`). `_canary_of` admitted only an agent with full access."""
+    if principal is None or principal.kind != "agent":
+        return None
+    return UUID(str(principal.attributes["agent_id"]))
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -887,7 +895,10 @@ def create_task(
             ),
         )
         # before the session exists, so no placement ever sees a canary without its hold; nothing for every other task
-        canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
+        # the canary names the agent that creates it and counts only while that agent is not revoked
+        canary.attach(
+            connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now, agent=_agent_of(principal)
+        )
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
         # after `append_events`, so the audit lock comes before the pull request's row

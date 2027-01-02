@@ -2358,9 +2358,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),
     `device_id` uuid NULL, `commit_sha` text NULL and `bound_at` timestamptz NULL (all three or none: the device and release commit the rollout named), `base_sha` text NULL (the canary branch's head kept at the binding), `head_sha` text NULL (exactly when `passed`),
     `seen_sha` text NULL, `seen_parents` text[] NULL (at most 3) and `seen_signature` text NULL (all three or none: the branch's head the job read last, its parents and GitHub's state of its signature), `read_at` timestamptz NULL (when that read began), `read_error` text NULL and `error_at` timestamptz NULL (both or neither: a read that failed since),
-    `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
+    `stopped_at` timestamptz NULL, `created_at`, `updated_at`, `agent_id` uuid NULL (the agent with full access that created the task; NULL for the person themselves);
     partial index of the waiting ones (`created_at`, `task_id`)
   - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`).
+    A canary that names an agent counts only while that agent is not revoked: it is bound to no device, placed on none and ended with the reason `agent_revoked` (ADR-5312 section 3, hub migration `20270101195500_agent_production_acts`).
     While it is `waiting`, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`); every end closes the task in the same transaction.
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`

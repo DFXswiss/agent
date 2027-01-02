@@ -7,6 +7,12 @@ sends it right after the approval, warns before it when no model access (`access
 have a canary already (`created`). The hub never reads the task's instruction. It waits without a device; the hold of
 `agent_hub.scheduler.canary` keeps it off every device.
 
+**The agent that created it** (ADR-5312 section 7, ADR-4749 section 7). A canary an agent with full access created
+stores that agent (`attach`), and it counts only while that agent is not revoked (`NOT_OF_REVOKED`, the condition of
+`agents.production.not_of_revoked`): the command binds none of a revoked agent, the hold places it on no device, and
+the job ends it with `agent_revoked`, before a device or on one, and closes its task. The revocation ends it by its one
+update of `hub.agent`; a canary a person created themselves names no agent.
+
 **Bound by the rollout.** `agent-hub release canary <device> <commit> <request>` (`run`) names the device and the
 release commit, once the request's merge made exactly this commit and exactly this request closed the device, one of
 the platform's own (`rollout.FOREIGN`). A newer request that took the pause over holds it: the canary starts no more.
@@ -28,7 +34,7 @@ sealed), so the new head of the fixed branch after the push stands for it.
 merge was refused for a reason after which the request takes no approval again (`review.RENEWABLE`), the rollout opened
 a device of the request again (`stop`, called by `release reopen`), its session or task was ended, no rollout named a
 device within the longest validity of a release text (`text.MAX_VALIDITY`, section 3), or the named device took no
-session within `RUN_MAX` of the binding.
+session within `RUN_MAX` of the binding. A canary of a revoked agent ends the same way (above).
 
 **Every end closes the task** in the same transaction, passed, failed or without a run: that ends the hold, so the task
 is tied to a device at most until then, and nothing is left the hub could move (rule E-78).
@@ -51,7 +57,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import combinations, defaults
+from agent_hub.agents import combinations, defaults, production
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.auth.approval_keys import COUNTS
 from agent_hub.billing import credit
@@ -98,10 +104,13 @@ _CREATED = (
     "SELECT r.request_id FROM hub.release_request r JOIN hub.release_canary c ON c.release_id = r.id"
     " WHERE r.wg_id = %s AND r.request_id = ANY(%s) ORDER BY r.request_id"
 )
+NOT_OF_REVOKED = production.not_of_revoked("c.agent_id")
+"""The canary `c` counts: a person created it themselves, or the agent that created it is not revoked (module
+docstring). `agent_hub.scheduler.canary.HOLD` holds the same condition."""
 _ROW = (
     "SELECT c.task_id, c.release_id, c.org_id, c.wg_id, c.state, c.reason, c.device_id, c.commit_sha, c.bound_at,"
     " c.base_sha, c.seen_sha, c.seen_parents, c.seen_signature, c.read_at, c.stopped_at, c.created_at, r.request_id,"
-    " r.number, r.state, m.state, m.merge_sha, m.reason"
+    f" r.number, r.state, m.state, m.merge_sha, m.reason, {NOT_OF_REVOKED}"
     " FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
     " LEFT JOIN hub.merge_request m ON m.id = r.merge_request_id WHERE c.task_id = %s FOR UPDATE OF c"
 )
@@ -133,7 +142,10 @@ _STOP = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = c.task_id AND s.device_id IS NOT NULL)"
 )
 
+AGENT_REVOKED = "agent_revoked"
+"""The reason of a canary that ended because the agent that created it is revoked."""
 SENTENCES = {
+    AGENT_REVOKED: "The agent that created the canary is revoked, so the canary does not run.",
     "release_void": "The release request became void before the canary ran.",
     "merge_refused": "The release was not merged, so the canary did not run.",
     "rollout_stopped": "The rollout opened a device again before the canary ran.",
@@ -182,6 +194,8 @@ class Canary:
     merge_state: str | None
     merge_sha: str | None
     merge_reason: str | None
+    counts: bool = True
+    """`NOT_OF_REVOKED`: no agent created it, or that agent is not revoked."""
 
 
 def _locked(connection: Connection, task: UUID) -> Canary | None:
@@ -237,16 +251,25 @@ def require(connection: Connection, user: UUID, wg: UUID, request: str) -> UUID:
 
 
 def attach(
-    connection: Connection, release: UUID | None, task: UUID, *, org: UUID, wg: UUID, user: UUID, now: datetime
+    connection: Connection,
+    release: UUID | None,
+    task: UUID,
+    *,
+    org: UUID,
+    wg: UUID,
+    user: UUID,
+    now: datetime,
+    agent: UUID | None = None,
 ) -> None:
     """Make the new task the canary of the request `require` answered, in the same transaction; nothing for a task
-    that is no canary (None)."""
+    that is no canary (None). `agent`: the agent with full access that creates it, stored with the canary (module
+    docstring); None for the person themselves."""
     if release is None:
         return
     connection.execute(
-        "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, created_at, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, 'waiting', %s, %s)",
-        (task, release, org, wg, user, now, now),
+        "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, created_at, updated_at,"
+        " agent_id) VALUES (%s, %s, %s, %s, %s, 'waiting', %s, %s, %s)",
+        (task, release, org, wg, user, now, now, agent),
     )
     _audit(connection, cast(Canary, _locked(connection, task)), "canary_created", now, user=user)
 
@@ -330,8 +353,8 @@ def _state(found: Canary, device: UUID, commit: str) -> Outcome | None:
         return Outcome(True, "The device made a commit that GitHub reports as verified.")
     if found.state != "waiting":
         return Outcome(False, SENTENCES[cast(str, found.reason)])
-    if found.stopped_at is not None:
-        return Outcome(False, SENTENCES["rollout_stopped"])
+    if not found.counts or found.stopped_at is not None:  # bound or not: the job ends it
+        return Outcome(False, SENTENCES["rollout_stopped" if found.counts else AGENT_REVOKED])
     if found.device is None:
         return None
     return Outcome(False, "The canary has not finished yet.", running=True)
@@ -520,7 +543,9 @@ def _one(pool: Any, task: UUID, now: datetime) -> None:
             return
         ran, newest = _ran(connection, task)
         end: End | None = None
-        if ran is None:
+        if not found.counts:  # of a revoked agent: it takes no effect, before a device or on one
+            end = ("ended" if ran is None else "failed"), AGENT_REVOKED
+        elif ran is None:
             reason = _unplaced(found, newest, now)
             if reason is not None:
                 end = "ended", reason
