@@ -66,7 +66,8 @@ def same(who: Person, argv: tuple[str, ...], path: str, rows: str | None) -> boo
     seen = who.actor.browser.get(path)
     code, document = who.tool.run(*argv)
     if seen.status_code != 200:
-        assert (code != 0, document["ok"], document["error"]) == (True, False, seen.json()["error"]), (argv, document)
+        refused = (document["error"], document["hub_error"])  # the tool names the hub's own code beside its own
+        assert (code != 0, document["ok"], refused) == (True, False, ("hub_refused", seen.json()["error"])), document
         return False
     page: dict[str, Any] = seen.json()
     assert (code, document["ok"]) == (0, True), (argv, document)
@@ -122,7 +123,8 @@ def test_the_agent_of_another_person_is_refused_as_that_person_is(real: RealHub)
         seen = bob.actor.browser.get(path)
         code, document = bob.tool.run(*argv)
         assert seen.status_code in (403, 404), (argv, seen.status_code)
-        assert (code != 0, document["ok"], document["error"]) == (True, False, seen.json()["error"]), (argv, document)
+        refused = (document["error"], document["hub_error"])  # the tool names the hub's own code beside its own
+        assert (code != 0, document["ok"], refused) == (True, False, ("hub_refused", seen.json()["error"])), document
     code, document = bob.tool.run("pulls", "overview", "set", "--org", org, "--clear")
     assert (code != 0, document["ok"]) == (True, False), document
     assert ada.actor.browser.get(f"/v1/orgs/{org}/pull-overview").json()["repos"] == ["octo-org/demo"]

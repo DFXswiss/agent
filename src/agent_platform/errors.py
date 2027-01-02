@@ -801,7 +801,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and the login waits as the answer says. The closest ways: `agent-platform subscriptions check --request "
         "<request_id> --relay` gives the automation up, `agent-platform subscriptions login --id <subscription_id> "
         "--automatic` signs in through the mailbox, a login that exists already or an API key needs no check; a person "
-        'answers this one on its screen (`agent-platform vnc --login <request_id>`) or in the web ("Alle Abos").'
+        "answers this one with the person's own identity (`agent-platform subscriptions check --request <request_id> "
+        "--out frame.jpg`, then `--click X,Y`), or on its screen where the login has one (`agent-platform vnc --login "
+        '<request_id>`). The web cannot show this login\'s picture (it is sealed to this tool): there, "Log in now" '
+        "starts a new login instead."
     ),
     ("invalid_argument", "page"): (
         "Ask for the page of a sign-in in one form: `--show-page` answers its address and code as fields, `--out FILE` "
@@ -810,8 +813,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "page_not_written"): (
         "The sign-in was sent and runs (`request_id`), but the file of `--out` could not be written when its page "
-        "came, so nothing of the page was given out: run the command again with `--request <request_id>` and "
-        "`--show-page`, or with `--out FILE` and a path that can be written. Start no second sign-in."
+        "came, so nothing of the page was given out. Start no second sign-in: the command that follows this one "
+        "answers its page with `--show-page`, or with `--out FILE` and a path that can be written - `agent-platform "
+        "subscriptions login --request <request_id> --show-page` for a subscription (also one `subscriptions add` or "
+        "`login --id` started), and `agent-platform github connect`, `claude login` or `program login` with `--request "
+        "<request_id> --show-page` for the sign-in that command started."
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
