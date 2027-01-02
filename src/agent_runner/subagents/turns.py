@@ -47,7 +47,8 @@ answers of `get_subagent_result`.
   reconcile hands such a child here instead of stopping it at once (`controller.Subagents.reconcile`): the look of an
   end for a move (`_ends_with`) and the test runs of the sessions that would go (`_tests_run`) are asked first. While
   one runs the child stays as it is (`end_kept`, said once), its next instruction is refused as for a child that ended,
-  and every later reconcile asks again until nothing runs; then it is stopped like every child (`_end`). The device
+  and every later reconcile asks again until nothing runs; then it is stopped like every child (`_end`). The hub sees
+  the kept end in the heartbeat, which names the child in the state it rests in, and its watchdog waits. The device
   decides nothing by it (KONZEPT E-76): which end keeps the jobs is the hub's word, and a stop without it - by the
   parent, a person, the parent's end or the close of the task - is carried out at once as before.
 - **Result** (`view`): the newest live instruction: `working` (or the start state) with its `instruction_id` while it
@@ -311,8 +312,10 @@ class Turns:
         delivered = mine is not None and mine.delivered_at is not None
         if delivered and (not resumed or (mine is not None and (mine.accepted_at or mine.ended_at))):
             return result
-        if child is None or child.state in FINAL or child.state == "stopping" or child_id in self.end_waits:
-            # also one whose end the hub ordered and a job still keeps (`end_ordered`): it ends, it takes no more work
+        ends = child_id in self.end_waits or child_id in remote.ends_keeping_jobs(self.env.desired)
+        if child is None or child.state in FINAL or child.state == "stopping" or ends:
+            # also one whose end the hub ordered and a job still keeps (`end_ordered`): it ends, it takes no more work;
+            # by the hub's word as well, which a restarted daemon has before its first look at the jobs
             raise OperationFailed("not_found", message=ENDED)
         if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
             return None

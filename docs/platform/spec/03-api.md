@@ -2869,6 +2869,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
+  **An end kept for a running job (ADR-088 amendment PR-5819)** is the one exception: a `stopping` subagent listed with `end_keeps_jobs` (§6.1) is left alone while the heartbeat names it in a state that does not end, or the device did not say yet which sessions it has (`watchdog.end_kept`).
   **A start without a VM goes on elsewhere (ADR-2928):** a session 2 min in `requested` or 5 min in `vm_assigning` (`watchdog.PLACE_SECONDS`) on a device that announced `start.confirmed` is ended `stalled` as soon as another device has room for it, and its next attempt starts at once with the same prompt, never as the end of the task, however often.
   Without such a device the start goes on until its maximum; then its attempt is created as well.
   **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.

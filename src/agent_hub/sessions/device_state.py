@@ -189,7 +189,7 @@
   whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
   that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
 - `end_keeps_jobs: true` on a `stopping` child the hub ended because its job is done (`state_reason`
-  `job_end.REASON`, ADR-5806 section 3, ADR-088 amendment PR-5819): the hub's order that this end ends no running
+  `job_end.KEEPS_JOBS`, ADR-5806 section 3, ADR-088 amendment PR-5819): the hub's order that this end ends no running
   job. Its device stops the child only once no job runs that the end would end (05-runner.md section 13) and leaves
   it as it is until then. Every other stop carries no field and is carried out at once: the field is left out once the
   task closed or the parent ends or ended, and a stop of a person or of the parent that meets such an end takes its
@@ -241,14 +241,6 @@ LOGS_READ_OUTCOME = "ok"
 or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
 TRANSITION_RESETS = "transition_resets"
 """The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
-END_KEEPS_JOBS = (
-    f"(s.depth > 0 AND s.state = '{STOPPING}' AND s.state_reason = '{job_end.REASON}' AND t.state <> 'closed'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.session up WHERE up.id = s.parent_session_id"
-    f" AND up.state IN ('{STOPPING}', 'stopped', 'failed')))"
-)
-"""SQL over a session `s` of the task `t`: the end of this child ends no running job (`end_keeps_jobs`, module
-docstring) - the hub ended it because its job is done, its task is open and its parent neither ends nor ended (the
-parent by the primary key)."""
 STARTS_AHEAD = "starts_ahead"
 """The field that says this hub takes the steps of a start ahead of the outbox (module docstring)."""
 START_STEPS_AHEAD = "start_steps_ahead"
@@ -637,7 +629,7 @@ SESSIONS_SQL = (
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
     " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     # the end of a child whose job is done ends no running job (`end_keeps_jobs`, module docstring)
-    f" {END_KEEPS_JOBS}"
+    f" {job_end.KEEPS_JOBS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

@@ -1018,7 +1018,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   It also decides that no job starts any more for a session whose end for the move has begun, and that the task VM stays after such an end while a job runs in it.
   After a restart of the daemon it asks the work VMs every 5 s for the jobs of the daemon before, for the report to the hub (ADR-093 addendum PR-5608).
   Since ADR-088 amendment PR-5819 the same look, and a look at the test runs of the sessions that would go, holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs` (`Turns.end_ordered`).
-  Which end is held that way is the hub's order in the device state; every other stop is carried out at once, and the device adds no bound of its own to the hold.
+  Which end is held that way is the hub's order in the device state, and the hub sees the hold in the heartbeat; every other stop is carried out at once, and the device adds no bound of its own to the hold.
 - inputs:
   - the hub's order that the end of a `stopping` child ends no running job (`end_keeps_jobs` of the device state, ADR-088 amendment PR-5819);
   - the test runs of this daemon that have not ended, with the session of each (`TestRuns.active`);

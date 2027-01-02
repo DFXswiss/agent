@@ -3116,8 +3116,15 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         assert await reported() == [True, False, False]
         hub_lists(False)
         await remote_.report_jobs()
-        # an ending child reports nothing more, and neither does a listed child this device has not started
+        # a child whose end the hub ordered and a job keeps (ADR-088 amendment PR-5819) reports none: the hub holds it
+        # `stopping` and refuses a transition to the state it rests in
         vms.runs = {"job-2": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        kept = {"session_id": child, "parent_elsewhere": True, "state": "stopping", "end_keeps_jobs": True}
+        state(found, sessions=[kept])
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+        hub_lists(False)
+        # an ending child reports nothing more, and neither does a listed child this device has not started
         await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
         await remote_.report_jobs()
         hub_lists(True, uuid7())

@@ -22,7 +22,7 @@ from agent_hub.models import moves
 from agent_hub.scheduler import health
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import prompts, recovery, rows
+from agent_hub.sessions import job_end, prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
@@ -1020,6 +1020,84 @@ def test_what_the_heartbeat_names_does_not_hold_a_stop_back(desk: Desk) -> None:
     heartbeat_names(desk, first, "working")
     assert run(desk) == 1
     assert mains(desk, task) == [(first, "stopped", "stalled", None)]
+
+
+def ending_child(desk: Desk) -> tuple[str, str, str]:
+    """`(task, main, child)`: a subagent the hub ended because its job is done, longer ago than a stop may take."""
+    task, main = desk.started()
+    desk.walk(main, "vm_assigning", "prompt_delivering", "working")
+    child = child_of(desk, main)
+    desk.transition(child, "stopping", device=placed_on(desk, child))
+    desk.execute("UPDATE hub.session SET state_reason = %s WHERE id = %s", job_end.REASON, child)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["stopping"])
+    keep_online(desk)
+    return task, main, child
+
+
+def ends(desk: Desk, task: str, session: str) -> bool:
+    """Whether `watchdog.handle` ends the session; what it does is rolled back."""
+    with desk.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        return watchdog.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
+
+
+@pytest.mark.parametrize("named", ["idle", "suspended", "working"])
+def test_an_end_its_device_keeps_for_a_running_job_is_not_stalled(desk: Desk, named: str) -> None:
+    """ADR-088 amendment PR-5819: the device keeps the end of a subagent whose job is done while a job runs, and names
+    the subagent in the state it rests in. However long that takes the hub does not end it, which would end the job;
+    once the device names it `stopping`, the stop is judged as any other."""
+    task, _main, child = ending_child(desk)
+    for _hour in range(3):
+        heartbeat_names(desk, child, named)
+        assert run(desk) == 0
+        assert not ends(desk, task, child)
+        desk.hub.clock.advance(3600)
+        keep_online(desk)
+    assert desk.session(child)["state"] == "stopping"
+    heartbeat_names(desk, child, "stopping")
+    assert ends(desk, task, child)
+    assert run(desk) == 1
+    assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("stopped", "stalled")
+
+
+def test_a_kept_end_is_judged_once_a_complete_heartbeat_leaves_the_subagent_out(desk: Desk) -> None:
+    """A device that connected again and sent no complete heartbeat yet did not say that it has the subagent no more."""
+    task, _main, child = ending_child(desk)
+    desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
+    reconnects(desk, child)
+    assert run(desk) == 0
+    assert not ends(desk, task, child)
+    for ended in (0, 1):  # the second heartbeat proves the first one complete
+        desk.hub.clock.advance(15)
+        keep_online(desk)
+        beats(desk, child, {})
+        assert run(desk) == ended
+    assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("stopped", "stalled")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE hub.session SET state_reason = NULL WHERE id = %(child)s",
+        "UPDATE hub.session SET state_reason = 'device_short' WHERE id = %(child)s",
+        "UPDATE hub.session SET depth = 0, parent_session_id = NULL WHERE id = %(child)s",
+        "UPDATE hub.task SET state = 'closed' WHERE id = %(task)s",
+        "UPDATE hub.session SET state = 'stopping' WHERE id = %(main)s",
+        "UPDATE hub.session SET state = 'stopped' WHERE id = %(main)s",
+        "UPDATE hub.session SET state = 'failed' WHERE id = %(main)s",
+    ],
+    ids=["a_stop", "a_move", "a_main_session", "task_closed", "parent_stopping", "parent_stopped", "parent_failed"],
+)
+def test_every_other_stop_keeps_its_limit_whatever_the_heartbeat_names(desk: Desk, change: str) -> None:
+    """Only the end the device state lists with `end_keeps_jobs` waits for a job: a person's or the parent's stop
+    (which takes the reason away), a move, a main session, and the end of a closed task or of an ending parent do not."""
+    task, main, child = ending_child(desk)
+    heartbeat_names(desk, child, "idle")
+    assert not ends(desk, task, child)
+    with desk.hub.pool.connection() as connection:
+        connection.execute(change, {"task": task, "main": main, "child": child})
+    assert ends(desk, task, child)
+    run(desk)
+    assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("stopped", "stalled")
 
 
 def test_moved_on() -> None:

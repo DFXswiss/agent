@@ -7038,13 +7038,15 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   The one exception is the hub's order: a `stopping` child listed with `end_keeps_jobs` is ended because its job is done, and that end ends no running job.
   The reconcile hands such a child to `Turns.end_ordered`, which asks under the child's lock what the end for a move asks (`Turns._ends_with`, §3.6 step 0): a job the hub names below the child on any device, a job or a call that may start one for the child or a session below it here, a job in a work VM the end deletes, and besides a test run of one of those sessions that has not ended.
   While one of them runs the child stays as it is, and every later reconcile asks again.
-  The device writes `end_kept child_session_id=… reason=job` once, reports no state and refuses a further instruction for the child as for an ended one (`not_found`).
+  The device writes `end_kept child_session_id=… reason=job` once, sends no transition and refuses a further instruction for the child as for an ended one (`not_found`), by the hub's listing also before its first look at the jobs.
   Once nothing runs the child is stopped like every child (`end_ordered child_session_id=… stopped=…`), and no job starts for the sessions that end with it from the look on (`WorkVms.end_begins`).
   A child whose own stop began (`stopping` in the runner store) goes on as every stop.
   The device decides nothing by it (E-76): which end keeps the jobs is the hub's word, and a stop without the field - `subagent.stop`, a person's stop, the parent's end, the close of the task - is carried out at once.
   The hint `session.control` `stop` of a child session (`depth` > 0) therefore stops nothing itself: it begins a reconcile run at once (`Engine.request_start`), whose step 55 stops the child as the device state lists it.
   An older hub sends no field, and every `stopping` child is stopped at once as before.
-  The hub's watchdog ends a stop that has not ended after ten minutes (`stalled`, `agent_hub.failover.watchdog`); the device then stops the child it no longer finds listed, so a job is kept for at most that long.
+  The hub sees the kept end in the heartbeat: the device names the child in the state it rests in, while the hub holds it `stopping`.
+  The hub's watchdog ends any other stop that has not ended after ten minutes (`stalled`); it leaves this one alone until the device names the child `stopping` or a complete heartbeat leaves it out (`agent_hub.failover.watchdog.end_kept`, 03-api.md §4.6.6).
+  The device sends no `jobs` for such a child either, because the hub refuses a transition of a `stopping` session to the state the child rests in.
 - **A child that ended while its VM did not run** (ADR-088 amendment PR-5819).
   A stop that finds the child's VM stopped records `stopped` at once (`sessions.stop`), and the guest of that VM was never told: it holds the child as it was, with its user, its directories and its transcript, and its cleanup removes ended sessions only.
   The stop marks such a child (`runner.session.guest_stop_owed`, only a child whose VM row exists and is not `deleted`), and the reconcile of the subagents (step 55, `Subagents.stop_left`) sends the guest the control `stop` once the VM is `running` again.

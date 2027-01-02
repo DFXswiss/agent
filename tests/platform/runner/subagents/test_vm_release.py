@@ -625,10 +625,20 @@ def test_an_end_the_hub_orders_with_its_jobs_kept_waits_for_a_running_job(
         assert len(found.pinged) == pinged
         assert sum(f"end_kept child_session_id={child} reason=job" in line for line in found.lines) == 1
         assert turns_of.end_waits == {child}
+        found.ops.kit.session_env.desired = None
         with pytest.raises(OperationFailed) as refused:  # it ends: it takes no more work
             await turns_of._hand_over(SimpleNamespace(id=uuid7()), parent, child, "One more thing.")
         assert (refused.value.code, refused.value.message) == ("not_found", turns.ENDED)
         assert work.vms.ending == {}  # the end did not begin: its sessions may start jobs
+        # after a restart of the daemon the hub's listing alone refuses it, before the first look at the jobs
+        turns_of.end_waits = set()
+        kept_end = {"session_id": child, "state": "stopping", "end_keeps_jobs": True}
+        found.ops.kit.session_env.desired = {"sessions": [kept_end]}
+        with pytest.raises(OperationFailed) as listed:
+            await turns_of._hand_over(SimpleNamespace(id=uuid7()), parent, child, "One more thing.")
+        assert (listed.value.code, listed.value.message) == ("not_found", turns.ENDED)
+        await turns_of.end_ordered(child)
+        assert turns_of.end_waits == {child}
 
         work.answers["wvm-own"] = ENDED
         await turns_of.end_ordered(child)

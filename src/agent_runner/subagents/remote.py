@@ -185,11 +185,10 @@ are no longer needed: an instruction is a prompt routed to a child."""
 MAX_ENDED_AGE = timedelta(seconds=outbox.RETAIN_S)
 """On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
 this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
-`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the window in
-which the final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038)
-and as long as the hub lists an ended child (`agent_hub.operations.remote.RECENT`), but counted from another moment: a
-local child's text is empty an hour after the outbox items of its turn, a remote child's stays readable here while
-the child lives and is empty an hour after the child ended."""
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the outbox
+keeps the event items of a local child (`sync.outbox.RETAIN_S`, an hour, ADR-038) and as long as the hub lists an ended
+child (`agent_hub.operations.remote.RECENT`). The result text of a turn stays readable after that: it is kept with its
+instruction (`results.keep`); only a turn that ended without one is read from these events."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
@@ -1396,7 +1395,8 @@ class Remote:
         `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again. A restart loses the
         daemon's jobs, so after one the work VMs are asked for those still running (`_runs`), and until they answered
         nothing is reported: what the hub lists stays. An ended or ending child reports nothing (the hub counts no ended
-        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
+        child), nor does one whose end the hub ordered and a job keeps (`ends_keeping_jobs`: the hub holds it
+        `stopping` and refuses a transition to the state it rests in), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
         sign)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
@@ -1405,7 +1405,7 @@ class Remote:
         vms = workvm_service.existing(self.env.context)
         listed = with_jobs(self.env.desired)
         now = self.env.clock()
-        for child_id in sorted(listed_here(self.env.desired, apart=True)):
+        for child_id in sorted(listed_here(self.env.desired, apart=True) - ends_keeping_jobs(self.env.desired)):
             jobs = False if vms is None else await self._runs(vms, child_id)
             sent = self.jobs.get(child_id)
             if jobs is None:
