@@ -284,11 +284,11 @@ The gaps of section 6.1 are judged with the stage's own `<range>`, without that 
 Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
 Where one point does not hold for the period of a stage, the values of this section and of sections 6.3 and 7.4 are not measured, and their criteria are not met.
 Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
-What is replaced in this way, for precondition 8 and for section 7.4 alike, and what is not, so that the finer limits below and in section 7.4 never bring in another week:
+For precondition 8 and section 7.4 alike this replacement has one limit: a week is replaced only where it fails this section both by the rules below and by the earlier ones.
 
-- Two easings below do not count for an earlier week, which is replaced where it fails without them: the 120 seconds that end at `Finished server process`, and a time counted from when the first task got the mode instead of from the start line.
-- A week is never replaced where it fails only the limit from a start line to the next one without a pass line between them, or where section 7.4 calls it not measured.
-  It stays the week that counts and is not measured: as a comparison its criterion is not met, and in precondition 8 no stage starts until the three newest weeks are measured.
+- The earlier rules are those below with three differences: the 120 seconds never end at `Finished server process`; the first pass and the first `failed` line count from the start line alone; and two start lines without a pass line between them have no limit of their own.
+- Where the two disagree, or where section 7.4 calls a week not measured that this rule does not replace, the week is not replaced and not measured.
+  As a comparison its criterion is then not met, and in precondition 8 no stage starts until the three newest weeks are measured.
 
 **The log lines.**
 The log of the hub is the source for its starts and for the time of its passes:
