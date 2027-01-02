@@ -2,7 +2,7 @@
 `agent_hub.automerge.mergestore`): every event that may change by which level Review 2 follows the merge of a pull
 request has the answer stored at once, outside the request and in bounded pages, and tells the browsers only then.
 
-Only the test of the safety net runs the job `coordinator.next_steps`. Each other one lets the event happen through the
+Only the tests of the safety net run the job `coordinator.next_steps`. Each other one lets the event happen through the
 hub's own entry point and runs one pass of the job the event wakes. `Page` reads the pull request as a browser does when
 the frame `pulls` reaches it: so a frame before the new level is stored shows as an old level in `Page.told`.
 
@@ -20,18 +20,25 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub.automerge import asked, heads, jobs, mergereleases, mergestore, selfmerge
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy.inputs import KEY as INPUTS
+from agent_hub.mergepolicy.inputs import config_subset
+from agent_hub.merging import basewait
 from agent_hub.pulls import core_repos, frames, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
+from agent_hub.pulls.shown import Contended
 from agent_hub.webhooks import relay
 from agent_hub.webhooks import store as webhook_store
-from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule
+from tests.platform.hub.automerge.support import NUMBER, adopted, github_id, merge_rule, task_release
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, authored, on_line, owner_role
@@ -43,6 +50,7 @@ from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pul
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.mergepolicy.corpus import REPOS
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.seeding import storing
@@ -56,9 +64,14 @@ GITHUB = "DFXswiss/API"
 
 @pytest.fixture(autouse=True)
 def fresh_asked() -> Iterator[None]:
-    asked.ASKED.clear()
+    def reset() -> None:
+        asked.ASKED.clear()
+        decide._ASKED.clear()
+        decide._EVERY[0] = False
+
+    reset()
     yield
-    asked.ASKED.clear()
+    reset()
 
 
 class Page:
@@ -77,9 +90,10 @@ class Page:
         found = read(self.checkpoints, pull_path(self.checkpoints, number=number))
         return found["level"], found["releasable"]
 
-    def send(self, orgs: Collection[Any]) -> None:
+    def send(self, orgs: Collection[Any]) -> list[UUID]:
         if str(self.checkpoints.scene.org) in {str(org) for org in orgs}:
             self.told.append(self.shown())
+        return [UUID(str(org)) for org in orgs]
 
     def run(self) -> int:
         """The pass the event wakes."""
@@ -139,7 +153,7 @@ def test_the_release_of_a_task_is_stored_outside_its_request_in_bounded_pages(
     seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
     for number in range(NUMBER + 1, NUMBER + 5):
         seed.pull(repo, number)
-        creation(checkpoints, repo, task, number=number, role="pushed")
+        adopted(desk, repo, task, number)
     page.settle()
     sizes: list[int] = []
     kept = mergereleases.store
@@ -236,7 +250,7 @@ def test_a_new_link_to_a_released_task_shows_at_once(
 ) -> None:
     desk = checkpoints.outbox.desk
     seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
-    seed.pull(seed.repo(OTHER), NUMBER)
+    seed.pull(seed.repo(OTHER), NUMBER, node_id="PR_7", github_id=github_id())
     selfmerge._BOUND[0] = True
     core_org(ops.scene.org)
     task, session = ops.session()
@@ -245,7 +259,7 @@ def test_a_new_link_to_a_released_task_shows_at_once(
     assert page.shown() == (None, True)
     created = done(ops, session, "github.create_pull_request")
     asked.ASKED.clear()
-    pull = {"repo": GITHUB, "number": NUMBER}
+    pull = {"repo": GITHUB, "number": NUMBER, "id": github_id()}
     assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
     page.run()
     assert page.told == [("task", True)]
@@ -384,6 +398,80 @@ def test_what_only_the_safety_net_finds_is_logged_as_a_defect_of_the_event_path(
     assert (page.shown(), found in caplog.text) == ((None, True), True)
 
 
+@pytest.mark.parametrize("net_first", [True, False])
+@pytest.mark.parametrize("changed", ["rule", "owner"])
+def test_a_changed_level_orders_the_next_stored_decision_whichever_job_stores_it_first(
+    checkpoints: Checkpoints,
+    owner_role: psycopg.Connection[Any],
+    page: Page,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+    *,
+    net_first: bool,
+) -> None:
+    """KONZEPT E-105: after a change of the organization's merge rule or of a merge owner the pull request is named to
+    the job of the stored decisions once, by the job that stored the new level and after its commit. Red before where
+    the safety net came first: it named nothing, and the event's own pass found no change any more, so the stored
+    decision waited for the 60-second batch."""
+    before: Shown = (None, True)
+    after: Shown = ("org", True)
+    if changed == "rule":
+        waiting_for_review_2(checkpoints)
+        page.settle()
+    else:
+        owners_own(checkpoints, owner_role, page)
+        before, after = after, before
+    nextstore.run_job(page.context)
+    named: list[tuple[tuple[UUID, int], Shown]] = []
+    # the page reads on a connection of its own, so it sees only what was committed before the pull request was named
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append(((repo_id, number), page.shown())))
+    if changed == "rule":
+        assert put_rule(checkpoints, repo=OTHER)[0] == 200
+    else:
+        assert put_owner(checkpoints, checkpoints.scene.admin.id, False)[0] == 200
+    assert (page.shown(), named) == (before, [])
+    expected = [((UUID(str(pull_of(checkpoints)[0])), NUMBER), after)]
+    for net in (net_first, not net_first):
+        if net:
+            nextstore.run_job(page.context)
+        else:
+            page.run()
+        assert named == expected
+
+
+def test_the_safety_net_names_what_it_stored_after_its_commit_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of `coordinator.next_steps` names a changed level after its commit; of a page taken again one by one only
+    what could be worked out, and nothing where another hub holds the organization and the page rolls back."""
+    fine, failing, org, repo = uuid4(), uuid4(), uuid4(), uuid4()
+    held = [False]
+    seen: list[object] = []
+
+    def keep(_connection: Any, pulls: Sequence[UUID], _now: Any, *, records: bool) -> nextstore.Kept:
+        del records
+        if failing in pulls:
+            raise ValueError("cannot work it out")
+        return {fine: org}, set(pulls), [(repo, NUMBER)]
+
+    def written(_context: Any, _orgs: Any, work: Any) -> Any:
+        found = work(None)
+        if held[0]:
+            raise Contended
+        seen.append("commit")
+        return found
+
+    monkeypatch.setattr(nextstore, "keep", keep)
+    monkeypatch.setattr(nextstore, "_written", written)
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: seen.append((repo_id, number)))
+    features = SimpleNamespace(enabled=lambda _name: False)
+    context = SimpleNamespace(config=SimpleNamespace(features=features), clock=lambda: None)
+    assert nextstore._page(context, {fine: org, failing: org}) == ({fine: org}, {fine})
+    assert seen == ["commit", (repo, NUMBER)]
+    held[0] = True
+    seen.clear()
+    assert nextstore._page(context, {fine: org}) == ({}, set())
+    assert seen == []
+
+
 def test_an_ask_that_failed_is_kept_and_told_later(
     checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -411,7 +499,96 @@ def test_the_queue_is_bounded_and_drops_nothing() -> None:
     assert found.take() == ((asked.ORG, org), frozenset({org}))
     found.ask((asked.ORG, org), (org,))
     found.ask((asked.LINKED, OTHER, asked.KEYS_MAX))
-    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset({org})), None)
+    told = frozenset({org})
+    assert [found.take() for _ in range(3)] == [((asked.RELEASES,), told), ((asked.EVERY,), told), None]
+    for number in range(asked.KEYS_MAX + 1):  # none of a release
+        found.ask((asked.MIRRORED, 1, number))
+    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset()), None)
+    found.ask((asked.RELEASES,))
+    for number in range(asked.KEYS_MAX):  # it runs over again before its releases were worked out
+        found.ask((asked.MIRRORED, 1, number))
+    assert [item and item[0] for item in (found.take(), found.take())] == [(asked.RELEASES,), (asked.EVERY,)]
+
+
+def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_ones(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4556, KONZEPT E-105. Red before: the queue became `EVERY`, which found no change of the release the
+    save stored itself, so its decision waited for the 60-second batch, and left out the closed pull request of the
+    released task. A merge request that waits for a commit of the mirror is looked at before all the releases."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    closed, own, other = range(NUMBER + 1, NUMBER + 4)
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    seed.pull(str(repo), closed, state="merged")
+    seed.pull(str(repo), own, node_id="PR_own")
+    seed.pull(str(repo), other)
+    adopted(desk, str(repo), task_of(checkpoints), closed)
+    for _ in range(3):  # released tasks without a pull request end no round of pages and repeat none
+        task_release(desk, str(uuid7()), str(checkpoints.scene.admin.id))
+        task_release(desk, str(uuid4()), str(checkpoints.scene.admin.id))
+    page.settle()
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    looks: list[int] = []  # how many pull requests were named before each look of the merge executor
+    monkeypatch.setattr(basewait, "moved", lambda: looks.append(len(named)))
+    for wanted, of_task, of_pull in (("review1", "task", "pull"), ("inherit", None, None)):
+        assert save(checkpoints, task_path(task_of(checkpoints)), wanted)[0] == 200
+        assert save(checkpoints, pull_path(checkpoints, number=own), wanted)[0] == 200
+        asked.org(desk.org)
+        looks.clear()
+        assert page.run() == 2
+        assert sorted(named) == [(repo, number) for number in (NUMBER, closed, own)]
+        assert looks == [0, 3]
+        levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
+        assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
+        named.clear()
+
+
+def test_no_decision_of_a_release_is_lost_where_both_queues_run_over(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: the pass after the overrun named every release to
+    `decide.again`, which kept the newest names only and dropped the oldest ones without a word, so their decisions
+    waited for the 60-second batch, and that of an ended pull request for ever. Here with the real receiver."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    others = range(NUMBER + 1, NUMBER + 5)
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    for number in others:
+        seed.pull(str(repo), number, node_id=f"PR_{number}")
+    config = Jsonb({INPUTS: {"config": config_subset(REPOS[1].config()), "release_gate": None}})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = %s", config, NUMBER)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        decide.decide_switched(
+            connection, repo, NUMBER, desk.hub.clock(), Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+        )
+    desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER)
+    page.settle()
+    features = Switches("dev", frozenset({E93_AGENT_DB_AUTHORITY}))
+    context = SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock, config=SimpleNamespace(features=features))
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, *_args: Any, **_told: Any) -> str:
+        decided.append(number)
+        return "wait"
+
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(decide, "ASKED_MAX", 2)
+    monkeypatch.setattr(decide, "BATCH", 2)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    decide.sweep(context, batch=False)  # what the preparation named
+    decided.clear()
+    for number in (NUMBER, *others):
+        assert save(checkpoints, pull_path(checkpoints, number=number))[0] == 200
+    page.run()
+    decide.sweep(context, batch=False)
+    assert set(decided) == {NUMBER, *others}
+    decided.clear()
+    decide.sweep(context, batch=False)
+    assert decided == []
 
 
 def test_the_same_ask_waits_once_and_keeps_whom_to_tell() -> None:

@@ -5,9 +5,11 @@ The scene of `test_place`: two devices with room that host measuring VMs, and th
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +28,7 @@ from agent_hub.measuring import signals as measuring_signals
 from agent_hub.notifications import rules as notification_rules
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
+from agent_hub.stream import bus
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measuring.support import Heard, heard, prompted
@@ -227,6 +230,24 @@ def test_whoever_was_told_hears_once_that_the_standstill_is_over(
     assert len(notices(scene, OVER)) == 1
 
 
+def test_the_end_of_a_second_standstill_is_told_to_the_one_told_of_it(scene: Moves) -> None:
+    """Each of the two persons hears once of the end, although both notices name the same run."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    task, owner = task_of(scene)
+    _moves(scene, run)
+    assert [row[0] for row in notices(scene, OVER)] == [owner]
+    reader = UUID(str(scene.desk.scene.reader.id))
+    scene.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", reader, task)
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    _stops(scene, run)
+    assert sorted(row[0] for row in notices(scene, OVER)) == sorted([owner, reader])
+
+
 def test_who_was_not_told_or_reads_the_workgroup_no_more_does_not_hear_of_the_end(scene: Moves) -> None:
     run = run_of(scene, vm(4, UNIT))
     later(scene, rules.STANDS)
@@ -400,6 +421,251 @@ def test_a_process_that_stops_at_the_frame_of_an_error_keeps_none(
     assert marked(scene, frames) == 1
 
 
+@pytest.mark.parametrize("works", [False, True], ids=["its frame fails", "its frame works"])
+def test_an_error_covers_no_newer_one_of_another_hub(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch, works: bool
+) -> None:
+    """Another hub keeps and tells an error of its own between the failed write here and the code: before the code is
+    kept with its frame, or, where that frame fails, before it is kept without one."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    keep = standstill._keep_code
+
+    def beside(context: Any, run: Any, code: str | None, times: dict[str, Any], *, tells: bool) -> bool:
+        if tells is works:
+            monkeypatch.setattr(store, "tell", bus.tell)
+            keep(context, run, "newer", times, tells=True)
+        return keep(context, run, code, times, tells=tells)
+
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    monkeypatch.setattr(standstill, "_keep_code", beside)
+    monkeypatch.setattr(store, "tell", _unwritten)
+    assert watch(scene) == 0
+    assert shown(scene, "stands_failed") == [{"since": format_time(scene.now()), "reason": "newer"}]
+    assert marked(scene, frames) == 1
+
+
+def test_an_error_is_not_kept_once_the_run_moved(scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another hub kept an error and took it back with a movement, all of it between the look here and its code."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    keep = standstill._keep_code
+
+    def beside(context: Any, run: Any, code: str | None, times: dict[str, Any], *, tells: bool) -> bool:
+        if not tells:
+            scene.desk.execute("UPDATE hub.measuring_job SET waits_since = %s", scene.now())
+        return keep(context, run, code, times, tells=tells)
+
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    monkeypatch.setattr(standstill, "_keep_code", beside)
+    monkeypatch.setattr(store, "tell", _unwritten)
+    assert watch(scene) == 0
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == ([None], 0)
+
+
+def _unfit(*_given: Any) -> Any:
+    raise psycopg.errors.NumericValueOutOfRange("another error")
+
+
+def test_an_error_whose_frame_fails_replaces_the_one_before(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It fails since the first error, and the page hears once of the second."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    first = format_time(scene.now())
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    assert (watch(scene), marked(scene, frames)) == (0, 1)
+    later(scene, MINUTE)
+    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _unwritten)
+        assert watch(scene) == 0
+    second = [{"since": first, "reason": "numeric_value_out_of_range"}]
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == (second, 1)
+    for _look in range(2):
+        assert watch(scene) == 0
+        assert (shown(scene, "stands_failed"), marked(scene, frames)) == (second, 2)
+
+
+def test_the_missing_frame_of_an_error_is_no_reason_to_repeat_the_one_of_another_hub(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kept here without its frame, then replaced and told by another hub, whose error this one meets as well."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _unwritten)
+        assert watch(scene) == 0
+    scene.desk.execute("UPDATE hub.measuring_run SET stands_failed = 'numeric_value_out_of_range'")
+    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
+    assert watch(scene) == 0
+    assert (shown(scene, "stands_failed") != [None], marked(scene, frames)) == (True, 0)
+
+
+def test_the_frame_of_one_error_hides_no_later_one_without_a_frame(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Right after the commit that told the first, another thread keeps a second one whose frame fails."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _unwritten)
+        assert watch(scene) == 0
+    forget, times = standstill._forget, standstill._times(scene.now())
+
+    def beside(run: UUID, mark: Any) -> None:
+        monkeypatch.setattr(standstill, "_forget", forget)
+        with transaction(scene.context.pool) as connection:
+            [now] = [standstill.Run(*row) for row in connection.execute(standstill._UNDER_WAY, times).fetchall()]
+        standstill._keep_code(scene.context, now, "numeric_value_out_of_range", times, tells=False)
+        forget(run, mark)
+
+    monkeypatch.setattr(standstill, "_forget", beside)
+    assert (watch(scene), marked(scene, frames)) == (0, 1)
+    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
+    for _look in range(2):
+        assert (watch(scene), marked(scene, frames)) == (0, 2)
+
+
+def test_a_commit_that_fails_takes_no_missing_frame_away(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first error is at the run without its frame, and the commit that was to replace it fails: the first is still
+    there, and the page hears of it, once."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    keep, silent = standstill._keep_code, list[bool]()
+
+    def quiet(*given: Any, tells: bool) -> bool:
+        silent[:] = [] if tells else [True]
+        return keep(*given, tells=tells)
+
+    @contextmanager
+    def breaks(pool: Any) -> Iterator[store.Connection]:
+        with transaction(pool) as connection:
+            yield connection
+            if silent:
+                raise RuntimeError("no commit")
+
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _unwritten)
+        assert watch(scene) == 0
+        failed = shown(scene, "stands_failed")
+        patched.setattr(standstill, "standstill_rule", _unfit)
+        patched.setattr(standstill, "_keep_code", quiet)
+        patched.setattr(standstill, "transaction", breaks)
+        assert watch(scene) == 0
+    assert (failed != [None], shown(scene, "stands_failed"), marked(scene, frames)) == (True, failed, 0)
+    for _look in range(2):
+        assert watch(scene) == 0
+        assert (shown(scene, "stands_failed"), marked(scene, frames)) == (failed, 1)
+
+
+def test_an_event_tries_a_held_run_again_to_take_its_error_back(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another transaction holds the run at the first try and ends before the second."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "standstill_rule", _unwritten)
+        assert watch(scene) == 0
+    assert shown(scene, "stands_failed") != [None]
+    assert placed(scene) == 1
+    there(scene)
+    pauses = list[float]()
+    with scene.context.pool.connection() as holder:
+        holder.execute("BEGIN")
+        holder.execute("SELECT 1 FROM hub.measuring_run FOR UPDATE")
+
+        def release(seconds: float) -> None:
+            pauses.append(seconds)
+            holder.execute("COMMIT")
+
+        monkeypatch.setattr(standstill, "time", SimpleNamespace(monotonic=time.monotonic, sleep=release))
+        standstill.moved(scene.context, run=run)
+    assert pauses == [place.PAUSE_SECONDS]
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == ([None], 2)
+
+
+def test_a_movement_while_the_error_of_a_begin_is_kept_takes_it_back_at_once(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM is there before the error is committed, so the look after that event finds no error to take back."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    claim = uuid7()
+    assert start(scene, device, job, claim) is not None
+    keep, page, asked = standstill._keep_code, store.page_changed, list[str]()
+
+    def told(*given: Any) -> None:
+        monkeypatch.setattr(store, "page_changed", page)
+        page(*given)
+        asked.append(ask(scene, device, job, claim)["state"])
+        standstill.moved(scene.context, run=run)
+
+    def beside(*given: Any, tells: bool) -> bool:
+        monkeypatch.setattr(standstill, "_keep_code", keep)
+        monkeypatch.setattr(store, "page_changed", told)
+        return keep(*given, tells=tells)
+
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    monkeypatch.setattr(standstill, "_keep_code", beside)
+    assert watch(scene) == 0
+    assert asked == ["waiting"]
+    assert (shown(scene, "stands_failed"), standing(scene), marked(scene, frames)) == ([None], {}, 2)
+
+
+def test_an_event_takes_the_error_of_a_begin_back_at_once(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The begin was never written. An event that leaves the run standing neither begins it nor hides its error."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "standstill_rule", _unwritten)
+        assert watch(scene) == 0
+    failed = shown(scene, "stands_failed")
+    standstill.moved(scene.context, run=run)
+    assert (failed != [None], shown(scene, "stands_failed"), standing(scene)) == (True, failed, {})
+    _moves(scene, run)
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == ([None], 2)
+
+
+def test_an_error_kept_without_its_frame_is_told_once_the_frames_work(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error itself lasts, so no write that works tells the page."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _unwritten)
+        assert watch(scene) == 0
+    failed = shown(scene, "stands_failed")
+    assert (failed != [None], marked(scene, frames)) == (True, 0)
+    for _look in range(3):
+        later(scene, MINUTE)
+        assert watch(scene) == 0
+        assert (shown(scene, "stands_failed"), marked(scene, frames)) == (failed, 1)
+
+
 def test_an_error_is_not_kept_once_another_hub_wrote_the_standstill(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,8 +734,11 @@ def test_a_loss_found_after_a_long_outage_moves_the_other_run(scene: Moves, loss
     assert {since for since, _at, _why in standing(scene).values()} == {lost}
 
 
+@pytest.mark.parametrize("ends", [_stops, _overtaken])
 @pytest.mark.parametrize("had_vm", [False, True])
-def test_the_stop_of_a_run_moves_another_one_only_by_a_vm_that_was_there(scene: Moves, had_vm: bool) -> None:
+def test_the_end_of_a_run_moves_another_one_only_by_a_vm_that_was_there(
+    scene: Moves, had_vm: bool, ends: Callable[[Moves, UUID], None]
+) -> None:
     """Between the claim and the VM nothing ran, so the run that waits goes on standing still, with its one notice."""
     bound(scene, total_vms=1)
     runs = {run_of(scene, vm(2, UNIT)), run_of(scene, vm(2, UNIT), name=SECOND)}
@@ -486,8 +755,7 @@ def test_the_stop_of_a_run_moves_another_one_only_by_a_vm_that_was_there(scene: 
     [other] = runs - {stopped}
     begun = standing(scene)[other]
     later(scene, MINUTE)
-    person, org = UUID(str(scene.desk.scene.writer.id)), UUID(scene.desk.org)
-    written(scene, lambda connection: store.stop(connection, stopped, person, scene.now(), org_id=org))
+    ends(scene, stopped)
     standstill.moved(scene.context, run=stopped)
     assert standing(scene) == ({} if had_vm else {other: begun})
     later(scene, standstill.SETTLES)
@@ -542,6 +810,52 @@ def test_the_vm_of_another_run_is_the_reason_only_where_it_takes_the_turn(
     _back(scene)
     assert watch(scene) == 2
     assert {run: why for run, (_since, _at, why) in standing(scene).items()} == {first: "vm_silent", waits: reason}
+
+
+def test_a_run_waits_for_the_vms_of_another_one_that_are_on_every_device(scene: Moves) -> None:
+    """The guaranteed share has room, but each device has a VM already, and none of these ever started."""
+    bound(scene, total_vms=8)
+    first = run_of(scene, vm(2, UNIT), vm(2, OTHER))
+    given = "UPDATE hub.measuring_job SET state = 'placed', attempts = 1, placed_at = %s, device_id = %s WHERE id = %s"
+    for device, job in zip((scene.short, scene.room), scene.desk.rows("SELECT id FROM hub.measuring_job"), strict=True):
+        scene.desk.execute(given, scene.now(), device.id, job[0])
+    waits = run_of(scene, vm(2, UNIT), name=SECOND)
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 2
+    assert {run: why for run, (_since, _at, why) in standing(scene).items()} == {
+        first: standstill.NOT_STARTED,
+        waits: standstill.NOT_STARTED,
+    }
+
+
+def test_a_run_waits_where_the_devices_give_back_the_vm_of_another_one(scene: Moves) -> None:
+    """Its own VM was never placed, yet the placement works: no device has the room it offers."""
+    bound(scene, total_vms=1)
+    runs = {run_of(scene, vm(2, UNIT)), run_of(scene, vm(2, UNIT), name=SECOND)}
+    later(scene, rules.STANDS)
+    online(scene)
+    _given_back(scene)
+    assert watch(scene) == 2
+    assert {run: why for run, (_since, _at, why) in standing(scene).items()} == dict.fromkeys(
+        runs, standstill.NOT_STARTED
+    )
+
+
+def test_that_another_repository_has_no_order_is_no_reason(scene: Moves) -> None:
+    bound(scene, total_vms=1)
+    first = run_of(scene, vm(2, UNIT))
+    later(scene, MINUTE)
+    waits = run_of(scene, vm(2, UNIT), name=SECOND)
+    later(scene, rules.STANDS)
+    online(scene)
+    refused = "UPDATE hub.measuring_job SET refused_at = %s, refused_why = 'no_order' WHERE run_id = %s"
+    scene.desk.execute(refused, scene.now(), first)
+    assert watch(scene) == 2
+    assert {run: why for run, (_since, _at, why) in standing(scene).items()} == {
+        first: standstill.NO_ORDER,
+        waits: standstill.NOT_PLACED,
+    }
 
 
 def test_the_job_looks_every_minute_and_long_before_the_last_limits() -> None:

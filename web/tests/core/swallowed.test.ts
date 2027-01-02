@@ -132,6 +132,11 @@ describe('swallowed', () => {
       'save',
     ],
     [
+      'a file that exports it again under another name',
+      `import { put } from './other'; const run = (c) => put(c).catch(() => null);`,
+      'put',
+    ],
+    [
       'a function in between',
       `import { save } from './save'; const twice = async (c) => { await save(c); await save(c); };
        const run = (c) => twice(c).catch(() => null);`,
@@ -177,6 +182,7 @@ describe('swallowed', () => {
     const more = {
       'more.ts': `export { save } from './save';`,
       'all.ts': `export * from './save';`,
+      'other.ts': `export { save as put } from './all';`,
       'noop.ts': `export const noop = () => undefined;`,
     };
     expect(of(text, more)).toEqual([`a.ts run: ${written}`]);

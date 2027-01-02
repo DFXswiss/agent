@@ -108,7 +108,7 @@ def test_a_resting_task_the_hub_is_about_to_book_never_says_that_nothing_happens
     context = context_of(checkpoints)
     task, session = checkpoints.outbox.session()
     settle(checkpoints, task, session)
-    assert next_step(checkpoints, task) == "nothing"  # no pull request: the hub books nothing
+    assert next_step(checkpoints, task) == "nothing"  # no pull request: whether it counts as delivered is open
     working(checkpoints, task, session)
     assert device_link(checkpoints, session)[0] == 200
     settle(checkpoints, task, session)

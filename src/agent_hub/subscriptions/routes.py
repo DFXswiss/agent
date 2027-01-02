@@ -1267,7 +1267,7 @@ async def list_device_subscriptions(
             raise HubError("not_found")
         notices.clear(connection, device, owner, kind, now)
         found = store.owner_records(connection, owner, kind) if served else []
-        return {"subscriptions": [store.subscription_meta(item) for item in found]}
+        return {"subscriptions": [store.device_row(item) for item in found]}
 
     return await _in_transaction(context, work)
 

@@ -85,7 +85,9 @@ The App was used only where a session named it as `github_identity`.
     With an account named, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with exactly that one, by the rules of ADR-078 (addendum of 2026-12-31).
     Without one, because the workgroup has no App that writes the repository or the branch belongs to a fork, points 2 to 8 hold as before.
     Everything else is no decision of the hub, and then nothing is written and nothing goes to a fork (E-76, ADR-820): a hub that does not know the branch's place or which App reaches the repository, one that does not know the session and one of before the route are `upstream_error` with what is missing.
-    Naming an account as `github_identity` is the way out where the hub lacks data.
+    Naming an account as `github_identity` in the operation is the way out where the hub lacks data: an App writes the repository, and an account that may only read it places the branch in its fork.
+    An account chosen for the session, the task or by a default says nothing about the place, so its pull request with a head nobody knows is refused as well.
+    A chosen account opens the pull request of a branch the hub knows in the repository from there, and the device looks for no fork.
     A failure of the moment is no answer, and the operation is not sent to a fork for it: a hub that gives none is `upstream_error`, and an account check GitHub did not answer is held and repeated (HOT-52).
     An operation is held as well while the credential key of the named record is still on its way to the device.
     A named record this device may not use, or never opens, makes the operation `repo_read_only` with what is missing.
@@ -93,8 +95,8 @@ The App was used only where a session named it as `github_identity`.
 12. **A branch that is in the fork already stays there.**
     A pushed commit goes where the task made it, and a branch the task's own operations moved in the fork last gets its next commits and its pull request there.
     The device tells the hub where they wrote it last, on whichever device that was: where the session moved, also back to an earlier device, the later of its own rows and the signed results of the other device counts.
-    When the hub does not name those operations, or a later result cannot be read, the place is unknown.
-    Where the hub names an account that writes the repository, the operation is then refused as `upstream_error` and names that account for `github_identity`; where it names none, the fork is the only way and nothing is refused.
+    When the hub does not name those operations, or a later result cannot be read, the device says so (`missing`), and the hub decides.
+    Where an account writes the repository, the hub names no place (`history`), not even the fork of an open pull request the missing write may have superseded, and the operation is refused as `upstream_error`; where none does, the fork is the only way and nothing is refused.
     After such a move the device knows only the pushes, because the result of a new branch does not name its repository.
     In a listed core repository the hub therefore compares its own record: a write of the task in the repository that began after the fork's ended takes the branch there.
     The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.

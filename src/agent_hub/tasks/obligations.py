@@ -94,6 +94,15 @@ kept as they were read (`hub.merge_review`). While the review records decide the
 a review `agent_hub.pulls.review_carry` carried over (ADR-2930) is a record of the merged head, which both sources read
 as its review, so only the judgements kept before count here.
 
+**Result rows** (`ROWS_ONLY`, `unowed`; CONTRIBUTING.md, "A merge never waives Review 2 or any fix"): a pull request
+whose whole change is result rows of test runs gets no review, so its merge leaves no obligation. The hub knows it from
+the kept facts of exactly the merged head (`agent_hub.pulls.result_rows.KEPT`); without them, or as soon as the head
+touches any other file, everything above holds as before. For such a pull request a review that is missing, stale or of
+another model reads as there and clean, in the facts of either source, before they open or change an obligation
+(`observe` for a core pull request the device names, `observe_core`, `moves`), and its merged link waits for no
+device's facts (`_HUB_CLEAN`). A Review 2 that was given all the same and names a defect still opens the obligation,
+and a word that was not read stays unread. The words a device reported are kept as they were read.
+
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
 obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose
 obligation is open.
@@ -113,6 +122,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs.turns import Turns, bound
+from agent_hub.pulls import result_rows
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.tasks.pending import pending_sql, silent_sql
 
@@ -182,6 +192,21 @@ class Facts:
 
 
 UNKNOWN = Facts("unread", "unread")
+ROWS_ONLY = (
+    f"coalesce((SELECT {result_rows.KEPT} FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id"
+    " AND f.number = p.number), false)"
+)
+"""Whether the core pull request `hub.core_pull p` is one of result rows alone (module docstring, "Result rows"): the
+kept facts of exactly its head - for a merged pull request the merged head - say so (`result_rows.KEPT`)."""
+
+
+def unowed(facts: Facts) -> Facts:
+    """The review facts of a merged pull request of result rows alone (module docstring, "Result rows"): no review of
+    it is owed, so a review that is missing, stale or of another model reads as there and clean. A Review 2 that names
+    a defect stays, and so does a word that was not read."""
+    review1 = facts.review1 if facts.review1 in (UNREAD, NONE) else "ok"
+    review2 = facts.review2 if facts.review2 in ("defects", UNREAD, NONE) else "clean"
+    return Facts(review1, review2)
 
 
 @dataclass(frozen=True)
@@ -294,12 +319,13 @@ def _built_all(connection: Connection, rows: Sequence[Sequence[Any]]) -> list[Ob
 _LISTED = "r.org_id = k.org_id AND r.full_name = k.full_name AND r.unlisted_at IS NULL AND r.coordinated"
 """The listed core repository `hub.core_repo r` a report names as `k(org_id, full_name)` (`core_repo`)."""
 _NAMED = (
-    "SELECT k.n, r.id, p.base FROM unnest(%b::uuid[], %b::text[], %b::int[]) WITH ORDINALITY"
+    f"SELECT k.n, r.id, p.base, {ROWS_ONLY} FROM unnest(%b::uuid[], %b::text[], %b::int[]) WITH ORDINALITY"
     f" AS k(org_id, full_name, number, n) JOIN hub.core_repo r ON {_LISTED}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = k.number"
 )
-"""The core pull requests a report names (`Name`), each with its position (from 1), its repository and its base (none
-while the hub has no row of it); a name of no listed core repository is left out."""
+"""The core pull requests a report names (`Name`), each with its position (from 1), its repository, its base (none
+while the hub has no row of it) and whether it is one of result rows alone (`ROWS_ONLY`); a name of no listed core
+repository is left out."""
 _OF_PAGE = (
     f"SELECT {_COLUMNS}, s.seq, s.kind, s.source, s.review1, s.review2, s.epoch, s.tag, s.number, s.at"
     " FROM (SELECT x.id FROM unnest(%b::uuid[]) AS k(task_id) CROSS JOIN LATERAL"
@@ -521,6 +547,8 @@ class Page:
     moved: set[UUID] = field(default_factory=set)
     """The tasks of which the page opened an obligation or took one on: what the lists of the links show of it, and its
     figure, are worked out again after the commit (`agent_hub.sessions.taskstate.LINKS_SIGNAL`)."""
+    rows: set[Pull] = field(default_factory=set)
+    """The named core pull requests of result rows alone (`ROWS_ONLY`), which owe no review (`unowed`)."""
 
     def pull(self, name: Name) -> Pull | None:
         """The core pull request of a name, None for a name of no listed core repository."""
@@ -632,6 +660,8 @@ def page_sent(
             org_id, full_name, number = named[int(row[0]) - 1]
             page.repos[(org_id, full_name)] = row[1]
             page.bases[(row[1], number)] = row[2]
+            if row[3]:
+                page.rows.add((row[1], number))
         runs = {} if runs_sent is None else runs_sent()
         pulls = [(page.pull(wanting[position]), found) for position, found in runs.items()]
         page.runs.update({pull: found for pull, found in pulls if pull is not None})
@@ -676,7 +706,9 @@ def observe(
     """The review facts a device's report carried with `merged` for a task's link (module docstring, "Opened"), with
     the core pull request it named (`pull`, None for another repository): the obligation it opened or that the link
     has, None when it has none. Facts that are not read or of a base without A38 reviews ("Read") open and change no
-    obligation. Its task is locked; `kept` is what the report read of its links (`known`), kept current here."""
+    obligation, and those of a pull request of result rows alone are read as `unowed` ("Result rows"; the facts are
+    kept as the device read them). Its task is locked; `kept` is what the report read of its links (`known`), kept
+    current here."""
     state = known(connection, [_key(link)]) if kept is None else kept
     if facts is not None:
         _remember(link, facts, now, state)
@@ -684,6 +716,8 @@ def observe(
             facts = None
         elif pull is not None:
             facts = carried(connection, pull, facts, state.page)
+            if state.page is not None and pull in state.page.rows:
+                facts = unowed(facts)
     found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)), page=state.page)
     if found is not None:
         _keep(state, link, found)
@@ -799,8 +833,6 @@ _UNREAD = (
     f" WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
 """A merged link `hub.pr_link l` of a session that waits for its review facts (`waits_for_facts`)."""
-FACTS_UNREAD = _UNREAD
-"""`_UNREAD` for the reads of other modules (`agent_hub.tasks.completion.closes_sql`)."""
 HUB_OUTCOME = (
     "l.session_id IS NOT NULL AND EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
     " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id AND r.role = 'resolved_conflicts')"
@@ -816,8 +848,10 @@ _HUB_CLEAN = (
     " AND cr.unlisted_at IS NULL AND cr.coordinated JOIN hub.core_pull p ON p.repo_id = w.repo_id"
     " AND p.number = w.number WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " AND p.state = 'merged' AND p.written_by <> 'delivery' AND p.read_at >= p.merged_at"
-    " AND p.review1_on_head AND p.review1_result = 'no_defect'"
-    " AND p.review2_on_head AND p.review2_result = 'no_defect'"
+    " AND ((p.review1_on_head AND p.review1_result = 'no_defect'"
+    " AND p.review2_on_head AND p.review2_result = 'no_defect')"
+    f" OR ({ROWS_ONLY} AND p.review1_result IS DISTINCT FROM 'defects'"
+    " AND p.review2_result IS DISTINCT FROM 'defects'))"
     " AND NOT EXISTS (SELECT 1 FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
     " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0)"
     " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = 'coordinator'"
@@ -827,16 +861,20 @@ _HUB_CLEAN = (
 """The hub itself read the core pull request of the merged link `hub.pr_link l` at or after its merge and holds both
 reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PULL`): the link then waits for no device.
 The pull request is the one the watch names, only while the hub's own records tie it to the link's task
-(`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merge blocker recorded at that head holds whoever
-reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
-working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
-device reports as before. So it does while something of the task still waits or its device is silent
-(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of
-`hub.merge_review` is written for it: rows with words are a device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and
-a later report still opens an obligation."""
+(`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merged pull request of result rows alone
+(`ROWS_ONLY`) owes no review, so it waits for none either unless the newest review of a run names a defect. A merge
+blocker recorded at that head holds whoever reviewed. Anything else - no such row, a missing, stale or unparsed
+review, a defect, a task a person put into the working mode `coordinator`, whose behaviour stays as it is - says
+nothing here, and the link waits for the facts its device reports as before. So it does while something of the task
+still waits or its device is silent (`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a
+task that has not ended. No row of `hub.merge_review` is written for it: rows with words are a device's alone
+(`agent_hub.records.todos.OUTSIDE_PULL`), and a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
 alone: whether the link's time may be the hub's own has nothing to do with its reviews."""
+FACTS_PENDING = _PENDING
+"""`_PENDING` for a read that chooses its links itself (`agent_hub.tasks.completion.closes_sql`): over a row `l` with
+the columns `wg_id`, `epoch`, `tag`, `task_id`, `session_id` and `outcome` of `hub.pr_link`."""
 _WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_PENDING}"
 
 
@@ -966,11 +1004,21 @@ def core_facts(row: Sequence[Any]) -> Facts:
 
 _CORE_PULL = (
     "SELECT p.state, p.base, p.release, p.merged_at, p.review1_count, p.review1_result, p.review1_on_head,"
-    " p.review2_count, p.review2_result, p.review2_on_head, p.written_by <> 'delivery' AND p.read_at >= p.merged_at"
-    " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    " p.review2_count, p.review2_result, p.review2_on_head, p.written_by <> 'delivery' AND p.read_at >= p.merged_at,"
+    f" {ROWS_ONLY} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The row of a core pull request; its last column says whether its review counts are known at the merge (module
-docstring, "The hub"): the reader or the reconciliation of ADR-1137 wrote the row at or after the merge."""
+"""The row of a core pull request; its column before the last says whether its review counts are known at the merge
+(module docstring, "The hub"): the reader or the reconciliation of ADR-1137 wrote the row at or after the merge. The
+last one says whether it is a pull request of result rows alone (`ROWS_ONLY`)."""
+
+
+def _hub_facts(connection: Connection, pull: Pull, row: Sequence[Any]) -> Facts:
+    """The hub's facts of the merged core pull request of the row `_CORE_PULL`: `core_facts` with the runs carried over
+    (`carried`), read as `unowed` for a pull request of result rows alone (module docstring, "Result rows")."""
+    facts = carried(connection, pull, core_facts(row[4:10]))
+    return unowed(facts) if row[11] else facts
+
+
 _RESPONSIBLE = (
     "SELECT t.org_id, t.wg_id, t.id FROM hub.core_pull_task l JOIN hub.task t ON t.id = l.task_id"
     " WHERE l.repo_id = %s AND l.number = %s"
@@ -986,7 +1034,7 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
     row = connection.execute(_CORE_PULL, pull).fetchone()
     if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
         return None
-    facts = carried(connection, pull, core_facts(row[4:10]))
+    facts = _hub_facts(connection, pull, row)
     found = find_pull(connection, pull)
     if found is None:
         if not facts.decisive:
@@ -1239,7 +1287,7 @@ def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
     row = connection.execute(_CORE_PULL, pull).fetchone()
     if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
         return False, None
-    facts = carried(connection, pull, core_facts(row[4:10]))
+    facts = _hub_facts(connection, pull, row)
     found = find_pull(connection, pull)
     if found is None:
         return facts.decisive and connection.execute(_RESPONSIBLE, pull).fetchone() is not None, None

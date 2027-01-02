@@ -2036,6 +2036,58 @@ def test_every_changed_cause_past_the_bound_is_framed(
     assert codes() == [None] * many  # the cause goes: every one of them again
 
 
+def test_the_frames_of_a_changed_cause_follow_the_commit_of_their_repository(
+    ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
+) -> None:
+    """Review 1 of #4630: the frames of the causes a pass recorded waited for the read of every repository and were
+    lost when a later read raised. Here the pass reads two repositories: the frames of the first one's links are sent
+    when the read of the second one begins, and that read, which raises, takes none of them along."""
+    task = scene(ops, core_org)
+    close(ops, task)
+    later = "example-org/z-read-after"  # claimed after the scene's repository, by its name
+    third = context.pr_link_tag(context.pr_link_key(WK), later, 7)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        ops.scene.wg,
+        third,
+        task,
+        ops.scene.writer.id,
+        at(ops),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, %s, 7, 'device', %s)",
+        ops.scene.wg,
+        third,
+        ops.scene.org,
+        later,
+        at(ops),
+    )
+    ops.hub.clock.advance(watch.BOUND_S + 1)  # every link is past the bound, so its cause is shown at once
+
+    def sent() -> list[tuple[str, str | None]]:
+        found = [item.data for item in published.items() if item.frame == watch.FRAME]
+        return sorted((data["tag"], (data["untold"] or {}).get("read", {}).get("code")) for data in found)
+
+    begun: list[list[tuple[str, str | None]]] = []
+
+    class Raising(GitHub):
+        async def graphql(self, query: str, variables: dict[str, Any]) -> GraphQLAnswer:
+            if f"{variables['owner']}/{variables['name']}" == later:
+                begun.append(sent())
+                raise RuntimeError("the read of the next repository failed")
+            return await super().graphql(query, variables)
+
+    github = Raising()
+    github.refusal = REFUSALS["forbidden"]
+    published.clear()
+    with pytest.raises(RuntimeError, match="the read of the next repository failed"):
+        job(ops, github, scope_of(ops.scene.org, NAME, later))
+    assert github.asked == [(NAME, [544, 614])]
+    assert begun == [sorted([(TAG, "forbidden"), (OTHER, "forbidden")])]
+    assert sent() == begun[0]
+
+
 def test_a_rejected_older_answer_leaves_a_later_claim_s_mark(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of 71576f03, defect 2: an answer clears the mark and the cause only together with being accepted. With
     two claims of one row, the first claim's answer older than the stored state is rejected and leaves the second

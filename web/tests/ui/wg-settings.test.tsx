@@ -4,6 +4,8 @@
 // rules of the newest settings: never "saved" while it does not, publishing them again, and the warning on opening.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import de from '../../src/core/i18n/lazy/wg-settings.de.json';
+import en from '../../src/core/i18n/lazy/wg-settings.en.json';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -414,14 +416,51 @@ describe('the merge rules of the workgroup at the hub', () => {
     open(t);
     const shown = await notice();
     expect(shown).toHaveAttribute('data-state', 'stale');
+    // publishing is the step of whoever saved the settings, and everybody else with write access saves again
     expect(shown).toHaveTextContent(
-      `Publish them again here or with the command agent-platform wg settings publish --wg ${t.wg}.`,
+      `The hub takes them only from the person who saved these settings: that person or their connected agent with full access publishes them again here or with the command agent-platform wg settings publish --wg ${t.wg}. Everybody else with write access, and their connected agent with full access alike, saves the settings again, which publishes their merge rules.`,
     );
     expect(publishButton()).toHaveTextContent('Publish the merge rules again');
     fireEvent.click(publishButton());
     expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
     expect(puts(t).map((call) => call.body)).toEqual([expect.objectContaining({ scope_seq: 5, event_id: 's5' })]);
     expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  /** The settings at 5 as `author` signed them. */
+  const signedBy = (t: TaskWorld, author: string): EventEntry => {
+    const entry = settingsEvent(t, 5, SAVED);
+    const header = { ...entry.header!, author };
+    return { ...entry, header, event: { header } } as EventEntry;
+  };
+
+  it('offers no publication of stale merge rules of settings another person saved', async () => {
+    const t = await taskWorld({ member: true });
+    const wg = '0190f000-0000-7000-8000-00000000000d';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg, access: 'write' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_after: null }));
+    answer(t, stale(5), wg);
+    putEvents(t.store, wg, [{ ...signedBy(t, t.ada.id), scopeId: wg }]);
+    open(t, wg);
+    const shown = await notice();
+    expect(shown).toHaveAttribute('data-state', 'stale');
+    expect(shown).toHaveTextContent('Everybody else with write access');
+    expect(screen.getByTestId('wg-settings.save')).toBeVisible(); // the step the text names
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, wg)}`)).toEqual([]);
+    cleanup();
+    // a signer the organization's log does not know says nothing about the person: the page offers the publication
+    const s = await taskWorld();
+    serve(s);
+    answer(s, stale(5));
+    putEvents(s.store, s.wg, [signedBy(s, '0190f000-0000-7000-8000-0000000000aa')]);
+    open(s);
+    await notice();
+    expect(publishButton()).toBeEnabled();
   });
 
   it('shows the state the hub answers after a publication it took, never one of its own', async () => {
@@ -513,7 +552,9 @@ describe('the merge rules of the workgroup at the hub', () => {
     t.client.on(`GET /v1/scopes/${readerWg}/events`, () => ({ events: [], next_after: null }));
     answer(t, stale(3), readerWg);
     open(t, readerWg);
-    expect(await notice()).toHaveTextContent('This needs a person with write access to the workgroup.');
+    expect(await notice()).toHaveTextContent(
+      'You have read access only: this needs write access to the workgroup, which a person who has it and their connected agent with full access use alike.',
+    );
     expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
   });
 
@@ -650,5 +691,142 @@ describe('the merge rules of the workgroup at the hub', () => {
     await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints')).toBeNull());
     // the own publication failed: the merge rules of somebody else's settings are no success of it
     expect(screen.queryByTestId('wg-settings.constraints.published')).toBeNull();
+  });
+
+  it.each([
+    // other merge rules than the settings were saved with: nothing is disputed, and the page would send the same again
+    ['constraints_not_of_event', 'are not the ones these settings were saved with, so the hub set none'],
+    // settings an agent saved without naming their merge rules
+    ['settings_event_unbound', 'in a form that does not name their merge rules'],
+  ])('names saving again as the repair of %s and offers no publication', async (code, why) => {
+    const t = await taskWorld();
+    serve(t);
+    answer(t, stale(5));
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    await notice();
+    refuse(t, code);
+    fireEvent.click(publishButton());
+    const failed = await screen.findByTestId('wg-settings.constraints.failed');
+    expect(failed).toHaveTextContent(why);
+    expect(failed).toHaveTextContent(
+      'Publishing again does not help: save the settings again here or with a current agent tool. You or your connected agent with full access can do this.',
+    );
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull());
+    expect(puts(t)).toHaveLength(1);
+  });
+
+  it('says in both languages who publishes stale merge rules and that everybody else saves again', () => {
+    expect(en['constraints.stale']).toContain('only from the person who saved these settings');
+    expect(en['constraints.stale']).toContain('Everybody else with write access');
+    expect(en['constraints.stale']).toContain('saves the settings again');
+    expect(de['constraints.stale']).toContain('nur von der Person an, die diese Einstellungen gespeichert hat');
+    expect(de['constraints.stale']).toContain('Alle anderen mit Schreibzugriff');
+    expect(de['constraints.stale']).toContain('speichern die Einstellungen neu');
+    for (const texts of [en, de]) {
+      expect(texts['constraints.reason.constraints_not_of_event']).not.toContain('{command}');
+    }
+    expect(de['constraints.reason.constraints_not_of_event']).toContain('Speichere die Einstellungen');
+  });
+
+  it('says in both languages that the connected agent does every repair a text names', () => {
+    const repairs = [
+      'constraints.stale',
+      'constraints.disputed',
+      'constraints.unpublished',
+      'constraints.reader',
+      'constraints.reason.constraints_mismatch',
+      'constraints.reason.not_settings_author',
+      'constraints.reason.constraints_not_of_event',
+      'constraints.reason.settings_event_unbound',
+      'constraints.reason.settings_unread',
+    ] as const;
+    for (const key of repairs) {
+      expect(en[key], key).toContain('connected agent with full access');
+      expect(de[key], key).toContain('verbundener Agent mit vollem Zugriff');
+    }
+    // no repair is left to somebody else
+    for (const text of [...Object.values(en), ...Object.values(de)]) {
+      expect(text).not.toMatch(/Ask that person|Bitte sie/);
+    }
+  });
+
+  /** The hub keeps merge rules for the settings event 5 that ask for separate duties, which `SAVED` does not, and calls
+   *  them current until a publication of other ones disputes them. */
+  const keepsOthers = (t: TaskWorld, wg = t.wg) => {
+    let state = 'current';
+    const criteria = { passed_verdicts: 0, verdict_profile: 'review', checks_green: false, github_approvals: 0 };
+    t.client.on(`GET ${constraintsOf(t, wg)}`, () => ({
+      constraints: {
+        scope_seq: 5,
+        event_id: 's5',
+        merge_criteria: criteria,
+        separate_duties: true,
+        protected_branches: ['main'],
+        current: true,
+        disputed: state === 'disputed',
+      },
+      newest_seq: 5,
+      state,
+    }));
+    t.client.on(`PUT ${constraintsOf(t, wg)}`, () => {
+      state = 'disputed';
+      throw new HubError('conflict', 409, { reason: 'constraints_mismatch' });
+    });
+  };
+  /** The pull of the settings, held open: the call it returns puts the settings event 5 into the store and ends it. */
+  const heldPull = (t: TaskWorld, wg = t.wg) => {
+    let arrive = () => {};
+    const waited = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    t.client.on(`GET /v1/scopes/${wg}/events`, async () => {
+      await waited;
+      act(() => putEvents(t.store, wg, [{ ...settingsEvent(t, 5, SAVED), scopeId: wg }]));
+      return { events: [], next_after: null };
+    });
+    return () => arrive();
+  };
+
+  it('contests merge rules the hub answered before the settings arrived, once they differ from them', async () => {
+    const t = await taskWorld();
+    serve(t);
+    keepsOthers(t);
+    const arrive = heldPull(t);
+    open(t);
+    // the hub's answer is there while the settings are still loading: nothing to compare it with, nothing published
+    await waitFor(() => expect(reads(t)).toHaveLength(1));
+    expect(screen.getByTestId('wg-settings.loading')).toBeVisible();
+    expect(puts(t)).toEqual([]);
+    arrive();
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    expect(puts(t).map((call) => call.body)).toEqual([
+      expect.objectContaining({ scope_seq: 5, event_id: 's5', protected_branches: ['main'] }),
+    ]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+  });
+
+  it('shows a reader no current merge rules that differ from the settings that arrived after the answer', async () => {
+    const t = await taskWorld({ member: true });
+    const readerWg = '0190f000-0000-7000-8000-000000000010';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: readerWg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: readerWg, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    keepsOthers(t, readerWg);
+    const arrive = heldPull(t, readerWg);
+    const asked = () => t.client.of(`GET ${constraintsOf(t, readerWg)}`);
+    open(t, readerWg);
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    arrive();
+    const shown = await notice();
+    expect(shown).toHaveAttribute('data-state', '');
+    expect(screen.getByTestId('wg-settings.constraints.unread')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.constraints.published')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, readerWg)}`)).toEqual([]);
+    expect(asked()).toHaveLength(2); // read again once the settings were there, never published
   });
 });

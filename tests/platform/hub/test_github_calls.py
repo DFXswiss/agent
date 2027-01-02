@@ -38,6 +38,7 @@ def job() -> Iterator[None]:
         ("GET", "/repos/DFXswiss/agent/pulls/12/files", "GET /repos/{r}/pulls/*/files"),
         ("GET", "/repos/o/n", "GET /repos/{r}"),
         ("PUT", "/repos/o/n/pulls/7/merge", "PUT /repos/{r}/pulls/*/merge"),
+        ("PUT", "/repos/o/n/pulls/7/update-branch", "PUT /repos/{r}/pulls/*/update-branch"),
         ("POST", "/app/installations/77/access_tokens", "POST /app/installations/*/access_tokens"),
         ("GET", "/installation/repositories", "GET /installation/repositories"),
         ("GET", "/api/v3/repos/o/n/compare/" + "a" * 40 + "..." + "b" * 40, "GET /repos/{r}/compare/*"),

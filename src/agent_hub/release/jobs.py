@@ -20,6 +20,9 @@
   (fail-closed) and is logged with its code only.
 - `release.review_close` every `INTERVAL_SECONDS`, first after one interval, closes the tasks of replaced reviews
   (`review_close.drain`), which the start that replaced them only marked; the marks outlive a restart of the hub.
+- `release.totals` counts the totals of `GET /v1/me/release-reviews` a change moved and tells the persons' open pages
+  (`totals.drain`, KONZEPT E-101, CONTRIBUTING E-105). The commit of the change wakes it, and it asks for its next pass
+  at the moment the next counted grant ends; `totals.NET_SECONDS` is only the safety net.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from typing import Any
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
-from agent_hub.release import canary, facts, overview, record_status, review_close, stale, trust
+from agent_hub.release import canary, facts, overview, record_status, review_close, stale, totals, trust
 
 LOG = logging.getLogger("agent_hub.release")
 INTERVAL_SECONDS = 30.0
@@ -81,4 +84,5 @@ JOBS = (
     Job("release.records", record_status.INTERVAL_SECONDS, record_status.collect, initial_delay_seconds=DELAY_SECONDS),
     Job("release.trust", TRUST_SECONDS, reload_trust, initial_delay_seconds=0.0),
     Job("release.review_close", INTERVAL_SECONDS, review_close.drain, initial_delay_seconds=INTERVAL_SECONDS),
+    Job(totals.JOB, totals.NET_SECONDS, totals.drain, wakeable=True, spacing_seconds=totals.SPACING_SECONDS),
 )

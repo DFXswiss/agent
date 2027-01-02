@@ -285,7 +285,7 @@ from agent_hub.automerge import (
     unchanged,
     visual_carry,
 )
-from agent_hub.automerge.conditions import Conditions, Facts
+from agent_hub.automerge.conditions import Conditions, Facts, without_review
 from agent_hub.automerge.rules import checks, database_notice, gate, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.automerge.rules.visual_copy import APP_LOGINS
@@ -301,7 +301,7 @@ from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
-from agent_hub.pulls import core_repos, derive, leftovers
+from agent_hub.pulls import core_repos, derive, leftovers, result_rows
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
@@ -2659,6 +2659,7 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
+    `checks.WORKFLOW_RED`, whether something holds `checks` red for good, where the lists of checks read,
     and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
     view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -2733,8 +2734,9 @@ async def _check_facts(
         alone = {
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
+            **checks.workflow_red(workflows, names, runs, both[0], verdicts=verdicts, ignored=left.ignored),
         }
-        details = check_details.with_passed(
+        details = check_details.with_workflows(
             {
                 "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
                 "helpers": check_details.helpers(both[0], left.ignored or frozenset()),
@@ -3523,6 +3525,8 @@ async def build(
         {
             WORKFLOWS: changes_workflows(changed),  # the merge writer's token (ADR-1759 section 3)
             rulesrelease.RULES_FILES: rules_files(files),  # `rules_mixed` and `rules_release` (ADR-4767)
+            # result rows alone need no review; kept only while it holds, so every other head's facts stay as they were
+            **({result_rows.KEY: True} if result_rows.alone(files, repo) else {}),
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
@@ -5672,7 +5676,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
     parsed from the comments, the class the build owes holds only when the same records confirm it
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
-    newer than it (`review_columns.released`), and the facts key follows them."""
+    newer than it (`review_columns.released`), and the facts key follows them. A head whose whole change is result
+    rows of test runs (the kept fact `result_rows.KEY`) is owed no review: its reviews read as clean unless one
+    recorded a defect (`conditions.without_review`)."""
     facts = dict(found.facts)
     rows = checks.rows_state(facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, MIGRATIONS_SHOWN, release_hold.KEY, check_details.KEY)
@@ -5682,6 +5688,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIGHT_ALONE,
         checks.ROWS,
         checks.RUNNING,
+        checks.WORKFLOW_RED,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5723,7 +5730,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         and (name != rulesrelease.RULES_FILES or value != paths.RULES_NONE)
         and (name != rulesrelease.RELEASED or value is not False)
     }
-    return Facts(
+    built = Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
             "head_key": head,
@@ -5735,5 +5742,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "rows_unread": rows == "pending",  # shown only, so no part of the key
             "light_open": light_open(found.facts),  # shown only, so no part of the key
             "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
+            "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
         }
     )
+    # a head of result rows alone is owed no review (`result_rows`); the key above keeps what was read
+    return without_review(built)

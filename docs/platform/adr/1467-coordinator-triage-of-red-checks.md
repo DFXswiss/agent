@@ -57,6 +57,8 @@ It leaves a retry on the same head to a person and never asks the session to re-
 Amended on 2026-12-24: while the switch `hub_leads_pulls` is on, the hub's flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) starts a light run that only its time limit ended once more by itself; sessions still never retry.
 Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): that start follows the setting `hub_leads` of the workgroup of the pull request's responsible task, and the switch `hub_leads_pulls` is gone.
 Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or of GitHub as well, still once per head.
+Amended on 2027-01-01 ([ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md)): on a listed branch itself, `develop`, `staging` or `main`, the hub runs the failed jobs of a light check again once per commit and workflow when the cause is `infrastructure`.
+It needs no user and no setting; never a heavy check, a workflow outside the reviewed list or a release.
 
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
 - A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.
@@ -80,6 +82,7 @@ The rules below for automatic retries still apply to other repositories.
 - Then `triage` says `going`, the coordinator reads the head as pending and waits in the step `checks`, at most `CHECKS_WAIT`, and the next build after the run's end orders the `rerun`.
 - The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
+  Amended on 2027-01-01: it waits longer, at most `CHECKS_WAIT`, while the job is left to a session that took the place of the one that got it ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 10).
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
   The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
   Of these it takes only those at their first attempt, by `rerun` and by the webhook mirror alike (#4916).

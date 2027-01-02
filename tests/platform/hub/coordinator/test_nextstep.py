@@ -592,6 +592,31 @@ def test_a_review_without_a_device_waits_for_one() -> None:
         )
 
 
+@pytest.mark.parametrize("tied", [True, False], ids=["tied to the pull request", "tied to none"])
+def test_a_review_without_a_device_is_named_beside_a_test_run_of_the_session(tied: bool) -> None:
+    """A test run goes before a review where both work. Red before: it made Review 2 one that runs, though no device had
+    taken that review."""
+    kept, key = job("review_2", ago(minutes=20), wait_reason="review_waits_device"), store.key_of(REPO, 7)
+    # a second job a minute later: the review may be for either pull request
+    others = {} if tied else {store.key_of(REPO, 8): {**job("review_1", ago(minutes=19)), "number": 8}}
+    review = session(REVIEW, "requested", main=False, reviews=True, created_at=ago(minutes=18), waits=True)
+    test_run = (MAIN, ago(minutes=10), None, "test.run", OP, ago(minutes=10))
+    pushed: list[nextstep.Link] = [(MAIN, REPO, 7, ago(minutes=12))]
+
+    def named(reviewer: Session) -> Next:
+        everyone = {one.id: one for one in (session(state="working"), reviewer)}
+        task = Task(kept, others).with_work([test_run], everyone, pushed, [], NOW)
+        works = task.lives()
+        assert works[0][:2] == (key, Live(nextstep.TEST_RUN, OP, ago(minutes=10)))
+        return derive(Pull(HEAD), kept, task.tied(nextstep.Kept(kept), key, works), NOW)
+
+    waits = named(review)
+    assert (waits.kind, waits.step, waits.by, waits.id) == ("waiting", "review_waits_device", "review", REVIEW)
+    # neither a part of another review nor one that got its device since the machine's last pass is that review
+    for other in (replace(review, lane=True), replace(review, state="working", waits=False)):
+        assert (named(other).kind, named(other).by) == ("running", nextstep.TEST_RUN)
+
+
 def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
     """ADR-4700: it was shown as a review job nobody works on. Once its time passed it rests, as every wait does."""
     at, until = ago(minutes=20), NOW + timedelta(minutes=10)
@@ -599,6 +624,11 @@ def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
     waits = derive(Pull(HEAD), kept, None, NOW)
     assert shown(waits) == ("waiting", "review_refused", "hub", *times(at, until))
     assert waits.json(until + timedelta(minutes=1))["kind"] == "idle"
+    # no review runs, whatever else works on the pull request; red before: `review_1` ran by that operation or session
+    for by in (nextstep.TEST_RUN, nextstep.OPERATION, nextstep.SESSION):
+        assert derive(Pull(HEAD), kept, Live(by, OP, ago(minutes=3)), NOW) == waits
+    runs = derive(Pull(HEAD), kept, Live(nextstep.REVIEW, REVIEW, ago(minutes=3)), NOW)
+    assert (runs.kind, runs.step, runs.by) == ("running", "review_1", "review")
 
 
 def test_the_pause_after_many_rounds_begins_when_the_head_came() -> None:
@@ -1171,6 +1201,31 @@ def test_a_subagent_that_may_be_for_either_of_two_jobs_is_shown_at_both() -> Non
     for number in (7, 8):
         assert live(number, NOW) == Live(nextstep.SESSION, SUB, ago(minutes=30))
         assert live(number, NOW + machine.FIX_WAIT) is None  # the hub orders each again then
+
+
+def test_work_that_may_be_for_another_job_holds_a_job_only_until_its_bound() -> None:
+    """The machine counts it for `FIX_WAIT` after the delivery. Red before: the field named `CHECKS_WAIT`, six hours."""
+    delivered = ago(hours=1)
+    fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
+    main = session(moved=ago(minutes=40))
+    newest, other = job("fix_review", delivered), {**job("fix_review", ago(minutes=58)), "number": 8}
+    bound, latest = delivered + machine.FIX_WAIT, delivered + machine.CHECKS_WAIT
+
+    def until(others: dict[str, Any], turn: Session = main, checking: bool = False, rested: int = 0) -> datetime | None:
+        kept = {**newest, "order": {**newest["order"], "rested": rested}}
+        task = Task(kept, others).with_work([], {MAIN: turn, SUB: fixer}, [], [], NOW)
+        around = task.counted(nextstep.Kept(kept), store.key_of(REPO, 7), task.lives(), (checking, None))
+        found = derive(Pull(HEAD), kept, None, NOW, around=around)
+        assert (found.kind, found.step) == ("waiting", "work_running")
+        return found.until
+
+    both = {store.key_of(REPO, 8): other}
+    assert until(both) == bound
+    # the growing time may end later than that bound, here two hours after the last turn
+    assert until(both, rested=3) == ago(minutes=40) + machine.FIX_WAIT
+    assert until(both, checking=True) == latest  # a check run holds it longer
+    assert until({}) == latest  # the subagent is surely for this job
+    assert until(both, turn=session(state="working", moved=ago(minutes=40))) == latest  # and so is the turn
 
 
 def elsewhere(given: State, *sessions: Session, operations: Any = ()) -> Around:

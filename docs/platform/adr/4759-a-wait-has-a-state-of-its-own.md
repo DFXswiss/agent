@@ -165,7 +165,9 @@ The names `pending` and `unknown` are chosen because installed command line clie
   The record, its notifications and the tools that read it stay as that decision built them.
   The wait is listed in `hub.task.waits` and is the meaning of its session like every wait, so the task never shows work and names what it waits for and until when.
   The record reads the time at the moment it is derived, and the wait counts for 60 seconds past its time, while the turn starts, as there.
-  The comparison of the operations' job also reads the tasks that stand still after such a stop, so a listed wait whose time passed leaves the list without a write of the task.
+  When the time of such a wait has passed, the job `attention.waits` settles the state of the task and its record in one step, the task first (`agent_hub.attention.signals.settle`), and so does `attention.recheck` for a time that job lost.
+  At the last time of a continuation the task is therefore `idle` with the class of its stop in the step that makes its record `needs_decision/model_refused`.
+  The comparison of the operations' job also reads the tasks that stand still after such a stop, as the safety net for a listed wait whose time passed without that step.
 - An instruction that waits behind a subagent that stands still, and a subagent whose access order names no access because none exists, are no wait that goes on by itself (ADR-4686 section 4): they are no part of the task, so it rests and its record names what holds it, `needs_decision/model_refused` or `blocked/model_access_missing`.
 - `needs_decision/model_refused` has the state word `question`, as ADR-4686 decided.
 - The cause `confirmation` is no reason of `pending`, because a person ends that wait: its record is `needs_decision/confirmation`.
@@ -177,6 +179,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait its reason names, not the time of a write, and `wait_until` is the end of that same wait.
 - `subagents_active` counts the subagents whose turn runs by their stored meaning, no longer every one that is not `stopped` or `failed`.
   One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
+  One whose device is offline or retired does not count either, whatever its stored meaning says: a meaning that could not be written because another transaction held the session never counts a subagent on a silent device as active.
 - Neither `pending` nor `unknown` is an occasion: no notification is sent, and no orchestrator is woken, whatever the reason and the state word of the record.
 - Each has an overview, a situation, a task state of the design DFX Work and a counter of its own (`open_pending`, `open_unknown`).
 - The state words are `starting` and `paused` as before, `waits` for every other wait, and `unknown`.

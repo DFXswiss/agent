@@ -351,7 +351,7 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     assert "core_pull_decision_live" in _plan(writer, decide._AGED, keys(now))
     assert aged(now) == []
     _each_call("aged, none", lambda: aged(now))
-    assert next_built() == (now,)
+    assert next_built() == ([now],)
     _each_call("next expiry", next_built)
     found = aged(late)
     assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
@@ -370,7 +370,7 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     quiet(migrated_db, *SEEDED)
     assert aged(late, 0) == []
     _each_call("aged, all marked", lambda: aged(late, 0))
-    assert next_built() == (None,)
+    assert next_built() == ([],)
     _each_call("next expiry, all marked", next_built)
     owner.execute(  # each view is one of the head of its own pull request
         "UPDATE hub.core_pull_decision SET repo_revision = 1,"

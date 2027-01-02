@@ -396,18 +396,21 @@ def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_ti
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     _transition(keys, session, "idle", "model_rate_limit")
-    assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("idle", "model_rate_limit")]
+    stored = "SELECT state, state_reason FROM hub.task WHERE id = %s"
+    assert keys.rows(stored, task) == [("pending", "model_retry")]  # it waits for nothing else (ADR-4759 section 5)
     expected = _attention(keys, task)
     assert expected[:2] == ("blocked", "model_retry")
     until = keys.bill.meter.time(180)
     assert _retry_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
     assert _attention(keys, task) == ("blocked", "model_retry", None, None, parse_time(until))
     assert parse_time(until) != expected[4]
+    assert keys.rows(stored, task) == [("pending", "model_retry")]
     # the runner gave up: nothing is due any more; once the expected time has passed too, the record names the stop
     assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
     keys.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     assert operation_jobs.settle_lagging(keys.hub.app.state.hub) == 1
     assert _attention(keys, task)[:4] == ("needs_decision", "model_refused", "session", session)
+    assert keys.rows(stored, task) == [("idle", "model_rate_limit")]  # nothing continues the turn any more
 
 
 def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:
