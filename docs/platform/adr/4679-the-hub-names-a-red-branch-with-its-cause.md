@@ -32,8 +32,12 @@ The orders for open pull requests start from pull requests alone, and the note a
    Time alone brings only the end of a wait and a row that expired, each since the last sweep and where nothing else is new.
    A run first seen after its time and a pull request named late beside a timeout are the work of an event.
    A merge names its pull request in an open cause at once, also while the newest commit has no verdict yet.
+   That holds for a cause `rows` as well, whose first and last good commit stay as they are then.
    A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
+   Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
    A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
+   That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
+   Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
