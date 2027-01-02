@@ -65,6 +65,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `waits`: the times longer than 10 minutes between two events of a pull request, from publishing to its end.
   Without a Review 1 a pull request has no publishing: its waits begin at its creation.
   Events are heads, reviews and their starts, checks, starts of checks and the rows of the coordinator.
+  A check is an event also where it decides nothing of the merge, and so is its run from before the merge that a later one replaced.
   With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late`, `light_late` and `step_failed` name none.
   `step_failed` says that the hub's own decision failed three times in a row; the class of the error stands in `error` of its audit row `task.mode_driver`.
   No row says when such a failure ended, so such times count until the next row of the coordinator that names a job or a reason.
@@ -95,7 +96,8 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   The workflow is known by its file, because two workflows can have one name: where the hub knows only jobs of a workflow with that name and no run of the file, it is unknown whether the light check passed.
   A check run never replaces a commit status of the same name, and a commit status never replaces a check run.
   What a workflow, an App or a check is called never makes it another of these: a workflow named like the aggregate or like a light workflow passes for neither.
-  The checks the platform's CI controller reports, `agent/ci`, `agent/<check>` and `agent/migrations`, are judged by the same functions that judge a head now, over the entries as they stood at the merge.
+  A run GitHub links only to other pull requests is none of this one, neither as a light check nor as the run that judges the rows of the heavy runs.
+  The checks the platform's CI controller reports, `agent/ci`, `agent/<check>` and, in every repository, `agent/migrations`, are judged by the same functions that judge a head now, over the entries as they stood at the merge.
   Where the entries the hub still has leave more than one answer to how one of them stood, each is judged: what all of them say counts, and where they differ it is unknown.
   Where the platform runs the light checks itself, only their aggregate `agent/ci` counts as a light check, and only from the CI controller.
   A commit status `agent/ci` of another account neither passes nor fails the head; a check run `agent/ci` of another App never passes for the aggregate, but is a check of the head like any other, so a red one fails it.
@@ -103,12 +105,16 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   An account name no account of GitHub can have names nobody, so whose such a status is stays unknown.
   That a green aggregate was of the definition of the base stands only in the hub's facts of the head, so without facts that stood at the merge and say so it is not proven; a red or missing one needs no such proof.
   Of two entries of one check run the later one counts, and a commit status of the hub and of the mirror is the same one where time and state are equal, because their IDs may differ.
+  Of the same second, a status of each may be the newer one, so both orders are judged.
   A run the hub knew as unfinished before the merge was unfinished at it.
+  So was a run that had ended and was opened again under its ID before the merge; while nothing says when it was opened again, both ways are judged.
   One the hub learned of later, that began before the merge and ended after it, may not have been there yet, because the controller may create a run later than the start it names.
+  When a run was read or its check suite last changed is no start of it: one without a known start may have begun at any time.
   A run of the controller that a clearly newer green status of its own left behind is no check of the head, as in the live decision.
   A commit status of a heavy check, and a check run of it by the controller, is no check of the head either: the facts of the merge name the heavy checks of the base, and without them a red one leaves the merge not judged.
-  Where the setting of the repository asked for the verdict of a run on the rows of the heavy runs, the commit status `heavy test rows` decides nothing: the verdict in the facts of the merge does, and without a green one there it is unknown.
-  A green one counts only when it covers the newest run: after a later such status or a later run of the workflow that judges the rows, until the merge, it is unknown as well.
+  Where the setting of the repository asked for the verdict of a run on the rows of the heavy runs, the commit status `heavy test rows` decides nothing: the verdict in the facts of the merge does, and without one there it is unknown.
+  A green one passes; a red one, or one that says that a run is still open, held the merge and is a failed check.
+  Each counts only when it covers the newest run: after a later such status or a later run of the workflow that judges the rows, until the merge, it is unknown as well.
   A branch `develop`, `staging` or `main` of the repository itself owes no such verdict, so there the status decides; a head of a fork always owes it.
   The facts count as those of the merge by when they were replaced; the very first facts of a pull request leave no such time, so they count when their build began before the merge.
   A review the visual baseline carry kept for the merged head counts when the facts at the merge name it; a later visual review with another result changes nothing.

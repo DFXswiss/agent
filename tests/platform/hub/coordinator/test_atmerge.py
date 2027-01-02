@@ -196,6 +196,96 @@ def test_more_ways_than_are_tried_are_unknown_but_no_green_one_is_none() -> None
         assert atmerge.verdict(REPO, light.STATUS, rows, MERGED, passed=PASSED, heavy=HEAVY) == judged
 
 
+def _run(number: int, state: str | None, at: datetime, **changes: Any) -> atmerge.Row:
+    """A check run `agent/checks` of another App in the mirror, known at once; `changes`: other fields of the row."""
+    app, slug = Entry("check_run", "", at, "other").app
+    row = atmerge.Row("check_run", "agent/checks", state, None, at, number, at, None, None, app, slug, "")
+    return row._replace(**changes)
+
+
+def _verdict(rows: list[atmerge.Row]) -> str | None:
+    return atmerge.verdict(REPO, "agent/checks", rows, MERGED, passed=PASSED, heavy=HEAVY)
+
+
+def test_a_large_ambiguous_name_is_unknown_before_any_way_of_it_is_built(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2,000 runs of GitHub whose workflow nobody knows, green and red in turns: each may be of 2,000 workflows, so
+    four million ways. Red before: each was built."""
+
+    def built(*_known: Any) -> Any:
+        raise AssertionError("a way was built")
+
+    monkeypatch.setattr(atmerge, "_way", built)
+    at, states = MERGED - timedelta(hours=2), ("success", "failure")
+    app: dict[str, Any] = {"app": 15368, "slug": "github-actions"}
+    assert _verdict([_run(number, states[number % 2], at, **app) for number in range(1, 2001)]) is None
+
+
+@pytest.mark.parametrize(
+    ("mirrored", "seconds", "judged"),
+    [
+        # either may be the newer one
+        ("success", 0, None),
+        ("failure", 0, None),
+        ("success", -1, atmerge.SUCCESS),
+        ("success", 1, atmerge.FAILURE),
+    ],
+)
+def test_two_statuses_of_one_second_stood_in_either_order(mirrored: str, seconds: int, judged: str | None) -> None:
+    """The controller's status in the mirror and the hub's own row of the other state, whose ID says nothing. Red
+    before: the own one of the same second was always the newer one."""
+    at = MERGED - timedelta(minutes=20)
+    [known] = _rows("agent/checks", [Entry("status", mirrored, at, "own")])
+    own = at + timedelta(seconds=seconds)
+    other = "failure" if mirrored == "success" else "success"
+    kept = known._replace(conclusion=other, at=own, number=2**60, received=own, since=own, login=None)
+    assert _verdict([known, kept]) == judged
+
+
+@pytest.mark.parametrize(("start", "judged"), [(True, atmerge.SUCCESS), (False, None)])
+def test_an_unfinished_run_without_a_known_start_may_have_begun_at_any_time(start: bool, judged: str | None) -> None:
+    """The controller's newer green status outlived its queued run if that one began more than a minute before. Red
+    before: the time the run was read stood for its start."""
+    at = MERGED - timedelta(minutes=20)
+    queued = Entry("check_run", "pending", at, "own")
+    run, status = _rows("agent/checks", [queued, Entry("status", "success", at + timedelta(minutes=5), "own")])
+    assert _verdict([run if start else run._replace(started=None), status]) == judged
+
+
+END = MERGED - timedelta(minutes=20)
+"""When the run of `test_a_run_of_which_the_hub_knows_more_than_its_end` ended green."""
+NEXT = END + timedelta(minutes=5)
+OPENED = END + timedelta(microseconds=1)
+"""The time the hub gives a run it read unfinished after that end."""
+
+
+@pytest.mark.parametrize(
+    ("later", "foreign", "own"),
+    [
+        # known as unfinished before the merge
+        ({"conclusion": None, "at": OPENED, "received": NEXT}, atmerge.FAILURE, atmerge.FAILURE),
+        # known as unfinished only after it: when it was opened again says its start alone
+        ({"conclusion": None, "at": OPENED, "received": LATER}, None, None),
+        # the controller may open a run later than the start it names
+        ({"conclusion": None, "at": NEXT, "received": LATER, "started": NEXT}, atmerge.FAILURE, None),
+        ({"conclusion": None, "at": LATER, "received": LATER, "started": LATER}, atmerge.SUCCESS, atmerge.SUCCESS),
+        # it ended a second time
+        ({"conclusion": "success", "at": LATER, "received": LATER, "started": NEXT}, atmerge.FAILURE, None),
+        ({"conclusion": "success", "at": LATER, "received": LATER}, None, None),
+        # an older state
+        ({"conclusion": None, "at": END - timedelta(minutes=1), "received": LATER}, atmerge.SUCCESS, atmerge.SUCCESS),
+    ],
+)
+def test_a_run_of_which_the_hub_knows_more_than_its_end(
+    later: dict[str, Any], foreign: str | None, own: str | None
+) -> None:
+    """The mirror keeps its green end of 20 minutes before the merge, the hub's own row of the same ID says `later`.
+    Red before: the end counted in every case."""
+    for who, judged in (("other", foreign), ("own", own)):
+        app, slug = Entry("check_run", "success", END, who).app
+        ended = _run(8, "success", END, app=app, slug=slug)
+        assert _verdict([ended, ended._replace(**later, since=END)]) == judged, who
+
+
 @pytest.mark.parametrize(("entries", "judged"), [(True, None), (False, atmerge.FAILURE)])
 def test_without_the_identity_of_the_app_only_a_missing_aggregate_is_known(
     monkeypatch: pytest.MonkeyPatch, entries: bool, judged: str | None

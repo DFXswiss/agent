@@ -919,7 +919,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   Its own part is only what an entry can have been at the merge; where more than one answer is left it tries each and takes only what all of them say.
   A second decision beside the live one had kept differing from it in single cases.
   - Every other check keeps a judgement by the stored rows: the live decision asks for the check suites of ignored workflows, and no table keeps them for a past merge.
-  - So does the verdict on the rows of the heavy runs, which stands in annotations of GitHub alone; a kept green one counts only when no later run or status may have changed it.
+  - So does the verdict on the rows of the heavy runs, which stands in annotations of GitHub alone; a kept one, green or red, counts only when no later run or status may have changed it.
 - **What only the facts of the head say.**
   The history of the facts is read from the merge until an hour after their newest build was taken, because a build is kept some minutes after that moment.
   Only the facts say that a green `agent/ci` was of the definition of the base, that a change was result rows alone, and which reviews the visual baseline carry kept.

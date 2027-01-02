@@ -7,16 +7,16 @@ them at the merge and gives them to the very functions that judge a head now (`h
 green status outlived and which report of a heavy check is none.
 
 **What is not provable is tried both ways.** The only judgement here is what an entry can have been at the merge: whose
-it was, whether it was there, and how it stood (`_Run.states`, `_statuses`). Where the rows leave more than one answer,
+it was, whether it was there, and how it stood (`_Run.states`, `_orders`). Where the rows leave more than one answer,
 each one is judged, and `verdict` answers only what all of them say. So what nothing proves is unknown, and what is
 proven whichever way it was is never lost. Three questions have a kinder and a stricter answer for the whole name, so
 both are tried for all entries together (`_Merge.kindly`): whether a green entry was of the base's definition, whether
-the check was a heavy one, and when a run without a known start began.
+the check was a heavy one, and when a run without a known start began. The ways are counted before the first of them is
+built, so more than `MOST` cost nothing.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -56,7 +56,8 @@ class Row(NamedTuple):
     started: datetime | None
     """When a check run began, where GitHub named it."""
     at: datetime
-    """When it ended, else when it began or was seen; for a status when it was posted."""
+    """When it ended, of an unfinished run the newest time known of it, which is no start; for a status when it was
+    posted."""
     number: int
     received: datetime
     """When the hub wrote what the row says: an entry it knew by then was there."""
@@ -153,19 +154,41 @@ class _Run:
 
     def states(self, merged: datetime, *, own: bool) -> list[_State | None]:
         """How it can have stood at the merge, None for not being there. An end before the merge counts, whichever
-        source knows it, and of two the later one. An unfinished run is proven where the hub knew it by then. Otherwise
-        one of the controller (`own`) may have been created later than the start it names
+        source knows it, and of two the later one, unless the run was opened again after it (`_reopened`)."""
+        began = min((one.started for one in self.seen if one.started is not None), default=None)
+        ended = [one for one in self.seen if one.conclusion is not None and one.at <= merged]
+        if not ended:
+            return self._unended(merged, began, own=own)
+        last = max(one.at for one in ended)
+        said = dict.fromkeys(one.conclusion for one in ended if one.at == last)
+        stood: list[_State | None] = [_State(conclusion, began, last) for conclusion in said]
+        return self._reopened(merged, last, stood, own=own)
+
+    def _reopened(
+        self, merged: datetime, last: datetime, stood: list[_State | None], *, own: bool
+    ) -> list[_State | None]:
+        """`stood`, its end at `last`, where no row says anything newer of the run. A row that does is of a run opened
+        again under the same ID (`pulls.store._newest`), or ended once more: the run was unfinished at the merge where
+        the hub knew it unfinished by then, or where it began again until then. One of the controller (`own`) may have
+        been opened later than the start it names. It stood as before where it began again only after the merge, and
+        without such a start nothing says when it was opened."""
+        later = [one for one in self.seen if one.at > last]
+        if not later:
+            return stood
+        begun = [one.started for one in later if one.started is not None and one.started > last]
+        pending = _State(None, min(begun, default=None), None)
+        if any(one.conclusion is None and one.received <= merged for one in later):
+            return [pending]
+        if begun and min(begun) > merged:
+            return stood
+        return [pending] if begun and not own else [*stood, pending]
+
+    def _unended(self, merged: datetime, began: datetime | None, *, own: bool) -> list[_State | None]:
+        """How a run without an end before the merge can have stood at it. It was unfinished where the hub knew it by
+        then. Otherwise one of the controller (`own`) may have been created later than the start it names
         (`cicontrol.checkruns._create`), unless the hub had its row before the merge and knows no older run that row can
         have been of. A run of GitHub that began before the merge was there; another App may end its run twice, so
         without a known begin everything is possible."""
-        begun = [one.started for one in self.seen if one.started is not None]
-        begun += [one.at for one in self.seen if one.conclusion is None and one.at <= merged]
-        began = min(begun, default=None)
-        ended = [one for one in self.seen if one.conclusion is not None and one.at <= merged]
-        if ended:
-            last = max(one.at for one in ended)
-            said = dict.fromkeys(one.conclusion for one in ended if one.at == last)
-            return [_State(conclusion, began, last) for conclusion in said]
         pending = _State(None, began, None)
         if any(one.conclusion is None and one.received <= merged for one in self.seen):
             return [pending]
@@ -204,16 +227,36 @@ def _way(merge: _Merge, number: int, state: _State, app: tuple[int, str], source
     return run, source
 
 
-def _sources(run: _Run, runs: Sequence[_Run]) -> list[str]:
-    """The sources a run that is not the controller's may have: its own, else one of those known or one of its own."""
-    if run.source is not None:
-        return [run.source]
-    owners = {ACTIONS} if run.owner == ACTIONS else {ACTIONS, APP}
+class _Ways(NamedTuple):
+    """Ways a check run can have been at the merge: each of the `states` from each of the `sources`."""
+
+    number: int
+    states: Sequence[_State | None]
+    app: tuple[int, str]
+    sources: Sequence[str]
+
+    @property
+    def size(self) -> int:
+        return sum(1 if state is None else len(self.sources) for state in self.states)
+
+    def built(self, merge: _Merge) -> list[Way | None]:
+        ways: list[Way | None] = []
+        for state in self.states:
+            if state is None:
+                ways.append(None)
+            else:
+                ways += [_way(merge, self.number, state, self.app, of) for of in self.sources]
+        return ways
+
+
+def _sources(runs: Sequence[_Run], owners: frozenset[str]) -> list[str]:
+    """The sources a run of an unknown one may have whose owner is one of `owners`: each known one, or one of its
+    own."""
     known = {one.source for one in runs if one.owner in owners and one.source is not None}
     return [*sorted(known), *(f"unknown {one.number}" for one in runs if one.source is None)]
 
 
-def _runs(merge: _Merge, rows: Sequence[Row]) -> list[list[Way | None]]:
+def _runs(merge: _Merge, rows: Sequence[Row]) -> list[list[_Ways]]:
     """For each check run that may count the ways it can have been at the merge, the oldest first."""
     numbers: dict[int, list[Row]] = {}
     for row in rows:
@@ -227,21 +270,23 @@ def _runs(merge: _Merge, rows: Sequence[Row]) -> list[list[Way | None]]:
     alike = len({None if state is None else state.conclusion for state in others}) < 2  # then no source matters
     lost = _lost(merge, runs, {one.source for one in there})
     own_app = display.app()
-    found: list[list[Way | None]] = []
+    found: list[list[_Ways]] = []
     for place, source in enumerate(lost, start=1):  # of the lowest numbers
         owners = [(OWN, own_app), (f"lost {place}", (0, _OTHER))] if source is None else [(source, (0, _OTHER))]
-        found.append([_way(merge, place, state, app, of) for of, app in owners for state in _either(merge.at)])
+        found.append([_Ways(place, _either(merge.at), app, [of]) for of, app in owners])
+    # one list each for all runs of an unknown source: of a workflow of GitHub, and of nobody the hub knows
+    unknown = {ACTIONS: _sources(runs, frozenset({ACTIONS})), NOBODY: _sources(runs, frozenset({ACTIONS, APP}))}
     for run in runs:
-        ways: list[Way | None] = []
+        ways: list[_Ways] = []
         number = run.number + len(lost)
         if run.owner in (OWN, NOBODY):
-            states = run.states(merge.at, own=True)
-            ways += [None if state is None else _way(merge, number, state, own_app, OWN) for state in states]
+            ways.append(_Ways(number, run.states(merge.at, own=True), own_app, [OWN]))
         if run.owner != OWN:
             app = run.app[0] or 0, run.app[1] or _OTHER
-            sources = [run.source or f"unknown {run.number}"] if alike and not lost else _sources(run, runs)
-            for state in run.states(merge.at, own=False):
-                ways += [None] if state is None else [_way(merge, number, state, app, of) for of in sources]
+            sources = [run.source or f"unknown {run.number}"]
+            if run.source is None and (lost or not alike):
+                sources = unknown[run.owner]
+            ways.append(_Ways(number, run.states(merge.at, own=False), app, sources))
         found.append(ways)
     return found
 
@@ -261,44 +306,65 @@ def _lost(merge: _Merge, runs: Sequence[_Run], there: set[str | None]) -> list[s
     return found
 
 
-def _statuses(merge: _Merge, rows: Sequence[Row]) -> list[list[dict[str, Any]]]:
-    """For each status that stood at the merge the ways it can have been, the oldest first, from the controller's newest
-    one on, which replaced the older ones. The mirror keeps each status under GitHub's ID. The hub's own row may name
-    another one (`pulls.graphql` derives it from the node ID), so it is the same status where time and state are equal,
-    else one more, whose account nobody kept. A login no account can have names nobody (`reviews.LOGIN_RE`). Where the
-    hub's own row is of a later status but was there before the merge, and the mirror knows none of the controller, an
-    unknown one stood."""
+class _Post(NamedTuple):
+    """A status that stood at the merge, in one of the `states`. A `login` no account can have names nobody
+    (`reviews.LOGIN_RE`): then it may be the controller's or that of another account."""
+
+    states: tuple[str, ...]
+    at: datetime
+    login: str
+
+    @property
+    def named(self) -> bool:
+        return reviews.LOGIN_RE.fullmatch(self.login) is not None
+
+    @property
+    def size(self) -> int:
+        return len(self.states) * (1 if self.named else 2)
+
+    def built(self, merge: _Merge, number: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": number,
+                "context": merge.name,
+                "state": state,
+                "description": f"[{merge.digest(state, self.at)}] ",
+                "creator": {"login": account},
+                "created_at": format_time(self.at),
+            }
+            for state in self.states
+            for account in ([self.login] if self.named else [merge.login, _OTHER])
+        ]
+
+
+def _orders(merge: _Merge, rows: Sequence[Row]) -> list[list[_Post]]:
+    """The statuses that stood at the merge in each order they can have been posted in, the oldest first, from the
+    controller's newest one on, which replaced the older ones. The mirror keeps each status under GitHub's ID. The hub's
+    own row may name another one (`pulls.graphql` derives it from the node ID), so it is the same status where time and
+    state are equal, else one more, whose account nobody kept. Of the same second as others it may be older or newer
+    than each of them; of more than `MOST` places one more says enough. Where the hub's own row is of a later status but
+    was there before the merge, and the mirror knows none of the controller, an unknown one stood."""
     found = [row for row in rows if row.kind == "status"]
-    stood = sorted((row for row in found if row.since is None and row.at <= merge.at), key=lambda row: row.number)
-    lost = False
+    mirrored = sorted((row for row in found if row.since is None and row.at <= merge.at), key=lambda row: row.number)
+    stood = [_Post((row.conclusion or "pending",), row.at, row.login or "") for row in mirrored]
+    orders = [stood]
     for row in found:
         if row.since is None:
             continue
+        own = _Post((row.conclusion or "pending",), row.at, row.login or "")
         if row.at > merge.at:
-            lost = row.since <= merge.at and not any(one.login == merge.login for one in stood)
-        elif not any((one.at, one.conclusion) == (row.at, row.conclusion) for one in stood):
-            stood.insert(sum(one.at <= row.at for one in stood), row)
-    stood = stood[max((place for place, one in enumerate(stood) if one.login == merge.login), default=0) :]
-    entries: list[tuple[list[str], datetime, str]] = [([SUCCESS, FAILURE], merge.at, "")] if lost else []
-    entries += [([row.conclusion or "pending"], row.at, row.login or "") for row in stood]
-    ways = []
-    for number, (states, at, login) in enumerate(entries, start=1):
-        accounts = [merge.login, _OTHER] if reviews.LOGIN_RE.fullmatch(login) is None else [login]
-        ways.append(
-            [
-                {
-                    "id": number,
-                    "context": merge.name,
-                    "state": state,
-                    "description": f"[{merge.digest(state, at)}] ",
-                    "creator": {"login": account},
-                    "created_at": format_time(at),
-                }
-                for state in states
-                for account in accounts
-            ]
-        )
-    return ways
+            if row.since <= merge.at and not any(one.login == merge.login for one in stood):
+                orders = [[_Post((SUCCESS, FAILURE), merge.at, ""), *stood]]
+        elif not any((one.at, one.states) == (own.at, own.states) for one in stood):
+            first = sum(one.at < own.at for one in stood)
+            last = sum(one.at <= own.at for one in stood)
+            orders = [[*stood[:place], own, *stood[place:]] for place in range(first, last + 1)[: MOST + 1]]
+    return [_from_newest(merge, order) for order in orders]
+
+
+def _from_newest(merge: _Merge, order: list[_Post]) -> list[_Post]:
+    """The statuses from the controller's newest one on."""
+    return order[max((place for place, one in enumerate(order) if one.login == merge.login), default=0) :]
 
 
 class _Stored:
@@ -349,6 +415,24 @@ async def _judge(merge: _Merge, read: _Stored) -> str | None:
     return SUCCESS if passed else NOTHING
 
 
+def _product(sizes: Iterable[int]) -> int:
+    """The product of numbers of ways, each at least 1, up to the first step beyond `MOST`."""
+    ways = 1
+    for size in sizes:
+        ways *= size
+        if ways > MOST:
+            break
+    return ways
+
+
+def _green(runs: Sequence[Sequence[_Ways]], orders: Sequence[Sequence[_Post]]) -> bool:
+    """Whether any of the ways holds an entry that passed."""
+    states = (state for ways in runs for one in ways for state in one.states)
+    if any(state is not None and state.conclusion == SUCCESS for state in states):
+        return True
+    return any(SUCCESS in post.states for order in orders for post in order)
+
+
 def verdict(
     repo: str,
     name: str,
@@ -366,15 +450,17 @@ def verdict(
     found: set[str | None] = set()
     for kindly in (False, True):
         merge = _Merge(repo, name, merged, login, passed, heavy, kindly)
-        runs, statuses = _runs(merge, rows), _statuses(merge, rows)
-        greens = [way for ways in runs for way in ways if way is not None and way[0]["conclusion"] == SUCCESS]
-        posts = [way for ways in statuses for way in ways if way["state"] == SUCCESS]
-        if name == light.STATUS and not greens and not posts:
+        runs, orders = _runs(merge, rows), _orders(merge, rows)
+        if name == light.STATUS and not _green(runs, orders):
             return FAILURE
-        if math.prod(len(ways) for ways in (*runs, *statuses)) > MOST:
+        posted = sum(_product(post.size for post in order) for order in orders)
+        if posted * _product(sum(one.size for one in ways) for ways in runs) > MOST:
             return None
-        for chosen, posted in product(product(*runs), product(*statuses)):
-            found.add(_at_once(_judge(merge, _Stored(chosen, posted))))
-            if len(found) > 1:
-                return None
+        stood = [[way for one in ways for way in one.built(merge)] for ways in runs]
+        for order in orders:
+            posts = [post.built(merge, number) for number, post in enumerate(order, start=1)]
+            for chosen, statuses in product(product(*stood), product(*posts)):
+                found.add(_at_once(_judge(merge, _Stored(chosen, statuses))))
+                if len(found) > 1:
+                    return None
     return found.pop()
