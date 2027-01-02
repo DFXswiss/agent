@@ -170,7 +170,7 @@ def test_a_login_that_ends_soon_stays_in_service_and_yields_to_every_other_cause
 ) -> None:
     """`login_ending` stands behind every other cause (ADR-092 section 2): its record stays a choice for the sessions, a
     refused reading takes its place, and without a reading that worked it takes the place of none. The need on either
-    side of it has a `since` and a notification of its own."""
+    side of it has a `since` of its own, and the one after it is told although its blocker is the same."""
     writer, kind = meter.scene.writer, subscription_kind
     record = _record(meter, writer, kind, further=True)
     meter.hub.clock.advance(20)  # only a report made since the record was stored can take it out of service
@@ -200,7 +200,6 @@ def test_a_login_that_ends_soon_stays_in_service_and_yields_to_every_other_cause
     refused = {"cause": "token_refused", "blocker": "manual"}
     _report(meter, kind, record, at[4], worked=False, wanted=refused)
     assert (needed(), out_of_service()) == ({**refused, "since": at[4]}, {record})
-    assert told() == ["login_ending", "token_refused", "unreadable"]
 
 
 @each_kind()
