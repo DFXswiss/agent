@@ -1943,6 +1943,8 @@ WORK pulls.lives,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
 
+WORK pulls.reconcile_reads,0,0,,500,
+
 WORK pulls.red_notices,0,0,,500,
 
 WORK read_log.admit_sweep_flush,0,0,,500,
