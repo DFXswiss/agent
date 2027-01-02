@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
 from agent_hub.automerge import heads, hubdecide, hubfacts, store, unlinked
 from agent_hub.coordinator import noted
@@ -1632,6 +1633,109 @@ def test_the_marks_of_pull_requests_without_an_entry_are_bounded_and_never_let_a
     hubdecide._settle(split(second), {FIRST}, set(), NOW, generation, mark=hubdecide._mark())
     assert hubdecide.WAITING[second].decided == frozenset({FIRST})  # a newer pass caches as before
     assert not hubdecide._GONE
+
+
+# ------------------------------------------------------------------------- no fixed wait after an input changed
+
+
+def undecidable_then_kept(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> tuple[tuple[UUID, int], Any]:
+    """A finished pull request decided on facts that could not be decided on yet, so its link waits `not_read_yet`, and
+    then the facts that let it merge, kept under the same build time (`hubfacts._carry`): the windows see no newer
+    build. Its key, and the wakes from now on."""
+    pull = ready_one(checkpoints, monkeypatch)
+    finished(checkpoints, facts(**{hubfacts.MERGEABLE_UNREAD: True}))
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("waiting", "not_read_yet")
+    assert waits(checkpoints) == {pull}
+    finished(checkpoints, facts())
+    found: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", found.append)
+    return pull, found
+
+
+def test_facts_kept_after_a_decision_without_them_are_ordered_in_the_pass_of_their_build(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link decided `not_read_yet` and facts kept seconds later: the pass of their build hands the order to the
+    executor and begins it, though the pull request still waits (`TRIED_SECONDS`) for every sweep."""
+    pull, found = undecidable_then_kept(checkpoints, monkeypatch)
+    assert hub_pass(checkpoints) == 0  # a sweep sees unchanged inputs: the wait damps it
+    assert hub_pass(checkpoints, pulls=[pull]) == 1
+    assert (requests(checkpoints), merge_requests.EXECUTE_JOB in found) == (1, True)
+    assert hubdecide.JOB not in found  # decided: no sweep is asked for
+
+
+@pytest.mark.parametrize("ends", ["before its mark", "after its mark"])
+def test_facts_whose_own_pass_failed_are_ordered_by_a_sweep_that_begins_at_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The pass of the build that kept the facts ends with an error (no free connection): the pull request is due now
+    and the sweep begins at once. Red before: it kept the wait of the decision before the facts, up to
+    `TRIED_SECONDS`, since facts kept under the same build time are no newer build for the windows."""
+    pull, found = undecidable_then_kept(checkpoints, monkeypatch)
+
+    def busy(*_args: Any, **_kwargs: Any) -> Any:
+        raise PoolTimeout("no connection")
+
+    with monkeypatch.context() as patch:
+        if ends == "before its mark":
+            patch.setattr(heads, "expire", busy)
+        else:
+            patch.setattr(hubdecide, "_read_pass", busy)
+        with pytest.raises(PoolTimeout):
+            hub_pass(checkpoints, pulls=[pull])
+    assert (pull in due(checkpoints), found) == (True, [hubdecide.JOB])
+    assert hub_pass(checkpoints) == 1
+
+
+def test_facts_whose_own_pass_met_a_lock_begin_the_sweep_and_the_sweep_is_patient(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass of a build in the reader waits for no lock; the sweep begins at once instead of after its period, and
+    asks again while the lock is held for a moment. Red before: nothing began the sweep, and a lock held at its one try
+    cost another period."""
+    pull, found = undecidable_then_kept(checkpoints, monkeypatch)
+    monkeypatch.setattr(hubdecide, "PATIENCE", (0.0,))
+    real = hubdecide._decide_one
+    tries: list[Any] = []
+
+    def held_twice(*args: Any, **kwargs: Any) -> Any:
+        tries.append(args)
+        if len(tries) <= 2:
+            raise psycopg.errors.LockNotAvailable("held")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(hubdecide, "_decide_one", held_twice)
+    assert hub_pass(checkpoints, pulls=[pull]) == 0
+    assert (len(tries), found) == (1, [hubdecide.JOB])
+    assert hubdecide.sweep(checkpoints.outbox.desk.hub) == 1
+    assert len(tries) == 3
+
+
+def test_a_lock_in_a_builds_pass_leaves_no_pull_request_without_a_link_alone(
+    monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """The path without a link (`unlinked`): one a build named that a lock kept from its decision is left alone no
+    longer (`LEFT`), and the sweep begins at once; one that was decided, and every one of a sweep, stays as it is."""
+
+    @contextlib.contextmanager
+    def transaction(_pool: Any) -> Iterator[None]:
+        yield None
+
+    missed, decided = (uuid4(), 1), (uuid4(), 2)
+    left = (NOW, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))
+    monkeypatch.setattr(unlinked, "LEFT", {missed: left, decided: left})
+    monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([decided, missed], []))
+
+    def decide(_pool: Any, _now: Any, _pulls: Any, seen: list[Any]) -> int:
+        seen.append(decided)
+        return 0
+
+    monkeypatch.setattr(unlinked, "decide", decide)
+    assert hubdecide._decide_unlinked(transaction, None, NOW, None) == 0
+    assert (set(unlinked.LEFT), woken) == ({missed, decided}, [])
+    assert hubdecide._decide_unlinked(transaction, None, NOW, [decided, missed]) == 0
+    assert (set(unlinked.LEFT), woken) == ({decided}, [hubdecide.JOB])
 
 
 class _Keys:

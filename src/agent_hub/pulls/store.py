@@ -267,6 +267,18 @@ _CLEARED = "".join(
 """A successful read clears the failed read, but not one of a read beside it that failed after this one began."""
 
 
+def unreadable(connection: Any, repo: Repo) -> bool:
+    """Whether the row of `repo` holds a read error or a failed read that makes the kept facts of its pull requests
+    undecidable (`agent_hub.automerge.hubfacts.current`; a `rate_limited` one does not): asked before `write_repo`
+    clears it, after which the decisions that waited for it are made again."""
+    row = connection.execute(
+        "SELECT read_error IS NOT NULL OR coalesce(read_failure, 'rate_limited') <> 'rate_limited'"
+        " FROM hub.core_repo WHERE id = %s",
+        (repo.id,),
+    ).fetchone()
+    return bool(row and row[0])
+
+
 def write_repo(
     connection: Any,
     repo: Repo,
