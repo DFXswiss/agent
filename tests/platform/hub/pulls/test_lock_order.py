@@ -25,9 +25,10 @@ import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub import repo_names
 from agent_hub.automerge import heads
 from agent_hub.db.pool import open_pool
-from agent_hub.pulls import handoff, sync
+from agent_hub.pulls import handoff, renames, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.records import contained
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
@@ -217,6 +218,21 @@ def test_the_writers_of_several_repositories_lock_them_in_the_order_of_their_ids
             sync.write_list(connection, str(rows.org), entries, {}, FIXED_NOW)
 
     assert rows.out_of_order("core_repo", listed, write) == []
+
+
+def test_a_rename_locks_the_repositories_in_the_order_of_their_ids(rows: Rows) -> None:
+    """`renames.apply`: the repository that takes the name of another row was listed first and has the later ID."""
+    listed = [rows.seed.repo(name, listed_at=FIXED_NOW - timedelta(minutes=place)) for place, name in enumerate(NAMES)]
+    assert listed == sorted(listed)
+    moved = renames.Moved(rows.org, 71, NAMES[-1], NAMES[0])
+
+    def rename(connection: Any) -> None:
+        try:
+            assert renames.apply(connection, moved, FIXED_NOW, renames.EVENT)
+        finally:
+            repo_names.learn(())  # the transaction is rolled back
+
+    assert rows.out_of_order("core_repo", listed, rename) == []
 
 
 def test_a_pull_request_joins_no_head_whose_checks_another_writer_writes(rows: Rows) -> None:

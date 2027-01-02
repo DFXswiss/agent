@@ -127,11 +127,14 @@ TAKEN: LiteralString = (
     " AND taken_at IS NULL AND (%(org)s::uuid IS NULL OR org_id = %(org)s) RETURNING org_id"
 )
 """Another repository has the former name now, by GitHub's ID."""
+LOCK_REPOS: LiteralString = "SELECT id FROM hub.core_repo WHERE org_id = ANY(%s::uuid[]) ORDER BY id FOR NO KEY UPDATE"
+"""Every repository row of the organizations, in the order of their IDs, in which every writer of several takes them
+(`agent_hub.pulls.locks`, point 2): one transaction may rename several repositories, in any order."""
 ROWS: LiteralString = (
     "SELECT id, full_name, github_id, listed_at, unlisted_at FROM hub.core_repo WHERE org_id = %(org)s"
-    " AND full_name IN (%(old)s, %(new)s) ORDER BY listed_at, id FOR NO KEY UPDATE"
+    " AND full_name IN (%(old)s, %(new)s) ORDER BY listed_at, id"
 )
-"""In the order in which the reader's pass writes these rows (`sync._LOCK_REPOS`)."""
+"""The rows of both names, the one listed first before the others; locked before (`_lock`)."""
 UNLIST: LiteralString = "UPDATE hub.core_repo SET unlisted_at = %(now)s WHERE id = %(row)s"
 UNLIST_BRANCHES: LiteralString = (
     "UPDATE hub.core_branch SET unlisted_at = %(now)s WHERE repo_id = %(row)s AND unlisted_at IS NULL"
@@ -169,6 +172,13 @@ def _moving(table: Table) -> LiteralString:
         found += " AND NOT EXISTS (SELECT 1 FROM hub." + table.name
         found += " o WHERE o.repo = %(new)s AND " + table.held + ")"
     return found
+
+
+def _lock(connection: Any, orgs: Collection[UUID]) -> None:
+    """The lock of the list, then the repository rows of the organizations (`LOCK_REPOS`), as the sync of the list takes
+    them; reentrant within the transaction."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    connection.execute(LOCK_REPOS, (list(orgs),))
 
 
 def _rename_rows(connection: Any, asked: Mapping[str, Any]) -> bool:
@@ -219,7 +229,7 @@ def apply(connection: Any, moved: Moved, now: datetime, source: str) -> bool:
         "taken": moved.taken,
         "source": source,
     }
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    _lock(connection, [moved.org_id])
     known = connection.execute(KNOWN, asked).fetchone()
     if moved.old == moved.new or (known is not None and known[0] != moved.old):
         return False
@@ -281,7 +291,10 @@ def from_delivery(
     orgs: dict[UUID, None] = {}
     if action == "renamed" and (name := _before(payload)) is not None:
         old = f"{owner}/{name}"
-        for (org_id,) in connection.execute(HOLDERS, {"old": old, "id": ident}).fetchall():
+        holders = [row[0] for row in connection.execute(HOLDERS, {"old": old, "id": ident}).fetchall()]
+        if holders:
+            _lock(connection, holders)  # of all of them at once, before the first is renamed
+        for org_id in holders:
             if apply(connection, _moved(connection, Moved(org_id, ident, old, new), now), at, EVENT):
                 orgs[org_id] = None
     if action != "deleted":

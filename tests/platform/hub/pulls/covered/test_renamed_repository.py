@@ -256,6 +256,16 @@ def test_another_repository_that_takes_the_old_name_gets_nothing_of_the_renamed_
     assert [(row[0], row[1]) for row in core(listed) if row[0] != HOME] == [(NEW, IDENT)]
 
 
+def test_a_push_to_another_repository_of_the_name_is_no_move_of_the_listed_one(listed: World) -> None:
+    (hook,) = listed.one("SELECT id FROM hub.github_hook WHERE owner = 'example-org'")
+    for ident, moves in ((OTHER_IDENT, 0), (IDENT, 1)):
+        payload = gh.push(github(OLD, ident), "refs/heads/main", "1" * 40, "2" * 40, 0)
+        listed.delivered(hook, OLD, "push", payload=payload)
+        relay.drain(listed.context)
+        found = listed.one("SELECT count(*) FROM hub.core_base_move WHERE repo_id = %s", row_of(listed))
+        assert found == (moves,)
+
+
 def test_the_comparison_finds_a_rename_and_the_taken_name_at_once(listed: World) -> None:
     before = settings(listed, OLD)
     listed.clock.advance(600)
