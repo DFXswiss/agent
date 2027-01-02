@@ -2128,15 +2128,19 @@ def test_the_bytes_a_left_over_work_vm_holds(tmp_path: Path) -> None:
     disk = tmp_path / "agent-wvm-1" / "diffdisk"
     disk.parent.mkdir()
     disk.write_bytes(b"x" * 8192)
-    own = service.held_bytes_of(lambda slot: str(tmp_path) if slot == 0 else None)
-    found = asyncio.run(own([first, second]))
+
+    async def held(measure: Any) -> dict[str, int | None]:
+        figures: dict[str, int | None] = await measure([first, second])
+        return figures
+
+    found = asyncio.run(held(service.held_bytes_of(lambda slot: str(tmp_path) if slot == 0 else None)))
     assert (found["wvm-1"] or 0) >= 8192
     assert found["wvm-2"] is None
     answers = {(0, "agent-wvm-1"): 7}
     asked = service.held_bytes_of(
         lambda _slot: None, slot_allocated=lambda slot, names: {name: answers.get((slot, name)) for name in names}
     )
-    assert asyncio.run(asked([first, second])) == {"wvm-1": 7, "wvm-2": None}
+    assert asyncio.run(held(asked)) == {"wvm-1": 7, "wvm-2": None}
 
 
 def test_the_disk_task_s_refresh_asks_the_slot_wrappers_and_nothing_in_self_mode(

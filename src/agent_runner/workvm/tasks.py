@@ -9,8 +9,8 @@ idle pass of the platform browser sessions (`browser_idle`), the test runs of se
 idle pass of the work VMs (an idle VM is deleted with its disk, and so is every stopped one, also one an older runner
 left, ADR-5898), the stopped VMs of suspended sessions that hold nothing unsaved (`give_back_pass`), the pressure pass
 (idle work VMs give way while the host's really free memory is below the reserve, ADR-364), the slot pass (the slots
-against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan instances, the space pass (an unused VM goes
-while the disk is short, ADR-2928), the warm pool refill, and the removal of the result files of test runs whose time
+against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan
+instances, the space pass (an unused VM goes while the disk is short, ADR-2928), the warm pool refill, and the removal of the result files of test runs whose time
 passed (ADR-2488). A volume of the slot homes that does not hang at its mount point is logged at the start
 (`volume_missing`, HOT-25); no work VM is offered until it does. Every round first takes a fresh look at the volume
 (`volume_pass`, before the retried reconciliations too: mounted back when it was unmounted, the alarm while it stays
