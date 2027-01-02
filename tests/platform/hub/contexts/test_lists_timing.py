@@ -31,6 +31,7 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 60
 BOUND_MS = maximum.DEFAULT_MS
+TOOK_PART = ("hub.task", "hub.session", "hub.pr_involvement", "hub.pr_task_part", "hub.pr_part_total")
 
 
 def measure(
@@ -76,19 +77,21 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
 ) -> None:
     source, _session = ops.session()
     volume.took_part(owner, source)
-    quiet(migrated_db, "hub.task", "hub.session", "hub.pr_involvement")
+    quiet(migrated_db, *TOOK_PART)
     wg = ops.scene.wg
     base = f"/v1/workgroups/{wg}/pr-involvement/1/"
     counted, large = base + volume.COUNTED_TAG, base + volume.LARGE_TAG
     first = ops.scene.reader.browser.get(counted, params={"limit": "20"}, extensions=NOT_CONTRACT).json()
     places = "&".join(f"at={wg}.{epoch}.{volume.COUNTED_TAG}" for epoch in range(1, 21))
+    both = f"at={wg}.1.{volume.COUNTED_TAG}&at={wg}.1.{volume.LARGE_TAG}"
     found = measure(
         ops,
         monkeypatch,
         {
             "the largest page": f"{counted}?limit={took_part.PAGE_MAX}",
             "the next page": f"{counted}?limit={took_part.PAGE_MAX}&before={first['next_before']}",
-            "more tasks than are counted": f"{large}?limit={took_part.PAGE_MAX}",
+            "more tasks than are merged": f"{large}?limit={took_part.PAGE_MAX}",
+            "two places with more": f"{ROUTE}?{both}&limit={took_part.PAGE_MAX}",
             "across 20 epochs": f"{ROUTE}?{places}&limit={took_part.PAGE_MAX}",
         },
         "pr-involvement",
@@ -96,7 +99,8 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
     assert {name: answer["total"] for name, answer in found.items()} == {
         "the largest page": volume.COUNTED,
         "the next page": volume.COUNTED,
-        "more tasks than are counted": None,
+        "more tasks than are merged": volume.TASKS,
+        "two places with more": None,
         "across 20 epochs": volume.COUNTED,
     }
     exact = owner.execute(
@@ -106,6 +110,20 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
     ).fetchall()
     pages = [item["task_id"] for name in ("the largest page", "the next page") for item in found[name]["tasks"]]
     assert pages == [row[0] for row in exact]
+    # a row that comes into the largest pull request: the statement with its commit, which keeps the stored part
+    took = []
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        for (task,) in exact:
+            started = time.perf_counter()
+            writer.execute(
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
+                " SELECT %s, wg_id, epoch, tag, task_id, %s, 'asked', sealed, now(), now() FROM hub.pr_involvement"
+                " WHERE wg_id = %s AND epoch = 1 AND tag = %s AND task_id = %s LIMIT 1",
+                (uuid7(ops.hub.clock()), ops.scene.writer.id, wg, volume.LARGE_TAG, task),
+            )
+            took.append((time.perf_counter() - started) * 1000)
+    print(f"ms a row comes into the largest pull request: max {max(took):.1f}")
+    assert max(took) < BOUND_MS
 
 
 @pytest.mark.timing
@@ -117,7 +135,7 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_the_maximum(
 ) -> None:
     source, _session = ops.session()
     volume.took_part(owner, source)
-    quiet(migrated_db, "hub.task", "hub.session", "hub.pr_involvement")
+    quiet(migrated_db, *TOOK_PART)
     wg, limit = ops.scene.wg, took_part.PAGE_MAX
     one = f"/v1/workgroups/{wg}/pr-involvement/1/{volume.REVIEWED_TAG}?limit={limit}"
     every = [f"{wg}.{epoch}.{volume.REVIEWED_TAG}" for epoch in range(1, who.PLACES_POSTED + 1)]
