@@ -47,8 +47,8 @@ read), which tells a repository with the A38 guard from one without (`agent_hub.
 pull request its merge commit (`merge_commit`, where GitHub names one in form), which a merge request that waits for
 the hub's facts ends `merged` with (`agent_hub.merging.executor._OUTSIDE_MERGED_KNOWN`): the read of a merge tells the
 merge executor after its commit (`agent_hub.pulls.told.announce`, KONZEPT E-105). A refusal of GitHub other
-than a rate limit, an answer without the pull request and one GitHub gives only in part (`issues`) write the row's read
-time with no facts, so such a row never holds the others up.
+than a rate limit, an answer without the pull request, one GitHub gives only in part (`issues`) and one whose reading
+fails in any other way write the row's read time with no facts, so such a row never holds the others up.
 A repository outside the installation and one the organization lists are not read: the row's state becomes
 `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
 changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
@@ -97,6 +97,7 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import holds
@@ -318,7 +319,7 @@ def _lifecycle(repository: object) -> Mapping[str, Any] | None:
         return None
     try:
         found = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(found, Mapping):
         return None
@@ -421,11 +422,11 @@ def _branch(name: object) -> str | None:
 
 def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
     """The paths of `lifecycle.light_workflows` as the trusted file names them, at most `LIGHT_MAX`; none when it names
-    none, does not read or names more."""
+    none, does not read or names more. One with a character no column keeps (NUL) is left out as one too long is."""
     found = None if lifecycle is None else lifecycle.get("light_workflows")
     if not isinstance(found, list) or len(found) > LIGHT_MAX:
         return []
-    return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
+    return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX and path.isprintable()]
 
 
 def _light_unread(lifecycle: Mapping[str, Any] | None) -> dict[str, bool]:
@@ -551,7 +552,13 @@ async def read_due(
         for row in rows:
             budget.spend(now)
             began = context.clock()
-            state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
+            try:
+                state, facts = await _read(context, client, scope, str(row[1]), int(row[2]))
+            except (GitHubAppError, psycopg.Error):  # a rate limit or the database: the pass ends, the row stays due
+                raise
+            except Exception:  # one row's failure ends no pass and keeps no row first in line
+                LOG.exception("records.outside_read repo=%s number=%d failed", row[1], row[2])
+                state, facts = None, None
             with outside_hold.announced(context.pool) as connection:
                 connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
             if state == "merged":

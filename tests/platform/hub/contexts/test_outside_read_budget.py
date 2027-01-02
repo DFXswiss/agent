@@ -362,6 +362,36 @@ def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops, left: str
     assert carried(ops, lifecycle, seconds=stuck) == {}
 
 
+def test_a_read_that_fails_in_any_way_ends_no_pass_and_keeps_no_row_first(ops: Ops) -> None:
+    """Review 1 of #5492 at 07530c6b: an error of another kind ended every pass at the same row."""
+    kept(ops)
+
+    class Broken(Reader):
+        async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
+            raise KeyError("foo")
+
+    assert _pass(ops, Broken(ANSWER)) == 1
+    assert ops.desk.rows("SELECT facts, read_at IS NOT NULL FROM hub.pull_record_pull") == [(None, True)]
+    assert _pass(ops, Broken(ANSWER)) == 0  # read, so it is not first in line again
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert _pass(ops, Reader(ANSWER)) == 1
+    assert ops.desk.rows("SELECT facts IS NOT NULL FROM hub.pull_record_pull") == [(True,)]
+
+
+@pytest.mark.parametrize(
+    ("guard", "expected"),
+    [("[" * 100_000, (None, None)), ('{"lifecycle": {"light_workflows": ["a\\u0000"]}}', ("true", "false"))],
+    ids=["deep", "nul"],
+)
+def test_a_guard_file_out_of_form_reads_as_such(ops: Ops, guard: str, expected: tuple[str | None, str | None]) -> None:
+    kept(ops)
+    answer = deepcopy(ANSWER)
+    answer["repository"]["guard"] = {"text": guard, "isTruncated": False}
+    assert _pass(ops, Reader(answer)) == 1
+    found = ops.desk.rows("SELECT facts ->> 'light_unread', facts ->> 'auto_ready' FROM hub.pull_record_pull")
+    assert found == [expected]
+
+
 OTHER = "example-org/other"
 
 

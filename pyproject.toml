@@ -36,8 +36,9 @@ dependencies = [
   # dependencies pyaes and rsa are pure Python too). Pinned exactly: the central executor and the agent tool's one-time
   # sign-in speak its layer, and the MTProto double of agent_doubles serves that layer.
   "telethon==1.46.0",
-  # 6.0.4 bounds how deep and how far a file unfolds (tests/platform/hub/records/test_outside_ci.py); at the end, as the
-  # entries above keep their values
+  # before 6.0.4 a deeply nested file ends the process; no version bounds how far merge keys unfold, so the hub reads a
+  # file it does not know by its events alone (`agent_hub.records.outside_ci`); at the end, as the entries above keep
+  # their values
   "PyYAML>=6.0.4",
 ]
 
@@ -69,7 +70,7 @@ hub = [
   # pinned exactly: `agent_hub.db.statements` replaces a private object of its connections, whose calls changed with
   # 3.3.11 (tests/platform/hub/db/test_statements.py); at the end, as the entries above keep their values
   "psycopg[binary]==3.3.11",
-  # as above: 6.0.4 bounds how deep and how far a file unfolds
+  # as above: before 6.0.4 a deeply nested file ends the process
   "PyYAML>=6.0.4",
 ]
 # Gates of the platform packages (docs/platform/spec/07-testing.md section 3).

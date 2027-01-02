@@ -117,12 +117,21 @@ def test_a_trigger_of_the_head_runs_or_not(trigger: str, runs: bool) -> None:
 
 MERGE_KEYS = "a0: &a0 {x: 1}\n" + "".join(f"a{n}: &a{n} {{<<: [*a{n - 1}, *a{n - 1}]}}\n" for n in range(1, 41))
 """Forty small lines of which each doubles the one before."""
+WIDE = "a: &a {" + ", ".join(f"k{n}: 1" for n in range(20_000)) + "}\n"
+WIDE += "b: [" + ", ".join(["{<<: *a}"] * 20_000) + "]\n"
+"""One large mapping merged into many small ones, of nearly `TEXT_MAX` characters."""
+MANY = "on:\n  pull_request:\n    branches: [" + ", ".join(f"b{n}" for n in range(60_000)) + "]\n"
 
 
 @pytest.mark.parametrize(
     ("text", "readable"),
-    [(f"{MERGE_KEYS}on: pull_request\n", True), ("on: " + "[" * 100_000 + "]" * 100_000 + "\n", False)],
-    ids=["merge-keys", "deep-nesting"],
+    [
+        (f"{MERGE_KEYS}on: pull_request\n", True),
+        (f"{WIDE}on: pull_request\n", True),
+        (MANY, True),
+        ("on: " + "[" * 100_000 + "]" * 100_000 + "\n", False),
+    ],
+    ids=["merge-keys", "wide-merge-keys", "many-patterns", "deep-nesting"],
 )
 def test_a_file_that_unfolds_far_is_read_or_refused_in_bounded_time(text: str, readable: bool) -> None:
     began = process_time()
@@ -132,6 +141,48 @@ def test_a_file_that_unfolds_far_is_read_or_refused_in_bounded_time(text: str, r
         with pytest.raises(outside_ci.Unread):
             outside_ci.applying(repository(head=tree(ci=text)), base="develop", head_ref="feature/x")
     assert process_time() - began < 5
+
+
+@pytest.mark.parametrize(
+    ("text", "runs"),
+    [
+        # values `yaml.load` fails at with an error of its own kind, which ended the reader's pass
+        ("x: !!bool foo\non: pull_request", True),
+        ("x: " + "1" + ":59" * 400 + ".5\non: pull_request", True),
+        ("x: !!timestamp foo\non: workflow_dispatch", False),
+        # an alias is the value it names
+        ("on:\n  push:\n    branches: &b [main]\n  pull_request:\n    branches: *b", False),
+        ("on:\n  push: &p\n    branches: [develop]\n  pull_request: *p", True),
+        ("x: &e pull_request\non: *e", True),
+        ("x: &e push\non:\n  *e :\n    branches: [main]", False),
+        # a filter whose mapping is not sound is not judged
+        ("x: &x {branches: [main]}\non:\n  pull_request:\n    <<: *x", True),
+        ("on:\n  pull_request:\n    branches: [main]\n    branches: [main]", True),
+        ("on:\n  pull_request:\n    ? [a]\n    : 1\n    branches: [main]", True),
+    ],
+)
+def test_a_file_is_read_by_its_events_alone(text: str, runs: bool) -> None:
+    """Review 1 of 07530c6b."""
+    found = outside_ci.applying(repository(head=tree(ci=text)), base="develop", head_ref="feature/x")
+    assert bool(found) is runs
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on: *unknown",
+        "x: *unknown\non: pull_request",
+        "on: pull_request\n---\non: push",
+        "",
+        "on: {}",
+        "x: &x {pull_request: {}}\non:\n  <<: *x",
+        "x: &x {on: push}\n<<: *x\non: workflow_dispatch",
+        "on:\n  ? [push]\n  : {}",
+        "x: &x [*x]\non: *x",
+    ],
+)
+def test_a_file_that_is_no_workflow_in_form_is_unread(text: str) -> None:
+    assert said(Client(repository(head=tree(ci=text)))) == "unread:workflow_invalid"
 
 
 def test_a_push_to_a_branch_without_a_known_name_runs() -> None:

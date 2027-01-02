@@ -1049,6 +1049,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   For a head without any check it also keeps whether GitHub can show one at all (`no_ci`, `agent_hub.records.outside_ci`; [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2027-01-02).
   That fact is `actions_off`, `no_workflow`, `applies` or `unread:<code>`, read from the workflow files, GitHub's list of the workflows and the setting of the repository, never concluded from a check that has not appeared.
   What was not read for certain never counts as empty: an answer GitHub gives only in part is a failed read, and a field the answer leaves out is no null.
+  A workflow file is read by the events of its YAML alone, so its length bounds the time and the memory, and a file or an answer that does not read leaves only its own row without facts.
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
   The check answers `not_coordinated` as before unless the row's organization is the one the hub's installation acts for and that installation reaches the repository, which the hub knows from memory without a statement (#2549); the writer drops such a Ready as `stale`.
@@ -1059,7 +1060,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Where GitHub can show none (`actions_off`, `no_workflow`), the two clean review records of exactly this head stand in for the checks, and neither reason is given.
   Where Actions is off, `guard_sets_ready` is no reason either, since the guard is a workflow.
   The hub then marks such a draft ready by itself, without a session's request and under the same check (`outside_merge._lift`): its session waits for checks that never come.
-  It does so only for a pull request it would merge as well; a release base, a base outside `develop`, a fork, an `off` of a link and a pull request of no admin stay a draft and are held with that reason.
+  It does so only where its newest read and its records name nothing that holds the merge; the build of the facts that follows may still find such a hold. A release base, a base outside `develop`, a fork, an `off` of a link and a pull request of no admin stay a draft and are held with that reason.
   It tries once per head; a Ready that ended without the write is held `ready_ended`, and the page names a refused one `ready_refused`.
   The Review 2 model is no condition there, since the hub reads no approval policy of such a repository.
   An accepted Ready marks the row once per operation and answers `{accepted: true}`; the job `records.outside_write` then marks it ready with the organization's writer, outside every request, and puts it back to draft at once when GitHub marked a newer head.

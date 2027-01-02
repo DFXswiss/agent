@@ -1900,6 +1900,8 @@
   },
   "src/agent_hub/records/outside_ci.py": {
    "MEMO_MAX": "rate",
+   "PATTERNS_MAX": "answer",
+   "PATTERN_MAX": "size",
    "TEXT_MAX": "size"
   },
   "src/agent_hub/records/outside_light.py": {

@@ -97,7 +97,30 @@ LIGHT_UNREAD = "light_unread"
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,40}")
 _IDLE = ("dynamic/dependabot/", "dynamic/pages/")
 """GitHub's own workflows that never run for a pull request."""
+PATTERNS_MAX = 200
+"""The most patterns of one filter this module judges; a longer one counts as one that runs."""
+PATTERN_MAX = 255
+"""The longest pattern this module judges, as long as a branch can be."""
 _LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+"""The parser of the files, the one of C where it is there; only its events are read (`_parsed`)."""
+_RESOLVER = yaml.resolver.Resolver()
+_OTHER: Any = object()
+"""A scalar that is neither a text nor null."""
+_KEY: Any = object()
+"""The next entry of a mapping is a key."""
+
+
+class _Map(dict[str, Any]):
+    """A mapping of a workflow file. It is `sound` unless a key is no text, comes twice or is the merge key `<<`, which
+    GitHub takes in no workflow; what such a mapping says is not known."""
+
+    sound = True
+
+    def key(self, name: object) -> str:
+        """The key to keep the next value under."""
+        if not isinstance(name, str) or name == "<<" or name in self:
+            self.sound = False
+        return name if isinstance(name, str) else ""
 
 
 class Unread(Exception):
@@ -124,7 +147,9 @@ def _listed(value: object) -> list[str] | None:
 def _matches(patterns: list[str], name: str) -> bool | None:
     """Whether GitHub's branch filter `patterns` takes `name`: the last pattern that fits decides, `!` takes it out.
     None for a pattern this module does not judge: an operator beyond `*` and `**`, `**/`, which also stands for no part
-    at all, and a list that only takes out."""
+    at all, a list that only takes out, and more or longer ones than `PATTERNS_MAX` and `PATTERN_MAX`."""
+    if len(patterns) > PATTERNS_MAX or max(map(len, patterns)) > PATTERN_MAX:
+        return None
     if all(pattern.startswith("!") for pattern in patterns):
         return None
     taken = False
@@ -162,7 +187,7 @@ def _runs(event: str, config: object, *, base: str, head_ref: str | None) -> boo
     """Whether the trigger `event` with its `config` runs for a pull request from `head_ref` into `base`."""
     if event in _QUIET:
         return False
-    if not isinstance(config, Mapping):
+    if not isinstance(config, _Map) or not config.sound:
         return True
     if event in ("pull_request", "pull_request_target"):
         types = _listed(config.get("types"))
@@ -175,18 +200,63 @@ def _runs(event: str, config: object, *, base: str, head_ref: str | None) -> boo
     return True
 
 
+def _scalar(event: yaml.ScalarEvent) -> Any:
+    """The text of a scalar YAML takes as one, None for a null and `_OTHER` for a number, a date and the like."""
+    tag = event.tag
+    if tag is None or tag == "!":
+        tag = _RESOLVER.resolve(yaml.ScalarNode, event.value, event.implicit)
+    if tag == "tag:yaml.org,2002:str":
+        return event.value
+    return None if tag == "tag:yaml.org,2002:null" else _OTHER
+
+
+def _parsed(text: str) -> Any:
+    """The one document of a YAML file as `_Map`, lists and `_scalar`s, from the parser's events alone. Nothing is
+    constructed or unfolded: an alias is the value it names, not a copy, and a merge key stays a key. So neither the
+    time nor the memory grows beyond the length of the text, and no value of it can fail (`yaml.load` does both)."""
+    anchors: dict[str, Any] = {}
+    root: list[Any] = []
+    holders: list[list[Any] | _Map] = [root]
+    keys: list[Any] = [_KEY]
+    for event in yaml.parse(text, Loader=_LOADER):
+        if isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+            holders.pop()
+            keys.pop()
+            continue
+        if isinstance(event, yaml.AliasEvent):
+            value = anchors[event.anchor]
+        elif isinstance(event, yaml.ScalarEvent):
+            value = _scalar(event)
+        elif isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+            value = [] if isinstance(event, yaml.SequenceStartEvent) else _Map()
+        else:  # the stream and the document
+            continue
+        if event.anchor is not None:
+            anchors[event.anchor] = value
+        holder = holders[-1]
+        if isinstance(holder, list):
+            holder.append(value)
+        elif keys[-1] is _KEY:
+            # YAML takes a bare `on` as true, so a key is its text
+            keys[-1] = holder.key(event.value if isinstance(event, yaml.ScalarEvent) else value)
+        else:
+            holder[keys[-1]] = value
+            keys[-1] = _KEY
+        if isinstance(event, yaml.CollectionStartEvent):
+            holders.append(value)
+            keys.append(_KEY)
+    [document] = root
+    return document
+
+
 def _triggers(text: str) -> dict[str, Any]:
-    """The events of a workflow file with their filters; `Unread` for a file that is no workflow in form. YAML reads the
-    bare key `on` as true."""
+    """The events of a workflow file with their filters; `Unread` for a file that is no workflow in form."""
     try:
-        found = yaml.load(text, Loader=_LOADER)  # a safe loader, the one of C where it is there
-    except (yaml.YAMLError, ValueError, RecursionError):
+        found = _parsed(text)
+    except Exception:  # whatever a file makes the parser raise, it says nothing of this file and ends no read
         raise Unread("workflow_invalid") from None
-    keys = [key for key in ("on", True) if isinstance(found, dict) and key in found]
-    if len(keys) != 1:
-        raise Unread("workflow_invalid")
-    on = found[keys[0]]
-    if isinstance(on, dict) and all(isinstance(event, str) for event in on):
+    on = found.get("on") if isinstance(found, _Map) and found.sound else None
+    if isinstance(on, _Map) and on.sound and on:
         return on
     events = _listed(on)
     if not events:
