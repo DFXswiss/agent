@@ -27,7 +27,8 @@
 //   (`core/browser/takeover.ts` `offerLoginScreen`).
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
-//   (`expired`) or `request_failed` (`failed`).
+//   (`expired`) or `request_failed` (`failed`). Before the device's first answer an automatic login may wait for memory
+//   on the device; the hub names its place (`waits` of the request, `queued`).
 // - `startProgramLogin`: the second agent program's subscription login `program.login {kind: "openai_subscription"}`
 //   to the chosen device (the owner decision of 2026-12-14), with the modes and options of `claude.login` (the owner's
 //   order of 2026-12-27). Its steps are read by the same `loginProgress`; only its `authorize` differs: it names the
@@ -94,6 +95,8 @@ export function sendRelay(context: RequestsContext, original: PreparedRequest): 
 
 export type LoginProgress =
   | { readonly step: 'waiting' }
+  /** The login waits for memory on its device: its place in the queue, and since when (Unix ms). */
+  | { readonly step: 'queued'; readonly place: number; readonly since: number }
   | { readonly step: 'progress'; readonly stage: string }
   | {
       readonly step: 'authorize';
@@ -153,7 +156,9 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
   if (fromLast !== null && (fromLast.step === 'done' || fromLast.step === 'failed')) return fromLast;
   const stopped = ended(followUp ?? original);
   if (stopped !== null) return stopped;
-  return fromLast ?? { step: 'waiting' };
+  if (fromLast !== null) return fromLast;
+  const waits = original.waits ?? null;
+  return waits === null ? { step: 'waiting' } : { step: 'queued', ...waits };
 }
 
 /** Whether the device offers the screen of the check for humans that waits now (the newest `needs_human`, ADR-106). */

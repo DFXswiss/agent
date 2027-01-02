@@ -98,7 +98,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, container, program_login
+from agent_runner.login import automation, container, memory, program_login, slots
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -462,6 +462,8 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
     if config.login_sandbox == "container":  # the central executor's Linux host: one container per login
         if config.login_container_image is None:
             raise SandboxError("no_sandbox")
+        if memory.low():  # the device's own last bound; how many run the hub decides (`slots`)
+            raise SandboxError("memory_low")
         return await container.start(
             config.login_container_image,
             flow.id,
@@ -475,6 +477,11 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
     if workvms is None:
         raise SandboxError("no_sandbox")
     return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text))
+
+
+def sign_in(flow: Flow) -> slots.SignIn:
+    """The automatic login of a request, as it asks for its place (`slots`)."""
+    return slots.SignIn(flow.id, slots.REQUEST, lambda text: _line(flow, text), flow.lives_until)
 
 
 async def _automate(
@@ -660,16 +667,17 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     if reason is not None:
         _line(flow, f"automation_failed reason={reason}")
     known = await _address(flow, session, wanted, stored, plan)
-    url = await session.start(opts)
-    _line(flow, f"started mode={mode}")
     code: str | None = None
-    if plan is not None:
-        try:
-            vnc = wanted.get("vnc") is True
-            code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
-        except AutomationFailed as failed:
-            _line(flow, f"automation_failed reason={failed.reason}")
-            reason = failed.answer
+    async with slots.place(flow.context, None if plan is None else sign_in(flow)):
+        url = await session.start(opts)
+        _line(flow, f"started mode={mode}")
+        if plan is not None:
+            try:
+                vnc = wanted.get("vnc") is True
+                code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
+            except AutomationFailed as failed:
+                _line(flow, f"automation_failed reason={failed.reason}")
+                reason = failed.answer
     target: FollowUp | None = None
     email: str | None = None
     if code is None:
