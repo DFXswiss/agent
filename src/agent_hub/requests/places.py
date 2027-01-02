@@ -19,7 +19,7 @@ measures as free. `report` keeps that list (`hub.sign_in_place`) and answers for
   both are stored, so no client counts. Every change is told to the person's browsers (`Told`).
 
 Locks: the device's own advisory lock, then the waiting requests with their follow-ups, oldest first as in
-`store.end_chain` and `store.fail_device`, then the rows of the places.
+`store.end_chain`, `store.fail_device` and `store.expire_due`, then the rows of the places.
 """
 
 from __future__ import annotations

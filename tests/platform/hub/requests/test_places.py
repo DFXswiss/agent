@@ -7,6 +7,7 @@ Against the real PostgreSQL of the hub harness.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
@@ -14,9 +15,10 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROGRAM_PERSONAL
-from agent_hub.requests import jobs, places
+from agent_hub.requests import jobs, places, store
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.crypto.ids import uuid7
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held, waiting_rows
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.orgs.support import Actor
@@ -189,6 +191,32 @@ def test_the_expiry_moves_in_steps_while_a_login_waits(desk: Desk, login: str) -
         assert (answer["expires_at"], _expires(desk, root)) == (format_time(made), made)
 
 
+def test_the_oldest_due_login_is_closed_first_also_when_its_expiry_moved_behind_a_younger_one(
+    desk: Desk, login: str
+) -> None:
+    """The lock order of a report and of the expiry is the same: by creation, not by the expiry a report moves."""
+    older = _asked(desk, login)
+    desk.hub.clock.advance(1)
+    younger = _asked(desk, login)
+    desk.hub.clock.advance(61)
+    _report(desk, _request(older), mib=NONE)
+    assert _expires(desk, older) > _expires(desk, younger)
+    desk.hub.clock.advance(FIFTEEN_MINUTES)
+    for expected in (("expired", "pending"), ("expired", "expired")):
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert store.expire_next(connection, desk.hub.clock()) == 1
+        assert (desk.state(older), desk.state(younger)) == expected
+
+
+def test_a_report_does_not_wait_while_the_audit_lock_is_held(desk: Desk) -> None:
+    """Its first row of the write log waits for its place in the chain instead (`readwait.SIGN_IN_PLACES_ROUTE`)."""
+    name = uuid7()
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(desk.hub.pool):
+        answer = worker.submit(_report, desk, _renewal(name)).result(timeout=10)  # a regression waits here
+        assert [(row[1], row[2]) for row in waiting_rows(desk.hub.pool)] == [("request.write", None)]
+    assert _places(answer) == {name: None}
+
+
 def test_a_waiting_login_of_a_device_that_reports_no_more_still_expires(desk: Desk, login: str) -> None:
     root = _asked(desk, login)
     _report(desk, _request(root), mib=NONE)
@@ -315,5 +343,5 @@ def test_a_device_that_cannot_measure_its_memory_runs_one_at_a_time(desk: Desk) 
 )
 def test_a_malformed_report_is_refused(desk: Desk, change: Json) -> None:
     body = {"memory_available_mib": 1, "sign_ins": [], **change}
-    answer = desk.client(desk.scene.device).post(PATH, json=body)
+    answer = desk.client(desk.scene.device).post(PATH, json=body, extensions={"contract": False})
     assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")

@@ -2002,7 +2002,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"
             " 20261214181503_review_claims, operations/reviews.py)",
         ),
-        "device_request": ("kept", "never deleted; its state moves forward"),
+        "device_request": (
+            "kept",
+            "never deleted; its state moves forward, and the expiry of a login that waits for its place moves with the"
+            " wait (agent_hub.requests.places)",
+        ),
         "device_response": ("kept", "never deleted or changed"),
         "request_binding": (
             "kept",
