@@ -3,7 +3,7 @@
 The runner (and its outbox, HUB-10) is not part of the web suite, so this process plays the device side next to the
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
-- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
+- `POST /devices {"online": bool, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
   int, "promised_full"?: bool, "features"?: [str]}`: a new platform device with real keys (it reports its free memory;
   with `cpu_use_pct` also that CPU use, its measured, promised and queued memory as a current runner does,
   CAPACITY-STATE and E-71; `cores` false leaves its cores out, `queued` VMs wait in its queue, `promised_full` has all
@@ -16,7 +16,7 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   that the browser verifies its certification against the compiled root key. Every device created before is set
   offline and gets no free RAM, so the new device is the first candidate (with `free` 0 it has no free RAM either:
   `capacity_exhausted`). `online` keeps a fresh presence row (heartbeat every few seconds, as the device socket of
-  HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2). Every device
+  HUB-07 stores it). Every device
   of the double runs a current runner (KONZEPT E-89, ADR-1299: the hub gives no work to a device whose runner is below
   the minimum version or unknown): it reports the hub's own `agent_hub.device.runner_version.MINIMUM`, stored through
   the hub's `runner_version.record` as the live channel stores the header `Agent-Runner-Version` (when the device is
@@ -303,7 +303,6 @@ class Director:
     def capacity(
         self,
         free: int,
-        pool_ready: int,
         cpu_use_pct: int | None = None,
         cores: bool = True,
         *,
@@ -320,7 +319,6 @@ class Director:
         found = {
             "vm_memory_budget_mib": HELD_VMS * VM_MIB,
             "vm_memory_used_mib": (HELD_VMS - free) * VM_MIB,
-            "pool_ready": pool_ready,
             "memory_free_mib": free * VM_MIB,
         }
         if cpu_use_pct is None:
@@ -342,7 +340,6 @@ class Director:
     def create_device(
         self,
         online: bool,
-        pool_ready: int,
         free: int = HELD_VMS,
         exclusive: bool = True,
         *,
@@ -369,9 +366,11 @@ class Director:
             "arch": "arm64",
             # signed as a runner signs it until step 2 of contracts/changes/VM-SLOTS.md, both counters 0: a
             # certification with the three figures alone waits until every active device announced `log.capacity`,
-            # which a device enrolled a moment ago has not yet
+            # which a device enrolled a moment ago has not yet. `pool_ready` is part of both signed forms and always 0
+            # (contracts/changes/ADR-5856.md)
             "capacity": {
-                **{key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
+                **{key: self.capacity(HELD_VMS)[key] for key in CAPACITY_KEYS},
+                "pool_ready": 0,
                 "vm_slots_total": 0,
                 "vm_slots_free": 0,
             },
@@ -395,8 +394,8 @@ class Director:
             self.loads[device_id] = (CPU_USE_PCT if cpu_use_pct is None else cpu_use_pct, memory_use_pct(free))
         for other in earlier:
             self.set_online(other, False)
-            self.set_capacity(other, self.capacity(0, 0))
-        reported = self.capacity(free, pool_ready, cpu_use_pct, cores, queued=queued, promised_full=promised_full)
+            self.set_capacity(other, self.capacity(0))
+        reported = self.capacity(free, cpu_use_pct, cores, queued=queued, promised_full=promised_full)
         self.set_capacity(device_id, reported)
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
@@ -732,7 +731,6 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                     load = body.get("cpu_use_pct")
                     device = director.create_device(
                         bool(body.get("online", True)),
-                        int(body.get("pool_ready", 0)),
                         int(body.get("free", HELD_VMS)),
                         cpu_use_pct=None if load is None else int(load),
                         cores=bool(body.get("cores", True)),

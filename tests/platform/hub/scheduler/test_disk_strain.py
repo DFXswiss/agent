@@ -28,7 +28,6 @@ NOW = datetime(2026, 12, 18, 4, 0, tzinfo=UTC)
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
-    "pool_ready": 2,
     "memory_free_mib": 40000,
 }
 FULL_DISK = {**ROOM, disk.ROOM: 8 * 1024, disk.RECLAIM: 0, disk.MAX: 188 * 1024}
@@ -44,10 +43,10 @@ def candidate(device: str, capacity: dict[str, int], score: int) -> Candidate:
         ({}, False),  # no figure (an M5 Studio, an older runner): never strained by its disk
         ({disk.ROOM: WORK_DISK_MIN_MIB}, False),
         ({disk.ROOM: WORK_DISK_MIN_MIB - 1}, True),
-        ({disk.ROOM: 8 * 1024, disk.RECLAIM: 15 * 1024}, False),  # the ready work VM pool gives its disk back
+        ({disk.ROOM: 8 * 1024, disk.RECLAIM: 15 * 1024}, False),  # the stopped work VMs give their disk back
         ({disk.ROOM: 68 * 1024}, False),  # dfx26001: a VM of up to 4 cores still fits
-        # a warm agent pool is no headroom for a new session: a device that would have to evict it is strained
-        ({disk.ROOM: 8 * 1024, disk.POOL: 60 * 1024}, True),
+        # the reserve VMs of an older runner, as an earlier hub stored them, are no headroom for a new session
+        ({disk.ROOM: 8 * 1024, "workvm_disk_pool_mib": 60 * 1024}, True),
     ],
 )
 def test_the_disk_strain(figures: dict[str, int], strained: bool) -> None:

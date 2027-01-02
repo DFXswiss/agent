@@ -2,7 +2,7 @@
 
 A new session VM is charged with what one really takes at its start (`diskroom.start_mib`, at most 16 GiB), against the
 free space the device measured less its reserve less what the hub promised since the measurement. The growth of the
-disks, a ready pool VM and the work image's clone base change nothing.
+disks, a reserve an older runner names and the work image's clone base change nothing.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ RESERVE = 20
 ROOM = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 0,
-    "pool_ready": 0,
 }
 
 
@@ -53,11 +52,12 @@ def test_what_the_disks_could_grow_to_decides_nothing(growth: int) -> None:
     assert placed(candidate(without, cores=4)) is True
 
 
-def test_a_ready_pool_vm_makes_no_room() -> None:
-    """The space of a pool VM is in the measured free space already or not free; its number decides nothing."""
-    pooled = {"pool_ready": 3, "vm_pool_cpus": 4, disk.POOL: 180 * GIB, disk.RECLAIM: 180 * GIB}
-    assert placed(candidate(measured(35, **pooled), cores=4)) is False
-    assert placed(candidate(measured(36, **pooled), cores=4)) is True
+def test_what_a_device_could_give_back_makes_no_room() -> None:
+    """Only the measured free space counts: neither what a start drops by itself nor the reserve VMs of a capacity an
+    earlier hub stored (contracts/changes/ADR-5856.md) changes the judgement."""
+    named = {"vm_pool_cpus": 4, "pool_ready": 1, "workvm_disk_pool_mib": 180 * GIB, disk.RECLAIM: 180 * GIB}
+    assert placed(candidate(measured(35, **named), cores=4)) is False
+    assert placed(candidate(measured(36, **named), cores=4)) is True
 
 
 def test_what_the_hub_promised_since_the_measurement_is_taken() -> None:
@@ -95,7 +95,7 @@ def test_the_work_image_base_never_binds_a_session_vm() -> None:
 
 
 def test_incomplete_figures_place_nothing() -> None:
-    incomplete = {**ROOM, disk.CONTAINER_GROWTH: 0, "pool_ready": 1, "disk_free_mib": 500 * GIB}
+    incomplete = {**ROOM, disk.CONTAINER_GROWTH: 0, "disk_free_mib": 500 * GIB}
     assert candidate(incomplete).fit().short == "disk need_mib=15360 free_mib=unknown"
 
 

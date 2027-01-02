@@ -55,14 +55,12 @@ MIB = 1024 * 1024
 SHORT = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 60000,
-    "pool_ready": 0,
     "memory_free_mib": 1000,
 }
 """A capacity whose warning is on: less than a tenth of the RAM above the reserve is free."""
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
-    "pool_ready": 2,
     "memory_free_mib": 40000,
 }
 """A capacity whose warning is off."""

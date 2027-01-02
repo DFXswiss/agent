@@ -310,7 +310,6 @@ def test_dashboards_cover_the_levels_of_section_5() -> None:
         return set().union(*(assets.metric_names(q) for q in assets.dashboard_queries(assets.dashboard(uid))))
 
     assert {
-        "agent_runner_device_pool_ready",
         "agent_runner_device_vm_memory_budget_bytes", "agent_runner_device_vm_memory_used_bytes",
         "agent_runner_vm_state", "agent_runner_device_outbox_backlog", "agent_runner_device_hub_connected",
         "agent_runner_device_sync_fatal", "agent_runner_device_capacity_low",

@@ -52,13 +52,12 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The cases of ADR-626's table (97 %, 72 %, 12 %) on two devices at a time: the lower score takes the session,
-    although the other device has more free RAM, a warm pool and a running VM of the workgroup - one without room
-    (ADR-3028)."""
+    although the other device has more free RAM and a running VM of the workgroup - one without room (ADR-3028)."""
     busy, idle = desk.scene.device, desk.scene.other_device
     desk.full_vm(busy)
     desk.online(busy, CAPACITY, load=(97, 40))
     ram = {"memory_measured_free_mib": 9000, "memory_free_mib": 9000}
-    desk.online(idle, {**CAPACITY, **ram, "pool_ready": 0}, load=(12, 5))
+    desk.online(idle, {**CAPACITY, **ram}, load=(12, 5))
     found = stored(desk)
     assert {device_id: None if item is None else item.score for device_id, item in found.items()} == {
         busy.id: 97,
@@ -73,11 +72,11 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     ]
     # the first session's VM is not awaited any more, and the next measurement turns the order around: 72 % against 97 %
     desk.hub.clock.advance(sessionvms.AWAIT.total_seconds() + 1)
-    desk.online(idle, {**CAPACITY, **ram, "pool_ready": 0}, load=(5, 97))
+    desk.online(idle, {**CAPACITY, **ram}, load=(5, 97))
     desk.online(busy, CAPACITY, load=(72, 40))
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == busy.id
-    assert desk.session(second)["estimate_ms"] == 3000  # a new VM: the running one has no room
+    assert desk.session(second)["estimate_ms"] == 8000 # a new VM: the running one has no room
     # the first session's new VM is promised the idle device's free RAM: no room for another one there, so it is named
     assert placed_lines(caplog)[-1].endswith(
         f"score=72 new_vm=yes pinned=no candidates={busy.id}:72"
@@ -89,15 +88,15 @@ def test_equal_scores_take_turns_and_one_point_decides(desk: Desk) -> None:
     """Equal scores (and equal occupancy): the devices take turns by the decision's round (ADR-1452) - the first
     decision of the database the smaller ID, the next one the other device; one point less decides whatever the turn."""
     first, second = devices(desk)
-    desk.online(first, {**CAPACITY, "pool_ready": 0}, load=(40, 10))
+    desk.online(first, CAPACITY, load=(40, 10))
     desk.full_vm(second)
     desk.online(second, CAPACITY, load=(10, 40))
     assert decide(desk) == Placement(first.id, 8000)
-    assert decide(desk) == Placement(second.id, 3000)
+    assert decide(desk) == Placement(second.id, 8000)
     # one point less on the other device and it takes the session, also on the turn of the first one
     desk.measure(second, 10, 39)
-    assert decide(desk) == Placement(second.id, 3000)
-    assert decide(desk) == Placement(second.id, 3000)
+    assert decide(desk) == Placement(second.id, 8000)
+    assert decide(desk) == Placement(second.id, 8000)
     # two full devices tie as well: they take turns
     desk.measure(first, 100, 100)
     desk.measure(second, 100, 3)
@@ -129,7 +128,7 @@ def test_a_score_older_than_thirty_seconds_is_no_candidate(desk: Desk, caplog: p
     desk.online(idle, load=None)  # a heartbeat without a measurement
     desk.online(other, load=(90, 20))
     assert desk.load(idle) == (1, start)
-    assert decide(desk) == Placement(idle.id, 3000)
+    assert decide(desk) == Placement(idle.id, 8000)
     desk.hub.clock.advance(1)
     desk.online(idle, load=None)
     desk.online(other, load=(90, 20))
@@ -144,7 +143,7 @@ def test_a_score_older_than_thirty_seconds_is_no_candidate(desk: Desk, caplog: p
     desk.hub.clock.advance(sessionvms.AWAIT.total_seconds())
     desk.online(idle, load=(2, 2))
     desk.online(other, load=(90, 20))
-    assert decide(desk) == Placement(idle.id, 3000)
+    assert decide(desk) == Placement(idle.id, 8000)
 
 
 def test_no_device_reports_its_load_the_task_waits_with_load_unknown(
@@ -201,9 +200,9 @@ def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: 
     desk.online(loaded, load=(100, 60))
     desk.online(idle, load=(0, 0))
     pin = load.Pin(loaded.id)
-    assert decide(desk) == Placement(idle.id, 3000)
+    assert decide(desk) == Placement(idle.id, 8000)
     chosen = decide(desk, pin)
-    assert chosen == Placement(loaded.id, 3000)
+    assert chosen == Placement(loaded.id, 8000)
     assert isinstance(chosen, Placement)
     assert (
         ROUND.sub("", chosen.detail) == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0"
@@ -213,11 +212,11 @@ def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: 
     desk.online(loaded, load=None)
     desk.online(idle, load=(0, 0))
     moved = decide(desk, pin)
-    assert moved == Placement(idle.id, 3000)
+    assert moved == Placement(idle.id, 8000)
     assert isinstance(moved, Placement)
     assert f"pinned=no preferred={loaded.id}:stale(31)" in moved.detail
     # a chosen device that is no candidate of the workgroup (not assigned): the choice as without one
-    assert decide(desk, load.Pin("0190f000-0000-7000-8000-0000000000ff")) == Placement(idle.id, 3000)
+    assert decide(desk, load.Pin("0190f000-0000-7000-8000-0000000000ff")) == Placement(idle.id, 8000)
 
 
 def test_the_stored_load_of_a_row() -> None:

@@ -1,5 +1,4 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `question_rule`, `warm_pool`,
-`run_vm_lifetime`,
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `question_rule`, `run_vm_lifetime`,
 `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
 `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
@@ -23,11 +22,6 @@
 - `question_rule` (ADR-2194): the closed list of what only a person can do
   (`agent_hub.sessions.question_rule.rule`), which the runner and the guest apply to the questions of a main session;
   null while the switch `work_through` is off. An older runner reads past the field.
-
-- `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
-  before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
-  device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
-  field as false. A constant of the configuration: no statement reads it.
 
 - `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
@@ -211,7 +205,6 @@ from agent_hub.device import decisions, runner_version
 from agent_hub.device import row as device_row
 from agent_hub.device.features import SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote, resting
 from agent_hub.placement import density
@@ -719,8 +712,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "test_rule": test_rule.rule(request.config.features),
         # ADR-2194: what only a person can do, the reasons of a question (null while `work_through` is off)
         question_rule.FIELD: question_rule.rule(request.config.features),
-        # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
-        "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
@@ -757,7 +748,6 @@ SECTION = Section(
         density.FIELD,
         "test_rule",
         question_rule.FIELD,
-        "warm_pool",
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",

@@ -9,8 +9,7 @@
       "agent_version": "0.1.0",
       "capacity": {
         "vm_memory_budget_mib": 499712,
-        "vm_memory_used_mib": 234496,
-        "pool_ready": 1
+        "vm_memory_used_mib": 234496
       },
       "capacity_low": false,
       "capacity_reasons": [],

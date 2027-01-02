@@ -53,7 +53,6 @@ def capacity(used: int = 0) -> dict[str, int]:
     return {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": used,
-        "pool_ready": 0,
         "memory_free_mib": 65536 - used,
     }
 
@@ -103,7 +102,6 @@ def test_device_lists_carry_the_load_and_the_warning_names_no_cpu(desk: Desk) ->
     room = {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216,
     }

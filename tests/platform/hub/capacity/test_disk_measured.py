@@ -1,7 +1,7 @@
 """The hub's room from a device's measured disk figures (`agent_hub.capacity.disk.binding_room_mib`, `judge_measured`;
 contracts/changes/DISK-MEASURED.md, DISK-FREE.md, ADR-2928): the free space of every volume the VM lands on less its
 reserve less what the hub promised since, against what a VM takes at its start. What the disks could still grow to and
-what a start or the agent pool would give back decide nothing, and a legacy capped work volume binds only by what lands
+what a start would give back decide nothing, and a legacy capped work volume binds only by what lands
 on it."""
 
 from __future__ import annotations
@@ -90,12 +90,12 @@ def test_a_clone_needs_at_least_its_base_and_a_device_without_figures_is_judged_
     assert disk.judge_measured({}, 15 * GIB, work=True) is None
 
 
-def test_what_a_start_or_the_agent_pool_would_give_back_is_no_room() -> None:
-    """Space counts once the device gave it back and measured it (ADR-2928): neither the ready agent pool (`POOL`) nor
-    what a start drops by itself (`RECLAIM`) makes a full device take a VM, and none of them is asked to yield."""
+def test_what_a_start_would_give_back_is_no_room() -> None:
+    """Space counts once the device gave it back and measured it (ADR-2928): what a start drops by itself (`RECLAIM`)
+    makes no full device take a VM."""
     from agent_hub.scheduler.core import _disk_strained  # noqa: PLC0415 - only this test
 
-    full = measured(34, 0) | {disk.POOL: 400 * GIB, disk.RECLAIM: 400 * GIB}
+    full = measured(34, 0) | {disk.RECLAIM: 400 * GIB}
     assert disk.judge_measured(full, 15 * GIB, work=True) == disk.LATER
     assert disk.judge(Capacity(optional=full), 15 * GIB) == disk.LATER
     assert _disk_strained(full, 15 * GIB)
@@ -129,10 +129,10 @@ def test_judge_reads_the_measured_figures_of_a_device_that_reports_them() -> Non
 
 
 def test_a_runner_before_the_measured_figures_is_judged_by_its_former_ones() -> None:
-    older = Capacity(optional={disk.ROOM: 10 * GIB, disk.RECLAIM: 5 * GIB, disk.POOL: 45 * GIB})
+    older = Capacity(optional={disk.ROOM: 10 * GIB, disk.RECLAIM: 5 * GIB, disk.MAX: 60 * GIB})
     assert disk.judge(older, 15 * GIB) == disk.FITS
-    assert disk.judge(older, 60 * GIB) == disk.YIELD
-    assert disk.judge(older, 61 * GIB) == disk.LATER
+    assert disk.judge(older, 16 * GIB) == disk.LATER
+    assert disk.judge(older, 61 * GIB) == disk.NEVER
     assert disk.judge(Capacity(), 60 * GIB) == disk.FITS
 
 

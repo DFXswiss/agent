@@ -31,7 +31,6 @@ from tests.platform.hub.seeding import storing
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 8192,
-    "pool_ready": 2,
 }
 LOAD = (25, 13)
 """The load measurement a device of these suites reports unless a test says otherwise: CPU use and RAM use in percent

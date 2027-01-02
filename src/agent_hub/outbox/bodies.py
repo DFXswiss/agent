@@ -596,9 +596,9 @@ MeasuredTick = Annotated[list[Annotated[int, Field(ge=1, le=3_600_000)]], Field(
 class RuntimeBody(Strict):
     """`runtime` (KOR-31, ADR-062, ADR-477 section 7): the time a VM was held, from every device of billing api 2, and
     who bore it (`bearer_kind`, default `session`): a session (a platform device's item is also charged), a workgroup
-    whose VM no session held, the pushing device for a VM no workgroup held (the warm pool), or a dedicated Mac no
-    session held. The reserved capacity of every item is recorded for the USD equivalent (owner decision of
-    2026-12-14: every consumption is computed)."""
+    whose VM no session held, the pushing device for a VM no workgroup held, or a dedicated Mac no session
+    held. The reserved capacity of every item is recorded for the USD equivalent (owner decision of 2026-12-14: every
+    consumption is computed)."""
 
     bearer_kind: Literal["session", "workgroup", "device", "mac"] = "session"
     session_id: Uuid7 | None = None

@@ -25,7 +25,6 @@ from tests.platform.hub.tasks.support import Desk
 CAPACITY = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "pool_ready": 0,
 }
 GIB = 1024
 SIZE = 228 * GIB + 225

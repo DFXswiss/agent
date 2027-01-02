@@ -455,8 +455,6 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "test_rule": test_rule.rule(fleet.hub.config.features),
         # ADR-2194: what only a person can do, the reasons of a question, whatever the device's class
         "question_rule": question_rule.rule(fleet.hub.config.features),
-        # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
-        "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
         # ML-06: a platform device may link its work VMs' guests while `guest_hub_link` is on (the test hub's state)
         "guest_links": True,
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose

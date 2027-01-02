@@ -89,11 +89,11 @@ def test_a_refused_start_waits_unassigned_until_a_device_reports_room(scene: Mov
 
 
 def test_a_full_device_without_a_better_one_grants_its_own_start(scene: Moves) -> None:
-    """No free slot and no ready pool VM, but no other device: the start is granted there and never waits for the
+    """No room, but no other device: the start is granted there and never waits for the
     queue's time-out (the runner stops an idle VM for it, ADR-364)."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
-    scene.desk.online(scene.short, {**ROOM, "pool_ready": 0})
+    scene.desk.online(scene.short, ROOM)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
 
@@ -313,7 +313,7 @@ def test_a_ci_check_is_judged_on_its_controller_alone(scene: Moves) -> None:
     scene.desk.execute(
         "UPDATE hub.task SET model_id = 'model-the-controller-does-not-run', model_by_role = false WHERE id = %s", task
     )
-    scene.desk.online(scene.room, {**ROOM, "pool_ready": 0}, load=(95, 95))
+    scene.desk.online(scene.room, ROOM, load=(95, 95))
     controller = scene.fleet.client(scene.room)
     check = {**request(session), "kind": "ci"}
     assert controller.post(PATH, json=check).json() == {"state": "grant"}

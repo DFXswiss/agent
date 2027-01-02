@@ -21,9 +21,9 @@ from tests.platform.hub.scheduler.test_capacity_refusal import refuse
 from tests.platform.hub.tasks.support import CAPACITY, CODEX, Desk
 
 MIB = 1024 * 1024
-FOUR_GIB = {**CAPACITY, "pool_ready": 0, "memory_free_mib": 4096, "memory_measured_free_mib": 4096}
+FOUR_GIB = {**CAPACITY, "memory_free_mib": 4096, "memory_measured_free_mib": 4096}
 """A device whose free RAM holds no new session VM of 8 GiB."""
-ROOMY = {**CAPACITY, "pool_ready": 0, "memory_free_mib": 65536, "memory_measured_free_mib": 65536}
+ROOMY = {**CAPACITY, "memory_free_mib": 65536, "memory_measured_free_mib": 65536}
 
 
 def report(desk: Desk, device: Actor, capacity: dict[str, int], **options: Any) -> None:

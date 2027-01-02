@@ -1,10 +1,10 @@
 """Outbox item `vm_state` (03-api.md section 6.1, 02-data-model.md section 2.4): the `vm` row as the runner reports it.
 
 A VM belongs to the device that reported it first; a report for a VM of another device is `403 forbidden`. A VM with
-a workgroup needs `device:wg` (the device is assigned to that workgroup in its verified view), a pool VM
-(`wg_id: null`) only the device itself. `created_at` is the hub time of the first report, `taken_at` the hub time the
-VM got its workgroup (its first report with one, or a session taking a pool VM) or left `stopped` again (#1855),
-`state_at` the device time
+a workgroup needs `device:wg` (the device is assigned to that workgroup in its verified view), a VM without one
+(`wg_id: null`, the state `pool`: only a runner from before ADR-5856 reports it, and it stays accepted) only the device
+itself. `created_at` is the hub time of the first report, `taken_at` the hub time the VM got its workgroup (its first
+report with one) or left `stopped` again (#1855), `state_at` the device time
 of the reported state; the row is kept for `deleted` VMs (the scheduler and the monitoring ignore them).
 
 `session.vm_id`: a device with the feature `vm.choice` (ADR-075) names the VM in its `session_transition` items.
@@ -39,9 +39,9 @@ def handle(item: ItemContext, body: VmStateBody) -> None:
     if body.wg_id is not None and not item.view().reads_wg(body.wg_id):
         raise HubError("forbidden")
     at = moment(body.at)
-    # `taken_at`: the hub time the VM got its workgroup - at its first report with one, or when a pool VM (`wg_id`
-    # NULL) is taken by a session - or left `stopped` again (its restart grows a disk the measured figures left out);
-    # the disk reservations count it from then (#1855, `diskroom.RESERVED_SQL`)
+    # `taken_at`: the hub time the VM got its workgroup - at its first report with one, also after one without (an
+    # older runner) - or left `stopped` again (its restart grows a disk the measured figures left out); the disk
+    # reservations count it from then (#1855, `diskroom.RESERVED_SQL`)
     row = item.connection.execute(
         "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
         " state_at, taken_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET"

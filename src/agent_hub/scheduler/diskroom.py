@@ -51,14 +51,13 @@ RESERVE_MIN_MIB = 20 * 1024
 two hours (measured 2026-12-26), and the runner gives space back before it is used up."""
 ROOM = "workvm_disk_room_mib"
 RECLAIM = "workvm_disk_reclaim_mib"
-POOL = "workvm_disk_pool_mib"
 MAX = "workvm_disk_max_mib"
 BASE = "workvm_disk_base_mib"
-KEYS = (ROOM, RECLAIM, POOL, MAX, BASE)
+KEYS = (ROOM, RECLAIM, MAX, BASE)
 """The disk figures of a heartbeat's capacity (contracts/common.json `capacity`), read by the work start's judgement
-(`agent_hub.capacity.disk`, which names them from here) and stamped with a measurement (`STAMPED`). The room, what a
-start takes back and the pool count only for a runner before DISK-MEASURED.md: space a VM would give back is free once
-the device gave it back and measured it."""
+(`agent_hub.capacity.disk`, which names them from here) and stamped with a measurement (`STAMPED`). The room and what a
+start takes back count only for a runner before DISK-MEASURED.md: space a VM would give back is free once the device
+gave it back and measured it."""
 
 
 def start_mib(disk_mib: int) -> int:
@@ -265,7 +264,7 @@ RESERVED_SQL = (
     " coalesce(sum(x.memory_mib) FILTER (WHERE x.state <> 'stopped'), 0) AS ram"
     " FROM hub.work_placement x WHERE x.target = d.id AND x.state IN ('placed','accepted','running','stopped')"
     f" AND coalesce(x.resumed_at, x.created_at) > {_SINCE} AND coalesce(x.resumed_at, x.created_at) > %(floor)s) p"
-    # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
+    # a VM counts from its first report or, where a runner reported it without a workgroup before, from when it got one
     f" CROSS JOIN LATERAL (SELECT coalesce(sum(least(coalesce(x.disk_gib, 0) * 1024, {START_MIB})), 0) AS disk,"
     " coalesce(sum(x.memory_mib), 0) AS ram FROM hub.vm x WHERE x.device_id = d.id"
     f" AND coalesce(x.taken_at, x.created_at) > {_SINCE} AND coalesce(x.taken_at, x.created_at) > %(floor)s"
@@ -278,7 +277,7 @@ closed one keeps it), of the live attempts of placed test runs on it placed sinc
 by `run_placement_target`; an attempt that ended frees its VM's room, ADR-1776), of the live placements of work VMs on
 it placed or resumed since then (`hub.work_placement.created_at` and `resumed_at` by `work_placement_target`, ML-18; the
 ticket of such a placement has no `granted_at`; a stopped VM counts its disk without its RAM) and of its session VMs
-created or given a workgroup since then (`taken_at`, the time a pool VM was taken by a session, else `created_at`; index
+created or given a workgroup since then (`taken_at`, the time the VM got its workgroup, else `created_at`; index
 `vm_device_counted` of the live rows). A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what
 was granted or created before that time less `SKEW`; one that does not, what came before the hub received its capacity
 (`hub.device.updated_at`, which moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat
@@ -359,8 +358,8 @@ builds of the asked devices by the partial index `vm_image_build_device`, each w
 `hub.device_presence`."""
 STAMPED = (CONTAINER_FREE, CONTAINER_SIZE, WORK_FREE, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the free space of the volumes, the
-container's size (its reserve), every other disk figure the judgement reads (`KEYS`: the clone base, the largest disk,
-what a start takes back and the pool) and the time of the measurement."""
+container's size (its reserve), every other disk figure the judgement reads (`KEYS`: the clone base, the largest disk
+and what a start takes back) and the time of the measurement."""
 
 
 def stamp(figures: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:

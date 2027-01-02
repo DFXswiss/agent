@@ -24,7 +24,7 @@ from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
 NO_FREE_RAM = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
 """A device that is full by the rule of ADR-2928 (point 2): its measured free RAM holds no new session VM (8192 MiB on
-the M6 of the scene, `full(memory …)`). No count of free slots or pool VMs makes a device full (point 5)."""
+the M6 of the scene, `full(memory …)`). No count of free slots makes a device full (point 5)."""
 DERIVED = Path(__file__).parents[4] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
@@ -109,7 +109,7 @@ def test_only_a_platform_operator_chooses_a_device(desk: Desk, fleet: Fleet) -> 
     grant_operator(desk, fleet, desk.scene.writer)
     # both devices with room to spare, so the sessions placed above leave neither strained (whatever the ID order)
     for device in (desk.scene.device, desk.scene.other_device):
-        desk.online(device, {**CAPACITY, "pool_ready": 4})
+        desk.online(device, CAPACITY)
     response = create(desk, {"device_id": other})
     body = desk.placed(response)
     assert body["task"]["placement"] == {"device_id": other, "vm_id": None}
@@ -133,7 +133,7 @@ def test_a_start_of_a_task_prefers_the_device_that_keeps_its_parked_orchestrator
     task, _ = desk.started()
     devices = [desk.scene.device, desk.scene.other_device]
     for device in devices:
-        desk.online(device, {**CAPACITY, "pool_ready": 4})
+        desk.online(device, CAPACITY)
     owner, kept = desk.scene.writer.id, [devices[0].id]
     asked: list[tuple[str, str]] = []
 

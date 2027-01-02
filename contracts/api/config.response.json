@@ -335,10 +335,6 @@
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the switch of the real hardware in the fleet's table, its values in src/agent_hub/features.json; nothing reads it any more: the fleet page shows the physical RAM, the free disk and the disk sums whatever the switch says, and the hub serves them whatever it says (06-web.md section 7.6); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
-        "warm_vm_pool": {
-          "type": "boolean",
-          "description": "ADR-1824: on, the devices keep their warm reserve VMs (the warm session VM and the warm work VMs) before any demand; off, the device state names warm_pool false and a device creates a VM only for a request and gives back its ready reserve VMs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
-        },
         "head_read_installation": {
           "type": "boolean",
           "description": "ADR-1778 section 9: on, an organization may authorize one more installation of the same App on another GitHub account for the central builds' branch head read alone (PUT /v1/github-identities/{id}/head-read-installation), which the hub verifies and uses in its background jobs; off, that route does not exist and nothing of it is read or used; absent from a hub older than the feature, which a client reads as off"

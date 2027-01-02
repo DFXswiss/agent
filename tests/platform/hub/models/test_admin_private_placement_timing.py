@@ -124,7 +124,7 @@ SCENE = {"ADMIN_ORGS": 2, "RELEASED": 2, "NOISE": 100}
 """The sizes of the scene of `test_admin_private_access_timing` for the same tests."""
 CORES, FIRST_CORES = 16, 1024
 """The CPU cores a device and the private-only device report in the tests of `private_only_first`."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20}
 """The capacity of every device of these scenes: room for every session they place, so no placement waits for room
 and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)

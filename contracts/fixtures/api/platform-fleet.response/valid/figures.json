@@ -30,7 +30,6 @@
       "capacity": {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216
       },
@@ -86,8 +85,7 @@
       },
       "disk_free_bytes": 6000,
       "group_counts": {
-        "agent": 1,
-        "pool": 1,
+        "agent": 2,
         "work": 1,
         "ci": 0,
         "test_run": 0,
@@ -167,8 +165,8 @@
     {
       "vm_id": "vm-0a000082",
       "device_id": "01930014-0000-7000-8000-000000000071",
-      "kind": "pool",
-      "state": "pool",
+      "kind": "agent",
+      "state": "running",
       "broken": false,
       "size": {
         "cpus": 4,
@@ -182,7 +180,7 @@
       "latest": null,
       "stale": true,
       "memory_share": null,
-      "group": "pool"
+      "group": "agent"
     },
     {
       "vm_id": "vm-0a000083",
@@ -275,7 +273,6 @@
     "cpus_devices": 1,
     "memory_total_mib": null,
     "memory_devices": 0,
-    "pool_ready": 0,
     "disk_total_bytes": 8000,
     "disk_free_bytes": 6000,
     "disk_devices": 1

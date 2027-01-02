@@ -118,8 +118,6 @@ FORMER_DEFAULTS: dict[tuple[str | None, str], object] = {
     (None, "idle.mac_lost_s"): 300,
     (None, "queue.workvm_s"): 900,
     (None, "queue.mac_s"): 3600,
-    (None, "pool.session"): 1,
-    (None, "pool.workvm"): 1,
     (None, "workvm.max_size"): 8,
     (None, "context.interval_s"): 600,
     (None, "context.workspace_mib"): 4096,
@@ -134,6 +132,9 @@ FORMER_DEFAULTS: dict[tuple[str | None, str], object] = {
 """The defaults a runner before `DECISIONS_VERSION` holds in its own code (`agent_runner.config` of `develop` c9625021,
 the last before ADR-820 WP-00), by device kind (None: every kind) and leaf: such a runner ignores `decisions` and runs
 with these."""
+FORMER_RESERVE: dict[tuple[str | None, str], object] = {(None, "pool.session"): 1, (None, "pool.workvm"): 1}
+"""The two rows of reserve VMs the same migration stored: they stay stored and the hub reads past them
+(contracts/changes/ADR-5856.md)."""
 
 
 def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_decisions_version(
@@ -150,7 +151,7 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
             "SELECT device_kind, field, value FROM hub.device_decision WHERE device_id IS NULL"
         ).fetchall()
     stored = {(row[0], row[1]): row[2] for row in rows}
-    assert stored == FORMER_DEFAULTS
+    assert stored == FORMER_DEFAULTS | FORMER_RESERVE
     # the hub's own copy, which `PUT /v1/platform/decisions` takes as the only allowed default meanwhile
     assert dict(decisions.FORMER_DEFAULTS) == FORMER_DEFAULTS
 

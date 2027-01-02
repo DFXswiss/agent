@@ -5,7 +5,7 @@ tested in every test run by `test_fleet_samples.py`, on a small scene and not in
 
 The estate (`_fleet`, on top of the estate of `test_runner_version_timing.py`: `DEVICES` online devices, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions): `AGENT_VMS` workgroup VMs with two occupying sessions each,
-`POOL_VMS` reserve VMs, `WORK_VMS` running work VMs and `CI_VMS` running CI VMs - half of them recorded in
+`UNHELD_VMS` VMs without a workgroup, `WORK_VMS` running work VMs and `CI_VMS` running CI VMs - half of them recorded in
 `hub.ci_vm`, half named only by a `runtime` item in `hub.reservation_counter` -, each device and VM sampled every
 `STEP` seconds over the raw retention (`HISTORY` samples), `OLD_WORK_VMS` work VMs that ended within it, `OLD_CI_VMS`
 CI VMs of the past in `hub.ci_vm` and `COUNTERS` other rows of `hub.reservation_counter`.
@@ -72,7 +72,7 @@ TRIES = 20
 PARALLEL = 8
 ROUNDS = 5
 AGENT_VMS = 600
-POOL_VMS = 150
+UNHELD_VMS = 150
 WORK_VMS = 1200
 CI_VMS = 300
 OLD_WORK_VMS = 6000
@@ -89,7 +89,7 @@ _AGENT_VMS = """
 INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
 SELECT 'vm-' || lpad(to_hex(i), 8, '0'), d.a[1 + i %% cardinality(d.a)],
   CASE WHEN i <= %(agent)s THEN %(wg)s::uuid END, 'running', 'golden-1', 4, 8192, 20, %(now)s, %(now)s
-FROM (SELECT array_agg(id ORDER BY id) AS a FROM hub.device) d, generate_series(1, %(agent)s + %(pool)s) i
+FROM (SELECT array_agg(id ORDER BY id) AS a FROM hub.device) d, generate_series(1, %(agent)s + %(unheld)s) i
 """
 _OCCUPY = """
 UPDATE hub.session s SET vm_id = 'vm-' || lpad(to_hex(1 + (n.r - 1) / 2), 8, '0')
@@ -255,7 +255,7 @@ def _wvm(number: int) -> str:
 def _fleet(owner: psycopg.Connection[Any], wg: str, now: Any) -> None:
     """The VMs, samples and CI records of the module docstring, through the test's own owner connection (no statement
     of the hub)."""
-    values: dict[str, Any] = {"now": now, "step": STEP, "wg": wg, "agent": AGENT_VMS, "pool": POOL_VMS}
+    values: dict[str, Any] = {"now": now, "step": STEP, "wg": wg, "agent": AGENT_VMS, "unheld": UNHELD_VMS}
     with owner.transaction():
         owner.execute(_AGENT_VMS, values)
         owner.execute(_OCCUPY, values)
@@ -655,7 +655,7 @@ def _complete(answer: dict[str, Any]) -> None:
     summary = answer["summary"]
     groups = summary["groups"]
     assert len(answer["devices"]) == summary["devices"] > DEVICES
-    assert (groups["agent"], groups["pool"], groups["work"], groups["ci"]) == (AGENT_VMS, POOL_VMS, WORK_VMS, CI_VMS)
+    assert (groups["agent"], groups["work"], groups["ci"]) == (AGENT_VMS + UNHELD_VMS, WORK_VMS, CI_VMS)
     assert summary["vms"] == sum(groups.values()) == len(answer["vms"])
     assert len({vm["vm_id"] for vm in answer["vms"]}) == len(answer["vms"])
     assert "idle" in OCCUPYING  # the resting sessions of the estate occupy their agent VMs

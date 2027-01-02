@@ -105,7 +105,8 @@ COUNTS: dict[str, tuple[int, ...]] = {
     "sessions_active": (0, 1, 900),
 }
 """Every number of slots, sessions or VMs a heartbeat may carry; the slot counters, the sessions per VM and the most VMs
-come from an older runner only and are dropped (contracts/changes/VM-SLOTS.md)."""
+(contracts/changes/VM-SLOTS.md) and the two counters of reserve VMs (contracts/changes/ADR-5856.md) come from an older
+runner only and are dropped."""
 
 
 @pytest.mark.parametrize("capacity", CAPACITIES)

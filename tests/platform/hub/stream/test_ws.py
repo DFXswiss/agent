@@ -69,7 +69,7 @@ def test_connect_heartbeat_disconnect(hub: HubHarness, live: LiveHub, emitted: E
     assert capacity
     assert wait_for(lambda: ("device.capacity", {"device_id": device}) in emitted)
     client.heartbeat()
-    client.heartbeat({**CAPACITY, "pool_ready": 3})
+    client.heartbeat({**CAPACITY, "vms_running": 3})
     assert wait_for(lambda: [name for name, _ in emitted].count("device.capacity") == 2)
     with hub.pool.connection() as connection:
         assert presence.is_online(connection, device, hub.clock(), hub.config.device_online_seconds)
@@ -262,7 +262,7 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     client.heartbeat(sessions=[{"session_id": session, "state": "idle"}])
     assert wait_for(lambda: named() == {session: "idle"})
     # a device that could not read its sessions says so; the hub takes the frame and keeps the word it has
-    device, changed = key.principal.principal_id, {**CAPACITY, "pool_ready": 7}
+    device, changed = key.principal.principal_id, {**CAPACITY, "vms_running": 7}
     client.heartbeat(changed, sessions=None)
     assert wait_for(lambda: _rows(hub, "SELECT capacity FROM hub.device WHERE id = %s", device)[0][0] == changed)
     assert named() == {session: "idle"}
@@ -312,6 +312,7 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
         {**good, "extra": 1},
         {**good, "capacity": []},
         {**good, "capacity": {**CAPACITY, "more": 1}},
+        # a counter the hub drops is checked all the same (contracts/changes/ADR-5856.md)
         {**good, "capacity": {**CAPACITY, "pool_ready": -1}},
         {**good, "capacity": {**CAPACITY, "pool_ready": True}},
         {**good, "capacity": {**CAPACITY, "pool_ready": 2**53}},

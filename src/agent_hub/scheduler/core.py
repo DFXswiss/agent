@@ -51,10 +51,10 @@ that fails one point is no candidate, whatever its score:
      waiting in the device's queue and of everything the hub promised there since the measurement, holds the VM's RAM;
    - *disk* (`Candidate.disk_short`, `agent_hub.scheduler.diskroom`): the measured free space less the reserve and less
      every promise holds what a new VM takes at its start.
-   No number decides: no slot, no pool VM, no session and no VM is counted, no promise of RAM or disk already in a
+   No number decides: no slot, no session and no VM is counted, no promise of RAM or disk already in a
    measurement is weighed again, and no worst case is assumed. A figure the device does not report is not judged and
    never guessed. The countdown estimate (`Candidate.estimate_ms`) is 2500 ms in a running VM, 6500 ms in a stopped
-   one, else 3000 ms with a ready pool VM and 8000 ms without;
+   one and 8000 ms in a new one;
 5a. **a VM that is there before a new one** (ADR-3028, `_reusing`; only for a new session, `choose`): while a device has
    a running VM the session joins, a device without one is no candidate; then one with a VM on its way, then one with a
    stopped VM of the program, then a new VM. A running VM that drains for a newer image takes a session only where no
@@ -154,7 +154,6 @@ if TYPE_CHECKING:
 
 ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
-ESTIMATE_POOL_MS = 3000
 ESTIMATE_CLONE_MS = 8000
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
@@ -203,7 +202,7 @@ REUSE_JOIN, REUSE_AWAIT, REUSE_RESTART, REUSE_NONE, REUSE_LAST = range(5)
 """What a new session uses on a device, the first that applies (`Fit.reuse`, ADR-3028)."""
 NEW_VM_ELSEWHERE = "running_vm_elsewhere"
 """The point a device fails on in the placement log while another one has a VM the session joins (point 5a)."""
-CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready")
+CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib")
 OPTIONAL_KEYS = (
     "cpus",
     "memory_total_mib",
@@ -219,7 +218,6 @@ OPTIONAL_KEYS = (
     "vms_queued",
     "workvm_disk_room_mib",
     "workvm_disk_reclaim_mib",
-    "workvm_disk_pool_mib",
     "workvm_disk_max_mib",
     "workvm_disk_base_mib",
     "disk_container_free_mib",
@@ -227,17 +225,17 @@ OPTIONAL_KEYS = (
     "disk_container_size_mib",
     "disk_work_free_mib",
     "disk_work_growth_mib",
-    "vm_pool_cpus",
     "disk_measured_s",
 )
-"""The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
+"""The optional counters the hub reads from a stored capacity (the four disk figures of a work start:
 `agent_hub.capacity.disk`; the container's size of the free figure, `free_share`). The load measurement of a heartbeat
 (`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
 bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3). The same holds for the
-VM slots and the two VM limits of an older runner, stored before the hub dropped them (contracts/changes/VM-SLOTS.md):
-a stored capacity that still holds them is read without them."""
+VM slots and the two VM limits of an older runner (contracts/changes/VM-SLOTS.md) and for the three counters of VMs kept
+before a request (contracts/changes/ADR-5856.md), stored before the hub dropped them: a stored capacity that still holds
+them is read without them."""
 LOW_DIVISOR = 10
 """A memory figure is short below a tenth of the RAM above the reserve (the runner's `LOW_FRACTION`)."""
 REASON_MEMORY = "memory"
@@ -388,7 +386,6 @@ class Capacity:
 
     vm_memory_budget_mib: int = 0
     vm_memory_used_mib: int = 0
-    pool_ready: int = 0
     disk_free_mib: int | None = None
     optional: Mapping[str, int] = field(default_factory=dict)
     """The reported optional counters and settings (for the device lists)."""
@@ -739,7 +736,7 @@ class Candidate:
             return ESTIMATE_RUNNING_MS
         if fit.level == 2:
             return ESTIMATE_STOPPED_MS
-        return ESTIMATE_POOL_MS if self.capacity.pool_ready > 0 else ESTIMATE_CLONE_MS
+        return ESTIMATE_CLONE_MS
 
 
 @dataclass(frozen=True)

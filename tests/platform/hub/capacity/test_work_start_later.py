@@ -53,7 +53,7 @@ from tests.platform.hub.capacity.test_run_placement import REPORT as RUN_REPORT
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
-from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout, sized
+from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, rollout, sized
 from tests.platform.hub.capacity.test_work_start_placed import CANCEL, REPORT, announced
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -803,7 +803,7 @@ def told(scene: Moves, found: Start, *, cpus: int = 1, polls: int = 5) -> list[d
     [
         ("work", ROOMY, None, 1, "grant"),
         ("ci", ROOMY, None, 1, "grant"),
-        ("work", M6_WITH_POOL, MINI_FULL, 8, "grant_yield"),
+        ("work", ROOMY, MINI_FULL, 8, "grant"),
         ("work", MINI_FULL, ROOMY, 1, "moving"),
         ("run", ROOMY, ROOMY, 1, "placed"),
         ("placed", ROOMY, ROOMY, 1, "placed"),

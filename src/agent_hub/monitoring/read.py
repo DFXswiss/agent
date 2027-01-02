@@ -5,7 +5,7 @@
 the platform devices assigned to its workgroups (`agent_hub.workgroups.read.org_devices`). A platform device is shared
 between orgs, but only the device sample is shown for it - VMs and sessions are shown only for the workgroups the
 member reads (`wg:read`), so another org's VMs and sessions on a shared device never appear. VMs: every VM row of a
-readable workgroup except `deleted` ones (a pool VM has no workgroup and is not shown). Sessions: the sessions of
+readable workgroup except `deleted` ones (a VM without a workgroup is not shown). Sessions: the sessions of
 readable workgroups that have not ended or ended less than `SESSION_GRACE` ago (the 15 minutes the Prometheus series
 of an ended session stay, 08-monitoring.md section 3): at most `SESSIONS_MAX`, the most recently active first (the hub
 time of the session's newest state transition, else its creation; ties by ID), with `sessions_total` (all such

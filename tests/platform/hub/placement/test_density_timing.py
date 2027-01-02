@@ -114,7 +114,7 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
         owner.execute(
-            "UPDATE hub.device SET capacity = '{\"pool_ready\": 0}'::jsonb WHERE id = %s",
+            "UPDATE hub.device SET capacity = '{}'::jsonb WHERE id = %s",
             (desk.scene.device.id,),
         )
     owner.execute("ANALYZE " + ", ".join(TABLES))

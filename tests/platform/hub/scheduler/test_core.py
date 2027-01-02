@@ -65,7 +65,6 @@ def cap(
     *,
     budget: int = 65536,
     used: int = 0,
-    pool: int = 0,
     disk: int | None = None,
     host_free: int | None = None,
     queued: int = 0,
@@ -73,7 +72,6 @@ def cap(
     return Capacity(
         vm_memory_budget_mib=budget,
         vm_memory_used_mib=used,
-        pool_ready=pool,
         disk_free_mib=disk,
         optional={} if host_free is None else {"memory_free_mib": host_free, "memory_queued_mib": queued},
     )
@@ -161,7 +159,7 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
     integer up to `MAX_COUNT`, anything else 0; both callers read it alike."""
     assert counters.count(value) == expected
     assert MAX_COUNT == 2**53 - 1
-    assert Capacity.of({"pool_ready": value}).pool_ready == expected
+    assert Capacity.of({"vm_memory_used_mib": value}).vm_memory_used_mib == expected
     assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
 
 
@@ -300,21 +298,19 @@ ORDER_TABLE: list[tuple[str, list[Candidate], str, int]] = [
     ("a running VM without room attracts nothing", [dev(A, load=51, vms=CROWDED), dev(B, load=50)], B, 8000),
     ("a VM in another state attracts nothing", [dev(A, load=51, vm="other"), dev(B, load=50)], B, 8000),
     (
-        "a warm pool and free memory order nothing",
-        [dev(A, load=30, used=60000), dev(B, load=31, pool=3, host_free=60000)],
+        "free memory orders nothing",
+        [dev(A, load=30, used=60000), dev(B, load=31, host_free=60000)],
         A,
         8000,
     ),
     ("tie: the smallest device ID", [dev(C, load=40), dev(A, load=40), dev(B, load=40)], A, 8000),
     ("tie at 100: the smallest device ID", [dev(B, load=100), dev(A, load=100)], A, 8000),
     ("tie: a running VM without room does not break it", [dev(A, load=40), dev(B, load=40, vms=CROWDED)], A, 8000),
-    ("tie: a warm pool does not break it", [dev(A, load=40), dev(B, load=40, pool=2)], A, 8000),
     ("an idle device", [dev(A, load=1), dev(B, load=0)], B, 8000),
     # which case of the room applies gives the countdown estimate and nothing else
     ("the lowest score with a running VM", [dev(A, load=10, vm="running"), dev(B, load=20)], A, 2500),
     ("the lowest score with a stopped VM", [dev(A, load=10, vm="stopped"), dev(B, load=20)], A, 6500),
     ("the lowest score with a VM in another state", [dev(A, load=10, vm="other"), dev(B, load=20)], A, 8000),
-    ("the lowest score with a warm pool", [dev(A, load=10, pool=1), dev(B, load=20, vms=CROWDED)], A, 3000),
 ]
 
 
@@ -539,12 +535,9 @@ ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
     ),
     ("a stopped VM beside one in another state", dev(A, vms=(Vm(V1, "other"), Vm(V2, "stopped"))), 2, False, 6500),
     ("a VM in another state", dev(A, vm="other"), 3, True, 8000),
-    ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, True, 3000),
     ("no VM", dev(A), 3, True, 8000),
     ("exactly the free RAM of the session VM", dev(A, host_free=8192), 3, True, 8000),
     ("one MiB less", dev(A, host_free=8191), 0, False, None),
-    ("a ready pool VM saves no RAM", dev(A, host_free=0, pool=1), 0, False, None),
-    ("a ready pool VM", dev(A, pool=1), 3, True, 3000),
     ("exactly the free disk of a start and the reserve", dev(A, disk=16384 + 20480), 3, True, 8000),
     ("one MiB less disk", dev(A, disk=16384 + 20479), 0, False, None),
     ("a pending session promises no VM by itself", dev(A, pending=1), 3, True, 8000),
@@ -664,7 +657,7 @@ def test_every_reason_this_file_expects_is_a_known_waiting_reason() -> None:
     "capacity",
     [
         {},
-        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "pool_ready": 4},
+        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0},
         # a capacity stored before contracts/changes/VM-SLOTS.md: its counters are not read, whatever they say
         {"vm_memory_budget_mib": 65536, "vm_slots_total": 10, "vm_slots_free": 10},
         {"vm_memory_budget_mib": 65536, "vm_slots_total": 10, "vm_slots_free": 0},
@@ -707,7 +700,7 @@ def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: 
     assert capacity.low is bool(reasons)
     # the capacity as it is stored and served: without the load measurement, which the history and the device's two
     # load columns hold
-    counters = {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
+    counters = {"vm_memory_used_mib": 0, **BUSY_HOST, **reported}
     assert capacity.json() == {key: value for key, value in counters.items() if key not in LOAD_KEYS}
 
 
@@ -721,7 +714,7 @@ def test_a_stored_capacity_with_the_counters_of_adr_626_gives_no_score_and_no_cp
     assert capacity.reasons == ()
     assert capacity.low is False
     served = capacity.json()
-    assert served == {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, "memory_free_mib": 259 * GIB}
+    assert served == {"vm_memory_used_mib": 0, **BUSY_HOST, "memory_free_mib": 259 * GIB}
     assert measurement(served) is None
     fields = capacity.fields(None)
     assert "cpu_use" not in fields
@@ -760,7 +753,6 @@ def test_the_memory_figures() -> None:
 M6 = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "pool_ready": 0,
     "cpus": 12,
     "cpu_use_pct": 17,
     "memory_use_pct": 59,
@@ -888,19 +880,25 @@ def test_the_memory_bar_is_short_only_when_the_host_itself_is() -> None:
 
 @pytest.mark.parametrize(
     "stored",
-    [None, [], {"pool_ready": True}, {"pool_ready": "3"}, {"pool_ready": -4}, {"pool_ready": 1.5}],
+    [
+        None,
+        [],
+        {"vm_memory_used_mib": True},
+        {"vm_memory_used_mib": "3"},
+        {"vm_memory_used_mib": -4},
+        {"vm_memory_used_mib": 1.5},
+    ],
 )
 def test_malformed_capacity_counts_as_zero(stored: Any) -> None:
     capacity = Capacity.of(stored)
-    assert capacity.pool_ready == 0
-    assert capacity.json() == {"vm_memory_budget_mib": 0, "vm_memory_used_mib": 0, "pool_ready": 0}
+    assert capacity.vm_memory_used_mib == 0
+    assert capacity.json() == {"vm_memory_budget_mib": 0, "vm_memory_used_mib": 0}
 
 
 def test_optional_counters_are_kept() -> None:
     stored = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 0,
-        "pool_ready": 0,
         "disk_free_mib": 30000,
         "cpus": 18,
     }
@@ -910,6 +908,10 @@ def test_optional_counters_are_kept() -> None:
     # a capacity stored before contracts/changes/VM-SLOTS.md is read, and served, without its number of VMs
     former = {"vm_slots_total": 1, "vm_slots_free": 1, "sessions_per_vm": 16, "vms_max": 4}
     assert Capacity.of({**stored, **former}) == capacity
+    # one stored before contracts/changes/ADR-5856.md without its counters of reserve VMs
+    reserve = {"pool_ready": 3, "vm_pool_cpus": 4, "workvm_disk_pool_mib": 61440}
+    assert Capacity.of({**stored, **reserve}) == capacity
+    assert Capacity.of({**stored, **reserve}).json() == stored
     # the load measurement is no counter of a stored capacity: the history and the device's two columns hold it
     assert Capacity.of({**stored, "cpu_use_pct": 63, "memory_use_pct": 47}).json() == stored
     assert capacity.disk_ok is True

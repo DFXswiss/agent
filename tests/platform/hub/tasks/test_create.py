@@ -46,7 +46,7 @@ def test_first_task_is_placed_with_an_estimate(
     )
     assert (task["state"], task["state_reason"], task["closed_at"]) == ("scheduling", None, None)
     placed = desk.placed(response)
-    assert (placed["session"]["device_id"], placed["session"]["estimate_ms"]) == (device.id, 3000)
+    assert (placed["session"]["device_id"], placed["session"]["estimate_ms"]) == (device.id, 8000)
     assert (placed["task"]["state"], placed["task"]["state_reason"]) == ("starting", None)
     assert task["main_session_id"] == session_id
     assert task["title_event_id"] == events[0]["header"]["id"]
@@ -81,11 +81,12 @@ def test_first_task_is_placed_with_an_estimate(
 
 
 @pytest.mark.parametrize(
-    ("vm_state", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 3000), ("deleted", 3000)]
+    ("vm_state", "estimate"), [("running", 2500), ("stopped", 6500), ("assigning", 8000), ("deleted", 8000)]
 )
 def test_estimate_follows_the_vm_of_the_workgroup(desk: Desk, vm_state: str, estimate: int) -> None:
     """The estimate is the one of the chosen device: the device with the lowest load score (ADR-819 section 4), and
-    there the workgroup's running VM (2500 ms), its stopped one (6500 ms) or a VM from the pool (3000 ms)."""
+    there the workgroup's running VM (2500 ms), its stopped one (6500 ms) or a new clone (8000 ms): no device
+    keeps reserve VMs (ADR-5856)."""
     desk.measure(desk.scene.device, 10, 12)
     desk.vm(desk.scene.device, vm_state)
     body = desk.placed(desk.create(desk.scene.writer))
@@ -112,24 +113,18 @@ def test_the_vm_of_the_workgroup_comes_before_a_new_one(desk: Desk, vm_state: st
 
 def test_a_vm_without_room_attracts_no_session(desk: Desk) -> None:
     """ADR-3028 decision 7 with ADR-819 section 4: while no VM of the workgroup has room, the device with the lower load
-    score takes the session with a VM from its pool."""
+    score takes the session with a new VM."""
     _idler_device_beside(desk)
     desk.full_vm(desk.scene.other_device)
     body = desk.placed(desk.create(desk.scene.writer))
-    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, 3000)
+    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, 8000)
 
 
-def test_without_pool_the_estimate_is_a_clone(desk: Desk) -> None:
-    desk.set_capacity(desk.scene.device, {**_capacity(pool=1), "pool_ready": 0})
+def test_a_reserve_an_older_hub_stored_changes_no_estimate(desk: Desk) -> None:
+    """ADR-5856: the scheduler reads no counter of reserve VMs, also not one a stored capacity still holds."""
+    stored = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "memory_free_mib": 65536}
+    desk.set_capacity(desk.scene.device, {**stored, "pool_ready": 3, "vm_pool_cpus": 4})
     assert desk.placed(desk.create(desk.scene.writer))["session"]["estimate_ms"] == 8000
-
-
-def _capacity(pool: int) -> dict[str, int]:
-    return {
-        "vm_memory_budget_mib": 65536,
-        "vm_memory_used_mib": 0,
-        "pool_ready": pool,
-    }
 
 
 def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: MemoryPublisher) -> None:
@@ -148,15 +143,16 @@ def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: Memory
 
 
 def test_full_devices_leave_the_task_scheduling_with_capacity_exhausted(desk: Desk) -> None:
-    # full is a device whose measured free RAM holds no new VM; ready pool VMs decide nothing (ADR-2928)
-    full = {**_capacity(pool=1), "memory_measured_free_mib": 0, "memory_free_mib": 0}
+    # full is a device whose measured free RAM holds no new VM (ADR-2928)
+    empty = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0}
+    full = {**empty, "memory_measured_free_mib": 0, "memory_free_mib": 0}
     desk.set_capacity(desk.scene.device, full)
     desk.set_capacity(desk.scene.other_device, full)
     body = desk.placed(desk.create(desk.scene.writer))
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "capacity_exhausted")
-    # with free RAM again, also without a ready pool VM, the worker that a new task wakes places the
-    # waiting sessions of the workgroup there, the oldest first
-    room = {**_capacity(pool=0), "memory_measured_free_mib": 65536, "memory_free_mib": 65536}
+    # with free RAM again the worker that a new task wakes places the waiting sessions of the workgroup there, the
+    # oldest first
+    room = {**empty, "memory_measured_free_mib": 65536, "memory_free_mib": 65536}
     desk.set_capacity(desk.scene.device, room)
     desk.placed(desk.create(desk.scene.writer))
     assert desk.session(body["session"]["session_id"])["device_id"] == desk.scene.device.id

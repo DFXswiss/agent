@@ -89,7 +89,6 @@
       "type": "string",
       "enum": [
         "agent",
-        "pool",
         "work",
         "ci",
         "test_run",

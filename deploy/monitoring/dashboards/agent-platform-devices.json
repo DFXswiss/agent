@@ -177,65 +177,14 @@
       }
     },
     {
-      "id": 3,
-      "title": "Pool ready",
-      "description": "Warm pool VMs ready for assignment.",
-      "type": "stat",
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 12,
-        "y": 0
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "agent_runner_device_pool_ready{server=~\"$server\"}",
-          "legendFormat": "{{server}}",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "—",
-          "decimals": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "justifyMode": "auto",
-        "orientation": "auto"
-      }
-    },
-    {
       "id": 4,
       "title": "Capacity low",
       "description": "1 while a new VM is short of room: less than 10 % of the RAM above its reserve free for it (really free or still to be promised) (alert agent-runner-capacity-low, ADR-364).",
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 15,
+        "w": 4,
+        "x": 12,
         "y": 0
       },
       "datasource": {
@@ -316,8 +265,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 18,
+        "w": 4,
+        "x": 16,
         "y": 0
       },
       "datasource": {
@@ -398,8 +347,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 21,
+        "w": 4,
+        "x": 20,
         "y": 0
       },
       "datasource": {

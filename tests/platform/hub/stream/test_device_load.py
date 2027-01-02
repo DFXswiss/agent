@@ -44,10 +44,11 @@ from tests.platform.hub.tasks.support import Desk
 CAPACITY = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 16853,
-    "pool_ready": 0,
 }
 VM_COUNTERS = {"vm_slots_total": 3, "vm_slots_free": 1, "sessions_per_vm": 16, "vms_max": 0}
 """The counters of a number of VMs an older runner still sends (contracts/changes/VM-SLOTS.md)."""
+RESERVE_COUNTERS = {"pool_ready": 2, "vm_pool_cpus": 4, "workvm_disk_pool_mib": 61440}
+"""The counters of reserve VMs an older runner still sends (contracts/changes/ADR-5856.md)."""
 INTERVAL_S = 15
 """The owner's interval (E-71): every server is rated every 15 seconds."""
 
@@ -135,7 +136,7 @@ def test_a_heartbeat_without_a_measurement_stores_nothing_and_the_score_ages(
     assert wait_for(lambda: len(rows(hub, scene.device.id)) == 1)
     measured_at = hub.clock()
     hub.clock.advance(INTERVAL_S)
-    without = {**CAPACITY, "pool_ready": 2}
+    without = {**CAPACITY, "vms_running": 2}
     client.heartbeat(without)
     assert wait_for(lambda: current(hub, scene.device.id)[2] == without)
     assert rows(hub, scene.device.id) == [(measured_at, 63, 47, 63)]
@@ -159,32 +160,37 @@ def test_the_counters_of_a_runner_before_the_change_are_accepted_and_dropped(
     assert rows(hub, scene.device.id) == []
     assert current(hub, scene.device.id)[:2] == (None, None)
     # still connected: the next heartbeat is taken as well
-    client.heartbeat({**old, "pool_ready": 1})
-    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "pool_ready": 1})
+    client.heartbeat({**old, "vms_running": 1})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vms_running": 1})
     assert sorted(DROPPED_CAPACITY_KEYS) == [
         "cpu_load_max_pct",
         "cpu_load_pct",
         "disk_container_expected_mib",
         "disk_work_expected_mib",
+        "pool_ready",
         "sessions_per_vm",
+        "vm_pool_cpus",
         "vm_slots_free",
         "vm_slots_total",
         "vms_max",
+        "workvm_disk_pool_mib",
     ]
     assert not DROPPED_CAPACITY_KEYS & (OPTIONAL_CAPACITY_KEYS | CAPACITY_KEYS)
 
 
-def test_a_heartbeat_with_and_without_the_number_of_vms_is_stored_alike_and_placed_alike(
-    scene: Scene, hub: HubHarness, live: LiveHub
+@pytest.mark.parametrize("sent", [VM_COUNTERS, RESERVE_COUNTERS])
+def test_a_heartbeat_with_and_without_the_former_counters_is_stored_alike_and_placed_alike(
+    scene: Scene, hub: HubHarness, live: LiveHub, sent: dict[str, int]
 ) -> None:
-    """contracts/changes/VM-SLOTS.md: an older runner still sends the four counters. Its heartbeat is accepted, stored
-    as the same heartbeat without them and gives the same placement, whatever the counters say."""
+    """contracts/changes/VM-SLOTS.md and ADR-5856.md: an older runner still sends the counters of a number of VMs and of
+    its reserve VMs. Its heartbeat is accepted, stored as the same heartbeat without them and gives the same placement,
+    whatever the counters say."""
     figures = {**CAPACITY, "memory_free_mib": 11818, "memory_measured_free_mib": 11818, "cpus": 12}
     older = live.device(device_key(hub.keys, scene.device, scene.org))
     newer = live.device(device_key(hub.keys, scene.other_device, scene.org))
-    for client, sent in ((older, {**figures, **VM_COUNTERS}), (newer, figures)):
+    for client, heartbeat in ((older, {**figures, **sent}), (newer, figures)):
         assert client.hint()["type"] == "hello"
-        client.heartbeat(sent)
+        client.heartbeat(heartbeat)
     for device in (scene.device, scene.other_device):
         assert wait_for(functools.partial(lambda item: current(hub, item.id)[2] == figures, device))
     now = hub.clock()
@@ -195,7 +201,7 @@ def test_a_heartbeat_with_and_without_the_number_of_vms_is_stored_alike_and_plac
 
     assert isinstance(decide(figures), Placement)
     # also for a capacity an earlier hub stored with them, also when they say that no place is free
-    for counters in ({}, VM_COUNTERS, dict.fromkeys(VM_COUNTERS, 0)):
+    for counters in ({}, sent, dict.fromkeys(sent, 0)):
         assert decide({**figures, **counters}) == decide(figures)
         assert Capacity.of({**figures, **counters}) == Capacity.of(figures)
 
@@ -211,8 +217,8 @@ def test_a_runner_that_sends_the_expected_disk_figures_stays_connected(
     sent = {**kept, "disk_container_expected_mib": 16_384, "disk_work_expected_mib": 0}
     client.send_raw(json.dumps({"type": "heartbeat", "capacity": sent, "sessions": [], "vms": []}))
     assert wait_for(lambda: current(hub, scene.device.id)[2] == kept)
-    client.heartbeat({**kept, "pool_ready": 1})
-    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "pool_ready": 1})
+    client.heartbeat({**kept, "vms_running": 1})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vms_running": 1})
 
 
 def test_a_heartbeat_with_half_a_measurement_closes_the_connection(
@@ -432,9 +438,9 @@ def test_a_measurement_that_is_not_stored_announces_nothing(
         )
     client.heartbeat({**CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47})
     # the next heartbeat, with another capacity, is announced: the one before it was not
-    client.heartbeat({**CAPACITY, "pool_ready": 1})
+    client.heartbeat({**CAPACITY, "vms_running": 1})
     assert wait_for(lambda: announced(emitted, device) == 2)
-    assert wait_for(lambda: current(hub, device)[2] == {**CAPACITY, "pool_ready": 1})
+    assert wait_for(lambda: current(hub, device)[2] == {**CAPACITY, "vms_running": 1})
     assert announced(emitted, device) == 2
     assert rows(hub, device) == [(hub.clock(), 1, 1, 1)]
     assert current(hub, device)[:2] == (None, None)

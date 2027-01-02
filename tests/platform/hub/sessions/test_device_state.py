@@ -226,7 +226,6 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "session_vm_order": {},  # ADR-1872: no session of the device, no order of its VMs
             "test_rule": test_rule.rule(desk.hub.config.features),
             "question_rule": question_rule.rule(desk.hub.config.features),
-            "warm_pool": desk.hub.config.features.enabled(features.WARM_VM_POOL),
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
             "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
             "report_vm_purpose": True,
@@ -250,13 +249,11 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "prompt_queue": {"via_agent": [], "withdrawn": []},
             "restore_reports": True,
         }
-        # ADR-1824: the device state carries the switch `warm_vm_pool` of the hub's environment, off and on
-        for switches, warm in (
-            (features.Switches("prd"), False),
-            (features.Switches("stg", frozenset({features.WARM_VM_POOL})), True),
-        ):
-            switched = replace(request, config=replace(desk.hub.config, features=switches))
-            assert provide(switched)["warm_pool"] is warm
+        # contracts/changes/ADR-5856.md: no environment names reserve VMs; a runner that still knows the field reads
+        # its absence as none
+        for environment in ("prd", "stg", "dev"):
+            switched = replace(request, config=replace(desk.hub.config, features=features.Switches(environment)))
+            assert "warm_pool" not in provide(switched)
         # ADR-2194: the question rule follows the hub's switch `work_through`, null while it is off
         for switches, reasons in (
             (features.Switches("prd"), None),

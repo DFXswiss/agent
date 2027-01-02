@@ -309,8 +309,8 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     ids = served_bearer(item, body)
     measured = _measured_ticks(item, body)
     if ids is None:
-        # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
-        # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
+        # a VM no session held (a workgroup's idle VM, a VM of no workgroup, a Mac between tasks): no charge applies,
+        # its consumption is computed all the same by the extension `agent_hub.consumption.outbox`
         return
     if not platform_device(item):
         # the normal case of every org device since billing api 2: no log line

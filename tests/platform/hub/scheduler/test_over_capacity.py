@@ -35,7 +35,6 @@ def reported(**changes: Any) -> Reported:
     found: dict[str, Any] = {
         "vm_memory_budget_mib": 28672,
         "vm_memory_used_mib": 28672,
-        "pool_ready": 0,
         "cpus": 12,
         "cpu_use_pct": 95,
         "memory_use_pct": 99,

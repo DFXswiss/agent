@@ -19,7 +19,7 @@ def test_vm_state_links_the_open_sessions_of_its_workgroup(outbox: Outbox) -> No
     _task, session = outbox.session()
     assert _vm_of(outbox, session) is None
     pool, vm = new_vm(), new_vm()
-    outbox.ok(outbox.vm(1, pool, "pool", wg=None))
+    outbox.ok(outbox.vm(1, spare, "pool", wg=None))
     assert _vm_of(outbox, session) is None
     outbox.ok(outbox.vm(2, vm, "assigning"))
     assert _vm_of(outbox, session) == vm
@@ -50,11 +50,11 @@ def test_a_transition_takes_the_running_vm_of_its_workgroup(outbox: Outbox) -> N
     assert _vm_of(outbox, session) == vm
 
 
-def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> None:
-    """Review 1 of #1855 at 464e126: a ready pool VM is reported when the pool is filled, so the device's measurement
-    holds it as the pool's and its stale `pool_ready` still offers it after a session took it. The take gives it its
-    workgroup (`taken_at`), and the disk reservations count it from then until a measurement holds it - never from its
-    first report, which lies before that measurement."""
+def test_a_reserve_vm_of_an_older_runner_is_reserved_from_the_take(outbox: Outbox) -> None:
+    """Review 1 of #1855 at 464e126: an older runner reports a VM it keeps in reserve (the state `pool`, which the hub
+    still accepts, contracts/changes/ADR-5856.md) when it is cloned, so the device's measurement holds it already when
+    a session takes it. The take gives it its workgroup (`taken_at`), and the disk reservations count it from then
+    until a measurement holds it - never from its first report, which lies before that measurement."""
     from agent_hub.scheduler import diskroom  # noqa: PLC0415 - only this test
 
     device = str(outbox.scene.device.id)
@@ -66,12 +66,12 @@ def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> 
     def taken_at(vm: str) -> object:
         return outbox.desk.rows("SELECT taken_at FROM hub.vm WHERE id = %s", vm)[0][0]
 
-    pool = new_vm()
-    outbox.ok(outbox.vm(1, pool, "pool", wg=None))
-    assert taken_at(pool) is None
-    # filled five minutes ago, measured one minute ago: the measurement holds it as the pool's
+    spare = new_vm()
+    outbox.ok(outbox.vm(1, spare, "pool", wg=None))
+    assert taken_at(spare) is None
+    # cloned five minutes ago, measured one minute ago: the measurement holds the unassigned VM
     now = outbox.hub.clock()
-    outbox.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", now - timedelta(minutes=5), pool)
+    outbox.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", now - timedelta(minutes=5), spare)
     measured = now - timedelta(minutes=1)
     outbox.desk.execute(
         "UPDATE hub.device SET updated_at = %s, capacity = coalesce(capacity, '{}'::jsonb)"
@@ -81,12 +81,12 @@ def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> 
         device,
     )
     assert taken_disk() == 0
-    outbox.ok(outbox.vm(2, pool, "assigning"))  # a session of the workgroup took it, before the pool heartbeat
-    first = taken_at(pool)
+    outbox.ok(outbox.vm(2, spare, "assigning"))  # a session of the workgroup took it, before the next heartbeat
+    first = taken_at(spare)
     assert first is not None
     assert taken_disk() == diskroom.START_MIB
-    outbox.ok(outbox.vm(3, pool, "running"))  # the same workgroup again: the take keeps its time
-    assert taken_at(pool) == first
+    outbox.ok(outbox.vm(3, spare, "running"))  # the same workgroup again: the take keeps its time
+    assert taken_at(spare) == first
     cold = new_vm()
     outbox.ok(outbox.vm(4, cold, "running"))  # first reported with a workgroup: taken at that report
     assert taken_at(cold) is not None

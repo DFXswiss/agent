@@ -32,7 +32,6 @@ from ..hubfake import HubFake, Json, Request, now_ms_text
 CAPACITY = {
     "vm_memory_budget_mib": 8192,
     "vm_memory_used_mib": 0,
-    "pool_ready": 1,
     "memory_free_mib": 8192,
 }
 """A device that reports its free RAM; without it the hub names the capacity `unreported`."""

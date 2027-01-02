@@ -6,7 +6,7 @@ A `runtime` item names who bore the VM. A session bearer goes to `reservation_co
 bearer, VM, resource and market price (`price_id` 0: none was in force), in the same units as `reservation_counter`:
 
 - `workgroup`: a workgroup VM no session held (idle before its stop), with the workgroup's org;
-- `device`: a VM no workgroup held (the warm pool), the pushing device's;
+- `device`: a VM no workgroup held (only a runner from before ADR-5856 keeps one), the pushing device's;
 - `mac`: a dedicated Mac no session held (between tasks), the pushing device's.
 
 The rows are additive and never deleted (E-66); the amount is priced at read with `prices.AMOUNT_SQL`, so the

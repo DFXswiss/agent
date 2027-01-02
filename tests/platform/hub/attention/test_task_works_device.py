@@ -182,8 +182,8 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         seen.clear()
         announced.clear()
         second.heartbeat()
-        second.heartbeat({**CAPACITY, "pool_ready": 3})
-        ready = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
+        second.heartbeat({**CAPACITY, "vms_running": 3})
+        ready = "SELECT capacity ->> 'vms_running' FROM hub.device WHERE id = %s"
         assert wait_for(lambda: situation.desk.rows(ready, device.id) == [("3",)])
         notification_signals.wait()
         assert announced == []

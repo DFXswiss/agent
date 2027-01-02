@@ -9,8 +9,7 @@
       "online": true,
       "capacity": {
         "vm_memory_budget_mib": 65536,
-        "vm_memory_used_mib": 8192,
-        "pool_ready": 2
+        "vm_memory_used_mib": 8192
       },
       "capacity_low": false,
       "capacity_reasons": [],

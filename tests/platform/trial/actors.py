@@ -79,7 +79,6 @@ CAPACITY = {
     "vm_memory_budget_mib": 262144,
     "vm_memory_used_mib": 0,
     "memory_free_mib": 200000,
-    "pool_ready": 4,
 }
 UNDELIVERED = timedelta(minutes=15)
 """How long a job nobody got yet counts as what its pull request waits for, from its offer on (`offered`): the hub's own

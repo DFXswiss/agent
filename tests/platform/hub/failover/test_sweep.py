@@ -295,7 +295,7 @@ def test_an_own_device_without_another_own_device_waits(two: Desk) -> None:
 
 def test_a_full_device_takes_nothing(two: Desk) -> None:
     """Full is a device whose measured free RAM holds no new session VM (ADR-2928)."""
-    full = {**CAPACITY, "pool_ready": 0, "memory_measured_free_mib": 0, "memory_free_mib": 0}
+    full = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
     two.set_capacity(two.scene.other_device, full)
     task, _lost = working(two)
     fail(two, two.scene.device)
