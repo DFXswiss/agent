@@ -73,6 +73,8 @@ export const NOTIFICATION_KINDS = [
   // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
   'branch.red',
   'branch.green',
+  // rows of the lists of develop are soon too old and nobody renews them (ADR-2852), to the admins, once per episode
+  'branch.expiring',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

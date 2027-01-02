@@ -135,5 +135,17 @@
   "cause.code": "Code",
   "cause.rows": "Row of a list",
   "cause.infrastructure": "Infrastructure",
-  "cause.unclear": "Unclear"
+  "cause.unclear": "Unclear",
+  "text.branch.expiring": "Rows of develop of a repository of “{org}” are soon too old and nobody renews them – the page of the measuring runs says more",
+  "text.branch.expiring.reasons": "Rows of develop of {repo} are not renewed in time: {rows}, the first one is too old from {time} on – cause: {fields}",
+  "expiring.no_task": "no task is set for the measuring runs",
+  "expiring.to_merge": "the new result waits for the merge of its pull request",
+  "expiring.tries_spent": "the tries are used up",
+  "expiring.stopped": "the run was stopped",
+  "expiring.no_device": "no device takes the run",
+  "expiring.stands_still": "the run stands still",
+  "expiring.lists_refused": "the hub cannot read a list of develop",
+  "expiring.lists_not_read": "the hub has not read the lists of develop yet",
+  "expiring.run_under_way": "another run is under way",
+  "expiring.not_started": "no run could be started"
 }

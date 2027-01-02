@@ -31,6 +31,7 @@ JOB = (
     " refused_at) VALUES (%s, %s, %s, 'test', 'waiting', 1, 2, 60, %s, %s, %s)"
 )
 OVER = "20270101145900_measuring_standstill_over.sql"
+EXPIRING = "20270102101500_branch_expiring_notice.sql"
 NOTICE = (
     "INSERT INTO hub.notification (id, recipient_id, kind, org_id, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)"
 )
@@ -82,4 +83,29 @@ def test_the_notices_from_before_the_kind_of_the_end(hub_db: HubDatabase, tmp_pa
             ("branch.red", None),
             ("measuring.standstill", None),
             ("measuring.standstill_over", None),
+        ]
+
+
+def test_the_notices_from_before_the_warning(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """MIG-01 for migration 20270102101500_branch_expiring_notice: the notices there are stay, and the kinds of before
+    and the new one can be written."""
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        if path.name < EXPIRING:
+            shutil.copy(path, tmp_path / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path)[1] == 0
+    person, org = uuid7(), uuid7()
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(NOTICE, (uuid7(), person, "branch.red", org, "before", BEGUN))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            writer.execute(NOTICE, (uuid7(), person, "branch.expiring", org, "too early", BEGUN))
+    assert run_migrate(hub_db.migrate_env())[1] == 0
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        for kind in ("branch.red", "branch.expiring", "measuring.standstill_over"):
+            writer.execute(NOTICE, (uuid7(), person, kind, org, "after", BEGUN))
+        kept = writer.execute("SELECT kind, ref FROM hub.notification ORDER BY ref DESC, kind").fetchall()
+        assert kept == [
+            ("branch.red", "before"),
+            ("branch.expiring", "after"),
+            ("branch.red", "after"),
+            ("measuring.standstill_over", "after"),
         ]

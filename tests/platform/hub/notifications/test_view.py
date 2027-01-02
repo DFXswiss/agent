@@ -132,6 +132,29 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("branch.red", f"{ID}:code,code:dfxswiss/agent:develop", None),
         ("branch.red", f"{V4}:code:dfxswiss/agent:develop", None),
         ("branch.red", None, None),
+        # ADR-2852: how many rows of develop nobody renews, when the first is too old, and why; by name or by alias
+        (
+            "branch.expiring",
+            f"{ID}:1798884000:3:1798862400:no_task,to_merge:dfxswiss/agent",
+            {
+                "repo": "dfxswiss/agent",
+                "rows": 3,
+                "due_at": "2027-01-02T04:00:00.000Z",
+                "reasons": ["no_task", "to_merge"],
+            },
+        ),
+        (
+            "branch.expiring",
+            f"{ID}:1798884000:3:1798862400:no_device:back",
+            {"repo": "back", "rows": 3, "due_at": "2027-01-02T04:00:00.000Z", "reasons": ["no_device"]},
+        ),
+        ("branch.expiring", f"{ID}:1798884000:3:1798862400:other:dfxswiss/agent", None),
+        ("branch.expiring", f"{ID}:1798884000:3:1798862400:no_task,no_task:dfxswiss/agent", None),
+        ("branch.expiring", f"{ID}:1798884000:3:1798862400:no_task:bräu", None),
+        ("branch.expiring", f"{ID}:1798884000:0:1798862400:no_task:dfxswiss/agent", None),
+        ("branch.expiring", f"{V4}:1798884000:3:1798862400:no_task:dfxswiss/agent", None),
+        ("branch.expiring", f"{ID}:no_task:dfxswiss/agent", None),
+        ("branch.expiring", None, None),
         # ADR-1050 C5: the sender person and the message
         ("message.direct", f"{ORG}:{ID}", {"from": ORG, "message": ID}),
         ("message.direct", f"{V4}:{ID}", None),
@@ -212,6 +235,8 @@ ORG_TARGET = {"kind": "org", "org": ORG}
             {"kind": "repo_branches", "org": ORG, "owner": "dfxswiss", "name": "agent"},
         ),
         ("branch.green", (ORG, None, None), "x", ORG_TARGET),
+        # the page of the measuring runs, which has the setting as well (ADR-2852)
+        ("branch.expiring", (ORG, None, None), None, {"kind": "measuring", "org": ORG}),
         # the settings section of the row's organization, which the client makes active first (ADR-433)
         ("skills.failed", (ORG, WG, TASK), "skills::symlink", {"kind": "org_skills", "org": ORG}),
         # ADR-1050 C5: the conversation with the sender; a reference of another form opens the org's home

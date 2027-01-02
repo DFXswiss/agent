@@ -24,6 +24,7 @@ Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a 
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a line that no reported duration covers is judged by the maximum it is written with, and the header of a list is no row (point 8).
 Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a value without a reported duration enters a line with another maximum only while the row still says the same, and the header of a list is no row (point 8).
+Amended on 2027-01-02 ([#5781](https://github.com/DFXswiss/agent/pull/5781)): the admins are told before a row of develop is too old while nobody renews it, also in an organization without a setting ("The warning before a row is too old").
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -383,6 +384,28 @@ A row can still turn develop red by its age:
   A lead time of 48 hours leaves a day more, and with 4 hours the same holds for every row that ends from 06:00 on.
 - The night took over from its renewal, and the row waits for the end of the whole run.
 - Nothing can start or end: no task is set, the hub, every device or GitHub is down, or the hub does not hold the lists of develop or refused one; the page names the rows of the last two cases.
+
+### The warning before a row is too old
+
+A row nobody renews turned develop red without a word before: the rows that need a person stood on a page alone, and an organization without a setting had not even these (amendment of 2027-01-02, [#5781](https://github.com/DFXswiss/agent/pull/5781)).
+So each pass of `measuring.renew` ends with a look at every measured repository, also of an organization without a setting, and tells the admins (`agent_hub.measuring.expiry`, kind `branch.expiring`, preference `branches`).
+
+- **The warning time** is 12 hours (`owner.SOON`), or `renew_hours` where that is shorter.
+  A renewal begins 24 hours ahead at the default, and its three tries of some hours with their pauses are over by about then, so an earlier notice would tell of what the hub still repairs; the pages call a row soon too old from the same moment on.
+  Twelve hours still hold a working person's evening or morning, and a run with its merge takes about two.
+  With a shorter lead time no renewal begins earlier, so an earlier notice would name rows that are not due yet.
+- **What counts**: a row that is in order but for its age, as for the renewal, and that no run under way still renews.
+  Under way is also a row between two tries, one the night is about to renew, and one whose pull request was merged within the hour.
+  A row an open pull request is named to repair counts as renewed too (`hub.entry_repair`).
+  One whose result only waits for its merge counts as not renewed: the hub merges none (point 16).
+- **One notice per episode**: it names the repository, how many rows end within the warning time and the 6 hours after it (`TOGETHER`), when the first one ends, and every reason.
+  The reasons are `no_task`, `to_merge`, `tries_spent`, `stopped`, `no_device`, `stands_still`, `lists_refused`, `lists_not_read`, `run_under_way` and `not_started`.
+  While a row that ends up to the last moment the notice covers is neither renewed nor too old, nothing more is told; then the next row may begin a new episode.
+  So an organization where nothing is renewed hears of it again at most about every 18 hours, and a row nobody ever renews silences no later one.
+- **Nothing new is stored**: the reference of the newest notice carries that last moment, and the rest follows from the lists. Two hubs at once take turns under the lock of the starts.
+- **Its limits**: a pull request that renews a row by hand is known only once it is named as the row's repair, and a task alone named there holds no notice back.
+  A row already too old is not told here: the branch is red then, which `branch.red` tells ([ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md)).
+  A repository that is not in `measuring/repositories.json` has neither a renewal nor this warning.
 
 ## Consequences
 

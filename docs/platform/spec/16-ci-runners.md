@@ -2626,6 +2626,7 @@ The same job keeps, at any hour, every night that passed without a run of a meas
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
 Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are bounded and entered like those of every other run, the urgent ones are placed first (point 1), and a row gets at most three such runs per expiry.
 From 04:45 on the night ends such a run and measures its rows with its own.
+Last, each pass tells the admins of an organization of the rows that are too old within 12 hours, or within a shorter `renew_hours`, while nobody renews them, once per repository and episode (`branch.expiring`, `agent_hub.measuring.expiry`), also without a setting.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then the longest.
    Urgent is a VM of a run of `measuring.renew` that measures or enters a row which is too old within `renew_hours` (`renewal.urgent`); the run of a night and one by hand have none.

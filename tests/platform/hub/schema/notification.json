@@ -11,7 +11,7 @@
     ["read_at", "timestamp with time zone"]
   ],
   "closed": [
-    ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none", "deploy.attention", "measuring.standstill", "workgroup.merge_constraints", "branch.red", "branch.green", "measuring.standstill_over"]]
+    ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none", "deploy.attention", "measuring.standstill", "workgroup.merge_constraints", "branch.red", "branch.green", "measuring.standstill_over", "branch.expiring"]]
   ],
   "indexes": [
     "(recipient_id, ref) WHERE (kind = 'deploy.attention'::text)"
@@ -30,7 +30,8 @@
       "ADR-1088, migration 20261214082911_pr_auto_fix",
       "2026-12-14, migration 20261214221240_model_access_none",
       "ADR-849 section 7, migration 20261221150000_deploy_attention",
-      "ADR-2852, migrations 20261231083319_measuring_standstill and 20270101145900_measuring_standstill_over",
+      "ADR-2852, migrations 20261231083319_measuring_standstill, 20270101145900_measuring_standstill_over and",
+      "20270102101500_branch_expiring_notice",
       "ADR-1316 D-7, migration 20261231123425_merge_constraints_notice",
       "ADR-4979, migration 20270101040000_core_branch_notice"
     ],

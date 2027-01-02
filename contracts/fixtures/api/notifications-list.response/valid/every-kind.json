@@ -679,6 +679,29 @@
       },
       "created_at": "2026-11-21T11:59:50.000Z",
       "read_at": null
+    },
+    {
+      "notification_id": "01930046-0000-7000-8000-000000000137",
+      "kind": "branch.expiring",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": null,
+      "task_id": null,
+      "ref": "01930053-0000-7000-8000-000000000053:1795291200:3:1795269600:no_task,to_merge:dfxswiss/agent",
+      "detail": {
+        "repo": "dfxswiss/agent",
+        "rows": 3,
+        "due_at": "2026-11-21T14:00:00.000Z",
+        "reasons": [
+          "no_task",
+          "to_merge"
+        ]
+      },
+      "target": {
+        "kind": "measuring",
+        "org": "01930001-0000-7000-8000-000000000001"
+      },
+      "created_at": "2026-11-21T11:59:49.000Z",
+      "read_at": null
     }
   ],
   "next_before": null

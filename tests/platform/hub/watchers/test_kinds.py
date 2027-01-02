@@ -54,7 +54,8 @@ ALL_ON = {
 }
 """Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on; `sprint`
 is the key of `sprint.state` (ADR-906 section 4, WM-07), `offer` and `rule` those of `task.agent_offer` and
-`automation.notice` (section 8, WM-14), `branches` the one of `branch.red` and `branch.green` (ADR-4979)."""
+`automation.notice` (section 8, WM-14), `branches` the one of `branch.red` and `branch.green` (ADR-4979) and of
+`branch.expiring` (ADR-2852)."""
 REGISTERED = {**AUTOMATION_KINDS, **BRANCH_KINDS, **DUE_KINDS, **KINDS, **FIX_KINDS, **SPRINT_KINDS}
 """The kinds the app discovers: automation's (WM-14), the dates' (WM-09, `task.due`), the watchers', auto-fix's
 (ADR-1088), the sprints' (WM-07) and those of the red branches (ADR-4979)."""
@@ -87,6 +88,7 @@ def test_the_four_kinds_of_the_watchers_are_registered(
         "automation.notice": ("rule", False, WORK_MANAGEMENT),
         "branch.red": ("branches", False, WORK_MANAGEMENT),
         "branch.green": ("branches", False, WORK_MANAGEMENT),
+        "branch.expiring": ("branches", False, WORK_MANAGEMENT),
     }
     kinds._state.clear()
     assert kinds.registered() == REGISTERED

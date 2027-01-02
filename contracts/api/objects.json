@@ -193,7 +193,7 @@
             },
             "branches": {
               "type": "boolean",
-              "description": "branch.red and branch.green (contracts/changes/ADR-4979.md): a listed branch turned red or is green again"
+              "description": "branch.red and branch.green (contracts/changes/ADR-4979.md): a listed branch turned red or is green again; branch.expiring (contracts/changes/ADR-2852.md): rows of develop are soon too old and nobody renews them"
             }
           },
           "required": [
@@ -2975,7 +2975,8 @@
         "measuring.standstill_over",
         "workgroup.merge_constraints",
         "branch.red",
-        "branch.green"
+        "branch.green",
+        "branch.expiring"
       ]
     },
     "notification_ref": {
@@ -3075,6 +3076,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:code|infrastructure|rows|unclear)(?:,(?:code|infrastructure|rows|unclear)){0,3}:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}:[!-9;-~]{1,255}$",
           "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>; null when a name has another form"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[1-9][0-9]{9}:[1-9][0-9]{0,5}:[1-9][0-9]{9}:(?:no_task|to_merge|tries_spent|stopped|no_device|stands_still|lists_refused|lists_not_read|run_under_way|not_started)(?:,(?:no_task|to_merge|tries_spent|stopped|no_device|stands_still|lists_refused|lists_not_read|run_under_way|not_started)){0,9}:(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}|[a-z][a-z0-9_-]{0,31})$",
+          "description": "branch.expiring (ADR-2852): <repository>:<until>:<rows>:<first>:<reasons>:<owner>/<name> or the alias, both times in Unix seconds; null when a name has another form"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3762,6 +3768,51 @@
             "causes",
             "repo",
             "branch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "branch.expiring (ADR-2852): the repository as GitHub names it, or its alias, how many rows of its develop are soon too old without a renewal under way, when the first one is, and why none is renewed",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}|[a-z][a-z0-9_-]{0,31})$"
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "due_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "no_task",
+                  "to_merge",
+                  "tries_spent",
+                  "stopped",
+                  "no_device",
+                  "stands_still",
+                  "lists_refused",
+                  "lists_not_read",
+                  "run_under_way",
+                  "not_started"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 10,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repo",
+            "rows",
+            "due_at",
+            "reasons"
           ],
           "additionalProperties": false
         }

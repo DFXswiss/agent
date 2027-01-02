@@ -8,7 +8,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { notificationMessage, notificationNames, type Names } from '../../../src/core/notifications/text';
-import { fieldsOf, PREFERENCES, preferencesOf, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
+import {
+  EXPIRING_REASONS,
+  fieldsOf,
+  PREFERENCES,
+  preferencesOf,
+  WORK_KINDS,
+} from '../../../src/core/notifications/work-kinds';
 import { createStore } from '../../../src/core/store';
 import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/store/slices/notifications';
 
@@ -276,6 +282,40 @@ describe('the notification kinds of the hub in the web client', () => {
       'develop von acme/app ist rot – Ursache: Zeile einer Liste',
       'develop von acme/app ist wieder grün – Ursache war: Code',
     ]);
+  });
+
+  it('says how many rows of develop nobody renews, from when on and why, and the plain sentence otherwise', () => {
+    const detail = { repo: 'acme/app', rows: 3, due_at: '2027-01-02T20:40:00.000Z', reasons: ['no_task', 'to_merge'] };
+    const key = 'notifications.text.branch.expiring';
+    const off = notificationNames(createStore().getState(), row('branch.expiring', detail));
+    for (const names of [NAMES, off]) {
+      expect(notificationMessage(row('branch.expiring', detail), names, NAMES)).toEqual({
+        key: `${key}.reasons`,
+        params: { repo: 'acme/app', rows: '3' },
+        until: Date.parse('2027-01-02T20:40:00.000Z'),
+        fields: ['notifications.expiring.no_task', 'notifications.expiring.to_merge'],
+      });
+    }
+    const changes = [{ repo: 3 }, { rows: '3' }, { due_at: 'soon' }, { reasons: [] }, { reasons: ['future'] }, null];
+    for (const change of changes) {
+      const other = change === null ? null : { ...detail, ...change };
+      expect(notificationMessage(row('branch.expiring', other), NAMES, NAMES)).toEqual({
+        key,
+        params: { org: 'Acme' },
+      });
+    }
+    for (const locale of ['en', 'de'] as const) {
+      const i18n = createI18n(locale);
+      for (const reason of EXPIRING_REASONS) {
+        expect(i18n.t(`notifications.expiring.${reason}`)).not.toContain('notifications.');
+      }
+      const said = i18n.t(`${key}.reasons`, { repo: 'acme/app', rows: '3', time: '21:40', fields: 'x' });
+      expect(said).toBe(
+        locale === 'en'
+          ? 'Rows of develop of acme/app are not renewed in time: 3, the first one is too old from 21:40 on – cause: x'
+          : 'Zeilen von develop in acme/app werden nicht rechtzeitig erneuert: 3, die erste ist ab 21:40 zu alt – Ursache: x',
+      );
+    }
   });
 
   it('names the fields of a change once each, and none it cannot name', () => {

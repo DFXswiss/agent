@@ -27,6 +27,7 @@
 // | `automation.notice` | "A rule notifies you about task Y" | `{rule_id, run_id}` | `rule` |
 // | `branch.red` | "develop of o/r is red – cause: Code" (ADR-4979) | `{red, causes, repo, branch}` | `branches` |
 // | `branch.green` | "develop of o/r is green again – cause was: Code" | `{red, causes, repo, branch}` | `branches` |
+// | `branch.expiring` | "Rows of develop of o/r are not renewed in time: 3, …" (ADR-2852) | `{repo, rows, due_at, reasons}` | `branches` |
 //
 // `by` null is no person (the hub, an agent's session, a rule): the sentence names nobody. The due day is the hub's UTC
 // day (invariant 15), said as the hub sent it.
@@ -113,6 +114,42 @@ function branchMessage(row: NotificationRow, names: Names, fallback: Names): Mes
     key: `${key}.causes`,
     params: { branch, repo },
     fields: causes.map((cause) => `notifications.cause.${cause}`),
+  };
+}
+
+/** Why no renewal of a row is under way (`agent_hub.pulls.notification_kinds.REASONS`). */
+export const EXPIRING_REASONS: readonly string[] = [
+  'no_task',
+  'to_merge',
+  'tries_spent',
+  'stopped',
+  'no_device',
+  'stands_still',
+  'lists_refused',
+  'lists_not_read',
+  'run_under_way',
+  'not_started',
+];
+
+/** The sentence of `branch.expiring` (ADR-2852): repository, number of rows, when the first one is too old and why, or
+ *  the plain one with the organization when the hub sent none or a reason this client cannot name. */
+function expiringMessage(row: NotificationRow, names: Names, fallback: Names): Message {
+  const key = 'notifications.text.branch.expiring';
+  const repo = detailText(row, 'repo');
+  const rows = row.detail?.rows;
+  const until = Date.parse(detailText(row, 'due_at'));
+  const named = row.detail?.reasons;
+  const sent: readonly unknown[] = Array.isArray(named) ? named : [];
+  const reasons = sent.filter((one): one is string => typeof one === 'string' && EXPIRING_REASONS.includes(one));
+  const whole = reasons.length > 0 && reasons.length === sent.length;
+  if (repo === '' || typeof rows !== 'number' || !Number.isFinite(until) || !whole) {
+    return { key, params: { org: names.org ?? fallback.org! } };
+  }
+  return {
+    key: `${key}.reasons`,
+    params: { repo, rows: String(rows) },
+    until,
+    fields: reasons.map((one) => `notifications.expiring.${one}`),
   };
 }
 
@@ -216,6 +253,8 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   // ADR-4979 (`agent_hub.pulls.notification_kinds`): a listed branch turned red, and it is green again
   'branch.red': { preference: 'branches', feature: null, offToo: true, message: branchMessage },
   'branch.green': { preference: 'branches', feature: null, offToo: true, message: branchMessage },
+  // ADR-2852 (the same module of the hub): rows of develop are soon too old and nobody renews them
+  'branch.expiring': { preference: 'branches', feature: null, offToo: true, message: expiringMessage },
 };
 
 /** One switch of the page "Preferences": a preference key, the kinds it covers, the feature it needs beside work

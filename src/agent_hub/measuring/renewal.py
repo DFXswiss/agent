@@ -9,7 +9,7 @@
 - The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
   It has neither a night nor a person, which is how the hub knows it (`measuring_run_cause`).
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the night's run is
-  still to start within its window, for a row the coming night renews in time (`_left_to_night`), for one whose fresh
+  still to start within its window, for a row the coming night renews in time (`left_to_night`), for one whose fresh
   result stands in an open pull request of a measuring run or in one merged a moment ago (`publish.carried`), and for
   one that names an open pull request as its repair (`hub.entry_repair`).
 - A row gets `TRIES` runs per expiry at most, `RETRY` apart. The hub counts them from the runs it keeps: those of this
@@ -219,7 +219,7 @@ def urgent(now: datetime) -> tuple[str, dict[str, Any]]:
     return _URGENT, _asked(now)
 
 
-def _due(
+def due_rows(
     connection: store.Connection, repo_id: UUID, until: datetime, now: datetime, *, repaired: bool
 ) -> dict[publish.Entry, datetime]:
     """The rows in order that are too old by `until`, and when; with `repaired` also those an open pull request is named
@@ -237,7 +237,7 @@ def tried(
     return {one.row: one for one in found}
 
 
-def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) -> dict[publish.Entry, str]:
+def unplaced_rows(connection: store.Connection, run_id: UUID | None, now: datetime) -> dict[publish.Entry, str]:
     """The rows the renewal under way `run_id` cannot measure or enter, because the VM is not there for `PATIENT`, and
     why (`_UNPLACED`); none without a run and of any other one."""
     if run_id is None:
@@ -251,11 +251,11 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
     """The rows within the lead time that need a person, as the page shows them, the first that is too old first: those
     whose new result waits for its merge, with the pull request, those the hub starts no further run for, those it
     cannot start one for, because it does not hold the lists of develop (`_unread`), and those whose run waits for a
-    device (`_unplaced`)."""
+    device (`unplaced_rows`)."""
     found: list[dict[str, Any]] = []
     fresh = now - owner.MAX_AGE
     for repo in plan.repositories(connection, org_id):
-        due = _due(connection, repo.id, now + lead, now, repaired=True)
+        due = due_rows(connection, repo.id, now + lead, now, repaired=True)
         if not due:
             continue
         held = publish.carried(connection, org_id, repo.id, due, since=fresh, merged=now - TAKEN_OVER)
@@ -269,7 +269,7 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
         reason, unread = _unread(connection, org_id, repo, lead, now)
         for row in (unread & due.keys()) - held.keys() - rows.keys():
             rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
-        unplaced = _unplaced(connection, repo.running, now)
+        unplaced = unplaced_rows(connection, repo.running, now)
         # a run measures no row whose open result is new enough, so the wait of its VM says more than that result; and
         # it is a try, also of a row that was not within the lead time yet when the run began
         for row in unplaced.keys() & due.keys():
@@ -392,12 +392,12 @@ def _next_night(now: datetime) -> datetime:
     return datetime.combine(day, time(night.FROM), night.ZONE).astimezone(UTC)
 
 
-def _left_to_night(due_at: datetime, now: datetime) -> bool:
+def left_to_night(due_at: datetime, now: datetime) -> bool:
     """Whether the coming night renews the row in time, however long its run takes (`NIGHT_NEEDS`)."""
     return due_at >= _next_night(now) + NIGHT_NEEDS
 
 
-def _night_to_start(connection: store.Connection, repo_id: UUID, now: datetime) -> bool:
+def night_to_start(connection: store.Connection, repo_id: UUID, now: datetime) -> bool:
     """Whether the window of a night is open and the repository has not had its run: that one renews every row."""
     day = night.night(now)
     if day is None:
@@ -410,8 +410,8 @@ def _rows(
     connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
 ) -> set[publish.Entry]:
     """The rows a run is to renew now, none while no row is within the lead time (module docstring)."""
-    found = _due(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
-    due = {row: due_at for row, due_at in found.items() if not _left_to_night(due_at, now)}
+    found = due_rows(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
+    due = {row: due_at for row, due_at in found.items() if not left_to_night(due_at, now)}
     if all(due_at > now + lead for due_at in due.values()):
         return set()
     renewed = set(
@@ -437,7 +437,7 @@ def _unread(
     rows = _rows(connection, org_id, repo.id, lead, at)
     if rows and repo.running is not None:
         rows -= set(connection.execute(_MEASURED, (repo.running,)).fetchall())
-    return reason, rows & _due(connection, repo.id, at + lead, at, repaired=False).keys() if rows else rows
+    return reason, rows & due_rows(connection, repo.id, at + lead, at, repaired=False).keys() if rows else rows
 
 
 def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datetime) -> bool:
@@ -445,7 +445,7 @@ def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datet
     store.lock(connection, repo_id)
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     setting = settings.read(connection, org_id)
-    if repo is None or repo.running is not None or setting is None or _night_to_start(connection, repo_id, now):
+    if repo is None or repo.running is not None or setting is None or night_to_start(connection, repo_id, now):
         return False
     rows = _rows(connection, org_id, repo_id, setting.lead, now)
     if not rows:

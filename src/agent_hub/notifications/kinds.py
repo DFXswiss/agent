@@ -23,7 +23,7 @@ An entry names
   (`view.reference`); the row keeps it.
 
 A kind without a task is written by its own package and not by `work.notify`, whatever the feature says; the package
-respects the stored preference (`branch.red` and `branch.green`, ADR-4979). The name of a
+respects the stored preference (`branch.red` and `branch.green`, ADR-4979; `branch.expiring`, ADR-2852). The name of a
 kind must also pass the check `notification_kind_check` of `hub.notification` (the kinds of ADR-906 section 9 are
 admitted since migration `20261211180947_work_watchers`) and stand in `notification_kind` of
 `contracts/api/objects.json` with the form of its `ref` and `detail`.

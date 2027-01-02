@@ -135,5 +135,17 @@
   "cause.code": "Code",
   "cause.rows": "Zeile einer Liste",
   "cause.infrastructure": "Infrastruktur",
-  "cause.unclear": "Unklar"
+  "cause.unclear": "Unklar",
+  "text.branch.expiring": "Zeilen von develop in einem Repository von „{org}“ sind bald zu alt, und niemand erneuert sie – die Seite der Messläufe sagt mehr",
+  "text.branch.expiring.reasons": "Zeilen von develop in {repo} werden nicht rechtzeitig erneuert: {rows}, die erste ist ab {time} zu alt – Ursache: {fields}",
+  "expiring.no_task": "für die Messläufe ist keine Aufgabe festgelegt",
+  "expiring.to_merge": "das neue Ergebnis wartet auf den Merge seines Pull Requests",
+  "expiring.tries_spent": "die Versuche sind aufgebraucht",
+  "expiring.stopped": "der Lauf wurde gestoppt",
+  "expiring.no_device": "kein Gerät übernimmt den Lauf",
+  "expiring.stands_still": "der Lauf steht still",
+  "expiring.lists_refused": "der Hub kann eine Liste von develop nicht lesen",
+  "expiring.lists_not_read": "der Hub hat die Listen von develop noch nicht gelesen",
+  "expiring.run_under_way": "ein anderer Lauf ist unterwegs",
+  "expiring.not_started": "es konnte kein Lauf gestartet werden"
 }
