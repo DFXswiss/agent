@@ -231,7 +231,7 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   D-796-5); "Unpair" in the separated group.
 - **Changed after the measurement:** [ADR-760](adr/760-one-presentation-of-a-device.md) (#760) made this page the one
   place of a device: its card (`DeviceCard.tsx`) now also carries what only the monitoring page showed (disk, network,
-  uptime, prepared VMs, the VMs with their sessions and work VMs, the charts) and states memory against one total.
+  uptime, the VMs with their sessions and work VMs, the charts) and states memory against one total.
   The
   package measures again first; the target stays, with that content behind the device's disclosure.
 

@@ -122,7 +122,7 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Component: Runner (host daemon)
   - Repo / path: `agent`: `src/agent_runner/`
   - Runs on: runner device (macOS)
-  - Responsibility: Device enrollment and identity, scope keys, outbox/inbox sync with resume, VM lifecycle (golden image, pool, clone, stop, delete), session start/stop, prompt delivery, operation validation and execution (GitHub, subagents, task title), credential handling, model-gateway credential provisioning, metrics.
+  - Responsibility: Device enrollment and identity, scope keys, outbox/inbox sync with resume, VM lifecycle (golden image, clone on demand, stop, delete), session start/stop, prompt delivery, operation validation and execution (GitHub, subagents, task title), credential handling, model-gateway credential provisioning, metrics.
 - ID: GST
   - Component: Guest agent
   - Repo / path: `agent`: `src/agent_guest/` (stdlib only; the boot key's module is the stated exception, section 4)
@@ -328,7 +328,7 @@ tests/platform/                pytest suite for agent_hub (separate from legacy 
 ```
 src/agent_runner/              host daemon and CLI `agent-runner`
   config.py identity.py keys.py store/ (PostgreSQL) sync/ (outbox, inbox, ws) crypto/ (mirror of web core)
-  vm/ (lima, golden, pool) guestlink/ (control client) sessions/ operations/ github/ credentials/
+  vm/ (lima, golden, lifecycle) guestlink/ (control client) sessions/ operations/ github/ credentials/
   model/ (credential selection, quota polling) login/ (setup-token relay, mailbox automation)
   metrics/ service/ (launchd) cli.py
 src/agent_guest/               in-VM agent, stdlib only (bootkey.py: pinned cryptography, section 4)

@@ -615,7 +615,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-13.md #17
   - Handling: as built
 - §: §1.3 (configuration)
-  - As built: A 24th setting `VM_PREFIX` (empty or `[a-z][a-z0-9-]{0,31}`, prefix of Lima instance names); any other unknown `AGENT_RUNNER_*` is `config_invalid`; numeric ranges CPUs 1–256, memory 1024–4194304 MiB, disk 5–65536 GiB, pool 0–64, idle 60–604800 s; `HUB_URL` and `PLATFORM_ROOT_KEY` are required for `run` and `service install` only (agent: `src/agent_runner/config.py:31,57,65,83`).
+  - As built: A 24th setting `VM_PREFIX` (empty or `[a-z][a-z0-9-]{0,31}`, prefix of Lima instance names); any other unknown `AGENT_RUNNER_*` is `config_invalid`; numeric ranges CPUs 1–256, memory 1024–4194304 MiB, disk 5–65536 GiB, idle 60–604800 s; `HUB_URL` and `PLATFORM_ROOT_KEY` are required for `run` and `service install` only (agent: `src/agent_runner/config.py:31,57,65,83`).
   - Source: agent: decisions/RUN-01.md #3; agent: decisions/RUN-01.md #4; agent: decisions/RUN-01.md #5; agent: decisions/RUN-01.md #10
   - Handling: as built
 - §: §2 (outbox; also 03 §1)

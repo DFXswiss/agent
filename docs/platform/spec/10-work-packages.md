@@ -3,6 +3,7 @@
 > As built: the register [`spec-deviations.md`](../spec-deviations.md) has no entries for this document (DOC-01).
 
 Status: binding plan of work (2026-11-21).
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): the warm VM pool and the command `pool` of package VM-02 are removed, and every VM is created on demand.
 Splits `09-milestones.md` into work packages (WP) that the dispatcher
 (`tools/dispatch.py`, board `board/`) hands to parallel agents.
 Every agent sees only `board/PREAMBLE.md` and its package

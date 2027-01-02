@@ -3,6 +3,7 @@
 > As built: the register [`spec-deviations.md`](../spec-deviations.md) has no entries for this document (DOC-01).
 
 Status: binding order of work.
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): the warm VM pool that M0 measured and M1 planned with is removed, and every VM is created on demand.
 Work packages (WP) are the unit a planner assigns to one agent; each WP lands as
 one or more draft PRs against the integration branch `ad5f2026-agent-platform` of its repository (ADR-001).
 Every WP ships its own tests at 100 % line and branch coverage of the code it adds (`07-testing.md`) and its

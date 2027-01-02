@@ -444,7 +444,7 @@ filled from the operators' private notes.
      --profile platform --user <runner account>` ([runner-installation.md §3](runbooks/runner-installation.md#3-install));
   5. operator compares the `device_id` and runs `agent-hub platform certify-pending --device <id>`.
 - **Check:** `agent-runner doctor` all `ok` (`os`, `lima`, `vz`, `postgresql`, `golden`, `landlock`, `login_cli`,
-  `hub`, `clock`, `textfile`, `test_mode`, `sync`); the `hub` line reads `active`; `agent-runner status` shows the hub connection and a filled pool.
+  `hub`, `clock`, `textfile`, `test_mode`, `sync`); the `hub` line reads `active`; `agent-runner status` shows the hub connection.
 - **Rollback:** `agent-hub platform decertify --device <id>`, then `agent-runner uninstall` on the device (removes the
   service, its VMs, the store and the identity).
   The legacy runner on that device is not affected.

@@ -14,7 +14,7 @@ What the guard does not cover (a function inside a module, a path the scan does 
 
 - `execution:CI`: running a CI check in a VM the hub ordered.
 - `execution:session`: running the session of a task: its agent program, operations, prompts, subagents, checkpoints and model use.
-- `execution:VM`: running Ubuntu VMs: work VMs, guests, the pool, the Mac.
+- `execution:VM`: running Ubuntu VMs: work VMs, guests, the Mac.
 - `execution:support`: what the three strictly need: pairing, heartbeat, capacity, transport, the local store and its sync, retention of the device's own files, metrics, the self-check, receiving the device's own jobs and reporting their results.
 - `credential`: a credential function of [ADR-538](adr/538-a-runner-is-only-hardware.md) (logins, quota and subscription measuring, the model relay, DFX keys); it moves to the central executor with ADR-538, not with ADR-1316.
 - coordination: everything else; the entry names the work package (P1 to P12) that moves it to the hub.
