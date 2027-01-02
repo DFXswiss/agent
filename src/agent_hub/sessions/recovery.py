@@ -38,7 +38,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
   for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
   attempt - a session without an instruction would only wait; the next follow-up starts a session that restores the
-  context, as before.
+  context, as before. The one instruction that is no prompt is the hub's order to repair an entry of a list (ADR-5456):
+  while it is unanswered (`prompts.order_unanswered`), an attempt follows and gets it again.
 - **A chain of attempts.** When the failed session itself continued an earlier one (`failover_of` set: an earlier
   attempt, or the successor after a device failure) and delivered nothing before it failed, the instruction to repeat
   can still be accepted by that earlier session on the device: the runner hands an accepted row only to the session
@@ -81,6 +82,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -147,7 +149,8 @@ class Plan:
     again: tuple[prompts.Prompt, ...]
     """The interrupted instruction delivered once more (at most one)."""
     pending: tuple[prompts.Prompt, ...]
-    """The undelivered prompts; with `again` never both empty."""
+    """The undelivered prompts; with `again` both empty only for a session that never got a VM and for one that was to
+    work on the hub's order to repair an entry of a list (`prompts.order_unanswered`)."""
     carried: failover.Marks = (None, None)
     """`(failover_of, restore_object)` of the failed session when it continued an earlier one and delivered nothing
     (module docstring, "A chain of attempts"); taken over when `again` is empty."""
@@ -542,8 +545,11 @@ def planned(
         or _repeats_cut(connection, session_id, routed)
         or repeats_open(connection, session_id, was, routed, cause)
     )
-    again = routed.delivered[-1:] if cut and not interrupted else ()
-    if not again and not routed.pending and not placing:
+    broken_off = cut and not interrupted
+    again = routed.delivered[-1:] if broken_off else ()
+    # the order to repair an entry of a list is a notice and no prompt (ADR-5456): the attempt gets it again
+    ordered = partial(prompts.order_unanswered, connection, session_id, broken_off=broken_off)
+    if not (again or routed.pending or placing or ordered()):
         return None
     attempt = attempt_number(connection, task.id)
     held = placing and attempt > MAX_ATTEMPTS

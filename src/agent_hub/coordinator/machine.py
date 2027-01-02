@@ -143,9 +143,19 @@ runs (`_none_runs`). A Review 1 left over after its result holds nothing of Revi
 that job within the driver's interval, instead of the next job the facts would give.
 While the hub leads (ADR-4700 point 10) the same holds for a job whose session another main session took the place of
 (`Facts.lost`): that one is not gone, but it never got the job. It has `REVIEW_IDLE` of its first turn to go on with
-the work it took over (`Facts.lost_at`), in which nothing else orders the job again either; work of the task that cannot
-be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red, and not once
-their retry has shown, also when that result comes before a session got it (`_rerun_over`, `_renewed`).
+the work it took over (`Facts.lost_at`), and before that turn all the time of its start (`Facts.starting`), within the
+longest wait of the step. Until then the job is left to it (`_left`): nothing orders it again, however often it was
+offered, and no other job takes its place that would not take it from a session at work: neither the job for the other
+cause of a red head (`_red`) nor `fix_checks` in place of a `rerun` (`_rerun_left`). What the job does not name yet,
+such as a conflict or a row refused since, is ordered at once, as beside a session at work. Work of the task that
+cannot be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red at the
+attempt it names: GitHub starts the newest attempt once more, so an offer without that proof could start a third one.
+It ends once their retry has shown or the head can have none any more, as another check is red beside them, also before
+a session got it or confirmed it (`_rerun_over`, `_renewed`). While nobody knows the red attempts it waits for them, at
+most `CHECKS_WAIT` after its delivery, and no review and no other job takes its place (`_rerun_left`, `_rerun_held`).
+Only what brings a new head anyway goes first: a conflict, a review with defects, migrations that no longer fit. Checks
+nothing makes green by itself (`_stuck`) end that wait too. A lost job `rerun` that such checks moved on to another
+step is offered from there once the same attempt is red again, before `fix_checks` takes its place (`_rerun_again`).
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
@@ -314,7 +324,8 @@ every decision is the one above):
   well: the red check of the pull request that repairs the base may be its own.
 - The wait for the checks has one deadline per head: `CHECKS_WAIT` counts from the first time the head waited for them
   (`State.checks_since`), not anew with every return to the step; a wait for a red base in between is none for the
-  checks, so it moves that deadline by its time (`_base_over`). Where nothing makes them green by itself (`_stuck`:
+  checks, so it moves that deadline by its time (`_base_over`). The wait of a lost job `rerun` for them is one, from
+  the delivery of that job (`_rerun_held`). Where nothing makes them green by itself (`_stuck`:
   `checks_held`, or light checks without a run) the job `ask` comes after `LIGHT_WAIT` (`State.stuck_since`), counted
   for missing light checks from the hub's newest start of them (`Facts.light_tried`), and at once when the planner's
   recovery was lost as well (`Facts.light_lost`). Once a check runs, that job is over (`_cause_over`).
@@ -821,6 +832,9 @@ class Facts:
     """The switch `coordinator_base_merge` is on and the facts of the conflicting head are not built yet (ADR-1469)."""
     rerun: Runs = ()
     """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
+    rerun_unread: bool = False
+    """`rerun` is empty because a read failed (`store.rerun_unread`): nobody knows which attempts are red. False for a
+    red head says that an empty `rerun` is read: none of its runs is re-run any more."""
     hub_reruns: bool = False
     """The hub's writer re-runs the red light checks of the pull request itself (`agent_hub.prflow.live.reruns`; never
     a fork's): the machine orders no job `rerun`, so a head gets one re-run on one path."""
@@ -939,8 +953,11 @@ class Facts:
     while the hub leads: the job is offered again, whatever else the task works on (`_interrupted`)."""
     lost_at: datetime | None = None
     """From when that job counts as `lost` while nothing changes (`store.Work.lost_at`), read as it: until then the
-    session of today may go on with it, so nothing else orders it again (`_run_ended`, `_idle`). None for a job no other
-    session took over, and while something that may answer it runs."""
+    session of today may go on with it, so nothing else orders it again (`_left`). None for a job no other session took
+    over, while that one has not begun (`starting`), and while something that may answer it runs."""
+    starting: bool = False
+    """Another main session took the place of the one that got that job and has not begun its first turn
+    (`store.Work.starting`), read as `lost`: it may take the job over, so the job is left to it (`_left`)."""
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
     `test.run` of the review, for example - although no session runs, so a review run is not judged
@@ -1436,8 +1453,8 @@ class State:
     step or head clears it."""
     limited: tuple[int, ...] = ()
     """The runs of the head that something outside the change ended (`Facts.timed_out`) whose second start the machine
-    waits for, or waited for: a later red head of other runs is a red head, unless those had no second start yet
-    (`_second_start`)."""
+    waits for, or waited for: a later red head of some of them is the same wait, and one of other runs is a red head,
+    unless those had no second start yet (`_second_start`)."""
     limited_since: datetime | None = None
     """When that wait began."""
     silent_since: datetime | None = None
@@ -1497,7 +1514,8 @@ class State:
     """Since when the head waits for its checks while the hub leads, whatever steps came between: `CHECKS_WAIT` counts
     once per head from here (`_checks_end`). The end of its light checks (`_unstuck`) and the job `ask` of that wait
     clear it, and so does a new head; a fork's run starts it anew (`_checking`), and a wait for a red base in between
-    moves it (`_base_over`)."""
+    moves it (`_base_over`). A lost job `rerun` that waits for them begins it with its delivery
+    where it is unset (`_rerun_held`)."""
     stuck_since: datetime | None = None
     """Since when nothing makes those checks green by itself: they are held (`CHECKS_HELD`), or no run of the light
     checks exists (`_stuck`). It bounds the wait by `LIGHT_WAIT` and stays with the job `ask` it led to, whose cause is
@@ -2037,9 +2055,10 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
     if _merges_again(facts, state, order, now):
         done = _step(_withdrawn(state), DONE, now)
         return replace(done, hub_since=order.hub_since, stale_spans=state.stale_spans)
-    if order.reoffered and _rerun_over(facts, order):
-        # a session had the job before and its retry has shown: that counts as the delivery, as in `_unconfirmed`. The
-        # job is not withdrawn, which would forget the head's one retry (`State.reran`)
+    if _rerun_over(facts, order):
+        # its retry has shown, so a session had the job, also on its first offer (a confirmation can be lost), or nobody
+        # needs it any more, as its runs passed or another check is red beside them: that counts as the delivery, as in
+        # `_unconfirmed`. The job is not withdrawn, which would forget the head's one retry (`State.reran`)
         return replace(state, order=replace(order, delivered_at=order.at))
     return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
 
@@ -2464,16 +2483,25 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     not count, and work the hub can tie to none (`Facts.untied`) holds the job no longer than the bound, which is at
     least `REVIEW_IDLE` and which no change of a subagent the hub ties to none starts again (`Facts.rested_since`,
     ADR-4700). Nobody works on a job lost with its session (`Facts.lost`), whatever else counts as work; until it counts
-    as lost (`Facts.lost_at`) the session of today may go on with it, and then `_interrupted` offers it again."""
+    as lost it is left to the session of today (`_left`), also one that only this bound orders again: an `ask` job, or
+    one `_interrupted` offered often enough."""
     working = facts.operating or facts.helping or facts.helper_busy_since is not None
     if facts.checking or (((working and not facts.untied) or facts.may_work) and not facts.lost):
         return False
-    if facts.lost_at is not None and not facts.lost and order.kind in REOFFER_KINDS and order.reoffered < REOFFERS:
+    if _left(facts):
         return False
     if not facts.turn_ended or not facts.helpers_read:
         return False
     ends = (facts.rested_since, facts.operated_at, facts.checked_at)
     return now > again_at(_began(state), order.rested, ends)
+
+
+def _left(facts: Facts) -> bool:
+    """The delivered job went to a main session another one took the place of, and it is left to that one (module
+    docstring, "An interrupted job"): it has not begun (`Facts.starting`), or its first `REVIEW_IDLE` is not over
+    (`Facts.lost_at`). A second job beside one it goes on with is worse than a late one, so nothing orders the job again
+    meanwhile; the longest wait of the step still ends it."""
+    return facts.starting or (facts.lost_at is not None and not facts.lost)
 
 
 def asks_on(stored: dict[str, Any]) -> bool:
@@ -2626,6 +2654,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     (`Facts.checking`), at the latest `CHECKS_WAIT` after its delivery: that run may be the result of its new head, or
     for a `rerun` job the run it started again. The result of a review is no check, and where no session is left nobody
     else reads one. A `rerun` job whose retry has shown is not offered again (`_rerun_over`): the head's steps go on.
+    Nor is one of whose runs none is proven red at its attempt: it waits (`_rerun_held`).
     Its step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again:
     they were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41
     minutes and the next session got `fix_checks` instead of the interrupted job."""
@@ -2635,7 +2664,8 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
     merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
-    if merges or _answered(facts, order) or _rows_over(facts, state) or _rerun_over(facts, order):
+    unproven = order.kind == RERUN and not _still_red(facts, order)  # its retry has shown, or nobody knows
+    if merges or unproven or _answered(facts, order) or _rows_over(facts, state):
         return state
     checked = order.kind not in (REVIEW_1, REVIEW_2)
     if facts.checking and not facts.gone and checked and now - _began(state) <= CHECKS_WAIT:
@@ -2672,6 +2702,24 @@ def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
         able_seen=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
+
+
+def handed_over(state: State, now: datetime, *, same: bool = False) -> State:
+    """The state of a pull request another task drives from now on (`store._taken_from`, `store._closed`). What the
+    machine knows of the head stays - its rounds, judgements and writes, and a delivered review, re-run or closing job,
+    whose result comes to the head whoever got it -, so no review of the head is ordered twice. A job no session got yet
+    is withdrawn, and a fix, conflict or ask job of the task before ends: its session no longer writes the head, so the
+    facts of the head give the new task its own job. With `same` the hub leads the pull request again for the task it
+    led it for before (`store.resumed`): every delivered job stays, since its session may still work on it, and so does
+    what the head remembers of its conflict; only a job no session got yet is withdrawn."""
+    state = replace(state, taken=state.taken if same else None, late_since=None, late=None)
+    order = state.order
+    if order is None or (order.delivered_at is not None and (same or order.kind not in REST_KINDS)):
+        return state
+    given = same and state.conflict_given and order.kind != CONFLICT
+    if order.delivered_at is None:
+        state = _withdrawn(state)
+    return _anew(replace(state, conflict_given=given), now)
 
 
 def outdated(order: Order) -> bool:
@@ -2715,9 +2763,72 @@ def _answered(facts: Facts, order: Order) -> bool:
 def _rerun_over(facts: Facts, order: Order) -> bool:
     """The job `rerun` has nothing left to ask for: the hub knows the checks of the head, and none of the runs the job
     names is red at the attempt it names any more - its newest run passed, or a later attempt failed, whose fix is the
-    head's next step (`_red`). Not while a check is pending or the facts are stale: then nobody knows the result."""
-    known = facts.ci in ("success", "failure", ROWS_OPEN)
-    return order.kind == RERUN and known and not set(order.runs) & set(facts.rerun)
+    head's next step (`_red`) - or the head is red and no run of it is re-run any more, as another check is red beside
+    them (`checks.triage`): its fix is due whichever attempt is red. Not while a check is pending, the facts are stale
+    or the triage did not read (`Facts.rerun_unread`): then nobody knows the result. Where the triage names any run it
+    names every red one, so a run missing there is red no more."""
+    return order.kind == RERUN and _checks_known(facts) and not _still_red(facts, order)
+
+
+def _checks_known(facts: Facts) -> bool:
+    """The hub knows the result of the head's checks and, where they are red, which attempts are (`_rerun_over`)."""
+    return facts.ci in ("success", ROWS_OPEN) or (facts.ci == "failure" and not facts.rerun_unread)
+
+
+def _still_red(facts: Facts, order: Order) -> bool:
+    """A run the job `rerun` names is proven red at the attempt it names, so its one retry is still to come."""
+    return bool(set(order.runs) & set(facts.rerun))
+
+
+def _rerun_left(facts: Facts, state: State, now: datetime) -> datetime | None:
+    """Until when the delivered job `rerun` of the head is left to the session of today (`_left`), or its next offer
+    (`_interrupted`, `_rerun_again`) waits for a check run that goes on or, in its own step, for the proof that its runs
+    are still red: `fix_checks` in its place would end the retry for good. None once the retry has shown
+    (`_rerun_over`), for every other job, and `CHECKS_WAIT` after the delivery."""
+    order = state.order
+    if order is None or order.kind != RERUN or _rerun_over(facts, order):
+        return None
+    latest = _rerun_began(facts, state) + CHECKS_WAIT
+    own, red = state.step == RERUN, _still_red(facts, order)
+    waits = facts.lost and facts.checking and (own or red)
+    unproven = (facts.lost or facts.gone) and own and not red
+    held = (waits or unproven) and order.reoffered < REOFFERS
+    if now > latest or not (held or _left(facts)):
+        return None
+    return latest if held or facts.lost_at is None else min(facts.lost_at, latest)
+
+
+def _rerun_held(facts: Facts, state: State, reviews: Mapping[int, Review | None], now: datetime) -> State | None:
+    """The wait of a lost job `rerun`, or of one left to the session of today (`_rerun_left`), while nobody knows the
+    checks of the head (`_checks_known`): in its own step, since a review or the step `checks` in its place would end
+    the retry for good. None where a review found defects, whose fix is a new head whatever the retry says - a conflict
+    (`_head`) and migrations that no longer fit (`_judged`) come before this wait for the same reason -, and where
+    nothing makes the checks green by itself (`_stuck`), which keeps its shorter wait. While the hub leads it counts as
+    the head's wait for its checks from the delivery of the job (`State.checks_since`), so `CHECKS_WAIT` does not start
+    anew after it. A red head whose attempts are read waits in `_red`."""
+    if state.step != RERUN or _checks_known(facts) or _stuck(facts):
+        return None
+    until = _rerun_left(facts, state, now)
+    defects = any(review is not None and review.result == DEFECTS for review in reviews.values())
+    if until is None or defects:
+        return None
+    if facts.leads:
+        state = replace(state, checks_since=state.checks_since or _rerun_began(facts, state))
+    return _waiting(state, (RERUN_PENDING, None, ()), until)
+
+
+def _rerun_again(facts: Facts, state: State, now: datetime) -> Order | None:
+    """The job `rerun` lost with its session (`Facts.gone`, `Facts.lost`) that a red head offers again in place of
+    `fix_checks` (`_red`): held checks (`_stuck`) or a review moved the head on to another step, where `_interrupted` no
+    longer offers it, and a run of it is proven red at the attempt it names, so that retry never ran. As there, it waits
+    for a check run that goes on while another session is there, and comes at most `REOFFERS` times."""
+    order = state.order
+    if order is None or order.kind != RERUN or order.delivered_at is None or order.reoffered >= REOFFERS:
+        return None
+    if not (facts.gone or facts.lost) or not _still_red(facts, order):
+        return None
+    waits = facts.checking and not facts.gone and now - order.delivered_at <= CHECKS_WAIT
+    return None if waits else replace(order, reoffered=order.reoffered + 1)
 
 
 def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -2739,15 +2850,19 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
 
 
 def _judged(facts: Facts, state: State, reviews: dict[int, Review | None], now: datetime, make_id: MakeId) -> State:
-    """The steps of the head by the reviews it counts (`_reviews_of`): its migrations first (`_unfit`), then its
-    checks, then its reviews. The job for the migrations takes the place of the review it names, so before Review 1 the
-    pause of a pull request with many rounds holds it as well (`_paused`)."""
+    """The steps of the head by the reviews it counts (`_reviews_of`): its migrations first (`_unfit`), then the wait
+    of a lost job `rerun` (`_rerun_held`), then its checks, then its reviews. The job for the migrations takes the
+    place of the review it names, so before Review 1 the pause of a pull request with many rounds holds it as well
+    (`_paused`)."""
     unfit = _unfit(facts, state, reviews, now)
     if unfit is not None:
         paused = _paused(facts, state, unfit, now)
         if paused is not None:
             return _waiting(state, (ROUNDS_PAUSE, None, ()), paused)
         return _ask(state, now, make_id, MIGRATIONS, run=unfit)
+    held = _rerun_held(facts, state, reviews, now)
+    if held is not None:
+        return held
     review1, review2 = reviews[1], reviews[2]
     # a check that is red on the base as well orders nothing, so Review 1 and the fix of its findings go on
     first = (review1 is None or review1.result != NO_DEFECT) and facts.ci == "failure"
@@ -3106,8 +3221,8 @@ def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals:
     too: the machine decides only then (`decide`). An operation of the task that has not ended keeps the run open
     (`Facts.operating`): the platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait. The run
     of a job lost with its session has ended (`Facts.lost`), also once `_interrupted` offered it often enough, but not
-    before it counts as lost (`Facts.lost_at`): until then the session of today may start that review."""
-    if facts.lost or facts.lost_at is not None:
+    before it counts as lost: until then the session of today may start that review (`_left`)."""
+    if facts.lost or _left(facts):
         return facts.lost
     return not _run_open(facts, run) and now > review_again_at(began, facts.helper_quiet_since, refusals)
 
@@ -3127,14 +3242,14 @@ def _none_runs(facts: Facts, run: int) -> bool:
 
 def _run_until(facts: Facts, run: int, began: datetime, refusals: int) -> datetime:
     """Until when `_review` waits for run `run` of a job delivered at `began` while the facts stay as they are: no
-    longer than its begin where the job is lost with its session, and until it counts as lost before that
-    (`_run_ended`)."""
+    longer than its begin where the job is lost with its session, and until it counts as lost before that, which has
+    no time yet while the session of today still starts (`_run_ended`)."""
     if facts.lost:
         return began
     latest = _run_from(facts, run, began) + REVIEW_WAIT
     if facts.lost_at is not None:
         return min(facts.lost_at, latest)
-    if _run_open(facts, run):
+    if facts.starting or _run_open(facts, run):
         return latest
     return review_again_at(began, facts.helper_quiet_since, refusals)
 
@@ -3506,7 +3621,8 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     job `fix_checks` of the head stays its job meanwhile, so the same red check gives no second one; after that
     limit its own wait goes on (`_unpushed`). While the hub leads, that wait would offer the job for the rows again at a
     head whose light checks are not green (`_rows_over`), so the head waits for its checks instead, and
-    the limit counts once per head (`_checks_end`): a head that comes back to this step after it asks at once."""
+    the limit counts once per head (`_checks_end`): a head that comes back to this step after it asks at once. A lost
+    job `rerun` waits for the checks in its own step before this one (`_rerun_held`)."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
@@ -3655,14 +3771,15 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
 
 def _second_start(facts: Facts, state: State, now: datetime) -> datetime | None:
     """Since when the machine waits for the hub's second start of the lost light runs of the head (`Facts.timed_out`);
-    None where none follows. The wait begins once for the first ones, and anew for check runs lost since while no lost
-    workflow was started once more yet (`Facts.first_loss`). That ends: each check run begins it at most once, and a
-    workflow that was started again never counts as such a loss."""
+    None where none follows. The wait begins once for the first ones, stays the same while only some of them are still
+    red, and begins anew for check runs lost since while no lost workflow was started once more yet
+    (`Facts.first_loss`). That ends: each check run begins it at most once, and a workflow that was started again never
+    counts as such a loss."""
     if not facts.timed_out:
         return None
     if facts.first_loss and not set(facts.timed_out) <= set(state.limited):
         return now
-    return (state.limited_since or now) if state.limited in ((), facts.timed_out) else None
+    return (state.limited_since or now) if set(facts.timed_out) <= set(state.limited or facts.timed_out) else None
 
 
 def _red(
@@ -3677,7 +3794,8 @@ def _red(
     left: tuple[int, datetime | None] | None = None,
 ) -> State:
     """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
-    `rerun` where the hub may re-run the red runs (ADR-1467); `review`: Review 1 of the head may still run (ADR-1478),
+    `rerun` where the hub may re-run the red runs (ADR-1467), which is offered again first where it was lost with its
+    session and never ran (`_rerun_again`); `review`: Review 1 of the head may still run (ADR-1478),
     so the fix job names run 1 and tells the session to end its review subagent; `comment_id`: Review 1 of the head
     found defects, whose review comment the same fix job names (ADR-1478); `findings`: the same while the record decides
     (`Order.findings`), whose review row names no comment; `left`: the review run whose subagent may
@@ -3689,24 +3807,26 @@ def _red(
     and so does a database change notice that fails only after it (`Facts.notice`). The rows of the heavy runs are
     another cause than a failed light check, so each of the two gives its job also after one for the other: at once when
     the other cause ended without a new head and nobody works on the pull request any more (`_worked`; work the hub ties
-    to no pull request, `Facts.untied`, holds it no more than it holds `_idle`), at the latest `CHECKS_WAIT` after the
-    job before. "Once" is one job per cause: the same job offered again is a new
-    delivery of it with a new ID and no further round (`_offered`), and the job for the rows counts one round per head,
-    also when it returns after a longer wait for the checks or after a job for a light check (`State.rows_got`)."""
+    to no pull request, `Facts.untied`, holds it no more than it holds `_idle`; a job left to the session of today,
+    `_left`, counts as worked on, and one that counts as lost, `Facts.lost`, does not), at the latest `CHECKS_WAIT`
+    after the job before. "Once" is one job per cause: the same job offered again is a new delivery of it with a new ID
+    and no further round (`_offered`), and the job for the rows counts one round per head, also when it returns after a
+    longer wait for the checks or after a job for a light check (`State.rows_got`)."""
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if why is None and _on_red_base(facts, state, now):
         return _based(state, now, left)
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
         told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
-        works = _worked(facts) and not facts.untied and now - _began(state) <= CHECKS_WAIT
-        if told and (works or why == before.reason):
+        works = _left(facts) or (_worked(facts) and not (facts.untied or facts.lost))
+        if told and ((works and now - _began(state) <= CHECKS_WAIT) or why == before.reason):
             return _unpushed(facts, state, now, make_id)
     limited_since = None if review else _second_start(facts, state, now)
     if limited_since is not None and now - limited_since <= RERUN_WAIT:
         # the hub starts a light run that nothing in the change ended once more, after a clean Review 1 of the head
-        # (`agent_hub.prflow.plan`)
-        waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
+        # (`agent_hub.prflow.plan`); one of them that passed meanwhile leaves the wait for the others as it is
+        same = set(facts.timed_out) <= set(state.limited)
+        waits = replace(state, limited=state.limited if same else facts.timed_out, limited_since=limited_since)
         return _waiting(waits, (RERUN_PENDING, None, ()))
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
@@ -3716,13 +3836,16 @@ def _red(
     retry = not (state.limited or light.manual_retry(facts.repo) or light.platform_runs(facts.repo))
     if retry:
         state = _hub_retries(facts, state, now)
-    if facts.rerun and not state.reran and retry:
-        # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
-        rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
-        return replace(rerun, reran=facts.rerun, running=running, running_since=since)
-    if set(facts.rerun) & set(_awaited(state)) and now - _rerun_began(facts, state) <= RERUN_WAIT:
-        # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones
-        until = None if state.rerun_since is None else _rerun_began(facts, state) + RERUN_WAIT  # the hub's own claim
+        rerun = _retried(facts, state, now, make_id, left)
+        if rerun is not None:
+            return rerun
+    until = _rerun_left(facts, state, now)
+    open_ = bool(set(facts.rerun) & set(_awaited(state))) and now - _rerun_began(facts, state) <= RERUN_WAIT
+    if open_ or until is not None:
+        # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones,
+        # or the next session may still go on with the job
+        if state.rerun_since is not None:
+            until = _rerun_began(facts, state) + RERUN_WAIT  # the hub's own claim
         return _waiting(state, (RERUN_PENDING, None, ()), until)
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
@@ -3731,6 +3854,24 @@ def _red(
     again = why == ROWS_OPEN and _had_rows(state)  # the head's one job for its rows returns, in its round
     fixed = _round(state, FIX_CHECKS, now, make_id, counted=again, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
+
+
+def _retried(
+    facts: Facts, state: State, now: datetime, make_id: MakeId, left: tuple[int, datetime | None] | None
+) -> State | None:
+    """The red head with its job `rerun` (`_red`, whose `left` this is): the red runs are re-run once before the model
+    looks at them (ADR-1467), without a round, since nothing is fixed, or that job again where it was lost with its
+    session and never ran (`_rerun_again`). None where no retry is to be ordered."""
+    running, since = (None, None) if left is None else left
+    if facts.rerun and not state.reran:
+        kept = {} if running is None else {"tries": state.tries}
+        rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
+        return replace(rerun, reran=facts.rerun, running=running, running_since=since)
+    lost = _rerun_again(facts, state, now)
+    if lost is None:
+        return None
+    back = replace(_step(state, RERUN, now), tries=state.tries, running=running, running_since=since)
+    return _offered(facts, back, replace(lost, run=running), now, make_id)
 
 
 def _on_red_base(facts: Facts, state: State, now: datetime) -> bool:

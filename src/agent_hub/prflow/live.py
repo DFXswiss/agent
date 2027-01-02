@@ -581,8 +581,10 @@ ADR-2842): it passes by itself, so the write is never refused for good."""
 PLATFORM_CI = "platform_ci"
 """The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
 (`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
-PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
-"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"})
+"""The writes that start a workflow again (`GitHubWriter.write`), and the approval of a fork's held runs, which releases
+runs no runner takes there; the planner plans none of them for such a repository, and an approval planned before it
+stopped to (#5132) is refused here before any request (Review 2 of #5132). A cancellation starts none."""
 
 
 def _answered_head(answer: object) -> str | None:
@@ -664,7 +666,7 @@ class GitHubWriter:
         manual = light.manual_retry(write.repo) and not own
         if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
-        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        # nor for a repository whose light checks the platform runs itself: no GitHub run of it is started or approved
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
             raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)
@@ -870,27 +872,32 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
     return _files(path for key in ("ran", "running") for path in still_open.get(key) or ())
 
 
-def _kept_going(kept: Sequence[Any] | None) -> tuple[str, ...]:
+def _kept_going(kept: Sequence[Any] | None, *, further: bool = False) -> tuple[str, ...]:
     """The files of the workflows that passed on the head or still run on it, by the kept facts of exactly it
     (`DETAILS`): the second start after a time limit repeats only a run that ended (`CONTRIBUTING.md`). One that runs
-    and is lost later gets a start of its own (`plan._restarted`). None by facts built before they named them: then it
-    sends every one, as it did."""
+    and is lost later gets a start of its own (`plan._restarted`): that `further` one leaves out each workflow that ran
+    more than once as well, which had its second run (`check_details.RETRIED`). None by facts built before they named
+    them: then it sends every one, as it did."""
     details = None if kept is None else kept[0]
     if not isinstance(details, Mapping):
         return ()
-    return _files(path for key in (check_details.PASSED, check_details.RUNNING) for path in details.get(key) or ())
+    keys = (check_details.PASSED, check_details.RUNNING, *((check_details.RETRIED,) if further else ()))
+    return _files(path for key in keys for path in details.get(key) or ())
 
 
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
     """A marked start without the workflows that ran already (`_ran`), and the second start after a time limit without
-    those that passed or still run (`_kept_going`). `judged` are the kept facts from before the check that allowed it
+    those that passed or still run, the further one of a head (`plan.PROVEN`) also without those that had their second
+    run (`_kept_going`). `judged` are the kept facts from before the check that allowed it
     (`_kept_runs`). `DEFERRED` when they changed since, for the second start as well: a build may have found the run of
     the workflow the check saw missing, or one that began after the time limit, and the start would send that workflow
     again. The next pass judges and chooses anew."""
     kept = _kept_runs(connection, row)
     if kept != judged:
         return DEFERRED
-    return replace(write, begun=(_kept_going if restarts(write.kind, write.detail) else _ran)(kept))
+    if not restarts(write.kind, write.detail):
+        return replace(write, begun=_ran(kept))
+    return replace(write, begun=_kept_going(kept, further=PROVEN in write.detail))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:

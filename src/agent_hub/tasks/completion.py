@@ -9,13 +9,14 @@ were long done (their pull request merged or closed) and stayed open until a per
 `open` again (a closed pull request reopened). Repository and number stay on the device; the hub stores only the
 outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An item whose session is unknown, did not
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
-another session's, answers `found: false` and changes nothing. A device named in a valid central certificate (rule
-E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran on a platform
-device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked as for the
-own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing; a change is
-audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of the
-task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
+another session's, answers `found: false` and changes nothing; so does one whose link became another session's while the
+report waited for its locks (`_displaced`, contracts/changes/PR-LINK-CREATOR.md). A device named in a valid central
+certificate (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran
+on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked
+as for the own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing;
+a change is audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and
+that this request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of
+the task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
 **Outcomes the watch settles** (`watched_outcomes`, `settle_watched`; ADR-608, amendment of 2026-12-12, point 6): a
@@ -158,6 +159,7 @@ from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
+from agent_hub.contexts import same
 from agent_hub.contexts.store import mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
@@ -341,15 +343,17 @@ _STORE_ALL = (
     "WITH locked AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
     " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
-    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l)'
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR NO KEY UPDATE OF l)'
     " UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
     " AS k(wg_id, epoch, tag, outcome, at, seen), locked WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch"
     " AND l.tag = k.tag AND locked.wg_id = l.wg_id AND locked.epoch = l.epoch AND locked.tag = l.tag"
 )
-"""The outcomes of a page in one statement; its links are locked first in key order (`locked`), the order the writers
-of the links of one pull request lock in (`agent_hub.contexts.same`, contracts/changes/PR-LINK-SAME.md), so the update
-never holds a higher key of a pull request while such a writer holds a lower one."""
+"""The outcomes of a page in one statement. The report holds the rows of its links since before the audit lock
+(`agent_hub.contexts.same.hold_rows`), so this waits for nobody; `locked` takes them in the same key order with the same
+strength. `FOR NO KEY UPDATE`, the lock the update itself takes: the report holds the audit lock by now, and `POST
+/v1/device/pr-watch` waits for that lock while it holds the links `FOR KEY SHARE` (`agent_hub.contexts.watch._lock`),
+so `FOR UPDATE` here would deadlock with it."""
 
 
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
@@ -1027,15 +1031,21 @@ def _report(
     quiet = _quiet(items, scopes, facts, booking=booking)
     tasks = [task_id for task_id in every if task_id not in quiet]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
-    # one lock order for every request: by task ID. What is known of the page - the links of every found item, the
-    # obligations its items can meet, the core pull requests they name and the kept outcomes - is read once for all of
-    # them under their tasks' locks (ADR-1191: set queries, not one per item) and kept current by the writes below; the
-    # lock and these reads go out together, and the server runs the reads after the lock is held, so they cost one wait.
+    # one lock order for every request: the links' rows, the audit lock, the tasks by their IDs. What is known of the
+    # page - the links of every found item, the obligations its items can meet, the core pull requests they name and
+    # the kept outcomes - is read once for all of them under their tasks' locks (ADR-1191: set queries, not one per
+    # item) and kept current by the writes below; the locks and these reads go out together, and the server runs the
+    # reads after the locks are held, so they cost one wait.
     # No task to lock: no lock at all (`lock_tasks_sent`). The main sessions (of every task of the page, quiet ones
     # too) and the core repositories, which only the answer needs, go with them.
     # The core repositories are those of every organization of the device, whatever organizations this page's items are
     # of: every answer names the whole list, so the device may take the newest one
     orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for _item, scope in found}
+    # the rows of the links first, before the audit lock of `lock_tasks_sent`: the one order of every writer of them
+    # (`agent_hub.contexts.same`, "Lock order"); sent with the rest, its answer read below (`_displaced`)
+    holding = (
+        same.hold_rows(connection, [(scope[1], item.epoch, item.tag) for item, scope in ordered]) if ordered else None
+    )
     locking = lock_tasks_sent(connection, tasks)
     knowing = obligations.page_sent(
         connection, [(scope[1], item.epoch, item.tag) for item, scope in found], tasks, _named(found)
@@ -1047,6 +1057,17 @@ def _report(
     kept = knowing()
     stored, booked = outcomes()
     sessions, core = sessions_read(), core_read()
+    gone = _displaced(items, scopes, quiet, [] if holding is None else holding.fetchall())
+    if gone:
+        scopes = [None if index in gone else scope for index, scope in enumerate(scopes)]
+        ordered = [
+            (item, scope)
+            for task_id in tasks
+            for item, scope in zip(items, scopes, strict=True)
+            if scope is not None and scope[2] == task_id
+        ]
+        left = {scope[2] for _item, scope in ordered}
+        tasks = [task_id for task_id in tasks if task_id in left]
     changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
@@ -1079,6 +1100,27 @@ def _report(
         if index in fell_back:
             answers[index]["review2_fallback"] = fell_back[index]
     return {"items": answers, **({"core_repos": core} if core else {})}, _changed(changed, ordered)
+
+
+def _displaced(
+    items: Sequence[Item],
+    scopes: Sequence[tuple[UUID, UUID, UUID] | None],
+    quiet: Collection[UUID],
+    held: Sequence[tuple[Any, ...]],
+) -> set[int]:
+    """The positions of the items whose link is not their session's and task's any more: `held` names both of each link
+    as the report locked it (`same.hold_rows`), after the read without a lock (`_links`) that found the item. Another
+    session took the link over in between (`agent_hub.contexts.store.take_adopted`), or it is gone: the item is not
+    found and changes nothing, neither on the link nor on the task it was read with. An item of a `quiet` task is
+    answered from that read alone and writes nothing."""
+    now = {(row[2], int(row[3]), str(row[4])): (row[0], row[1]) for row in held}
+    return {
+        index
+        for index, (item, scope) in enumerate(zip(items, scopes, strict=True))
+        if scope is not None
+        and scope[2] not in quiet
+        and now.get((scope[1], item.epoch, item.tag)) != (scope[2], UUID(item.session_id))
+    }
 
 
 def _changed(audited: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]) -> Reported:
@@ -1225,13 +1267,17 @@ def settle_watched(
     connection: Connection, link: tuple[UUID, int, str, UUID], now: datetime, effects: Effects
 ) -> Verdict | None:
     """Book the outcome the watch read for one link of `watched_outcomes` (module docstring, "Outcomes the watch
-    settles") in the lock order of `report` - the task row, then the link, then the audit - and apply the rule to its
-    task: the verdict, None when the link no longer needs it (its task closed, or a report changed it meanwhile).
+    settles") in the lock order of `report` - the link, the audit lock, the task - and apply the rule to its task: the
+    verdict, None when the link no longer needs it (its task closed, or it moved to another task or a report changed
+    it meanwhile).
     `merged` or `closed` is booked at the hub's time of the read that saw it (GitHub's time stays on the device),
     `clean` or `conflict` makes it open again; audited `pr.outcome {epoch, outcome}` with the hub as actor. A merged
     link a device reports waits for that device's review facts (`obligations.waits_for_facts`, ADR-1153): the hub
     keeps the first, unread row of its facts."""
     wg_id, epoch, tag, task_id = link
+    held = same.hold_rows(connection, [(wg_id, epoch, tag)]).fetchone()
+    if held is None or held[0] != task_id:
+        return None
     lock_task(connection, task_id)
     scope = "l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
     row = connection.execute(_WATCHED.format(scope=scope), (wg_id, epoch, tag)).fetchone()

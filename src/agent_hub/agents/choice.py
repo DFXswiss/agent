@@ -62,9 +62,10 @@ session.
   task without a session waits for nobody and does not count. The choices of tasks that start now are made one after
   the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations see each other. A subagent only
   reads them: its registration holds the audit lock, which a creation takes after this one. The choice made again after
-  a start without an access (`agent_hub.sessions.rechoice`) only reads them for the same reason: it is made under its
-  task's lock, which holds the audit lock and so makes those choices one after the other. It misses only a creation
-  that chose and did not store its task yet, so at worst equal accesses get their tasks unevenly.
+  a start without an access (`agent_hub.sessions.rechoice`) and the choice for a task the hub creates to repair a red
+  branch (`agent_hub.redrepair.orders`) only read them for the same reason: both are made under the audit lock, which
+  makes those choices one after the other. They miss only a creation that chose and did not store its task yet, so at
+  worst equal accesses get their tasks unevenly.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
 - **A tie favours no program**: it goes by the rest of the order (`access.order_key`), which ends with the ID of the
   record and names no program; of two own API keys with equal sessions the smaller ID wins.

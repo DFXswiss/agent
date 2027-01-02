@@ -48,14 +48,17 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
    answer of the last statement but the audit rows of its events (ADR-1191), which name the seqs. Its items take no
    lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
-   before its first item that may need it (`audits`, `PushContext.before_report`), so the measurements ahead of it
-   run before the lock the whole hub waits for. An item that names an event before it in the part finds it in
-   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
-   organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
-   rows of the items, scope heads, the common rows. When it cannot be kept after all - an event is refused or asks
-   for a reseal, another call stored one of the events since the checks, a `usage` item wrote the limit of an
-   access - the part is rolled back and run again shorter (`EventsFirst`, `apart`): the leading events alone, or the
-   leading items without an event.
+   before its first item that may need it (`audits`, `PushContext.before_report`), and its `usage` and `job_memory`
+   items run before the lock the whole hub waits for, also those behind a report (`_measure_first`): they read and
+   write nothing a report of the part changes, except behind a transition of their own session, where they keep their
+   place. Every item is answered and its rows are left in the order of the queue all the same. A part that runs again
+   with a savepoint per item (rule 3) runs its items in their order. An item that names an event before it in the
+   part finds it in `PushContext.arriving`. The lock order is the one of a registration
+   (`agent_hub.operations.register`): organization rows, the audit lock (for `REPORTS`, a rejected item or an event
+   with an audit row of its own), the rows of the items, scope heads, the common rows. When it cannot be kept after all
+   - an event is refused or asks for a reseal, another call stored one of the events since the checks, a `usage` item
+   wrote the limit of an access - the part is rolled back and run again shorter (`EventsFirst`, `apart`): the leading
+   events alone, or the leading items without an event.
    **An event of a session never shares a part with a transition before it that ended the session** (`_ends`): whether
    the device may still write it (E7) is judged by the session as the queue left it, and the checks of a part run
    before its items. Behind that transition the event begins the next part.
@@ -100,21 +103,34 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
    statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
    an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
-   a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
-   refused in its place.
+   a savepoint per item, so it is answered, logged and audited as before. An item that wrote nothing is refused in its
+   place, since there is nothing to undo: one whose chain runs no statement, a `session_transition` the state machine
+   refused (`agent_hub.sessions.transitions.TransitionRefused`) and a `metrics` item whose samples are not the device's
+   (`ItemContext.unwritten`). A device whose queue is late reports many steps of sessions the hub ended meanwhile, and
+   each of them ran its part twice under the lock the whole hub waits for. The rows such an item locked stay locked to
+   the part's commit, as those of an item that is taken.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
-3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
-   (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
-   scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
+3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied, and of the waiting
+   prompts it withdrew or the guest refused (ADR-4783), are settled after its last item, each once and all together
+   (`ItemContext.settles` and `PushContext.owed`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock
+   those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
+   hub waits for that lock.
+   **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
+   task to another state than the transitions that left it, before a step of an operation of such a task unless they
+   left it at work, and before an item whose handler may read the derived task, the tasks left so far are settled. So a
+   task whose turn ended is at rest, or waits, before its accepted operation puts it to work again; a turn that began
+   and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
+   before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
    kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
    instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
    append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
-   kept rows are appended before every item of another kind and before a delivered ping is marked: what such an item
+   kept rows are appended before every item of another kind, before tasks are settled ahead of an item (rule 3b) and
+   before a delivered ping is marked: what such an item
    reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
    the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
    is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
@@ -171,9 +187,19 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
+from agent_hub.outbox import base, handlers_audit, handlers_event, handlers_operation, handlers_session, runtime
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, Owed, PartsSpent, PushContext, SavepointsFirst
+from agent_hub.outbox.bodies import (
+    METRICS_WORKVMS,
+    AuditBody,
+    EventBody,
+    OperationTransitionBody,
+    RawItem,
+    RuntimeBody,
+    SessionTransitionBody,
+    UsageBody,
+    parse,
+)
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
@@ -436,10 +462,7 @@ WORKVM_CAP = METRICS_WORKVMS
 each one (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at
 most 2,560 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest
 value measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
-CLAIM = (
-    "SELECT id FROM unnest(%s::text[]) AS id"
-    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
-)
+CLAIM = base.CLAIM
 """Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs
 another push holds now. A key two IDs share only makes one of their pushes end early."""
 
@@ -470,7 +493,7 @@ KNOWN = (
 their owner: one read by the primary key for at most 256 IDs."""
 
 
-def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
+def claim_workvms(push: PushContext, planned: list[Planned]) -> list[Planned]:
     """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
     without waiting, in one statement. The push ends before the first new item that names an ID another push holds
     now, so no push ever waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in
@@ -481,7 +504,11 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     may claim are locked: one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its
     owner - another device's push drops its samples in the checks without a write, the owner's own pushes run one
     after the other (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can
-    never hold that device's pushes back. Returns the items to process."""
+    never hold that device's pushes back. `now` is from before the push waited, and the rollup may have pruned the
+    samples behind such a newest row since: the item that finds its work VM open at its own read takes the lock
+    itself before it writes (`handlers_metrics.hold`), so it skips the IDs locked here (`PushContext.claimed`).
+    Returns the items to process."""
+    connection, now = push.connection, push.now
     ids: set[str] = set()
     taken: list[tuple[Planned, set[str]]] = []
     first = True
@@ -499,6 +526,7 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     if ids:
         ids -= {row[0] for row in connection.execute(KNOWN, (sorted(ids), now - RAW_RETENTION))}
     held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
+    push.claimed = frozenset(ids - held)
     found: list[Planned] = []
     for entry, named in taken:
         if named & held:
@@ -577,7 +605,9 @@ JOINING_KINDS = BATCHED_KINDS | {
 }
 """The event kinds a part may store beside its items (rule 2a): what a device reports of its sessions and operations.
 Those outside `BATCHED_KINDS` get an audit row of their own, so their part takes the audit lock before the scope heads
-(`agent_hub.events.store.send_events`). Every other kind stands only beside events (rule 2b): a `ci.check` is checked
+(`agent_hub.events.store.send_events`): before its first item that may need it (`PushContext.before_report`), or
+before its first item at all when it runs again with the lock first (rule 2c).
+Every other kind stands only beside events (rule 2b): a `ci.check` is checked
 again under the lock of its run, and a handler may read a `prompt` or a `task.*` event, which has to be stored then."""
 
 
@@ -615,8 +645,9 @@ REPORTS_MOST = 16
 statements."""
 USAGE_MOST = 32
 """The most `usage` items of a part with events. Each runs four or five statements of its own, behind the audit lock
-when a report stands before it, so without a bound a push of 249 events and 249 of them ran 1275 statements in one
-part. With it a push stores at most `PARTS` times as many beside its events, whatever the runner sends."""
+when a transition of its session stands before it (`_measure_first`), so without a bound a push of 249 events and 249
+of them ran 1275 statements in one part. With it a push stores at most `PARTS` times as many beside its events,
+whatever the runner sends."""
 
 
 def audits(item: RawItem) -> bool:
@@ -815,7 +846,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
     entry of `parse_all` (None parses its body here). In a part that runs its items without a savepoint each
-    (`PushContext.bare`) a refusal of an item that ran statements is `SavepointsFirst` instead: nothing is logged or
+    (`PushContext.bare`) a refusal of an item that may have written is `SavepointsFirst` instead: nothing is logged or
     answered for it before the part has run again."""
     silent = True
     try:
@@ -826,8 +857,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
-        code = _content_refusal(error)
-        _undone(item, silent, error)
+        code = _content_refusal(error)  # raised before the step wrote anything: refused in its place
         LOG.warning(
             "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
             item.device,
@@ -839,7 +869,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         return Refusal(code, error.current)
     except HubError as error:
         code = _content_refusal(error)
-        _undone(item, silent, error)
+        _undone(item, silent or item.unwritten, error)
         return Refusal(code)
     except DATA_REFUSALS as error:
         _undone(item, silent, error)
@@ -848,9 +878,9 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
 
 
 def _undone(item: ItemContext, silent: bool, error: Exception) -> None:
-    """`SavepointsFirst` for a content refusal of an item that ran statements outside a savepoint (`PushContext.bare`):
-    only a rollback of the whole part undoes what the item wrote, and a statement the database refused has ended the
-    transaction. An item whose chain runs no statement left nothing and is refused in its place."""
+    """`SavepointsFirst` for a content refusal of an item that may have written outside a savepoint
+    (`PushContext.bare`): only a rollback of the whole part undoes what the item wrote, and a statement the database
+    refused has ended the transaction. A `silent` item left nothing and is refused in its place."""
     if item.push.bare and not silent:
         raise SavepointsFirst from error
 
@@ -898,6 +928,49 @@ def _leave_rows(item: ItemContext) -> None:
     with its context."""
     for write, rows in item.batches.items():
         item.push.batches.setdefault(write, []).extend(rows)
+
+
+def _leave_task(item: ItemContext) -> None:
+    """The task an applied session transition leaves to be derived (`ItemContext.owes`, rule 3b). A step of an operation
+    of such a task (`ItemContext.settles`) is no end of a turn: what it lets be booked needs the device's proof."""
+    owed = item.push.owed
+    if item.owes is not None:
+        task, state, turn = item.owes
+        left = owed.setdefault(task, Owed(state))
+        left.effects.append(item.effects)
+        left.turn = turn
+    for task in item.settles:
+        if task in owed:
+            owed[task].turn = None
+
+
+READS_NO_TASK = frozenset({"event", "job_memory", "metrics", "operation_transition", "runtime", "usage"})
+"""The kinds whose handlers read nothing a session's transition changes only through the derivation of its task: its
+state, its waits and its attention record (`_settles_first`). The end of an operation asks whether its task is closed,
+which the derivation of a task with a running operation never does. The step of an operation changes what its own task
+is derived from, so `_settles_first` asks for that one all the same."""
+
+
+def _settles_first(push: PushContext, item: RawItem) -> bool:
+    """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
+    session of one of them, a step of an operation of one of them whose session they did not leave `working` (that
+    session keeps the task at work whatever the step changes), or an item whose handler may read the derived task - of
+    the audit rows every one but a session's read of the platform."""
+    if not push.owed:
+        return False
+    if item.item_kind == "operation_transition":
+        task = push.step_tasks.get(str(item.body.get("operation_id")))
+        stepped = None if task is None else push.owed.get(task)
+        return stepped is not None and stepped.state != "working"
+    if item.item_kind in READS_NO_TASK:
+        return False
+    if item.item_kind == "audit":
+        return not str(item.body.get("action")).startswith(handlers_audit.READ_PREFIX)
+    if item.item_kind != "session_transition":
+        return True
+    session = handlers_session.session_of(item)
+    left = None if session is None else push.owed.get(push.tasks.get(session, session))
+    return left is not None and left.state != item.body.get("state")
 
 
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
@@ -1046,6 +1119,38 @@ class Handled:
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
 
 
+MEASURED = frozenset({"job_memory", "usage"})
+"""The items `_measure_first` runs ahead of the reports of their part: each names one session and reads of what a report
+may change that session's row alone (`agent_hub.outbox.base.session_facts`: its device, model access and model)."""
+
+
+def _measure_first(
+    push: PushContext, planned: Sequence[Planned], parsed: dict[int, object], phase: EventPhase
+) -> dict[int, ItemContext]:
+    """Rule 2a: the `MEASURED` items of a part that takes the audit lock for its reports, run before it takes it, by
+    `origin_seq`. The whole hub waits for that lock, and a report at the head of a part held it for the up to
+    `USAGE_MOST` `usage` items behind it, four or five statements each. An item behind a `session_transition` of its own
+    session stays in its place, and so does one whose body is refused. Only for a part without savepoints: there a
+    refused item ends the run (`SavepointsFirst`), and the next one takes the items in their order."""
+    found: dict[int, ItemContext] = {}
+    if not (push.bare and push.reports) or push.audited:
+        return found
+    changed: set[str] = set()
+    for entry in planned:
+        kind, seq = entry.item.item_kind, entry.origin_seq
+        if entry.resend or seq in phase.rejected:
+            continue
+        session = str(entry.item.body.get("session_id")).lower()
+        if kind == "session_transition":
+            changed.add(session)
+        elif kind in MEASURED and session not in changed and not isinstance(parsed[seq], Unparsed):
+            item = ItemContext(push=push, origin_seq=seq, item_kind=kind, stored=None)
+            refusal = run_item(item, entry.item, parsed[seq])
+            assert refusal is None  # a refusal of an item that runs statements is `SavepointsFirst` here
+            found[seq] = item
+    return found
+
+
 def _run_items(
     push: PushContext,
     planned: Sequence[Planned],
@@ -1056,10 +1161,12 @@ def _run_items(
     checked: bool,
     unlogged: Collection[int] = (),
 ) -> Handled:
-    """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
-    handlers run then (`process`). The items of `unlogged` (rule 3a) get their answer and receipt alone."""
+    """Rule 3: every item up to the stop, in its order, but for those `_measure_first` ran ahead of the lock. With
+    `checked` (rule 2a) the events are stored later, and their handlers run then (`process`). The items of `unlogged`
+    (rule 3a) get their answer and receipt alone."""
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
+    measured = _measure_first(push, planned, parsed, phase)
     for entry in planned:
         seq = entry.origin_seq
         if entry.resend:
@@ -1073,19 +1180,24 @@ def _run_items(
         answer = "ok"
         if refusal is None and seq not in unlogged:
             stored = phase.stored.get(seq)
-            item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
-            if not (checked and entry.item.item_kind == "event"):
+            ran = measured.get(seq)
+            item = ran or ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
+            if ran is None and not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
                     push.before_report()
                     push.behind_shared_row()
-                if entry.item.item_kind != "audit":
-                    append_held(push.connection)  # rule 3c: its handler may read the chain
+                settles = _settles_first(push, entry.item)
+                if settles or entry.item.item_kind != "audit":
+                    append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
+                if settles:
+                    handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
                 shared = push.shared
                 refusal = run_item(item, entry.item, parsed[seq])
                 if refusal is not None:
                     push.shared = shared  # the end of its savepoint gave back the rows it wrote
             if refusal is None:
                 _leave_rows(item)
+                _leave_task(item)
                 handled.kept.append((entry, item))
                 answer = item.status
         code = None if refusal is None else refusal.code
@@ -1116,10 +1228,21 @@ def _with_rows(push: PushContext, run: Callable[[], Handled]) -> Handled:
 
 
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
-    """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
+    """Rule 3b: the tasks the items of `kept` name (`ItemContext.settles`) and those the session transitions left since
+    the last call settled, each once; what to send of them after the commit."""
     effects = Effects()
-    tasks = {task for _entry, item in kept for task in item.settles}
-    settle_all(push.connection, sorted(tasks), push.now, Actor("device", push.device), effects)
+    owed, push.owed = push.owed, {}
+    tasks = {task for _entry, item in kept for task in item.settles} | owed.keys()
+    settle_all(
+        push.connection,
+        sorted(tasks),
+        push.now,
+        Actor("device", push.device),
+        effects,
+        touched=owed.keys(),
+        recorded=[sent for left in owed.values() for sent in left.effects],
+        turns_ended={left.turn for left in owed.values() if left.turn is not None},
+    )
     return effects
 
 
@@ -1169,6 +1292,25 @@ def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
     if spent and not quiet:
         raise PartsSpent
     return quiet
+
+
+def _prepare(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> None:
+    """Before an item takes the audit lock: the rooms of the session transitions (ADR-631 section 1), the tasks of the
+    operation steps behind one that may leave a task at rest (`_settles_first`), and what the first `audit` item of the
+    part reads for all of them (`agent_hub.outbox.handlers_audit`)."""
+    handlers_session.prepare(push, [entry.item for entry in new])
+    bodies = [parsed[entry.origin_seq] for entry in new]
+    rested = False
+    stepped: set[str] = set()
+    for body in bodies:
+        if isinstance(body, SessionTransitionBody):
+            rested = rested or body.state != "working"
+        elif rested and isinstance(body, OperationTransitionBody):
+            stepped.add(body.operation_id)
+    if stepped:
+        push.step_tasks = handlers_operation.tasks_of(push.connection, stepped)
+    push.audit_bodies = [body for body in bodies if isinstance(body, AuditBody)]
+    push.turned = frozenset(UUID(body.session_id) for body in bodies if isinstance(body, SessionTransitionBody))
 
 
 def _reached(items: Sequence[RawItem]) -> int:
@@ -1234,6 +1376,7 @@ def process(
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
+        settling=True,
         spent=spent,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
@@ -1257,15 +1400,14 @@ def process(
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
     size = _taken(planned[:size], limit, audited=audited)
-    planned = claim_workvms(connection, now, planned[:size])
+    planned = claim_workvms(push, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
     quiet = _quiet(new, spent=spent)
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
-    # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
-    handlers_session.prepare(push, [entry.item for entry in new])
+    _prepare(push, new, parsed)
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the

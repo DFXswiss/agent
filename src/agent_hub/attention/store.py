@@ -32,7 +32,10 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
-   device's silence (ADR-4759). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
+   device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
+   prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing; of a task that
+   waits for a place to repair a row (`derive.REPAIR_PLACE`) the time it became due (ADR-5456). A new
+   row starts with `seq` 1 and `since` = the task's last state change. The `since`
    of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
    that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a),
    which is never served, or of a failed task that the hub's wakes for its pull request are used up (rule 2), which the
@@ -47,8 +50,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
    A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
-   leaves such a quiet wait, or an unread result after it, for a rest, also one with an open pull request, sends
-   `attention.rested` (`RESTED`).
+   leaves such a quiet wait, or an unread result or a waiting prompt after it, for a rest, also one with an open pull
+   request, sends `attention.rested` (`RESTED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -66,9 +69,10 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -87,6 +91,7 @@ from agent_hub.attention.derive import (
     NO_AGENT_STEP,
     OCCASIONS,
     PENDING,
+    PROMPT_WAITS,
     PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
@@ -154,8 +159,9 @@ RESTED = "attention.rested"
 """The signal (`task_id`) of an idle task whose wait ended without a turn: `task.idle` was held back while it waited
 (`derive.QUIET_WAITS`), its state does not change, and so no `task.state` says that it rests now
 (`agent_hub.notifications.rules.task_rule`)."""
-_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD}
-"""The records `RESTED` starts from: an unread result may follow the wait for its wake."""
+_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD, PROMPT_WAITS}
+"""The records `RESTED` starts from: an unread result may follow the wait for its wake, and a prompt that came in the
+turn may still wait after either and go without a turn."""
 _RESTS_NOW = (RESTING - {ENDED_EARLY, RESULT_UNREAD}) | {(DONE, reason) for reason in PULL_LACKS}
 """The records `RESTED` names: the task rests, also with an open pull request (`done/pull_*`), as after a turn that ends
 without a wait. An occasion (`blocked/ended_early`, `needs_decision/merge`) tells itself."""
@@ -228,6 +234,8 @@ class Read:
     """Since when the task waits or is unknown (`_named_wait`), None while it has no such wait."""
     confirm_since: datetime | None = None
     """Since when the send of rule 2b waits for its confirmation."""
+    prompt_at: datetime | None = None
+    """When the task's newest prompt came, None without one."""
 
 
 # The lookups of one task's or session's rows below are correlated subqueries: the planner estimates their rows from the
@@ -385,6 +393,8 @@ _INPUTS = (
     f" CASE WHEN (t.state = 'idle' OR {_RETRYING}) AND m.state NOT IN ('stopped', 'failed')"
     " THEN {untaken} ELSE false END,"
     " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END,"
+    # rule 6 (ADR-5456): since when the hub is to start a task without a main session, and which operations asked for it
+    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN {repair} END,"
     # the stop behind that continuation, with its time: a task that waits for nothing else does not name it itself
     f" CASE WHEN {_RETRYING} THEN (SELECT jsonb_build_array(z.reason,"
     f" z.received_at) FROM {model_stop_sql('t.id')} z) END"
@@ -452,7 +462,7 @@ def _credit_counts(row: tuple[Any, ...], *, held: bool) -> bool:
 def _asks_pulls(row: tuple[Any, ...]) -> bool:
     """Whether the record of an `_INPUTS` row asks what the task's open pull requests lack: of an idle task (rule 6),
     and of a failed one whose wakes are used up, which says so only while an agent has the next step (`_read`)."""
-    return bool(row[19]) and (row[0] == "idle" or (row[0] == "failed" and row[25] is not None))
+    return bool(row[19]) and (row[0] == "idle" or (row[0] == "failed" and row[24] is not None))
 
 
 def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> Callable[[], set[UUID]]:
@@ -490,8 +500,8 @@ _INPUTS_ALL = (
     + _INPUTS.replace("%(task)s", "k.task")
     + ") x"
 )
-"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}` and
-`{closes}` as in `_INPUTS` (`_inputs_query`)."""
+"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}`,
+`{closes}` and `{repair}` as in `_INPUTS` (`_inputs_query`)."""
 _LAST_TURNS = (
     "SELECT k.n, x.id, x.type, x.state, x.error_code"
     " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
@@ -532,9 +542,33 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
     never reads that part - about two seconds each, under the audit lock."""
     from agent_hub.sessions.prompts import untaken_sql  # noqa: PLC0415 - the sessions area refreshes this record
     from agent_hub.tasks.completion import closes_sql  # noqa: PLC0415 - so does the booking of a finished task
+    from agent_hub.tasks.repair_due import waits_sql  # noqa: PLC0415 - so do the settings of a task's handling
 
-    query = _INPUTS_ALL.format(person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql())
+    query = _INPUTS_ALL.format(
+        person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql(), repair=waits_sql("t.id")
+    )
     return query, {"tasks": list(task_ids), "now": now}
+
+
+_ONE_PLAN: LiteralString = (
+    "SELECT pg_catalog.set_config('agent_hub.plan_cache_mode', pg_catalog.current_setting('plan_cache_mode'), true),"
+    " pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true)"
+)
+_PLANS_BACK: LiteralString = (
+    "SELECT pg_catalog.set_config('plan_cache_mode', pg_catalog.current_setting('agent_hub.plan_cache_mode'), true)"
+)
+
+
+def _send_inputs(connection: Connection, query: str, params: Any) -> psycopg.Cursor[Any]:
+    """Send `_INPUTS_ALL`, or `_CLOSED_INPUTS` in its place, with one plan for all values, and the transaction's own
+    setting after it. By itself PostgreSQL never keeps the plan of `_INPUTS_ALL`: it expects ten tasks where a call
+    names one, so a plan for the one looks cheaper each time. Planning its some 700 expressions took about 11 ms,
+    running it 1 to 2 ms, under the audit lock. Every part of it names its rows by ID, so the one plan reads the same
+    rows by the same indexes."""
+    connection.execute(_ONE_PLAN)
+    sent = connection.execute(query, params)
+    connection.execute(_PLANS_BACK)
+    return sent
 
 
 def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
@@ -561,7 +595,7 @@ def read_inputs_all(
     ordered = list(task_ids)
     if rows is None:
         connection.execute(pulls.NO_JIT)
-        rows = connection.execute(*_inputs_query(ordered, now)).fetchall()
+        rows = _send_inputs(connection, *_inputs_query(ordered, now)).fetchall()
     rows_by_task = {cast(UUID, row[0]): _standing(tuple(row[1:])) for row in rows}
     turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
     last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
@@ -612,6 +646,7 @@ def read_inputs_all(
         if _credit_counts(rows_by_task[task_id], held=rows_by_task[task_id][3] in held)
     }
     exhausted = credit.exhausted_orgs(connection, sorted(set(asking.values())), now) if asking else {}
+    repairs = _repairs(connection, rows_by_task)
     return {
         task_id: _read(
             rows_by_task[task_id],
@@ -622,8 +657,23 @@ def read_inputs_all(
             untold=task_id in untold,
             pull=lacks.get(task_id),
             held=rows_by_task[task_id][3] in held,
+            repair=repairs.get(task_id),
         )
         for task_id in ordered
+    }
+
+
+def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]]) -> dict[UUID, datetime]:
+    """The tasks of these `_INPUTS` rows that the hub is to start for the repair of an ignored row (ADR-5456), each with
+    the beginning of its wait. A task with a prompt is a person's, and one the hub may not start waits for no place: the
+    bounds are asked only for a task that is due (`agent_hub.tasks.repair_due.allowed`)."""
+    from agent_hub.tasks import repair_due  # noqa: PLC0415 - its imports refresh this record
+
+    due = {task_id: row[44] for task_id, row in rows.items() if row[44] is not None and row[11] is None}
+    return {
+        task_id: datetime.fromisoformat(since)
+        for task_id, (since, operations) in due.items()
+        if repair_due.allowed(connection, task_id, [UUID(operation) for operation in operations])
     }
 
 
@@ -683,10 +733,11 @@ def _read(
     untold: bool,
     pull: str | None,
     held: bool,
+    repair: datetime | None,
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
-    _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
+    _turn, prompt_at, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[24:32]
     wake_undelivered, wake_since, main_silent, missing_since, instruction_until, unheard_since, confirm_by = row[32:39]
     session_silent, prompt_waits, closes = row[41:44]
@@ -744,12 +795,13 @@ def _read(
         silent_since=min((at for at in silences if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
+        repair_since=repair,
     )
     if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     captured = None if step_of is None else created_at
     asked_at = None if held_send is None else datetime.fromisoformat(held_send["since"])
-    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at)
+    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at, prompt_at)
 
 
 def _named_wait(
@@ -802,7 +854,7 @@ def _lock(
         " ORDER BY task_id FOR UPDATE",
         (task_ids,),
     )
-    following = connection.execute(*then)
+    following = _send_inputs(connection, *then)
     new = {cast(UUID, row[0]) for row in inserting.fetchall()}
     found = locking.fetchall()
     rows = following.fetchall()
@@ -859,6 +911,14 @@ def _stands(
     return current.stands_since, current.cause_since if same else now
 
 
+def _prompted(current: Stored, read: Read, *, same: bool) -> datetime:
+    """Since when a resting task waits for its computer to take a prompt (`derive.PROMPT_WAITS`): since the prompt came,
+    or the end of the turn it came in; the record that said so in this rest already (`same`) keeps its beginning."""
+    if same and current.since >= read.state_at:
+        return current.since
+    return max(read.state_at, read.prompt_at or read.state_at)
+
+
 def _began(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> tuple[int, datetime]:
     """`seq` and `since` of the record to store (module docstring, step 3)."""
     record, before = (derived.category, derived.reason), (current.category, current.reason)
@@ -871,7 +931,9 @@ def _began(current: Stored, new: bool, derived: Attention, read: Read, now: date
     if derived.category in (PENDING, UNKNOWN):
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
-        since = read.waits_since or read.state_at
+        rests = record == PROMPT_WAITS and read.inputs.task_state == "idle"
+        began = derived.since or read.waits_since or read.state_at
+        since = _prompted(current, read, same=record == before) if rests else began
     elif record == CONFIRMATION_ASKED and not step:
         # since the hub began to hold the send (ADR-4759); another send is another occasion
         since = read.confirm_since or now
@@ -1023,7 +1085,7 @@ def moved(
         ).fetchall()
     }
     connection.execute(pulls.NO_JIT)
-    inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
+    inputs = [row for row in _send_inputs(connection, *_inputs_query(ids, now)).fetchall() if row[0] in stored]
     reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
     return [
         task_id
@@ -1061,7 +1123,26 @@ def refresh_all(
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
-    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it."""
+    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it.
+
+    The statements run in a pipeline of their own, or in the one the caller opened: every writer of the audit chain
+    waits while this transaction holds the audit lock, so what needs no answer in between goes out together, here as in
+    a page of pull request outcomes (`agent_hub.tasks.completion.report`). The pipeline's end waits for every statement
+    and raises the first failure, inside the caller's transaction."""
+    with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
+        return _refresh_all(connection, task_ids, now, effects, closed=closed, pull_known=pull_known)
+
+
+def _refresh_all(
+    connection: Connection,
+    task_ids: Sequence[UUID | str],
+    now: datetime,
+    effects: Effects,
+    *,
+    closed: bool,
+    pull_known: Mapping[UUID, str] | None,
+) -> set[UUID]:
+    """The steps of `refresh_all`, in pipeline mode."""
     ids = sorted(set(_ids(task_ids)))
     # the inputs of the derivation - of a closed task `_CLOSED_INPUTS` - are read with the lock of the records, in the
     # same wait

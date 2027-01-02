@@ -304,13 +304,13 @@ class FakeHub:
         for item in body["items"]:
             self.check(f"outbox/{item['item_kind']}.json", item["body"])
             seq, raw = item["origin_seq"], canonical(item)
-            if seq in self.stored:
-                if self.stored[seq] != raw and seq not in self.pruned:
+            if seq in self.stored or seq in staged:
+                if (self.stored | staged)[seq] != raw and seq not in self.pruned:
                     return 409, {"error": "origin_seq_conflict"}
                 results.append({"origin_seq": seq, "status": "replayed"})
                 continue
             if seq != last + 1:
-                return 409, {"error": "origin_seq_gap", "detail": {"expected": last + 1}}
+                return 409, {"error": "origin_seq_gap", "detail": {"expected": self.last + 1}}
             if len(staged) == self.stores:
                 break
             if item["item_kind"] == "event":

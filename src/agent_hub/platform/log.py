@@ -4,13 +4,25 @@ The hub stores the platform log in `hub.platform_entry` and **only verifies** it
 platform root key of the configuration (`AGENT_HUB_PLATFORM_ROOT_KEY`); the hub holds no key that could extend the
 log. `append` runs under the advisory lock `PLATFORM_LOG_LOCK` (one appender at a time), checks `expected_seq`
 against the stored head (`409 seq_conflict` with `detail.expected_seq`), verifies the batch with P1-P4 and the type
-rules of `agent_hub.log.platform` on top of the verified stored log, applies the hub's own rules (invitation lifetimes
-of ADR-005, known organizations, unique invitation IDs across platform and org invitations, device IDs), inserts the
-rows and updates the projections (`agent_hub.platform.projection`) and the audit chain in the same transaction. The
-support roster (ADR-096) is projected from the verified state after the batch (`agent_hub.support.store.sync_people`);
-when a person joined or left, the admins of every org with an active release are notified (`support.people`, also an
-audit row of that org), and the rotations the releases now owe are added to those orgs' `rotation_pending` under their
-row locks, in org order.
+rules of `agent_hub.log.platform` on top of the verified stored log, applies the hub's own rules
+(`agent_hub.platform.rules`: invitation lifetimes of ADR-005, known organizations, unique invitation IDs across platform
+and org invitations, device IDs, the features of the runners), inserts the rows and updates the projections
+(`agent_hub.platform.projection`) and the audit chain in the same transaction. The support roster (ADR-096) is
+projected from the verified state after the batch (`agent_hub.support.store.sync_people`), so a person that left reads
+nothing from the commit on. When a person joined or left, the append stores one row for all orgs with an active release
+(`agent_hub.support.people`); the job `support.tell_people`, woken after the commit, adds the rotations the releases
+now owe to each org's `rotation_pending`, audits the change there and notifies its admins (`support.people`).
+
+A batch is stored as a whole (ADR-1191): its rules are read, and its rows, projections and audit rows written, in a
+number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
+500 of them 3,007 and about nine tenths of the request's time. The first entry that fails still decides the refusal,
+whether the log's verification or a rule of the hub refuses it. Neither do the statements grow with the support
+releases or with the session orchestrators on the decertified devices. Every signature of every entry is verified here:
+that of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes
+the longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
+
+Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
+audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
 
 Stored entries were verified when they were appended; the batch is verified on top of the verified state of the stored
 log (`agent_hub.orgs.logs.platform_state`, kept per process at its head), and the route keeps the state after the batch
@@ -22,32 +34,28 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
+from agent_hub import collector
 from agent_hub.agents import orchestrator
-from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.audit.invites import audit_invite_use
-from agent_hub.config import LIMITS
-from agent_hub.crypto.encoding import b64u_encode, canonical, parse_time
+from agent_hub.audit.chain import AuditRow, held, hold
+from agent_hub.audit.invites import invite_use_row
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.enroll import FORMER_COUNTERS
-from agent_hub.device.features import LOG_ADMIT, LOG_CAPACITY, LOG_POLICY, LOG_SUPPORT, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
-from agent_hub.log.entries import Head, entry_hash
-from agent_hub.log.platform import PlatformState, apply_platform
-from agent_hub.notifications.rules import Notification
+from agent_hub.log.entries import Head
+from agent_hub.log.platform import AppliedEntry, PlatformState, apply_batch
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform import projection
-from agent_hub.support import notify as support_notify
+from agent_hub.platform import projection, rules
+from agent_hub.support import people
 from agent_hub.support import store as support
 
 PLATFORM_LOG_LOCK = 742180102
 """Advisory lock of platform-log appends (next to the migration lock 742180100 and the audit lock 742180101)."""
-INVITE_TYPES = frozenset({"device_invite", "user_invite"})
 SUBJECT_FIELDS = ("device", "subject", "org")
 # Codes of the log layer that are client-only (03-api.md section 11) and the hub's answer instead.
 HUB_CODES = {"platform_root_mismatch": "log_genesis"}
@@ -65,19 +73,9 @@ class AppendResult:
     """`(user, agent)` of the session orchestrators on a decertified device (ADR-082 section 9.6)."""
     hints: tuple[tuple[UUID, UUID], ...] = field(default=())
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
-    notices: tuple[Notification, ...] = field(default=())
-    """`support.people` rows to publish after the commit (ADR-096)."""
-
-
-USER_TYPES = frozenset({"user_certify", "user_decertify"})
-ROLE_TYPES = frozenset({"role_grant", "role_revoke"})
-OPERATOR_ROLE = "operator"
-SUPPORT_ROLE = "support"
-"""ADR-096: a role value an older runner does not know; it waits for the runners' feature `log.support`."""
-POLICY_TYPES = frozenset({"platform_policy", "org_operator_subscriptions"})
-"""ADR-079: entries an older runner does not know; like `USER_TYPES` they wait for the runners' feature `log.policy`
-(also a `role_grant` / `role_revoke` of the new role `operator`)."""
-MAX_DETAIL_DEVICES = 64
+    support_due: UUID | None = None
+    """The row that names the organizations to be told of a change of the support roster: the job `support.tell_people`
+    is to be woken for it after the commit (ADR-096)."""
 
 
 def hub_error(error: CryptoError, pointer: str | None = None) -> HubError:
@@ -113,55 +111,6 @@ def _subject(body: dict[str, object]) -> UUID | None:
     return None
 
 
-def _check_invite(connection: psycopg.Connection[Any], body: dict[str, object], now: datetime, pointer: str) -> None:
-    """ADR-005: an invitation in the platform log expires in the future and within 30 days; its ID is unused."""
-    expires = parse_time(body["expires"])
-    if not now < expires <= now + timedelta(seconds=LIMITS["invite_max_seconds"]):
-        raise HubError("request_invalid", detail={"pointers": [pointer + "/body/expires"]})
-    found = connection.execute("SELECT 1 FROM hub.invite WHERE id = %s", (body["invite_id"],)).fetchone()
-    if found is not None:
-        raise HubError("id_conflict", detail={"pointers": [pointer + "/body/invite_id"]})
-
-
-def _check_hub_rules(connection: psycopg.Connection[Any], body: dict[str, object], now: datetime, pointer: str) -> None:
-    kind = body["type"]
-    if kind in INVITE_TYPES:
-        _check_invite(connection, body, now, pointer)
-    elif kind == "device_certify":
-        principal = connection.execute("SELECT kind FROM hub.principal WHERE id = %s", (body["device"],)).fetchone()
-        device = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (body["device"],)).fetchone()
-        if (principal is not None and principal[0] != "device") or (device is not None and device[0] != "platform"):
-            raise HubError("id_conflict", detail={"pointers": [pointer + "/body/device"]})
-        if FORMER_COUNTERS.isdisjoint(cast(dict[str, object], body["capacity"])):  # contracts/changes/VM-SLOTS.md
-            _require_feature(connection, LOG_CAPACITY, None)
-    if kind in ("org_platform_access", "org_operator_subscriptions"):
-        found = connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (body["org"],)).fetchone()
-        if found is None:
-            raise HubError("not_found", detail={"pointers": [pointer + "/body/org"]})
-    if kind in USER_TYPES:
-        _require_feature(connection, LOG_ADMIT, "platform")
-    elif kind in POLICY_TYPES or (kind in ROLE_TYPES and body["role"] == OPERATOR_ROLE):
-        _require_feature(connection, LOG_POLICY, None)
-    elif kind in ROLE_TYPES and body["role"] == SUPPORT_ROLE:
-        _require_feature(connection, LOG_SUPPORT, None)
-
-
-def _require_feature(connection: psycopg.Connection[Any], feature: str, kind: str | None) -> None:
-    """ADR-060, ADR-079: an older runner verifies the whole platform log and would stop at an unknown type, value or
-    form (and so miss every later decertification); every active device (of `kind`, or of every kind: organization
-    devices verify the platform log too) must have announced `feature` first."""
-    active = [
-        str(row[0])
-        for row in connection.execute(
-            "SELECT id FROM hub.device WHERE state = 'active' AND (%s::text IS NULL OR kind = %s) ORDER BY id",
-            (kind, kind),
-        )
-    ]
-    outdated = outdated_devices(connection, active, feature)
-    if outdated:
-        raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
-
-
 def append(
     connection: psycopg.Connection[Any],
     root: bytes,
@@ -172,41 +121,48 @@ def append(
     """Append a root-signed batch inside the connection's open transaction (all or nothing)."""
     if not entries:
         raise HubError("log_empty")
+    rules.check_size(entries)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (PLATFORM_LOG_LOCK,))
-    state = org_logs.platform_state(connection, root)
-    next_seq = 0 if state is None else state.seq + 1
+    before = org_logs.platform_state(connection, root)
+    next_seq = 0 if before is None else before.seq + 1
     if expected_seq != next_seq:
         raise HubError("seq_conflict", detail={"expected_seq": next_seq})
-    root_text = b64u_encode(root)
-    appended: list[tuple[int, dict[str, object]]] = []
-    decertified: list[str] = []
+    with collector.PAUSE:  # a batch makes tens of thousands of small objects without a cycle (ADR-1191)
+        return _append(connection, before, root, entries, now)
+
+
+def _append(
+    connection: psycopg.Connection[Any],
+    before: PlatformState | None,
+    root: bytes,
+    entries: Sequence[object],
+    now: datetime,
+) -> AppendResult:
+    """`append` under its lock, on top of the verified state `before` the batch."""
+    state, verified, refused = apply_batch(before, entries, b64u_encode(root))
+    bodies = [item.body for item in verified]
+    rules.check(connection, bodies, now)  # an entry before the refused one may break a rule: it decides then
+    if refused is not None:
+        raise hub_error(refused, f"/entries/{len(verified)}")
+    final = cast(PlatformState, state)  # `entries` is not empty and all of them verified
+    appended = [(item.seq, item.body) for item in verified]
+    decertified = [cast(str, body["device"]) for body in bodies if body["type"] == "device_decertify"]
     revoked: list[tuple[UUID, UUID]] = []
-    for index, entry in enumerate(entries):
-        pointer = f"/entries/{index}"
-        try:
-            state = apply_platform(state, entry, root_text, first_of_append=index == 0)
-        except CryptoError as error:
-            raise hub_error(error, pointer) from error
-        body = cast(dict[str, object], cast(dict[str, object], entry)["body"])
-        seq = state.seq
-        _check_hub_rules(connection, body, now, pointer)
-        stored = cast(dict[str, object], entry)
-        connection.execute(
-            "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s)",
-            (seq, canonical(stored).decode("ascii"), entry_hash(stored), body["type"], _subject(body), now),
-        )
-        projection.apply(connection, body, seq, now)
-        if body["type"] in ("org_platform_access", "platform_policy"):
-            projection.mark_lost_access(connection)
-        if body["type"] == "device_decertify":
-            projection.mark_rotation_pending(connection, cast(str, body["device"]))
-            decertified.append(cast(str, body["device"]))
-            revoked += orchestrator.revoke_unfit(connection, now, device=UUID(cast(str, body["device"])))
-        _audit(connection, body, seq, now)
-        appended.append((seq, body))
-    final = cast(PlatformState, state)  # `entries` is not empty: the loop set it
-    notices = _support_changes(connection, final, now)
+    with held(connection):
+        # the database writes what it was sent while the hub prepares the audit rows, kept for the append at the end
+        with connection.pipeline():
+            _insert(connection, verified, now)
+            projection.project(connection, appended, now)
+            for seq, body in appended:
+                for row in _audit_rows(body, seq, now):
+                    hold(connection, row)
+        projection.mark_lost_access(connection, before, bodies)
+        if decertified:
+            projection.mark_rotation_pending(connection, decertified)
+        joined, left = support.sync_people(connection, final, now)
+        support_due = people.note(connection, joined, left, now)
+        if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
+            revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
     return AppendResult(
         head=final.head_value(),
         state=final,
@@ -214,79 +170,60 @@ def append(
         decertified=tuple(decertified),
         revoked=tuple(revoked),
         hints=tuple(orchestrator.session_hints(connection, [agent for _user, agent in revoked])),
-        notices=tuple(notices),
+        support_due=support_due,
     )
 
 
-def _support_changes(connection: psycopg.Connection[Any], state: PlatformState, now: datetime) -> list[Notification]:
-    """ADR-096: project the roster; on a change notify and audit the orgs with a release and mark their owed
-    rotations."""
-    joined, left = support.sync_people(connection, state, now)
-    if not joined and not left:
-        return []
-    roster = support.roster(state)
-    orgs = connection.execute("SELECT DISTINCT org_id FROM hub.support_release ORDER BY org_id").fetchall()
-    for found in orgs:
-        org = org_logs.org_row(connection, UUID(str(found[0])), lock=True)
-        if org is None:  # a release row without its org (a damaged table): nothing to rotate
-            continue
-        log = org_logs.verified_log(connection, org, state)
-        support.merge_pending(connection, org.id, support.owed(connection, log.state, roster))
-        for change, users in (("joined", joined), ("left", left)):
-            for user in users:
-                append_audit(
-                    connection,
-                    AuditRow(
-                        at=now,
-                        actor_kind="operator",
-                        action="support.people",
-                        result="ok",
-                        org_id=org.id,
-                        target_kind="user",
-                        target_id=user,
-                        detail={"change": change},
-                    ),
-                )
-    return support_notify.people_notices(connection, joined, left, now)
-
-
-def _audit(connection: psycopg.Connection[Any], body: dict[str, object], seq: int, now: datetime) -> None:
-    kind = cast(str, body["type"])
-    device = UUID(cast(str, body["device"])) if "device" in body else None
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="operator",
-            action=f"platform.{kind}",
-            result="ok",
-            device_id=device,
-            org_id=UUID(cast(str, body["org"])) if "org" in body else None,
-            target_kind="platform_entry",
-            target_id=str(seq),
-            detail={"seq": seq},
+def _insert(connection: psycopg.Connection[Any], verified: Sequence[AppliedEntry], now: datetime) -> None:
+    connection.execute(
+        "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
+        " SELECT k.seq, k.text, k.hash, k.type, k.subject, %s"
+        " FROM unnest(%b::integer[], %b::text[], %b::text[], %b::text[], %b::uuid[])"
+        " AS k(seq, text, hash, type, subject) ORDER BY k.seq",
+        (
+            now,
+            [item.seq for item in verified],
+            [item.text for item in verified],
+            [item.hash for item in verified],
+            [item.body["type"] for item in verified],
+            [_subject(item.body) for item in verified],
         ),
     )
-    if kind == "device_certify":
-        append_audit(
-            connection,
-            AuditRow(
-                at=now,
-                actor_kind="operator",
-                action="device.certify",
-                result="ok",
-                device_id=device,
-                target_kind="device",
-                target_id=str(device),
-                detail={"platform_seq": seq},
-            ),
-        )
-        audit_invite_use(
-            connection,
-            invite_id=cast(str, body["invite_id"]),
-            kind="device",
-            actor_kind="operator",
-            actor_id=None,
-            at=now,
-            device_id=device,
-        )
+
+
+def _audit_rows(body: dict[str, object], seq: int, now: datetime) -> list[AuditRow]:
+    """The audit rows of one appended entry; a certification has three, as it also uses up an invitation."""
+    kind = cast(str, body["type"])
+    device = UUID(cast(str, body["device"])) if "device" in body else None
+    entry = AuditRow(
+        at=now,
+        actor_kind="operator",
+        action=f"platform.{kind}",
+        result="ok",
+        device_id=device,
+        org_id=UUID(cast(str, body["org"])) if "org" in body else None,
+        target_kind="platform_entry",
+        target_id=str(seq),
+        detail={"seq": seq},
+    )
+    if kind != "device_certify":
+        return [entry]
+    certified = AuditRow(
+        at=now,
+        actor_kind="operator",
+        action="device.certify",
+        result="ok",
+        device_id=device,
+        target_kind="device",
+        target_id=str(device),
+        detail={"platform_seq": seq},
+    )
+    used = invite_use_row(
+        invite_id=cast(str, body["invite_id"]),
+        kind="device",
+        actor_kind="operator",
+        actor_id=None,
+        at=now,
+        device_id=device,
+    )
+    return [entry, certified, used]

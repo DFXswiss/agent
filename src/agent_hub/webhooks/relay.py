@@ -40,6 +40,9 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   off), whatever its event, is named to the Git mirror's signal in one call (`agent_hub.gitmirror.signal.note`,
   ADR-4717): it signals a covered repository whose refs changed from a thread of its own; in memory, without a
   statement, and nothing of it reaches the step.
+- after its commit a delivery about an installation itself (`deliveries.INSTALLATION_EVENTS`), of either hook, wakes the
+  job `pulls.linked` to ask GitHub again at once what the installations reach and may do
+  (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion, GitHub's answer decides.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -81,7 +84,7 @@ from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.gitmirror import signal
 from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs import wakes as job_wakes
-from agent_hub.pulls import frames, handoff, page_link
+from agent_hub.pulls import frames, handoff, linked, page_link
 from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
@@ -126,6 +129,9 @@ class Step:
     named: tuple[str, str | None, str | None] | None = None
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
+    installation: bool = False
+    """It tells of an installation of the App (`deliveries.INSTALLATION_EVENTS`), also one that is not `trusted`: it
+    only has the hub ask GitHub itself (`agent_hub.pulls.linked.installation_told`)."""
 
 
 def trusted(stored: store.Stored) -> bool:
@@ -195,7 +201,9 @@ def _hand_on(
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
     _note(stored, payload, now)
-    reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    reads = handoff.hand_off_safely(
+        connection, stored.event, payload, seq, now, count_contained=count_contained, received=stored.received_at
+    )
     covered.from_delivery_safely(connection, stored.event, payload, seq, now)
     return True, reads, arrival
 
@@ -212,7 +220,7 @@ def _signs(connection: Any, stored: store.Stored, now: datetime) -> tuple[UUID, 
     if payload is None:
         return ()
     with connection.transaction():
-        return handoff.signs(connection, stored.event, payload, now)
+        return handoff.signs(connection, stored.event, payload, now, received=stored.received_at)
 
 
 def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
@@ -334,7 +342,8 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
     named = (stored.event, stored.action, stored.repo) if trusted(stored) else None
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named)
+    installation = stored.event in deliveries.INSTALLATION_EVENTS
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -354,11 +363,13 @@ def drain(
     limit: int = PASS_LIMIT,
     clock: Callable[[], datetime] | None = None,
     handed: list[int] | None = None,
+    busy: list[bool] | None = None,
 ) -> int:
     """One pass of the relay (module docstring): the deliveries it handed on. The echo of the hub's own writes takes the
     switch `github_write_echo` at the pass's start, each relayed step after its commit and its reads, and the pass's
     end, in memory, without a statement and guarded (`_echo`, `agent_hub.github_echo`, ADR-2032 S1b). `handed` takes
-    the `seq` of each delivery the pass handed on, also of a pass a later step failed (`run_job`)."""
+    the `seq` of each delivery the pass handed on, also of a pass a later step failed (`run_job`); `busy` takes an
+    entry when the pass ended because another relay was at work (`BUSY`), so it left a delivery it did not judge."""
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
     _page_switch(context)
@@ -374,6 +385,8 @@ def drain(
                 position = step.position
                 break
             if step is BUSY:
+                if busy is not None:
+                    busy.append(True)
                 break
             relayed += 1
             if handed is not None:
@@ -381,6 +394,8 @@ def drain(
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)
+            if step.installation:
+                linked.installation_told()
             told.update(dict.fromkeys(step.told))
             _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
             unhinted += step.fed
@@ -418,11 +433,14 @@ def run_job(context: Any) -> None:
     # a pass that fails leaves its delivery to the next pass: what began this one holds for that one too
     WATCH.owed = not timed
     handed: list[int] = []
+    busy: list[bool] = []
     try:
-        full = drain(context, handed=handed) >= PASS_LIMIT
+        full = drain(context, handed=handed, busy=busy) >= PASS_LIMIT
     finally:  # also of a pass a later step failed: its earlier deliveries are handed on
         WATCH.late = handed if timed else []
-    WATCH.owed = False
+    # another relay held the delivery this pass was begun for: when that one rolls back, a later pass hands it on,
+    # and what began this pass holds for that one, as after a failure
+    WATCH.owed = bool(busy) and not timed
     if full or any(BEHIND.values()):
         WATCH.begun += 1
         WATCH.own = True
@@ -450,10 +468,11 @@ class _Watch:
     own: bool = False
     """Whether the job itself began the pass that comes next."""
     owed: bool = False
-    """Whether the pass before failed and was no timed one: an announcement, the job itself or the start of the process
-    began it, and the delivery it did not hand on was announced all the same. The pass that hands it on, whenever the
-    timer begins it, is no timed one either; it stays so over every pass that fails again. A timed pass that fails
-    leaves the next one timed."""
+    """Whether the pass before failed, or ended because another relay was at work (`BUSY`), and was no timed one: an
+    announcement, the job itself or the start of the process began it, and the delivery it did not hand on was
+    announced all the same. The pass that hands it on, whenever the timer begins it, is no timed one either; it stays
+    so over every pass that fails or finds the other relay at work again. A timed pass that fails or ends so leaves the
+    next one timed."""
     seen: int = 0
     """The announcements before the newest pass began: one that came while that pass ran counts for it and for the
     next one too, since the pass may have read before the delivery was committed."""

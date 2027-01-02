@@ -42,6 +42,9 @@ The hub does not know which repositories a controller serves.
    Where the hub knows no creation it takes the workgroup of the row's task, so a member always has one to name.
    That is a guess: the controller may charge the run to another workgroup, and then neither a start there nor one in the guessed workgroup would run.
    So while no creation is known, an admin of the organization gives the start in the workgroup they name, and the controller compares it like every start there.
+   That start is stored as given by the role alone (`by_admin`), also where the admin writes in that workgroup, so it is no duplicate for the start of the workgroup that bears the checks.
+   For an admin who writes in the workgroup they name, an ordinary start the role alone gave in another workgroup is no duplicate either, since that workgroup may not bear the checks; an ordinary one in the same workgroup is the repetition and a duplicate.
+   An open start past the review rule is no repetition of that admin's ordinary start, also in the same workgroup, as for every start with write rights; past the rule itself, every open start past the rule of the head is a duplicate, of any workgroup.
    A session's operation never does, and a known creation decides for an admin as for everybody.
 3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
    The controller compares it with the one that bears the head's run and ends another one `other_workgroup`, whoever gave the start.
@@ -429,6 +432,9 @@ One whose `taken` the hub confirmed and no longer lists starts nothing, because 
 That also ends an admin's start of a core repository that waited for this answer across the upgrade.
 An order such a start had already given waits in the older ledger without a workgroup as well.
 This controller marks what it writes of such orders (`scoped`) and drops an order of an entry without the mark unless `bearers` names its workgroup (`ci.order_unproven`).
+A check the older controller had queued for such an order already comes back with its head; `bearers` then names nobody for it (`NOBODY`), so it waits like a check ordered for another workgroup until a new start orders it, and a check that runs is left alone.
+The marker stands before the entries `bearers` kept, since that order is older than they are, so a later order of every light check without a workgroup still lifts it; where the older controller wrote the check as an order without a workgroup beside another check's workgroup, the marker takes that place.
+That holds for an order of the check as the ledger names it, not for one to run it again: an ordinary start of the check leaves the mark of the order to run it again in the ledger, so an order without a workgroup beside that mark alone may be the later start that lifts, and it stays.
 A check the older controller had already queued for such an order is not cancelled: the ledger does not say which queued run came from it.
 An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.
@@ -497,7 +503,9 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
   Outside the core repositories that read may take half an hour for a quiet pull request, and it never comes where the GitHub App cannot read the repository.
-  There a session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of that head, which makes it the head the hub keeps (ADR-4405); the refusal names that step.
+  There a session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of that head; the refusal names that step.
+  The record makes it the head the hub keeps only under the conditions of ADR-4405: the session's read began at least five minutes after the newest registration of a push and after every read and registration the row keeps, and the hub still takes a record of that review.
+  A read of the hub that saw the earlier head again meanwhile keeps the row; the session then reads the pull request once more and gives the same record again.
   Without such a record an admin's start past the review rule has no way at that head.
 - An `unserved` start is only known after a controller's poll; with no controller in the workgroup at all the start expires after an hour.
 - While the review comments decide (`records_decide` off), the hub knows no Review 1 outside the core repositories: a member's start there is `review1_missing`.

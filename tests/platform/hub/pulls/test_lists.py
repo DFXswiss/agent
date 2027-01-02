@@ -20,7 +20,7 @@ import pytest
 from agent_hub.db import migrate
 from agent_hub.http import maximum
 from agent_hub.measuring import plan, renewal, repositories, store
-from agent_hub.pulls import graphql, list_entries, lists
+from agent_hub.pulls import graphql, list_entries, lists, moves
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
@@ -573,6 +573,7 @@ def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene, monkeypa
                 "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
                 (pushed, held.clock(), repo.id),
             )
+            moves.move(held.writer, repo.id, repo.org_id, "develop", held.clock())
 
     with monkeypatch.context() as patch:
         meanwhile(held, patch, push)
@@ -599,6 +600,19 @@ def test_a_head_with_the_lists_of_the_one_before_is_told_once_its_lists_are_know
     for _ in range(2):
         held.run(600)
         assert told.count(repo.id) == 1
+
+
+def test_a_stored_list_of_develop_is_told_as_one(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5456: a row of it may be what a task waits for; one of `staging` changes only its branch."""
+    held.run()
+    told: list[bool] = []
+    monkeypatch.setattr(red_told, "announce", lambda _repos, *, lists=False: told.append(lists))
+    files = held.github.repos[NAME].files
+    for branch, lists_told in (("develop", 1), ("staging", 0)):
+        files[(branch, TEST_PATH)] = TEST_HEADER + "a,2026-11-20T10:00:00Z,13.5,2,fail,\n"
+        told.clear()
+        held.run(600)
+        assert (told != [], told.count(True)) == (True, lists_told)
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:

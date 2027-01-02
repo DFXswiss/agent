@@ -782,11 +782,16 @@ def test_an_end_whose_ping_id_could_not_be_kept_is_told_by_the_next_tick(
     run(rig, body)
 
 
+@pytest.mark.parametrize("kept_by", ["this runner", "a runner before the release was kept"])
 @pytest.mark.parametrize("told_as", ["a release", "its last turn"])
-def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(rig: Rig, told_as: str) -> None:
+def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(
+    rig: Rig, told_as: str, kept_by: str
+) -> None:
     """Review of #5244: the end was told and its ID kept. An instruction of the child is marked as handed over after
     that, so a daemon started since computes the IDs of the end from that instruction. It sends the kept ID all the
-    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it."""
+    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it.
+    Review 2 of #5338: an end a runner kept without its release (`end_release` NULL) is a release by its kept ID, which
+    is made of the instruction of then, not of the one handed over since."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -821,6 +826,8 @@ def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(ri
         assert await env.rows(
             "SELECT end_ping::text, end_release FROM runner.remote_child WHERE session_id = %s", child
         ) == [(end[0], told_as == "a release")]
+        if kept_by != "this runner":
+            await sql(env, "UPDATE runner.remote_child SET end_release = NULL WHERE session_id = %s", child)
 
         later = uuid7()
         await sql(
@@ -3060,6 +3067,48 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         hub_lists(True, uuid7())
         await remote_.report_jobs()
         assert await reported() == [True, False, False]
+
+    run(rig, body)
+
+
+def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(rig: Rig) -> None:
+    """ADR-093 addendum PR-5503: a child of the placed child runs beside it, so the hub gets no report of its own; its
+    job is reported with the placed child. A job of a session that is not below it is not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand, great, apart = uuid7(), uuid7(), uuid7()
+        for sid, parent, depth in ((grand, child, 2), (great, grand, 3), (apart, uuid7(), 2)):
+            await sql(
+                env,
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+                " SELECT %s, task_id, org_id, wg_id, vm_id, %s, %s, 'suspended', now() FROM runner.session"
+                " WHERE id = %s",
+                sid,
+                parent,
+                depth,
+                child,
+            )
+        vms = object.__new__(WorkVms)
+        workvm_service.install(env.context, vms)
+
+        async def reported(job_of: str | None, *, listed: bool) -> list[bool]:
+            """What the device reports in all, after `job_of` runs a job and the hub lists the child."""
+            identity = SimpleNamespace(session_id=job_of)
+            vms.runs = {} if job_of is None else {"job-1": SimpleNamespace(identity=identity)}  # type: ignore[dict-item]
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            return [bool(b["jobs"]) for kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(apart, listed=False) == []
+        assert await reported(great, listed=False) == [True]
+        assert await reported(grand, listed=True) == [True]
+        assert await reported(None, listed=True) == [True, False]
 
     run(rig, body)
 
