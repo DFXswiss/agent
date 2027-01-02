@@ -31,6 +31,8 @@ PENDING = frozenset(
     {
         "task_attention_lock_order",
         "task_repair_since",
+        "sign_in_places",
+        "audit_wait_sign_in_places",
         "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
@@ -76,7 +78,7 @@ WRITTEN = (
 )
 """Pairs of tables that hub writes: the migrations add triggers to them, which waits for a writer and no reader; only
 `task_attention` gets a column as well."""
-ALONE = frozenset({"core_head_write_newest", "entry_repair_task"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted", "entry_repair_task"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",
@@ -136,6 +138,8 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         ("task_attention", "core_pull"),
         ("core_pull", "core_check"),
         ("core_check", "core_pull"),
+        ("core_pull", "audit_read_wait"),
+        ("audit_read_wait", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -248,7 +252,7 @@ def test_the_step_takes_every_mode_a_later_step_asks_for_without_waiting() -> No
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 24
+    assert len(tables) == 25
     assert tables == sorted(tables)
 
 

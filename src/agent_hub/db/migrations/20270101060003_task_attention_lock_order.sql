@@ -9,6 +9,7 @@
 -- requires: 20261217195912_pull_overview
 -- requires: 20261217203000_core_pull_orders
 -- requires: 20261218170000_merge_requests
+-- requires: 20261218173012_audit_read_wait
 -- requires: 20261218193348_access_pending
 -- requires: 20261222133005_access_candidate
 -- requires: 20261222193000_pr_link_pull
@@ -28,6 +29,9 @@
 -- strongly as the pending migrations need them, without waiting, and given back while a request holds one. The run
 -- fails after 60 seconds and changes nothing.
 --
+-- It also takes `audit_read_wait`, whose check 20270102113500_audit_wait_sign_in_places renews: a running hub stores rows
+-- there in transactions that hold other tables of this list.
+--
 -- `task_attention` stands in two lists, because the next step asks for it in SHARE ROW EXCLUSIVE, without waiting. Once
 -- a writer waits for a table, PostgreSQL 16 refuses such a request also to the transaction that holds a stronger lock;
 -- only a mode it holds already is granted again. So this step takes every mode the next steps ask for in that way, and
@@ -43,17 +47,18 @@ DO $$
 DECLARE
   last_try timestamptz := clock_timestamp() + interval '60 seconds';
 BEGIN
-  LOCK TABLE hub.access_candidate, hub.access_pending, hub.core_branch_place, hub.core_check, hub.core_pull,
-    hub.core_pull_facts, hub.core_pull_merge_release, hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait,
-    hub.core_repo, hub.device_request, hub.installation_reach, hub.merge_grant, hub.merge_request, hub.org_member,
-    hub.pr_involvement, hub.pr_link, hub.pull_record_pull, hub.rules_release, hub.task_attention, hub.task_mode, hub.wg,
-    hub.wg_access
+  LOCK TABLE hub.access_candidate, hub.access_pending, hub.audit_read_wait, hub.core_branch_place, hub.core_check,
+    hub.core_pull, hub.core_pull_facts, hub.core_pull_merge_release, hub.core_pull_order, hub.core_pull_overview,
+    hub.core_pull_wait, hub.core_repo, hub.device_request, hub.installation_reach, hub.merge_grant, hub.merge_request,
+    hub.org_member, hub.pr_involvement, hub.pr_link, hub.pull_record_pull, hub.rules_release, hub.task_attention,
+    hub.task_mode, hub.wg, hub.wg_access
     IN SHARE UPDATE EXCLUSIVE MODE;
   LOOP
     BEGIN
-      LOCK TABLE hub.core_branch_place, hub.core_check, hub.core_pull, hub.core_pull_merge_release,
-        hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait, hub.device_request, hub.installation_reach,
-        hub.merge_request, hub.rules_release, hub.task_attention, hub.task_mode
+      LOCK TABLE hub.audit_read_wait, hub.core_branch_place, hub.core_check, hub.core_pull,
+        hub.core_pull_merge_release, hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait,
+        hub.device_request, hub.installation_reach, hub.merge_request, hub.rules_release, hub.task_attention,
+        hub.task_mode
         IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE hub.core_pull_facts, hub.core_repo, hub.merge_grant, hub.org_member, hub.pr_involvement, hub.pr_link,
         hub.pull_record_pull, hub.task_attention, hub.wg, hub.wg_access
