@@ -143,7 +143,7 @@ class _Finder(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         called = _called(node)
         if called == "HubError":
-            code = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+            code = str(node.args[0].value) if node.args and isinstance(node.args[0], ast.Constant) else None
             if code in PERSON_CODES:
                 self._add(f"code {code}")
             reason = _reason(node)
