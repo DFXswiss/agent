@@ -19,6 +19,7 @@ import pytest
 
 from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules.read import HOLDING
+from agent_hub.pulls import core_repos
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.github import approval_gate, review2_decision, review_rule
 from agent_runner.github import approval_policy as original
@@ -177,7 +178,16 @@ def device_policy(data: Any) -> original.Policy:
     return original.parse(with_switches(data))
 
 
-REPOS = ("DFXswiss/agent", "dfxswiss/AGENT", "DFXswiss/other", "Other/agent", "21gifts/app", "21gifts/other")
+REPOS = (
+    "DFXswiss/agent",
+    "dfxswiss/AGENT",
+    "DFXswiss/other",
+    "Other/agent",
+    "21gifts/app",
+    "21gifts/other",
+    "dfxserver/server",
+    "DFXServer/other",
+)
 BASES = ("develop", "staging", "main", "feature/x")
 
 
@@ -208,10 +218,11 @@ def test_the_shipped_policy_loads_and_a_broken_one_refuses() -> None:
         hub.load({**hub.SHIPPED, "schema": "x"})
 
 
-@pytest.mark.parametrize("repo", ["21gifts/app", "21gifts/api"])
-def test_the_repositories_of_the_second_organization_have_the_rules_of_the_first(repo: str) -> None:
-    """ADR-871, addendum of 2026-12-26: the same Review 2 model and the same source of the verdict into `develop`,
-    and never a merge of the hub into `main`; another repository of that account is not served."""
+@pytest.mark.parametrize("repo", [entry.repo for entry in core_repos.load() if entry.when_reached])
+def test_the_repositories_of_a_further_organization_have_the_rules_of_the_first(repo: str) -> None:
+    """ADR-871, addenda of 2026-12-26 and 2027-01-02: every core repository of a further organization has the same
+    Review 2 model and the same source of the verdict into `develop`, and never a merge of the hub into `main`; another
+    repository of that account is not served."""
     policy = hub.load()
     assert policy.serves(repo)
     assert policy.guard_removed(repo)
@@ -219,7 +230,7 @@ def test_the_repositories_of_the_second_organization_have_the_rules_of_the_first
     main = policy.rule.base("main")
     assert main is not None
     assert main.merge == "human"
-    assert not policy.serves("21gifts/other")
+    assert not policy.serves(f"{repo.partition('/')[0]}/other")
 
 
 def test_without_a_policy_the_readings_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:

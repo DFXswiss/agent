@@ -41,6 +41,26 @@
       "repo": "21gifts/api",
       "branches": ["develop", "main"],
       "when": "reached"
+    },
+    {
+      "repo": "DFXServer/server",
+      "branches": ["develop", "main"],
+      "when": "reached"
+    },
+    {
+      "repo": "DFXServer/dfxcore",
+      "branches": ["develop", "main"],
+      "when": "reached"
+    },
+    {
+      "repo": "DFXServer/dfxstuff",
+      "branches": ["develop", "main"],
+      "when": "reached"
+    },
+    {
+      "repo": "DFXServer/cloudflare",
+      "branches": ["develop", "main"],
+      "when": "reached"
     }
   ]
 }

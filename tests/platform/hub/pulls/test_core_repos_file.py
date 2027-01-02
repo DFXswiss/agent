@@ -74,7 +74,15 @@ def test_an_entry_may_wait_for_the_app_to_reach_its_repository() -> None:
 def test_the_repositories_outside_the_organization_of_the_platform_wait_for_the_app() -> None:
     entries = [entry for entry in core_repos.load() if entry.repo is not None]
     outside = {entry.key for entry in entries if not entry.key.startswith("dfxswiss/")}
-    assert outside == {"21gifts/app", "21gifts/api"} == {entry.key for entry in entries if entry.when_reached}
+    assert outside == {entry.key for entry in entries if entry.when_reached}
+    assert outside == {
+        "21gifts/app",
+        "21gifts/api",
+        "dfxserver/server",
+        "dfxserver/dfxcore",
+        "dfxserver/dfxstuff",
+        "dfxserver/cloudflare",
+    }
 
 
 @pytest.mark.parametrize(

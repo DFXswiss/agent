@@ -314,7 +314,7 @@ approves nothing):
 - `check_name` `agent/approval`; `check_app_id` the App whose check run of that name is the verdict (6 080 269, the
   rulesets' `integration_id`; read by the auto-merge facts of a repository in `a38.guard_removed`, second addendum of
   2026-12-11); `repositories` the patterns the rule applies to (`DFXswiss/*` and, since the
-  addendum of 2026-12-26, two of 21gifts; inventory, never an access decision, addendum of 2026-12-19);
+  addendum of 2026-12-26, two of 21gifts, since that of 2027-01-02 four of DFXServer; inventory, never an access decision, addendum of 2026-12-19);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
   `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
   `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
@@ -1025,3 +1025,20 @@ The owner ordered on 2026-12-26 that the pull requests of `21gifts/app` and `21g
   A head on which a required one of them did not run is missing it, and nothing merges on it; a workflow the file only lists for the approval of held runs (`workflow_approval.workflows`) is not missing when it did not run.
   A repository whose file is missing or names no light check would pass this rule; pull request #2933 holds these two repositories in that case ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 - Rollback: take the two names out of the three lists.
+
+## Addendum (2027-01-02): four repositories of DFXServer
+
+The owner decided on 2027-01-02 that the platform sets Ready and merges into `develop` by itself in the GitHub organization DFXServer as well ([ADR-5847](5847-the-hub-coordinates-the-repositories-of-dfxserver.md)).
+
+- Policy: `repositories`, `a38.inline` and `a38.guard_removed` name the four repositories of DFXServer that are core repositories, one by one, in the runner's `approval-policy.json` and in the hub's copy.
+  Another repository of that account is not judged.
+- Rules: as in the addendum of 2026-12-26: the bases, the Review 2 model and the conditions of a merge are those of every other repository of the policy, and `main` stays with a person.
+- Guard: two of them still run the workflow `dfx pr guard`.
+  Its status comes from an account the policy does not count (`a38.accounts`), and it judges review comments, while the review records decide in a core repository.
+  Without `a38.guard_removed` the merge would wait for that status forever.
+  With it the status `A38 / report (<base>)` decides nothing, also a pending or red one: the hub leaves the verdicts on A38 out of the checks of the head (`policy.own_verdicts`).
+  This corrects what the addendum of 2026-12-26 says of a guard that runs again.
+- Ready: that guard returns a pull request without a review comment to draft, and it does so after the hub's Ready as well.
+  So its workflow has to be removed there, by pull requests of their own, before the hub's Ready holds.
+- Access: the names grant none, as in the addendum of 2026-12-26.
+- Rollback: take the four names out of the three lists.

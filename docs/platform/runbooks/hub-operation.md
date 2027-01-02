@@ -159,7 +159,7 @@ Beside it the job `pulls.ready` builds the facts of the pull requests a merge wa
      `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
      The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
-   A repository whose entry of `core_repos.json` says `when: reached` (`21gifts/app`, `21gifts/api`) is missing there without an error until the App reaches it ([ADR-2869](../adr/2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
+   A repository whose entry of `core_repos.json` says `when: reached` (those of 21gifts and DFXServer) is missing there without an error until the App reaches it ([ADR-2869](../adr/2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 
 These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
 The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).
@@ -434,6 +434,26 @@ The hub then also acts for the repositories of that account; it needs no key, no
    The answer shows the choice and the list as the hub keeps them.
 4. Check, within five minutes, in the hub's log: `dfx_app.further ok installation_id=<new> account_id=<new> repositories=<count>`; `dfx_app.further refused` names the reason.
    Way back: the same request with the list without that entry; the first installation is untouched either way.
+
+*Before a repository of such an account becomes a core repository (`when: reached`): does the App reach it already?*
+An entry counts as soon as the release with it is deployed and the App reaches the repository, whichever comes last ([ADR-5847](../adr/5847-the-hub-coordinates-the-repositories-of-dfxserver.md)).
+Any one of these three shows it:
+
+- `agent-platform api GET /v1/orgs/<org_id>/pulls/open-counts`: a repository named in `unreadable` with the reason `not_installed` is not reached.
+- The hub's log, every five minutes: `dfx_app.further ok installation_id=<id> account_id=<id> repositories=<count>`, one line for each further installation; the account of DFXServer is `id` in `https://api.github.com/orgs/DFXServer`.
+- The database, read only: `SELECT repos, read_at FROM hub.installation_reach WHERE org_id = '<org_id>'` names every repository the App reaches.
+
+The order for the repositories of DFXServer, where a guard workflow still returns a ready pull request without a review comment to draft:
+
+- Reached already: remove the guard workflows first, then release; the further installation needs no step.
+- Not reached yet: release and remove the guard workflows in either order, and name the installation last (steps 1 to 4 above).
+
+Check after both: `GET /v1/orgs/<org_id>/pulls/summary` names the repositories with a `read_at`.
+A line `records.takeover repo=<name> number=<n> waits reason=<reason>` names an open pull request whose earlier records are left aside:
+
+- `identity`: GitHub's ID of the repository is not known or differs, so the pull request needs its reviews anew.
+- `off`: a link without a name is set `off`; name it with `agent-platform pr name` or change its setting.
+- `review2`: its clean Review 2 is of a model the approval policy does not count, so it needs a new one.
 
 Never:
 

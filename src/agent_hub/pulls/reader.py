@@ -1424,6 +1424,7 @@ class Reader:
         are stored anew in the same transaction (`agent_hub.measuring.renewal.seen`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
         from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
 
         effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
@@ -1435,7 +1436,7 @@ class Reader:
                 if began:  # what the chain kept in its own transaction stands (`_chain`)
                     heads.decide_again(repo.id)
                 return None
-            changed, default_branch = store.write_repo(
+            changed, default_branch, identified = store.write_repo(
                 connection,
                 repo,
                 github_id=page.github_id,
@@ -1489,6 +1490,8 @@ class Reader:
             heads.decide_again(repo.id)
         if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
             asked.repos([repo.id])
+        if identified:  # a delivery may have written its pull requests before: their take-over waits for the ID
+            outside_hold.wake_takeover()
         for file in (each for each in files if each not in named):
             LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
@@ -1770,7 +1773,8 @@ class Reader:
     def _moved() -> None:
         """A read wrote an opening, an end or a task's title no delivery said: after the commit its links' states follow
         at once, and so do the holds outside the core repositories, since a title may tie a link set `off` to its pull
-        request, and it holds no other one any more."""
+        request, and it holds no other one any more. What the hub kept of a pull request it writes for the first time,
+        from before its repository was a core repository, is taken over (`records.takeover`)."""
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
         from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
 

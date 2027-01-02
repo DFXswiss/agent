@@ -267,6 +267,16 @@ _CLEARED = "".join(
 """A successful read clears the failed read, but not one of a read beside it that failed after this one began."""
 
 
+class RepoWritten(NamedTuple):
+    """What `write_repo` did: whether an answered value changed or the row had a failed read, the default branch the
+    row has now, and whether the row names another repository of GitHub than before or one for the first time
+    (`github_id`), which whoever waits for the repository's identity has to hear after the commit."""
+
+    changed: bool
+    default_branch: str | None
+    identified: bool
+
+
 def write_repo(
     connection: Any,
     repo: Repo,
@@ -278,7 +288,7 @@ def write_repo(
     one_review_authors: tuple[str, ...] | None,
     now: datetime,
     default_read: bool = True,
-) -> tuple[bool, str | None]:
+) -> RepoWritten:
     """GitHub's facts of a repository after a successful read (its read error and its failed read cleared) and, when
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
@@ -312,7 +322,7 @@ def write_repo(
         },
     )
     answered = (github_id, private, default_branch, open_issues, None, authors)
-    return failed is not None or tuple(before) != answered, default_branch
+    return RepoWritten(failed is not None or tuple(before) != answered, default_branch, before[0] != github_id)
 
 
 WRITE_CHECKS = (

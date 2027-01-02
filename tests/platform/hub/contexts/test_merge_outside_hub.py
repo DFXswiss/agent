@@ -1046,6 +1046,8 @@ def followed(ops: Ops, frames_sent: list[str], monkeypatch: pytest.MonkeyPatch) 
     """The job `records.outside_follow` runs as soon as a writer wakes it; the frames `pulls` it sent."""
 
     def wake(name: str) -> None:
+        if name == outside_hold.TAKEOVER_JOB:
+            return  # it looks at the core repositories alone
         assert name == outside_hold.FOLLOW_JOB
         outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
 

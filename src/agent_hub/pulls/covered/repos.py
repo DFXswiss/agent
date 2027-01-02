@@ -330,8 +330,9 @@ def add_seen(pool: Any, org_id: UUID, rows: Sequence[Mapping[str, Any]], now: da
         ADDED_AT.update({(org_id, row["name"]): int(row["seq"]) for row in rows if row.get("seq") is not None})
 
 
-def note(connection: Any, cover: Cover, now: datetime) -> bool:
-    """Take over the names of one batch of stored deliveries and move the cursor; whether more may wait.
+def note(connection: Any, cover: Cover, now: datetime) -> tuple[bool, bool]:
+    """Take over the names of one batch of stored deliveries and move the cursor; whether more may wait, and whether it
+    wrote what the batch says of a name the hub has a row of (`SEEN`), GitHub's ID of the repository among it.
 
     It writes rows that exist and adds none: the rows of new names were added before, in a transaction of their own
     (`unseen`, `add_seen`). A name that still has no row, because another hub moved the cursor meanwhile, keeps the
@@ -350,7 +351,7 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
     reach = cover.reach
     last, size, found = _delivered(connection, cover)
     if not size:
-        return False
+        return False, False
     gone_at = _gone(found)
     unreached = _unreached(cover, found)
     changed: list[dict[str, Any]] = []
@@ -360,10 +361,10 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
         again = {name for name, seq in unreached.items() if ADDED_AT.get((reach.org_id, name), seq) != seq}
         changed, new = _take_names(connection, cover, unreached, now, again)
     if new:
-        return False
+        return False, False
     held = _hold(connection, reach.org_id, [*gone_at, *(row["name"] for row in changed)])
     if not held.keys() >= gone_at.keys():
-        return False
+        return False, False
     gone_rows = [{"id": str(held[name]), "at": at} for name, at in gone_at.items()]
     if gone_rows:
         connection.execute(DELETED, {"rows": Jsonb(gone_rows)})
@@ -371,7 +372,7 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
     if seen_rows:
         connection.execute(SEEN, {"rows": Jsonb(seen_rows)})
     connection.execute(CURSOR, (reach.org_id, last))
-    return bool(size == BATCH)
+    return bool(size == BATCH), bool(seen_rows)
 
 
 def repository_id(body: bytes) -> int | None:
@@ -812,7 +813,7 @@ def run_job(context: Any) -> int:
             for org, repos, read_at in connection.execute(REACHES).fetchall()
         ]
     facts = facts_of()
-    changed = 0
+    changed, learned = 0, False
     for reach in reaches:
         owners = owners_of(active, reaches, reach.org_id, home)
         with transaction(context.pool) as connection:
@@ -832,11 +833,17 @@ def run_job(context: Any) -> int:
             # as above: the batch that holds rows adds none (`note`)
             add_seen(context.pool, reach.org_id, seen, now)
             with transaction(context.pool) as connection:
-                if not note(connection, cover, now):
-                    break
+                more, said = note(connection, cover, now)
+            learned = learned or said or bool(seen)
+            if not more:
+                break
         store.refresh(context, reach.org_id)
     if changed:
         created.wake()  # where the hub no longer reads a repository, an end a device reported counts from now on
+    if changed or learned:
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
+        outside_hold.wake_takeover()  # GitHub's ID of a repository may be known now, which the take-over waits for
     with transaction(context.pool) as connection:
         counted = [cast(UUID, row[0]) for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     for org_id in sorted({*counted, *(reach.org_id for reach in reaches)}):

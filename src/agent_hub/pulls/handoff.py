@@ -1505,5 +1505,7 @@ def enqueue(
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
         linkstates.wake_moved()
-        outside_hold.wake()  # a title may tie a link set `off` to its pull request: it holds no other one any more
+        # a title may tie a link set `off` to its pull request: it holds no other one any more; and what the hub kept of
+        # a new one from before its repository was a core repository is taken over (`records.takeover`)
+        outside_hold.wake()
     return taken

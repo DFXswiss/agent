@@ -1108,9 +1108,12 @@ def _outside_off(marked: str, worked: str) -> str:
     return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {marked} OR {worked})))"
 
 
-OUTSIDE_OFF = _outside_off(
-    _MARKED_OFF, f"EXISTS (SELECT 1 FROM {_WORKED} JOIN hub.pr_link fl ON fl.task_id = ft.task_id{_UNNAMED_OFF})"
-)
+_WORKED_OFF = f"EXISTS (SELECT 1 FROM {_WORKED} JOIN hub.pr_link fl ON fl.task_id = ft.task_id{_UNNAMED_OFF})"
+UNNAMED_OFF = f"({_MARKED_OFF} OR {_WORKED_OFF})"
+"""The part of `OUTSIDE_OFF` that ends once the organization lists the repository: an `off` of a link without a name
+that may be the pull request `p` (`id`, `org_id`, `repo`, `number`, `task_id`). While one holds, the core takes over
+nothing of the pull request but a person's wait (`agent_hub.records.takeover`)."""
+OUTSIDE_OFF = _outside_off(_MARKED_OFF, _WORKED_OFF)
 """Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names

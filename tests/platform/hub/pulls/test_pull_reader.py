@@ -1874,13 +1874,13 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
 ) -> None:
     """contracts/changes/PULLS-LINKS-FRAME.md: a pull request new to the hub, ended or open again; another changed
     column does not. The holds outside the core repositories follow with it, since such a tie may end one (Review 1 of
-    #5441)."""
+    #5441), and so does the take-over of what the hub kept before the repository was a core repository (ADR-5847)."""
     woken: list[str] = []
-    both = [linkstates.JOB, outside_hold.FOLLOW_JOB]
+    every = [linkstates.JOB, outside_hold.FOLLOW_JOB, outside_hold.TAKEOVER_JOB]
     monkeypatch.setattr(linkstates, "wake_job", woken.append)
     monkeypatch.setattr(outside_hold, "wake_job", woken.append)
     scene.run()
-    assert set(woken) == set(both)
+    assert set(woken) == set(every)
     pull = scene.github.repos[NAME].pulls[12]
     for minute, state, draft, begun in (
         (1, "OPEN", False, False),
@@ -1893,7 +1893,7 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         pull.closed_at = pull.updated if state == "CLOSED" else None
         scene.run(60)
         assert scene.pull(12, "state, draft") == (state.lower(), draft)
-        assert woken == (both if begun else []), (state, draft)
+        assert woken == (every if begun else []), (state, draft)
     # a new title that names a task ties the pull request to it, one that names none does not (to-do of #5191)
     for minute, task in ((5, None), (6, UUID(int=1))):
         woken.clear()
@@ -1901,7 +1901,30 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         pull.title, pull.updated = f"A title of minute {minute}", f"2026-11-21T12:0{minute}:00Z"
         scene.run(60)
         assert scene.pull(12, "title") == (pull.title,)
-        assert woken == ([] if task is None else both), task
+        assert woken == ([] if task is None else every), task
+
+
+def test_a_read_that_learns_githubs_id_of_the_repository_wakes_the_take_over_after_its_commit(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivery can write a pull request of a listed repository before its first read: its take-over waits for the ID
+    (ADR-5847, point 9). A read that finds the ID the row has wakes nothing."""
+    woken: list[tuple[str, Any]] = []
+    stored = "SELECT github_id FROM hub.core_repo WHERE full_name = %s"
+
+    def heard(job: str) -> bool:
+        woken.append((job, scene.one(stored, NAME)[0]))  # on another connection: what is committed
+        return True
+
+    scene.run()
+    monkeypatch.setattr(outside_hold, "wake_job", heard)
+    scene.run(61)
+    assert woken == []
+    for known in (None, 4243):
+        scene.writer.execute("UPDATE hub.core_repo SET github_id = %s WHERE full_name = %s", (known, NAME))
+        scene.run(61)
+        assert woken == [(outside_hold.TAKEOVER_JOB, 4242)], known
+        woken.clear()
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:

@@ -28,6 +28,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
    An answer without the repository unlists it with the next pass; its rows stay ([E-66](../KONZEPT.md#e-66)) and are listed again when the App reaches it again.
 4. `21gifts/app` and `21gifts/api` are such entries, with the branches `develop` and `main` and without a heavy suite.
    The organization and the people stay those of the platform's core organization.
+   Since 2027-01-02 four repositories of DFXServer are such entries as well, and the open pull requests of every such repository are taken over ([ADR-5847](5847-the-hub-coordinates-the-repositories-of-dfxserver.md)).
 5. Their light checks are the ones their own trusted `.github/pr-guard.json` names, as for every other repository.
    A head on which a named check did not run is missing it: that is no pass, and nothing merges on it.
    Such a repository must require a light workflow (amended on 2026-12-26, #2933): while its file is missing or requires none, the hub holds every head there, while the light-check rule alone lets another repository without light checks through.
