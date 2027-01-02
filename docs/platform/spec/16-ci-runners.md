@@ -2414,6 +2414,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Where the last report of a name waited for that answer and went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run, once.
    A report the hub answered with `status` stays a status until the next report.
    While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
+   The file holds at most 10,000 names: a new one takes the place of the oldest with nothing open, and never of one that waits for the hub, such as a refused one.
+   Where every name has something open, the new one gets no check run until there is room (`ci.check_runs_full`), and its report is made again.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
