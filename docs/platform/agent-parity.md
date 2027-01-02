@@ -1546,7 +1546,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
+  - Command: `pr list --org --wg --open --age --person --repo --not-repo --no-release`, `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
   - State: done
 - Action: github-owner
   - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over their maximum, and what each repository ignores; live; ADR-2895, ADR-3234)

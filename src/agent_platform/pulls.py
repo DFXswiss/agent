@@ -29,6 +29,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 - `pr list --by-person --wg|--org` prints instead, per workgroup, the open pull requests older than 24 hours per
   responsible person as the hub counts them (`stale_people` of one request of one row, `pr_by_person`,
   contracts/changes/PR-STALE-BY-PERSON.md).
+- `pr list --open --wg|--org` prints instead every open pull request the page counts (`agent_platform.openpulls`).
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
   reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
@@ -90,7 +91,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, mergeafter, refusals, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, openpulls, refusals, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -1188,6 +1189,9 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if args.open:
+        return openpulls.pr_open(account, args)
+    openpulls.refuse_without(args)
     if args.by_person:
         # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
         if args.all or args.unknown or args.obligations or args.fresh or args.no_status:
@@ -1235,9 +1239,11 @@ def register(tree: Tree) -> None:
         _list,
         "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the hub keeps"
         " (--all lists the ended ones too, --unknown those the hub knows no state of, --obligations the merged"
-        " ones whose reviews or fixes are still owed)",
+        " ones whose reviews or fixes are still owed, --open every open one the page counts, with or without a task,"
+        " by age, person and repository)",
         example="agent-platform pr list --wg <wg_id>",
-        words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview",
+        words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview"
+        " open older than list rows count age person repository release offene älter als zeilen anzahl",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
         trim="first",
     )
@@ -1268,6 +1274,7 @@ def register(tree: Tree) -> None:
         help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
         " counts them (--wg or --org; not with --task, --all, --unknown, --obligations, --fresh or --no-status)",
     )
+    openpulls.add_options(sub)
     sub = tree.command(
         group,
         "show",

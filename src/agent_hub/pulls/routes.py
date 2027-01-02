@@ -153,6 +153,17 @@ def _repo(value: str | None) -> str | None:
     return None if value is None else cast(str, _match("repo", value, REPO_RE, ALIAS_RE)).lower()
 
 
+def _repos(name: str, value: str | None) -> tuple[str, ...]:
+    """A list of repositories of the query (`owner/name`, in any case, separated by commas), each once and in lower
+    case, at most `every.REPOS_MAX`; empty without the parameter."""
+    if value is None:
+        return ()
+    found = tuple(dict.fromkeys(cast(str, _match(name, one, REPO_RE)).lower() for one in value.split(",")))
+    if len(found) > every.REPOS_MAX:
+        raise _invalid(name)
+    return found
+
+
 def _limit(value: str | None, maximum: int, name: str = "limit") -> int | None:
     """`limit` of the query (or the parameter `name`), the rows of the answer from 1 to `maximum`, else `400
     request_invalid` at its pointer; None without it: the read's own page."""
@@ -521,6 +532,7 @@ async def get_open_all(
     *,
     kind: str | None = None,
     repo: str | None = None,
+    not_repo: str | None = None,
     state: str | None = None,
     actor: Annotated[str | None, Query(alias="next")] = None,
     wg: str | None = None,
@@ -535,7 +547,8 @@ async def get_open_all(
     10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
     filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
     own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
-    section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
+    section 11). `repo` and `not_repo` each name up to `every.REPOS_MAX` repositories, separated by commas
+    (contracts/changes/PULLS-OPEN-ROWS.md). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
     `form` the answer has the words of a client from before #4386, and a query it does not know or the hub stores no
     total for is `409 client_outdated` (`every.FORM`, `every.Filter`)."""
     ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
@@ -547,7 +560,8 @@ async def get_open_all(
         raise _invalid("person")
     found = every.Filter(
         kind=_choice("kind", kind, every.KINDS) or "feature",
-        repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
+        repos=_repos("repo", repo),
+        not_repos=_repos("not_repo", not_repo),
         state=_choice("state", state, every.STATES),
         actor=_choice("next", actor, shown.NEXT),
         no_task=no_task,

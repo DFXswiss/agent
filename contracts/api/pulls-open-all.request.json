@@ -11,7 +11,13 @@
     },
     "repo": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+      "description": "contracts/changes/PULLS-OPEN-ROWS.md: one repository, or up to 20 separated by commas: only their pull requests",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}(,[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}){0,19}$"
+    },
+    "not_repo": {
+      "type": "string",
+      "description": "contracts/changes/PULLS-OPEN-ROWS.md: one repository, or up to 20 separated by commas: every pull request but theirs",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}(,[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}){0,19}$"
     },
     "state": {
       "type": "string",
