@@ -437,19 +437,63 @@ def workflow_red(
     *,
     verdicts: frozenset[str],
     ignored: frozenset[int] | None,
+    unsure: frozenset[int] = frozenset(),
 ) -> dict[str, bool]:
     """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
     a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
     `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
     (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
-    None), so only those of a required check count then."""
+    None), so only those of a required check count then. Nor does a skipped run count that may be one of a workflow the
+    base deleted (`unsure`, `doubted`)."""
     rest = [run for run in runs if run["name"] not in verdicts]
+    counted = [
+        run for run in rest if ignored is not None and not documented_skip(run, ignored) and not _doubted(run, unsure)
+    ]
     states = (
         workflows_state(workflows, workflow_runs or []),
         required_state(names, rest, []),
-        worst(run_state(run) for run in rest if ignored is not None and not documented_skip(run, ignored)),
+        worst(run_state(run) for run in counted),
     )
     return {WORKFLOW_RED: "failure" in states}
+
+
+def _doubted(run: Run, unsure: frozenset[int]) -> bool:
+    return skipped(run) and run["suite"] in unsure
+
+
+def doubted(
+    runs: list[dict[str, Any]], *, verdicts: frozenset[str], ignored: frozenset[int], unsure: frozenset[int]
+) -> bool:
+    """Whether a skipped check run holds the head of which nobody knows whether the base deleted its workflow (the hub's
+    own, no copy): its suite is in `unsure` (`hubfacts.LeftOut`), and nothing else makes it no result of the head
+    (`documented_skip`). `checks` counts it as a failure all the same."""
+    return any(
+        _doubted(run, unsure) and run["name"] not in verdicts and not documented_skip(run, ignored) for run in runs
+    )
+
+
+def counting(
+    runs: list[dict[str, Any]],
+    names: tuple[str, ...],
+    *,
+    ignored: frozenset[int] | None,
+    settled: Collection[int | None] = (),
+) -> list[dict[str, Any]]:
+    """The check runs whose failure is one of the head, for the notice to the task alone (the hub's own, no copy): none
+    of a workflow the lifecycle ignores (`ignored`, by check suite). Where the workflow runs did not read (None) nobody
+    knows which those are, so only a run counts then that can be none of them: one without a check suite, one of another
+    app than GitHub Actions (`FOREIGN`), one of a required check (`names`) and one whose suite is among `settled`, those
+    of the workflow runs that did read and are of no ignored workflow."""
+    if ignored is not None:
+        return [run for run in runs if run["suite"] not in ignored]
+    return [
+        run
+        for run in runs
+        if run["suite"] is None
+        or run["suite"] in settled
+        or run.get(FOREIGN)
+        or any(check_matches(run["name"], name) for name in names)
+    ]
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

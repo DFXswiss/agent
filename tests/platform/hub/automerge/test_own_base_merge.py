@@ -344,16 +344,61 @@ def test_an_unread_result_leaves_the_notice_to_the_real_failure(
 def test_a_failure_that_did_read_is_told_beside_an_unread_result(
     checkpoints: Checkpoints, rules: Rules, lost: str
 ) -> None:
-    """A red check of the head is known without the workflow runs, and one of the merge commit without the head's."""
-    rules.config = {**CONFIG, "lifecycle": IGNORED_ONLY}
+    """A red check of the head is known without the workflow runs, and one of the merge commit without the head's, where
+    the lifecycle ignores no workflow."""
+    rules.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
     moved(checkpoints, handed(checkpoints))
     read = passed()
-    red = {"check_runs": [run_("lint", "failure", ident=13)]}
+    red = {"check_runs": [run_("check"), run_("lint", "failure", ident=13)]}
     read.answers[LIGHT if lost == RUNS else MERGED] = red
     read.answers[lost] = GitHubAppError("unavailable", 502)
     seen, tells = shows(checkpoints, read, running=False)
     assert checks.UNREAD not in seen
     assert tells == [told("checks"), None]
+
+
+@pytest.mark.parametrize("lost", [RUNS, LIGHT])
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+def test_a_failure_that_may_be_one_of_an_ignored_workflow_is_told_as_unread(
+    checkpoints: Checkpoints, rules: Rules, conclusion: str, lost: str
+) -> None:
+    """Only the workflow runs say that a failed check belongs to a workflow the lifecycle ignores. Red on the old state
+    (#5589): `red_checks` counts it, so the task was told of a red check. Once they read, the check is left out and the
+    head is no longer held."""
+    rules.config = {**CONFIG, "lifecycle": IGNORED_ONLY}
+    moved(checkpoints, handed(checkpoints))
+    read, at = passed(), LIGHT if lost == RUNS else MERGED
+    read.answers[at] = {"check_runs": [run_("check"), run_("cancel", conclusion, suite=9, ident=13)]}
+    whole, read.answers[lost] = read.answers[lost], GitHubAppError("unavailable", 502)
+    seen, tells = shows(checkpoints, read, running=False)
+    assert (seen["checks"], seen["red_checks"], seen[checks.UNREAD]) == ("failure", True, True)
+    assert tells == [told(checks.UNREAD), None]
+    read.answers[lost] = whole
+    if lost == LIGHT:
+        read.answers[LIGHT]["check_runs"].pop()
+    seen = built(read, asked=False)
+    assert (seen["checks"], seen[checks.WORKFLOW_RED], checks.UNREAD in seen) == ("success", False, False)
+
+
+@pytest.mark.parametrize(
+    ("run", "counts"),
+    [
+        (run_("lint", "failure", suite=9), False),
+        (run_("lint", "failure", suite=None), True),
+        (run_("lint", "failure", suite=5), True),  # the suite of a run that did read and is of no ignored workflow
+        ({**run_("lint", "failure", suite=9), "app": {"id": 1, "slug": "another"}}, True),
+        (run_("check", "failure", suite=9), True),
+        (run_("check / part", "failure", suite=9), True),
+    ],
+    ids=["unknown", "no suite", "known suite", "another app", "required", "required, called"],
+)
+def test_without_the_workflow_runs_only_a_run_of_no_ignored_workflow_counts(
+    run: dict[str, Any], *, counts: bool
+) -> None:
+    runs = hubfacts._runs_in([run])
+    assert checks.counting(runs, ("check",), ignored=None, settled={5}) == (runs if counts else [])
+    assert checks.counting(runs, ("check",), ignored=frozenset()) == runs
+    assert checks.counting(runs, (), ignored=frozenset({9})) == ([] if runs[0]["suite"] == 9 else runs)
 
 
 @pytest.mark.parametrize("running", [True, False], ids=["running", "ended"])
@@ -430,14 +475,16 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
     checkpoints: Checkpoints, rules: Rules, *, name: str, lifecycle: dict[str, Any], conclusion: str, lost: str
 ) -> None:
     """Red on the old state (#5397): without the other list no required check was judged, and `red_checks` takes neutral
-    and skipped as good."""
+    and skipped as good. A skipped check that is not required may be one of a workflow the base deleted, which nobody
+    asks without the other list, so it stays unread; red before (#5589)."""
     rules.config = {**CONFIG, "lifecycle": lifecycle}
     moved(checkpoints, handed(checkpoints))
     seen, tells = shows(checkpoints, half_read(lost, run_(name)), running=False)
     assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
     failed = half_read(lost, run_(name, conclusion, ident=13))
+    red = name == "check" or conclusion == "neutral"
     seen, tells = shows(checkpoints, failed, running=False)
-    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [told("checks"), None])
+    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", not red, [told("checks") if red else None, None])
     assert shows(checkpoints, failed, running=False)[1] == [None, None]
 
 
@@ -532,15 +579,15 @@ def test_the_light_check_rule_names_a_failed_workflow_beside_an_unread_list(
     assert tells == [told("checks" if red else checks.UNREAD), None]
 
 
-@pytest.mark.usefixtures("rules")
 @pytest.mark.parametrize("cut", [False, True], ids=["502", "cut"])
 @pytest.mark.parametrize("lost", [BUILT, MERGE], ids=["head", "merge commit"])
 @pytest.mark.parametrize("conclusion", ["failure", "success"])
 def test_a_failed_check_is_told_while_the_statuses_of_its_commit_do_not_read(
-    checkpoints: Checkpoints, *, conclusion: str, lost: str, cut: bool
+    checkpoints: Checkpoints, rules: Rules, *, conclusion: str, lost: str, cut: bool
 ) -> None:
     """Red on the old state (#5397): a commit's checks and statuses read together or not at all, so the red check that
     did read was dropped with the statuses."""
+    rules.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
     moved(checkpoints, handed(checkpoints))
     read, status = passed(), f"/repos/{REPO}/commits/{lost}/status"
     whole = read.answers[status]
@@ -703,6 +750,26 @@ def test_the_fact_says_whether_something_really_ended_red(
     verdicts = frozenset({"agent/approval"})
     found = checks.workflow_red(paths, ("check",), workflow_runs, runs, verdicts=verdicts, ignored=ignored)
     assert found == {checks.WORKFLOW_RED: expected}
+
+
+@pytest.mark.parametrize(
+    ("name", "conclusion", "red", "unknown"),
+    [
+        ("other", "skipped", False, True),
+        ("other", "neutral", True, False),
+        ("check", "skipped", True, True),  # a required check counts whatever its workflow is
+        ("agent/approval", "skipped", False, False),
+        ("lint (${{ matrix.part }})", "skipped", False, False),
+    ],
+)
+def test_a_skipped_run_nobody_can_place_is_no_proven_failure(
+    name: str, conclusion: str, *, red: bool, unknown: bool
+) -> None:
+    runs = [{"id": 1, "name": name, "status": "completed", "conclusion": conclusion, "suite": 9}]
+    verdicts = frozenset({"agent/approval"})
+    named: dict[str, Any] = {"verdicts": verdicts, "ignored": frozenset(), "unsure": frozenset({9})}
+    assert checks.workflow_red((), ("check",), [], runs, **named) == {checks.WORKFLOW_RED: red}
+    assert checks.doubted(runs, **named) is unknown
 
 
 @pytest.mark.parametrize("reason", HELD)

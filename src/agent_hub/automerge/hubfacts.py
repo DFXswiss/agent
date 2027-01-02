@@ -1935,8 +1935,8 @@ async def _changed_at(read: Any, repo: str, tip: str, head: str, pull: Mapping[s
     with the same figures. Kept in `SETTLED`: one request for each head and commit of the base. An answer that proves
     nothing is not kept and notes `UNFIT`, so each later build asks once more. A pull request of `COMPARE_FILES` files
     or more asks nothing, as its page could not be used."""
-    count, path = pull.get("changed_files"), f"/repos/{repo}/compare/{tip}...{head}"
-    if type(count) is int and count >= COMPARE_FILES:
+    path = f"/repos/{repo}/compare/{tip}...{head}"
+    if _full_page(pull):
         return None
     try:
         found = _file_facts(_obj(await read.get(path)).get("files"), pull)
@@ -1999,10 +1999,12 @@ async def _left_out(
     ignored: frozenset[int],
     runs: list[dict[str, Any]],
     check_runs: list[dict[str, Any]],
-) -> tuple[frozenset[int], dict[str, str]]:
+) -> LeftOut:
     """The check suites of the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted
     workflows"), with the branches and their commits this was judged at, which the last read of the build must find
-    again (`_still`); both empty without one. `runs` are all workflow runs of the head and the merge commit,
+    again (`_still`); both empty without one. Beside them those nobody could judge, since an answer did not read or is
+    out of form (`LeftOut.unsure`); a pull request whose comparison names too many files to prove anything is none of
+    these, as no later build judges it either. `runs` are all workflow runs of the head and the merge commit,
     `check_runs` their check runs, none of these lists cut; `pull` is GitHub's answer of the pull request, whose figures
     prove its files (`_changed_at`), `ignored` are the suites left out already, `config` the trusted configuration the
     build read by the name of the `default` branch, `trusted` reads it at a commit, `tip` is the base's tip where the
@@ -2010,18 +2012,9 @@ async def _left_out(
     Each answer is asked only while a suite may still be left out, so without a candidate nothing is asked, and the jobs
     of the runs (`_jobs_alone`) only once all else holds. A workflow run whose suite is not known may be one of any
     suite, so nothing is left out beside it; a check run without one stays a check itself."""
+    left = _may_be_deleted(config, runs, check_runs, ignored=ignored)
     if any(run["suite"] is None for run in runs):
-        return frozenset(), {}
-    configured = _configured(config)
-
-    def may_go(run: Mapping[str, Any]) -> bool:
-        path = run["path"]
-        named = _is_path(path) and _WORKFLOW_FILE_RE.fullmatch(path) is not None
-        return named and path not in configured and checks.skipped(run)
-
-    held = {*ignored, *(run["suite"] for run in runs if not may_go(run))}
-    held |= {run["suite"] for run in check_runs if not checks.skipped(run)}
-    left = {run["suite"] for run in check_runs if run["suite"] is not None} - held
+        return LeftOut(ignored, unsure=left)
     gone: dict[int, set[str]] = {}
     for run in runs:
         if run["suite"] in left:
@@ -2029,46 +2022,75 @@ async def _left_out(
     at = (tip or await _tip(read, repo, base_ref)) if gone else None
     present = None if at is None else await _base_workflows(read, repo, at)
     if at is None or present is None:
-        return frozenset(), {}
+        return LeftOut(ignored, unsure=frozenset(gone))
     gone = {suite: found for suite, found in gone.items() if found.isdisjoint(present)}
     changed = await _changed_at(read, repo, at, head, pull) if gone else None
     if changed is None:
-        return frozenset(), {}
+        return LeftOut(ignored, unsure=frozenset() if _full_page(pull) else frozenset(gone))
+    gone = {suite: found for suite, found in gone.items() if found.isdisjoint(changed)}
     trusted_at = at if default == base_ref else await _tip(read, repo, default)
     counted = None if trusted_at is None else await _configured_at(trusted, trusted_at)
     if trusted_at is None or counted is None:
-        return frozenset(), {}
+        return LeftOut(ignored, unsure=frozenset(gone))
+    gone = {suite: found for suite, found in gone.items() if found.isdisjoint(counted)}
     if default != base_ref:
         elsewhere = await _base_workflows(read, repo, trusted_at)
         if elsewhere is None:
-            return frozenset(), {}
-        counted.update(elsewhere)  # a workflow the default branch still has is not deleted
-    counted.update(changed)
-    suites = [suite for suite, found in gone.items() if found.isdisjoint(counted)]
-    proven = await _jobs_alone(read, repo, suites, runs, check_runs)
-    return proven, {base_ref: at, default: trusted_at} if proven else {}
+            return LeftOut(ignored, unsure=frozenset(gone))
+        # a workflow the default branch still has is not deleted
+        gone = {suite: found for suite, found in gone.items() if found.isdisjoint(elsewhere)}
+    proven, unsure = await _jobs_alone(read, repo, list(gone), runs, check_runs)
+    return LeftOut(ignored, proven, {base_ref: at, default: trusted_at} if proven else {}, unsure)
+
+
+def _may_be_deleted(
+    config: Mapping[str, Any], runs: list[dict[str, Any]], check_runs: list[dict[str, Any]], *, ignored: frozenset[int]
+) -> frozenset[int]:
+    """The check suites of `check_runs` that may be of a skipped run of a workflow the base deleted, by what is known
+    without a further read: every check run of the suite is skipped, and so is each of its workflow `runs`, all of a
+    workflow file the trusted `config` does not name. A suite without a workflow run here is among them."""
+    configured = _configured(config)
+
+    def may_go(run: Mapping[str, Any]) -> bool:
+        path = run["path"]
+        named = _is_path(path) and _WORKFLOW_FILE_RE.fullmatch(path) is not None
+        return named and path not in configured and checks.skipped(run)
+
+    held = {None, ODD_SUITE, *ignored, *(run["suite"] for run in runs if not may_go(run))}
+    held |= {run["suite"] for run in check_runs if not checks.skipped(run)}
+    return frozenset(run["suite"] for run in check_runs if run["suite"] not in held)
+
+
+def _full_page(pull: Mapping[str, Any]) -> bool:
+    """Whether the pull request has too many files for the one page of a comparison (`COMPARE_FILES`)."""
+    count = pull.get("changed_files")
+    return type(count) is int and count >= COMPARE_FILES
 
 
 async def _jobs_alone(
     read: Any, repo: str, suites: list[int], runs: list[dict[str, Any]], check_runs: list[dict[str, Any]]
-) -> frozenset[int]:
+) -> tuple[frozenset[int], frozenset[int]]:
     """Those of `suites` each of whose `check_runs` is proven to be a job of one of its workflow `runs` (`_jobs_of`): a
     workflow can write a check run with its token, and GitHub adds it to any suite of GitHub Actions on the commit
     (ADR-2111). The jobs of every run of the suite must read, so the list of one never hides what another's did not say.
+    Beside them those for which a list did not read and none of the others says that it holds something else.
     An answer that does not prove it is not kept and notes `UNFIT`, so each later build asks once more. The lists may
     name a run twice, so each attempt is asked once by its address: a failed read is kept nowhere."""
     found: set[int] = set()
+    unsure: set[int] = set()
     for suite in suites:
         own = {_jobs_path(repo, run): run for run in runs if run["suite"] == suite}
         answers = [await _jobs_of(read, repo, run) for run in own.values()]
-        listed = [jobs for jobs in answers if jobs is not None]
+        listed = [jobs for jobs in answers if isinstance(jobs, set)]
         named = {run["id"] for run in check_runs if run["suite"] == suite}
         if len(listed) == len(answers) and named <= set[int]().union(*listed):
             found.add(suite)
             continue
+        if JOBS_UNREAD in answers and JOBS_OTHERS not in answers:
+            unsure.add(suite)
         for path in filter(None, own):
             _unfit(read, path, _query({"per_page": PAGE}))
-    return frozenset(found)
+    return frozenset(found), frozenset(unsure)
 
 
 def _jobs_path(repo: str, run: Mapping[str, Any]) -> str | None:
@@ -2077,10 +2099,15 @@ def _jobs_path(repo: str, run: Mapping[str, Any]) -> str | None:
     return None if ident is None or attempt is None else f"/repos/{repo}/actions/runs/{ident}/attempts/{attempt}/jobs"
 
 
-async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | None:
-    """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run; None where the list
-    does not read, is no list, is not whole by GitHub's `total_count` (`_all_given`; one page is read, and no canceller
-    has more jobs) or names one entry that is no skipped job of exactly this attempt.
+JOBS_UNREAD, JOBS_OTHERS = "unread", "others"
+"""What `_jobs_of` says of a list of jobs that proves nothing: nobody knows what it holds, or it holds something else."""
+
+
+async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | str:
+    """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run. `JOBS_UNREAD` where the
+    list does not read, is no list, is not whole by GitHub's `total_count` (`_all_given`; one page is read, and no
+    canceller has more jobs) or has an entry without an ID, an address or an end; `JOBS_OTHERS` where it names one that
+    is no skipped job of exactly this attempt.
     GitHub lists a check run a workflow wrote with its token there as well, as a job of the run whose suite it was added
     to. Only the address GitHub gives it (`html_url`) tells the two apart: a job's names the workflow run and the job,
     a written one's only the check run (`/runs/{id}`), whatever `details_url` its writer set; `html_url` is no
@@ -2090,18 +2117,19 @@ async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | N
         answer = {} if path is None else _obj(await read.get(path, {"per_page": PAGE}))
     except GitHubAppError as error:
         _swallow(error)
-        return None
+        return JOBS_UNREAD
     listed = answer.get("jobs")
     if not isinstance(listed, list) or not _all_given(listed, [answer.get("total_count")]):
-        return None
+        return JOBS_UNREAD
     found: set[int] = set()
     for job in map(_obj, listed):
-        ident = _github_id(job.get("id"))
+        ident, shown = _github_id(job.get("id")), job.get("html_url")
+        if ident is None or not isinstance(shown, str) or job.get("status") != "completed":
+            return JOBS_UNREAD
         address = f"https://github.com/{repo}/actions/runs/{run['id']}/job/{ident}"
-        named = _github_id(job.get("run_id")), _github_id(job.get("run_attempt")), str(job.get("html_url")).lower()
-        ended = job.get("status"), job.get("conclusion")
-        if ident is None or named != (run["id"], run["attempt"], address.lower()) or ended != ("completed", "skipped"):
-            return None
+        named = _github_id(job.get("run_id")), _github_id(job.get("run_attempt")), shown.lower()
+        if named != (run["id"], run["attempt"], address.lower()) or job.get("conclusion") != "skipped":
+            return JOBS_OTHERS
         found.add(ident)
     return found
 
@@ -2110,11 +2138,13 @@ async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | N
 class LeftOut:
     """The check suites of a head that are no check of it (`_suites_left_out`): `named` those of the workflows the
     lifecycle ignores, None where the workflow runs did not read; `deleted` those of the skipped runs of workflows the
-    base deleted, judged at `tips` (`_left_out`)."""
+    base deleted, judged at `tips` (`_left_out`); `unsure` those of skipped runs of which nobody knows whether the base
+    deleted their workflow, which stay checks of the head and are told as unread (`checks.doubted`)."""
 
     named: frozenset[int] | None = frozenset()
     deleted: frozenset[int] = frozenset()
     tips: Mapping[str, str] = field(default_factory=dict)
+    unsure: frozenset[int] = frozenset()
 
     @property
     def ignored(self) -> frozenset[int] | None:
@@ -2126,20 +2156,24 @@ async def _suites_left_out(
     read: Any, rules: Mapping[str, Any], repo: str, head: str, *, ignored_names: set[str],
     runs: list[dict[str, Any]] | None, others: list[dict[str, Any]], check_runs: list[dict[str, Any]], cut: set[str],
     pull: Mapping[str, Any], base_ref: str, default: str, tip: str | None, config: Mapping[str, Any],
+    known: list[dict[str, Any]],
 ) -> LeftOut:  # fmt: skip
     """The suites the checks of the head leave out (`LeftOut`): those of the workflows the lifecycle ignores
     (`_ignored_suites`) and, only where the workflow runs read and no list was cut (`cut`), those of the skipped runs of
-    workflows the base deleted (`_left_out`)."""
+    workflows the base deleted (`_left_out`). Else no further read judges these, and they are `LeftOut.unsure`; `known`
+    are the workflow runs of the head that read then."""
     named = _ignored_suites(ignored_names, runs, others)
-    if named is None or runs is None or cut:  # a cut list may lack a failed run of the suite
+    if named is None:
         return LeftOut(named)
+    if runs is None or cut:  # a cut list may lack a failed run of the suite
+        listed = known if runs is None else [*runs, *others]
+        return LeftOut(named, unsure=_may_be_deleted(config, listed, check_runs, ignored=named))
     with _only_here(True):
-        deleted, tips = await _left_out(
+        return await _left_out(
             read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
             trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
             check_runs=check_runs,
         )  # fmt: skip
-    return LeftOut(named, deleted, tips)
 
 
 def _stands_in(
@@ -2676,16 +2710,20 @@ def _part_red(
     pull: Mapping[str, Any], *, verdicts: frozenset[str], owes: bool,
 ) -> bool:  # fmt: skip
     """Whether the checks of one commit are red on their own, where those of the other one did not read and so nobody
-    asked for the workflow runs: a check `red_checks` counts, one that ended without `success` (`checks.workflow_red`:
-    of a required check, and of any other one only where the lifecycle ignores no workflow), or the status of the rows
-    of the heavy runs where no run's verdict on them is owed (`owes`; else that status only shows the verdict)."""
+    asked for the workflow runs: a check `red_checks` counts unless its workflow may be an ignored one
+    (`checks.counting`), one that ended without `success` (`checks.workflow_red`: of a required check, and of any other
+    one only where the lifecycle ignores no workflow, a skipped one only where it can be of no workflow the base
+    deleted), or the status of the rows of the heavy runs where no run's verdict on them is owed (`owes`; else that
+    status only shows the verdict)."""
     runs, statuses = lists
     workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
     ignored = None if _obj(config.get("lifecycle")).get("ignored_workflows") else frozenset[int]()
-    ended = checks.workflow_red(workflows, names, None, runs, verdicts=verdicts, ignored=ignored)
+    unsure = _may_be_deleted(config, [], runs, ignored=frozenset())
+    ended = checks.workflow_red(workflows, names, None, runs, verdicts=verdicts, ignored=ignored, unsure=unsure)
+    counted = checks.counting(runs, names, ignored=ignored)
     return (
         ended[checks.WORKFLOW_RED]
-        or checks.red_checks(runs, checks.without_rows(statuses), verdicts)
+        or checks.red_checks(counted, checks.without_rows(statuses), verdicts)
         or (not owes and checks.rows_of(statuses) == "failure")
     )
 
@@ -2744,6 +2782,7 @@ async def _check_facts(
         _swallow(error)
         migrations = None
     checks_fact, light_missing, unread = "failure", False, both is None
+    counted: list[dict[str, Any]] = []  # the check runs whose failure is one of the head (`checks.counting`)
     # without the lists nobody knows the verdict on the rows either
     owes = heavyrows.owes(repo, pull, asked=verified_rows)
     alone = checks.light_unseen() if owes else {}
@@ -2777,8 +2816,10 @@ async def _check_facts(
         required, required_workflows = _required(workflows, names, runs, *both)
         left = await _suites_left_out(
             read, rules, repo, head, ignored_names=ignored_names, runs=runs, others=others, check_runs=both[0],
-            cut=cut, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
+            cut=cut, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config, known=known_runs,
         )  # fmt: skip
+        settled = {run["suite"] for run in known_runs if run["path"] not in ignored_names}
+        counted = checks.counting(both[0], names, ignored=left.ignored, settled=settled)
         if left.ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, left.ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -2786,8 +2827,9 @@ async def _check_facts(
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
             **checks.workflow_red(
-                workflows, names, known_runs if runs is None else runs, both[0], verdicts=verdicts, ignored=left.ignored
-            ),
+                workflows, names, known_runs if runs is None else runs, both[0], verdicts=verdicts,
+                ignored=left.ignored, unsure=left.unsure,
+            ),  # fmt: skip
         }
         details = check_details.with_workflows(
             {
@@ -2808,7 +2850,13 @@ async def _check_facts(
             if lists is not None
         )
         if both is None
-        else rows == "failure" or alone[checks.WORKFLOW_RED] is True or checks.red_checks(*both, verdicts)
+        else rows == "failure" or alone[checks.WORKFLOW_RED] is True or checks.red_checks(counted, both[1], verdicts)
+    )
+    # nobody knows whether a check is red: a list did not read, or what a failed or skipped run of one belongs to
+    blind = (
+        unread
+        or left.ignored is None
+        or (both is not None and checks.doubted(both[0], verdicts=verdicts, ignored=left.ignored, unsure=left.unsure))
     )
     facts: dict[str, Any] = {
         check_details.KEY: details,
@@ -2834,7 +2882,7 @@ async def _check_facts(
             else {}
         ),
         **({LIGHT_UNREAD: True} if unread else {}),
-        **({checks.UNREAD: True} if (unread or left.ignored is None) and not red else {}),
+        **({checks.UNREAD: True} if blind and not red else {}),
         **({leftovers.KEY: sorted(heavy)} if heavy else {}),
     }
     if triage and head_lists is not None and merge_lists is not None:

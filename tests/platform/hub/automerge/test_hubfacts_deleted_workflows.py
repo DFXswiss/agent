@@ -265,7 +265,8 @@ def test_a_repository_whose_lifecycle_names_no_workflow_is_not_held(app: Rules, 
     assert not of_runs(read)
     read = head(GONE)
     fails(lambda: f"/repos/{built.REPO}/actions/runs", "unavailable", 502)(read)
-    assert built.build(read).facts["checks"] == "failure"
+    facts = built.build(read).facts
+    assert (facts["checks"], facts[checks.WORKFLOW_RED], facts[checks.UNREAD]) == ("failure", False, True)
     assert read.of_base() == []
 
 
@@ -358,12 +359,29 @@ STAYS: dict[str, Change] = {
 }
 
 
+REALLY = {
+    "the base still has it",
+    "the pull request adds it",
+    "the pull request changes it",
+    "the pull request deletes it",
+    "the pull request renames it",
+}
+"""Those of `STAYS` that prove the skipped run a check of the head; after any other one nobody knows what it is."""
+
+
+def known(facts: dict[str, Any], *, red: bool) -> None:
+    """The skipped run holds the head; it is told as red (`red`) or as a check nobody knows (`checks.UNREAD`)."""
+    assert (facts["checks"], facts["red_checks"]) == ("failure", False)
+    assert (facts[checks.WORKFLOW_RED], checks.UNREAD in facts) == (red, not red)
+
+
 @pytest.mark.parametrize("name", STAYS)
 def test_what_is_not_proven_keeps_the_run_a_check_of_the_head(app: Rules, name: str) -> None:
+    """Red before (#5589): a skipped run of a deleted workflow was a red check while its exclusion did not read."""
     read = head(GONE)
     STAYS[name](read)
     facts = built.build(read).facts
-    assert facts["checks"] == "failure"
+    known(facts, red=name in REALLY)
     assert facts["check_details"]["helpers"] == []
     assert read.of_base().count((tip_at(), None)) == 1  # nothing was left out, so the end of the build asks nothing
 
@@ -404,6 +422,7 @@ def test_a_list_that_lacks_an_entry_leaves_nothing_out(app: Rules, at: str, more
     read = hubfacts.AppRead(cast(Any, paged), lambda: NOW)
     facts = asyncio.run(hubfacts.build(read, built.REPO, NUMBER, protected=(), now=NOW)).facts
     assert facts["checks"] == ("failure" if more else "success")
+    assert (facts[checks.WORKFLOW_RED], checks.UNREAD in facts) == (False, bool(more))
     assert bool(paged.read.of_base()) is not bool(more)
 
 
@@ -567,7 +586,7 @@ def test_the_configuration_at_the_tip_decides_not_the_one_by_the_branch_s_name(
     """The answer by the name may be up to 30 seconds old (`MEMO_S`)."""
     read = head(GONE)
     refs = configured(monkeypatch, app, {TIP: found})
-    assert built.build(read).facts["checks"] == "failure"
+    known(built.build(read).facts, red=isinstance(found, dict))
     assert refs == ["develop", TIP]
 
 
@@ -606,7 +625,7 @@ def test_a_default_branch_that_moves_during_the_build_moves_it_as_well(app: Rule
 def test_a_default_branch_whose_tip_does_not_read_leaves_nothing_out(app: Rules) -> None:
     read = beside_main()
     read.tips["main"] = [UNREADABLE]
-    assert built.build(read).facts["checks"] == "failure"
+    known(built.build(read).facts, red=False)
 
 
 @pytest.mark.parametrize("listing", [[*NAMES, entry(FILE)], [], UNREADABLE], ids=["has it", "empty", "unread"])
@@ -614,7 +633,7 @@ def test_a_workflow_another_default_branch_still_has_is_not_deleted(app: Rules, 
     """Red before: only the listing of the base was read, so a workflow of the default branch counted as deleted."""
     read = beside_main()
     read.trees[OTHER] = listing
-    assert built.build(read).facts["checks"] == "failure"
+    known(built.build(read).facts, red=isinstance(listing, list) and bool(listing))
     assert of_jobs(read) == []
     read.trees[OTHER] = NAMES
     assert built.build(read).facts["checks"] == "success"
@@ -801,7 +820,7 @@ def test_a_pull_request_of_a_full_page_stays_held_without_a_comparison(app: Rule
     faults: list[str] = []
     token = hubfacts.FAULTS.set(faults)
     try:
-        assert built.build(read).facts["checks"] == "failure"
+        known(built.build(read).facts, red=True)  # no later build reads it either, so the task is told of the check
     finally:
         hubfacts.FAULTS.reset(token)
     assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP})]
@@ -940,6 +959,20 @@ NO_JOBS: dict[str, Any] = {
     "it is not found": GitHubAppError("not_found", 404),
 }
 """Answers for the jobs of the run 1100 that do not prove the check run 100 to be one of them."""
+JOBS_UNREAD = {
+    "no address",
+    "a job that runs",
+    "an ID out of form",
+    "an entry out of form",
+    "a job more than listed",
+    "no count",
+    "a count out of form",
+    "no list",
+    "no object",
+    "it does not read",
+    "it is not found",
+}
+"""Those of `NO_JOBS` that say nothing of the check run; every other one names something else in its place."""
 
 
 @pytest.mark.parametrize("name", NO_JOBS)
@@ -950,7 +983,7 @@ def test_a_check_run_not_proven_to_be_a_job_of_the_run_stays_a_check(app: Rules,
     whole, read.answers[path] = read.answers[path], NO_JOBS[name]
     for number in (1, 2):
         facts, faults = one_pass(read, kept)
-        assert facts["checks"] == "failure"
+        known(facts, red=name not in JOBS_UNREAD)
         assert hubfacts.UNFIT in faults
         assert of_jobs(read) == [(path, {"per_page": 100})] * number  # one for each build, also where it fails
     read.answers[path] = whole
@@ -976,7 +1009,8 @@ def test_the_jobs_of_one_run_never_hide_the_unproven_list_of_another(name: str) 
     read, run = head(), workflow(GONE, 9)
     read.answers[jobs_at(1100)] = NO_JOBS[name]
     for flows in ((run, {**run, "id": 1100}), ({**run, "id": 1100}, run)):
-        assert left_out(read, *flows) == frozenset()
+        found = left_of(read, *flows)
+        assert (found.deleted, found.unsure) == (frozenset(), frozenset({9} if name in JOBS_UNREAD else ()))
     read.answers[jobs_at(1100)] = jobs_of(job(12, 1100))
     assert left_out(read, run, {**run, "id": 1100}) == frozenset({9})
 
@@ -1129,7 +1163,21 @@ def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
             built.build(read)
 
 
+def test_beside_a_workflow_run_of_an_unknown_suite_nobody_knows_a_skipped_one() -> None:
+    """It may be one of any suite; a suite that ran something else stays a check whatever it is."""
+    read, odd = head(), workflow(GONE, None)
+    assert left_of(read, workflow(GONE, 9), odd).unsure == frozenset({9})
+    assert left_of(read, workflow(PR_YML, 9), odd).unsure == frozenset()
+    ran = hubfacts._runs_in([run_("job", "skipped", 9), run_("job", "success", 9)])
+    assert left_of(read, workflow(GONE, 9), odd, check_runs=ran).unsure == frozenset()
+
+
 def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int]:
+    """The suites `_left_out` leaves out of these workflow runs (`left_of`)."""
+    return left_of(read, *flows, **change).deleted
+
+
+def left_of(read: Noted, *flows: dict[str, Any], **change: Any) -> hubfacts.LeftOut:
     """`_left_out` of these workflow runs as the build reads them, each suite with one skipped check run, which is the
     one job of its run where `read` does not say otherwise."""
     read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": list(flows)}
@@ -1139,7 +1187,7 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
     async def trusted(_ref: str) -> dict[str, Any]:
         return {"lifecycle": LIFECYCLE}
 
-    async def run() -> frozenset[int]:
+    async def run() -> hubfacts.LeftOut:
         runs, others = await hubfacts._commit_runs(read, built.REPO, HEAD, NUMBER)
         named: dict[str, Any] = {
             "tip": None,
@@ -1147,12 +1195,12 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
             "check_runs": hubfacts._runs_in(run_("job", "skipped", one["check_suite_id"]) for one in flows),
             **change,
         }
-        suites, tips = await hubfacts._left_out(
+        found = await hubfacts._left_out(
             read, built.REPO, HEAD, pull=pulled(), base_ref="develop", default="develop",
             config={"lifecycle": LIFECYCLE}, trusted=trusted, runs=[*runs, *others], **named,
         )  # fmt: skip
-        assert tips == ({"develop": TIP} if suites else {})  # named only for a deleted workflow
-        return suites
+        assert found.tips == ({"develop": TIP} if found.deleted else {})  # named only for a deleted workflow
+        return found
 
     return asyncio.run(run())
 
