@@ -504,9 +504,11 @@ READS = 300
 @pytest.fixture
 def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, marked: str) -> Writes:
     """On top of `marked`, before the test's call as marked fixture setup: pull requests with a link under each of
-    `EPOCHS` keys, all held by one adoption and marked with the oldest, and `READS` reads. `early`: another session
-    adopted it and the hub has no row of the calling one; `take`: the same with the row that says the calling session
-    created it; `own`: the calling session adopted it itself, by the operation it registers again as its creation."""
+    `EPOCHS` keys, all held by one session that did not create it and marked with the oldest, and `READS` reads; each
+    such session's row has its task link with GitHub's ID. `early`: another session brought its base in (the first half
+    of the calls) or adopted it, and the hub has no row of the calling one; `take`: the same with the row that says the
+    calling session created it; `own`: the calling session adopted it itself, by the operation it registers again as
+    its creation."""
     ops = Ops(checkpoints.outbox, fleet)
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     found = Writes(ops, {case: [Call(*ops.session(), next(NUMBERS)) for _ in range(CALLS)] for case in OPENINGS})
@@ -515,14 +517,15 @@ def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, m
     links: list[tuple[Any, ...]] = []
     rows: list[tuple[Any, ...]] = []
     for case, calls in found.cases.items():
-        for call in calls:
+        for index, call in enumerate(calls):
             call.operation = str(uuid7())
             task, session = (call.task, call.session) if case == "own" else ops.session()
+            role = "resolved_conflicts" if case != "own" and index < CALLS // 2 else "adopted"
             for epoch in range(1, EPOCHS + 1):
                 mark = (None, None) if epoch == 1 else (1, pull_tag(1, call.number))
                 age = (EPOCHS - epoch + 1) * 3600
                 links.append((epoch, pull_tag(epoch, call.number), task, session, None, age, *mark))
-            rows.append((call.operation, 1, pull_tag(1, call.number), task, session, "adopted"))
+            rows.append((call.operation, 1, pull_tag(1, call.number), task, session, role))
             newest = pull_tag(EPOCHS, call.number)
             if case == "take":
                 rows.append((str(uuid7()), EPOCHS, newest, call.task, call.session, "created"))
@@ -547,6 +550,19 @@ def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, m
             *map(list, zip(*rows, strict=True)),
         )
         desk.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+            " VALUES (gen_random_uuid(), %s, 'invented-org/openings', %s, 'ok', 60)",
+            scene.org,
+            checkpoints.outbox.hub.clock(),
+        )
+        desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+            " source, at, pull_id) SELECT i.id, r.org_id, r.id, 1, i.task_id, i.session_id, i.id, i.role, 'operation',"
+            " i.at, 7001 FROM hub.pr_involvement i, hub.core_repo r"
+            " WHERE i.id = ANY(%s::uuid[]) AND r.full_name = 'invented-org/openings'",
+            [call.operation for calls in found.cases.values() for call in calls],
+        )
+        desk.execute(
             "INSERT INTO hub.operation SELECT (jsonb_populate_record(NULL::hub.operation, to_jsonb(o)"
             " || jsonb_build_object('id', u.id, 'session_id', u.session, 'task_id', u.task))).*"
             " FROM hub.operation o, unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS u(id, session, task) WHERE o.id = %s",
@@ -555,7 +571,8 @@ def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, m
             [call.task for call in found.cases["own"]],
             model,
         )
-    quiet(migrated_db, "hub.pr_link", "hub.pr_involvement", "hub.scope_epoch", "hub.operation", "hub.session")
+    changed = ("hub.pr_link", "hub.pr_involvement", "hub.scope_epoch", "hub.operation", "hub.session")
+    quiet(migrated_db, *changed, "hub.core_pull_task")
     return found
 
 
@@ -566,7 +583,7 @@ OPENINGS = ("early", "take", "own")
 @pytest.mark.timing
 def test_the_links_an_adoption_holds_answer_within_the_maximum(checkpoints: Checkpoints, openings: Writes) -> None:
     """ADR-1191 section 6, contracts/changes/PR-LINK-CREATOR.md and PR-LINK-OPENED-AS.md: a link of a session whose row
-    has not come yet, the link that takes an adoption's over, the row that makes the session's own adoption its
+    has not come yet, the link that takes another session's over, the row that makes the session's own adoption its
     creation, and the device's read of such a link, each on the largest group of links one request names. Every call
     and every statement counts."""
     sender = Sender(checkpoints, openings)

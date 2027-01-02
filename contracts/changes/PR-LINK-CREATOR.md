@@ -10,8 +10,12 @@ registered anything.
 
 - The link of an adoption is provisional: it becomes the creator's with the first of the creator's two requests that
   comes when the hub has the creator's row - the row itself, or the link after it.
+  Since #5745 the same holds for the link of a session that only brought the base in (`github.merge_base`,
+  `resolved_conflicts`), which came first where the creator's device could not reach the hub.
+- The link of a session with a `created` row stays, also where that session adopted or worked on the pull request as
+  well, and so do a person's link and one of a session without any such row.
 - `POST /v1/device/pr-links` of a session whose row has not come yet, or says `adopted` for less than a day, answers
-  `404 not_found` while an adoption of another session holds the tag (before: `409 id_conflict` for another task and
+  `404 not_found` while such a link of another session holds the tag (before: `409 id_conflict` for another task and
   `replayed` for the same one).
   Every runner asks again after a `404`, and an older one takes a `409` for final.
 - A session that adopted first and turns out to be the creator gets its own link sealed as created with its row, not

@@ -243,6 +243,38 @@ def test_a_link_alone_names_its_creator_unless_the_hub_says_otherwise(
     _run(world, body, (ORG, WG))
 
 
+@pytest.mark.parametrize("older_first", [True, False])
+@pytest.mark.parametrize(
+    ("says", "counts"), [("created", True), (None, True), ("adopted", False), ("worked", False)]
+)
+def test_the_answers_of_two_hub_versions_are_read_together(
+    world: World, says: str | None, *, counts: bool, older_first: bool
+) -> None:
+    """A rolling start: one of the session's two links is answered by a hub before `opened_as`. What the other answer
+    says of the session holds for both, whichever comes first, and only a hub that knows nothing of it says nothing."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        answers: list[dict[str, Any]] = [{}, {"opened_as": says}]
+        newest, oldest = answers if older_first else reversed(answers)
+        hub.link(NEW_KEY, WG, 2, **newest)
+        hub.link(OLD_KEY, WG, 1, **oldest)
+        assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_link_from_before_the_rows_counts_beside_later_work(world: World) -> None:
+    """The hub has no row for the creation's link (null) and names the session's later work under the newer key: the
+    older link still names its creator."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, opened_as=None)
+        hub.link(NEW_KEY, WG, 2, opened_as="worked")
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body, (ORG, WG))
+
+
 def test_an_adopted_mark_vetoes_only_its_own_session(world: World) -> None:
     """After a key rotation: session A created the pull request (its link under epoch 1), session B of the task
     adopted it later (its link under epoch 2, sealed as adopted). B's mark does not veto A's creation."""
