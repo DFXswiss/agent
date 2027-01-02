@@ -852,6 +852,37 @@ def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
     assert (again["kind"], again["reoffered"], again.get("delivered_at")) == ("rerun", 1, None)
 
 
+@pytest.mark.usefixtures("leads")
+def test_the_end_of_a_session_with_a_rerun_is_read_from_its_stored_rows(ops: Ops) -> None:
+    """`machine.Facts.gone_at` from `hub.session_transition`, from which the hour for the proof counts (`_lost_from`):
+    none while the session that got the job runs, and the time of its end once it is gone."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=triage)
+    _sweep(ops, now)
+    assert _driver(ops, task)["order"]["kind"] == "rerun"
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+
+    def read(at: datetime) -> machine.Facts:
+        with transaction(ops.hub.pool) as connection:
+            found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, at, leads=True)
+        assert found is not None
+        return found[0]
+
+    _ended(ops, session, "working", now + 2 * MINUTE)
+    runs = read(now + 40 * MINUTE)
+    assert (runs.gone, runs.gone_at) == (False, None)
+    _ended(ops, session, "failed", now + 41 * MINUTE)
+    over = read(now + 80 * MINUTE)
+    assert (over.gone, over.gone_at) == (True, now + 41 * MINUTE)
+
+
 @pytest.mark.parametrize("end", ["lost", "gone"])
 def test_a_lost_rerun_ends_with_the_first_wait_of_its_head_for_the_checks(end: str) -> None:
     """Red on the old state: checks pending from the start and a job delivered at hour five were waited for until hour
