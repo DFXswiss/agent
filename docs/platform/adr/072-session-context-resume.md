@@ -659,7 +659,7 @@ Nothing restores from such an archive yet; that is step 5.
    The routes of §5 take a subagent's session.
    The limit of one object (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB) holds unchanged.
    The archives have a quota of their own per organization, as large as the one of the checkpoints (`AGENT_HUB_CONTEXT_ORG_BYTES` each): a checkpoint of a main session is never refused because of archives, and its upload never waits for one.
-   What an organization uses of each is one row of `hub.context_use`, kept by triggers (hub migration `20270102140412_context_use`), so the check of a chunk no longer sums every object and costs the same with any number of archives.
+   What an organization uses of each is the sum of a few rows of `hub.context_use`, added by triggers and put together by the next upload (hub migration `20270102140412_context_use`), so the check of a chunk no longer sums every object and costs the same with any number of archives.
    An archive above the limit is refused at its first chunk with `413 quota_exceeded` of scope `object` and stores nothing; it stays on its device as `refused`, and the read shows that state with its reason.
    A commit keeps the newest `AGENT_HUB_CONTEXT_KEEP` complete archives of that subagent and removes only older ones of the same session, which move to `context_object_removed` ([E-66](../KONZEPT.md#e-66)).
    An archive is no checkpoint of its task: the order of §5, the device state's `context` and the pruning of a main session's commit read main sessions only.

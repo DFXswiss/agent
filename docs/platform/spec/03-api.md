@@ -7274,7 +7274,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
     The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`).
+    Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
@@ -7291,7 +7292,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
     The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`).
+    Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
@@ -8673,7 +8675,8 @@ JSON bodies except tar streams.
 - Endpoint: `POST /v1/sessions`
   - Request: `{session_id,task_id,parent_session_id,depth,harness,model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?,pull_repos?}`
     → Response: `{state:"sandbox_ready",boot_key?}`; further transitions via journal.
-    `final_archive` (contracts/changes/PR-5835.md; guests with the change `SUBAGENT-FINAL-ARCHIVE`): the optional `final_archive: true` of a subagent's start and resume (`400 request_invalid` with depth 0) orders that the guest keeps the subagent after its end, also after its export was handed out, until the runner released it (control action `release`), 7 days at most; without it a subagent is released at its end as before.
+    `final_archive` (contracts/changes/PR-5835.md; guests with the change `SUBAGENT-FINAL-ARCHIVE`): the optional `final_archive: true` of a subagent's start and resume (`400 request_invalid` with depth 0) orders that the guest keeps the subagent after its end, also after its export was handed out, until the runner released it (control action `release`), 7 days at most.
+    Without it a subagent is released at its end as before.
     `pull_repos` (contracts/changes/PULL-REPOS.md; guests with the change `PULL-REPOS`): the repositories, `owner/name` in lower case, of the open pull requests of the session's task the hub names in the device state, sent with every start and resume of a main session.
     That includes the platform's resumes without a prompt (`prompts.wake.wake_vm`, a notice or an order).
     The guest adds them to the task's known pull requests (`agent_guest.draftpr`), so the session's first change of such a repository is not told to open a pull request and journals no `session.pr_missing`.

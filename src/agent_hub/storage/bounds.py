@@ -445,8 +445,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "context_use": (
             "latest",
-            "two rows per organization, the stored bytes of its checkpoints and of its subagents' archives, changed"
-            " only by the triggers of context_object (20270102140412_context_use)",
+            "the stored bytes of each organization's checkpoints and of its subagents' archives: the changes the"
+            " triggers of context_object add, which the next upload puts into one row once they are more than 32"
+            " (20270102140412_context_use)",
         ),
         "session_open_count": (
             "latest",

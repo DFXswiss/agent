@@ -66,7 +66,6 @@ the numbers of open sessions per workgroup and VM, counted from the restored ses
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
 REFILLED_EXCLUDED = (
     "community_reader",
-    "context_use",
     "merge_obligation_open",
     "pr_part_total",
     "pr_task_part",
@@ -81,8 +80,7 @@ current address per subscription record and organization, kept from the restored
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), and what the kept merge
 constraints of a workgroup are worth, from its restored settings events and constraints (migration
 `20261231214800_merge_constraints_state`), and the community figures of each reader, from the restored members and
-messages (migration `20270101140428_community_reader`), the stored bytes of an organization, from the restored
-checkpoints and archives (migration `20270102140412_context_use`), and the tasks that took part in a pull request
+messages (migration `20270101140428_community_reader`), and the tasks that took part in a pull request
 with their number, from the restored involvement rows and links (migration `20270102011538_pr_task_part`), so the
 restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"
@@ -181,6 +179,19 @@ def assert_organizations_marked(target: HubDatabase) -> None:
     assert set() != set(members) <= set(marks)
 
 
+STORED_BYTES = "context_use"
+"""The table no export carries to which the triggers of the restored checkpoints and archives add their bytes again
+(migration `20270102140412_context_use`); compared as the sum per organization and kind."""
+
+
+def stored_bytes(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The stored bytes per organization, the checkpoints and the archives of subagents apart, of `database`."""
+    with database.admin() as connection:
+        return connection.execute(
+            "SELECT org_id::text, archive, sum(bytes)::bigint FROM hub.context_use GROUP BY 1, 2 ORDER BY 1, 2"
+        ).fetchall()
+
+
 MARKED_EXCLUDED = {
     "attention_org_due": assert_organizations_marked,
     "list_total_due": assert_lists_marked,
@@ -214,6 +225,8 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == STORED_BYTES:
+        assert stored_bytes(target) == stored_bytes(source) != [], table
     elif table == TIMED_EXCLUDED:
         assert len(table_rows(target, table)) == 1, table
     elif table == COMPUTED_EXCLUDED:

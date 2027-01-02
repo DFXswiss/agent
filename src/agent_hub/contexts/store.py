@@ -15,8 +15,9 @@ refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organis
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 The archives of subagents have an allowance of the same size of their own, with a lock of their own (ADR-5806 step 4):
 however many there are, they never take the room a checkpoint needs, and a checkpoint never waits for one. What is used
-is read from `hub.context_use`, one row per organisation and kind that the triggers of `hub.context_object` keep
-(migration `20270102140412_context_use`), so the check costs the same with any number of objects.
+is summed from `hub.context_use`, to which the triggers of `hub.context_object` add every change and whose rows
+`hub.context_use_fold` puts together (migration `20270102140412_context_use`), so the check costs the same with any
+number of objects, and no commit or removal makes an upload wait.
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested, piece, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
 rolled back.
@@ -349,10 +350,8 @@ def _use(connection: Connection, session: SessionRow) -> int:
     subagents - with the quota lock of that kind held until the transaction ends (module docstring)."""
     key = f"{session.org_id}:archives" if session.child else str(session.org_id)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, key))
-    row = connection.execute(
-        "SELECT bytes FROM hub.context_use WHERE org_id = %s AND archive = %s", (session.org_id, session.child)
-    ).fetchone()
-    return 0 if row is None else int(row[0])
+    row = connection.execute("SELECT hub.context_use_fold(%s, %s)", (session.org_id, session.child)).fetchone()
+    return int(cast(tuple[int], row)[0])
 
 
 def put_chunk(

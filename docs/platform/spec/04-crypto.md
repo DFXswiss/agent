@@ -2518,7 +2518,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   Only people with a platform role read them
   - Purpose: the operations page of the platform
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
-  per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason); what became of the final archive of a subagent's session (ADR-5806 step 4: `archive_state`, a reason code, the number of files git did not hold, the object ID and the time)
+  per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason);
+  what became of the final archive of a subagent's session (ADR-5806 step 4: `archive_state`, a reason code, the number of files git did not hold, the object ID and the time)
   - Purpose: storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task
 - Data: Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object
   - Purpose: storage, quotas, removal of abandoned uploads

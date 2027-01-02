@@ -73,7 +73,7 @@ def seed(
         owner.execute(SESSIONS_SQL, {"count": count, "own": own, "session": child, "tasks": TASKS})
     owner.execute("ALTER TABLE hub.session ENABLE TRIGGER session_agent_path")
     owner.execute(OBJECTS_SQL, {"size": SIZE, "object": first.object_id})
-    stored = checkpoints.outbox.desk.rows("SELECT bytes FROM hub.context_use WHERE archive")
+    stored = checkpoints.outbox.desk.rows("SELECT sum(bytes) FROM hub.context_use WHERE archive")
     assert stored[0][0] >= (OTHERS + OWN) * SIZE
     return task, parent, child
 

@@ -1233,7 +1233,7 @@ task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:num
 model_name: tasks | model_id:word label:clear
 org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
-context_use: contexts | org_id:uuid archive:flag bytes:number
+context_use: contexts | id:number org_id:uuid archive:flag bytes:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
   fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json

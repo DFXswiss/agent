@@ -1,10 +1,13 @@
 {
   "columns": [
+    ["id", "bigint"],
     ["org_id", "uuid"],
     ["archive", "boolean"],
     ["bytes", "bigint"]
   ],
-  "primary_key": ["org_id", "archive"],
+  "indexes": [
+    "(org_id, archive)"
+  ],
   "writer": ["SELECT"],
   "owner_written": true,
   "notes": {
@@ -12,12 +15,9 @@
       "the stored bytes per organization, the checkpoints of main sessions and the archives of subagents apart",
       "(ADR-5806 step 4, migration 20270102140412_context_use)"
     ],
-    "primary_key": [
-      "ADR-5806 step 4, migration 20270102140412_context_use"
-    ],
     "owner_written": [
-      "only the owner's trigger function `hub.context_use_count` writes it (migration 20270102140412_context_use): the",
-      "writer may read it, nothing else."
+      "only the owner's trigger function `hub.context_use_count` and fold `hub.context_use_fold` write it (migration",
+      "20270102140412_context_use): the writer may read it, nothing else."
     ]
   }
 }

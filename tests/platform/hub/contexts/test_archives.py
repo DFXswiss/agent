@@ -240,8 +240,8 @@ def test_the_object_limit_of_32_mib_holds_for_an_archive(checkpoints: Checkpoint
 def used(checkpoints: Checkpoints) -> dict[bool, int]:
     """The stored bytes the quota reads: False the checkpoints of main sessions, True the archives of subagents."""
     desk = checkpoints.outbox.desk
-    rows = desk.rows("SELECT archive, bytes FROM hub.context_use WHERE org_id = %s", desk.org)
-    kept = {row[0]: row[1] for row in rows}
+    counted = "SELECT archive, sum(bytes)::bigint FROM hub.context_use WHERE org_id = %s GROUP BY 1"
+    kept = {row[0]: row[1] for row in desk.rows(counted, desk.org)}
     summed = {
         row[0]: row[1]
         for row in desk.rows(
@@ -296,6 +296,28 @@ def test_the_stored_bytes_follow_every_change_of_the_objects(checkpoints: Checkp
     assert used(checkpoints) == {False: before[False], True: before[True] - len(pending.chunks[0])}
     with desk.hub.pool.connection() as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute("UPDATE hub.context_use SET bytes = 0")  # the hub itself only reads it
+
+
+def test_the_changes_of_the_stored_bytes_are_put_together(checkpoints: Checkpoints) -> None:
+    """Every chunk adds a row, and the check of a later one leaves one row with the same sum."""
+    desk = checkpoints.outbox.desk
+    task, parent = checkpoints.outbox.session()
+    sealed = checkpoints.saved(task, parent, [b"part"] * 40)
+    assert used(checkpoints)[False] == sealed.manifest["size"]
+    assert desk.rows("SELECT count(*) < 40 FROM hub.context_use") == [(True,)]
+
+
+def test_an_upload_never_waits_for_a_removal(checkpoints: Checkpoints) -> None:
+    """A commit that pruned and waits for the audit lock, or a cleanup that deletes, holds up no upload of the same kind
+    and organization."""
+    desk = checkpoints.outbox.desk
+    task, parent = checkpoints.outbox.session()
+    first = checkpoints.saved(task, parent, [b"part"] * 40)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.context_object WHERE id = %s", (first.object_id,))
+        other, session = checkpoints.outbox.session()
+        second = checkpoints.saved(other, session)
+    assert used(checkpoints) == {False: second.manifest["size"], True: 0}
 
 
 def test_a_checkpoint_never_waits_for_the_upload_of_an_archive(checkpoints: Checkpoints) -> None:

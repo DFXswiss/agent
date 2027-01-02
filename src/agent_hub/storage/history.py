@@ -1430,8 +1430,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "context_use": (
             "3c",
-            "the stored bytes per organization, the checkpoints and the archives of subagents apart, summed by the"
-            " triggers of context_object; every object is in hub.context_object or its archive"
+            "the stored bytes per organization, the checkpoints and the archives of subagents apart, added by the"
+            " triggers of context_object and put together by hub.context_use_fold; every object is in"
+            " hub.context_object or its archive"
             " (20270102140412_context_use)",
         ),
         "session_open_count": (

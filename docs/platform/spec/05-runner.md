@@ -2964,7 +2964,8 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The final archive of a subagent ([ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) step 4, ADR-072 amendment of 2027-01-02, `contexts/final_archive.py`).
-  A subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state`) or, for an end no guest reported (a start that failed, a lost VM), at the next export round within a day after it (`store.mark_ended`), and at no other moment: not at the end of a turn, not by the interval, not before its VM stops and not by the marks `mark_periodic`, `mark_vm_due` and `mark_unanswered`, which stay with main sessions.
+  A subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state`) or, for an end no guest reported (a start that failed, a lost VM), at the next export round within a day after it (`store.mark_ended`).
+  It is due at no other moment: not at the end of a turn, not by the interval, not before its VM stops and not by the marks `mark_periodic`, `mark_vm_due` and `mark_unanswered`, which stay with main sessions.
   Every end is covered: the stop its parent or the hub ordered, the end of its parent and a failure after which the guest answers.
   The device the subagent ran on takes the export and uploads it, also when its parent runs elsewhere.
   The runner names `final_archive: true` with the start and every resume of a subagent (request amender `contexts.final_archive`, only to a guest of the change `SUBAGENT-FINAL-ARCHIVE`), so the guest keeps the subagent after its end (§6.3).
