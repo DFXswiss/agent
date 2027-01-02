@@ -1104,10 +1104,10 @@ machine-id at first boot (cloud-init new instance-id).
 - **A work VM works or is deleted** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 2027-01-02): the runner never stops a work VM of its own accord to keep its disk.
   Wherever this document says so - idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit -, the runner deletes the VM instead, with that reason and without a look for unsaved work (`WorkVms.retire`).
   The log line is `runner.workvm deleted workvm_id=<id> … reason=<reason>`.
-  The row is stored as `deleting` only once the end is confirmed: the last look at the calls, the use and the sessions comes right before it, and a call that begins while the mark is stored is refused (`workvm_not_running`).
+  The row is stored as `deleting` only once the end is confirmed: the last look at the calls, the use and the sessions comes right before it, and a call that begins while the mark is stored is refused (tool error `unavailable`).
   A runner that ends before the mark leaves the row `running`.
   A VM on another device ends with its placement, also when its target stopped it first (§8).
-  A main session whose own VM ended so keeps the scope `session`, also after a restart of the runner: its next command starts a new VM of its own, and `workvm_sync` and a deployment (`cloudflare.pages_deploy`) fail `workvm_not_running` instead of using the task VM.
+  A main session whose own VM ended so keeps the scope `session`, also after a restart of the runner: its next command starts a new VM of its own, and until then `workvm_sync` fails `not_found` and a deployment (`cloudflare.pages_deploy`) fails `workvm_unavailable` instead of using the task VM.
   Only a `workvm.request` of the task VM or a `workvm.release` of its own VM brings it back to the task VM.
   A deployment takes `dir` and `functions` from one VM.
   A stopped VM that still exists - one from before this rule, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.

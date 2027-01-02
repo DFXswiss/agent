@@ -39,7 +39,7 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 6. **`decisions.idle.workvm_keep_stopped_s` no longer delays a deletion on the device.**
    The hub still stores and sends it, and the target of a placement still reads it for a disk the hub keeps.
 7. **The end of a VM never changes the scope of its session.**
-   A main session that used a VM of its own keeps that scope when the runner ends the VM, also after a restart: its next command starts a new VM of its own, and a deployment or a file transfer says that no VM runs instead of taking the files of the task VM.
+   A main session that had a VM of its own keeps that scope when the runner ends the VM, also after a restart: its next command starts a new VM of its own, and a deployment or a file transfer says that no VM runs instead of taking the files of the task VM.
    The session returns to the task VM only when it says so, by a `workvm.request` of the task VM or a `workvm.release` of its own.
    One deployment takes all its directories from one VM.
 
