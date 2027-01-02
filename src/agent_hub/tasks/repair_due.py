@@ -2,7 +2,9 @@
 (ADR-5456). The job that starts them (`agent_hub.tasks.repair_starts`) and the record that says a task waits for its
 place (`agent_hub.attention.store`) read the same rules here.
 
-A start spends the model access of the task's owner on the word of a session, so both sides bound it (`allowed`):
+A start spends the model access of the task's owner on the word of a session, so both sides bound it. Each assignment is
+judged by itself (`refusals`): one that fulfils the bounds lets the hub start the task (`allowed`), and only the rows of
+such assignments are ordered and date the wait (`agent_hub.notices.row_repair`, `agent_hub.attention.store`):
 
 - the owner still writes in the task's workgroup, and owns the task of the session that named it as well: a session
   spends for the person it works for and for nobody else;
@@ -59,38 +61,63 @@ NAMED_AT = (
     " THEN f.written_at END"
 )
 """SQL over `ROWS`: when an event made the assignment due, NULL where only the hour did."""
+_SINCE = (
+    "CASE WHEN q.captured OR (k.request_operation_id = r.operation_id"
+    f" AND f.written_at <= r.assigned_at + {_interval(CAPTURED)}) THEN r.assigned_at"
+    f" ELSE GREATEST(r.assigned_at + {_interval(UNSTARTED)}, f.written_at) END"
+)
+"""SQL over `ROWS`: since when a due assignment is due, as far as the stored list tells it. A named one is due from the
+hour or from the list that ignored its row, whichever came later. A captured one is due from its assignment, also after
+its day when the list that ignores its row was stored within it. `f.written_at` moves with every list that is stored
+later, so the record of the wait keeps the beginning it once had (`agent_hub.attention.store`)."""
 
 
 def waits_sql(task: str) -> str:
-    """SQL, one JSON array `[since, operations]` of the task whose ID is the SQL expression `task`: since when it is due
-    and the operations that assigned it, NULL while no assignment asks for its session. The caller looks that it never
-    had one."""
-    since = f"CASE WHEN q.captured THEN r.assigned_at ELSE r.assigned_at + {_interval(UNSTARTED)} END"
+    """SQL, one JSON array of `[since, operation]` of the task whose ID is the SQL expression `task`: each assignment
+    that asks for its session, with since when it does; NULL while none does. The caller looks that the task never had a
+    session, and which assignments let the hub start it (`refusals`)."""
     return (
-        f"(SELECT jsonb_build_array(min({since}), jsonb_agg(r.operation_id)) FROM {ROWS}"
-        f" WHERE r.task_id = {task} AND {DUE} HAVING count(*) > 0)"
+        f"(SELECT jsonb_agg(jsonb_build_array({_SINCE}, r.operation_id)) FROM {ROWS}"
+        f" WHERE r.task_id = {task} AND {DUE})"
     )
 
 
 _TASK = "SELECT owner_id, wg_id, agent_profile FROM hub.task WHERE id = %s"
 _ASKERS = (
-    "SELECT DISTINCT o.session_id FROM hub.operation o JOIN hub.session s ON s.id = o.session_id"
+    "SELECT o.id, o.session_id FROM hub.operation o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.task a ON a.id = s.task_id WHERE o.id = ANY(%b::uuid[]) AND a.owner_id = %s"
 )
-"""The sessions of the owner's own tasks that assigned the entry."""
+"""The operations of sessions of the owner's own tasks, each with its session."""
+OWNER_MAY_NOT_WRITE = "owner_may_not_write"
+TASK_MAY_NOT_REPAIR = "task_may_not_repair"
+ANOTHER_OWNER = "assigned_for_another_owner"
+FEWER_RIGHTS = "assigned_with_fewer_rights"
+"""Why an assignment does not let the hub start the task (`refusals`): the first two hold for all of a task."""
+
+
+def refusals(connection: Connection, task_id: UUID, operations: Sequence[UUID]) -> dict[UUID, str]:
+    """Those of `operations` on whose word the hub may not start the task, each with the reason (module docstring)."""
+    asked = set(operations)
+    if not asked:
+        return {}
+    found = connection.execute(_TASK, (task_id,)).fetchone()
+    if found is None or not rights.can(connection, found[0], rights.WG_WRITE, wg_id=found[1]):
+        return dict.fromkeys(asked, OWNER_MAY_NOT_WRITE)
+    own = model.from_json(found[2])
+    if own is not None and not own.operations >= REPAIRS:
+        return dict.fromkeys(asked, TASK_MAY_NOT_REPAIR)
+    askers: dict[UUID, UUID] = dict(connection.execute(_ASKERS, (sorted(asked), found[0])).fetchall())
+    ceilings = profiles.effective_many(connection, sorted(set(askers.values())), computed=False)
+    refused = dict.fromkeys(asked - askers.keys(), ANOTHER_OWNER)
+    for operation, session in askers.items():
+        if not _within(own, ceilings[str(session)]):
+            refused[operation] = FEWER_RIGHTS
+    return refused
 
 
 def allowed(connection: Connection, task_id: UUID, operations: Sequence[UUID]) -> bool:
-    """Whether the hub may start the task on the word of one of `operations` (module docstring)."""
-    found = connection.execute(_TASK, (task_id,)).fetchone()
-    if found is None or not rights.can(connection, found[0], rights.WG_WRITE, wg_id=found[1]):
-        return False
-    own = model.from_json(found[2])
-    if own is not None and not own.operations >= REPAIRS:
-        return False
-    askers = [row[0] for row in connection.execute(_ASKERS, (list(operations), found[0])).fetchall()]
-    ceilings = profiles.effective_many(connection, askers, computed=False)
-    return any(_within(own, ceilings[str(asker)]) for asker in askers)
+    """Whether the hub may start the task on the word of one of `operations`."""
+    return len(refusals(connection, task_id, operations)) < len(set(operations))
 
 
 def _within(own: model.Profile | None, ceiling: model.Profile | None) -> bool:

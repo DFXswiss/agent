@@ -43,12 +43,20 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    Three of these tasks are at work in an organization at the same time, whichever of their main sessions it is, also one of those attempts; once one rests, the next one starts.
    A session that could take its order for an hour and did not holds no place any more, so it cannot keep the others waiting for ever; if it takes the order later, one more than three work for that time.
    A task without a place says so (amendment of 2027-01-02, [E-106](../KONZEPT.md#e-106)): its record is `pending/repair_place` with the time its start became due, and it ends with the start or once the task is no longer due.
+   The start of a named task is due from the hour or from the stored list that ignores its row, whichever came later, that of a captured one from its capture.
+   A wait that goes on keeps its beginning, also past the day of a captured task and when a list is stored again.
+   Each pass of the job also looks at every record that says this wait, so the event that ends it, such as a list without the row, ends the record as well; `attention.recheck` is only the net.
+   A change of a right or of the coordination of a repository wakes no pass: the next one or that net ends the wait.
+   When such a change lets the hub start a task again, the new wait has the time of its rows, because no stored time tells when the right came back.
    The state of the task stays `idle`, because nothing of it runs or waits yet.
 4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
    It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.
+   A task may have rows that several sessions assigned, and point 2 holds for each assignment by itself: the order names the rows whose assignment lets the hub start the task.
+   Every other row stands beside them as left out, with its reason, and is not counted as ordered; where none is left to order, the text asks for no repair, only for an answer that names them.
+   The assignments are judged each time the order is listed, so a later session gets what holds then.
    It is listed while the newest main session of the task waits for its first input, and the turn that session starts with it ends it.
    A later session the platform starts for the same task gets it again, once; a prompt of a person in the task ends it for good.
-   A device reports the orders of its own sessions; every other ID gets the answer of an ID nobody has, and so do the orders of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md).
+   A device reports the order of a session of its own that is the newest main session of the task; every other ID gets the answer of an ID nobody has, and so do the orders of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md).
 5. **Nothing new is stored.**
    The session, its transitions and the prompts of the task say everything, so there is no table, column or migration.
 6. The task that asks still never waits for the repair.
