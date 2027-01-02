@@ -276,6 +276,7 @@ class DeviceRequests(RequestService):
         client = SimpleNamespace(
             signer=Signer(_key(desk.scene.device, desk), live),
             origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
+            request=DeviceHub(desk.client(desk.scene.device)).request,  # `Flow.confirm` asks the real hub
         )
         sync: Any = SimpleNamespace(client=client)
         super().__init__(SimpleNamespace(log=io.StringIO(), host=host), sync, {})
@@ -554,7 +555,8 @@ class Browser:
 
 
 class DeviceHub:
-    """The device's signed client of the real hub in the form `AttachmentFetcher` uses (`await request(GET, path)`)."""
+    """The device's signed client of the real hub in the form `AttachmentFetcher` and `RequestService.confirm` use
+    (`await request(GET, path)`)."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
