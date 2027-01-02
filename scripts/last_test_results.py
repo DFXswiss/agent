@@ -22,7 +22,8 @@ because something took over the default maximum, the measured value with its sta
 time from before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
 `scripts/response_times.py`). When it may be used says `images/harness/topics/tests.md`. A pass that is entered takes
 the time back by itself. A failure leaves it, but takes back one with an overrun: nobody has said yet that the new run
-is red for that alone (`renewed`). Nothing here changes a result.
+is red for that alone (`renewed`). Nothing here changes a result. A row whose `ignored_until` is its own `last_run` is
+not ignored: the nightly measuring run wrote it there to end an older ignore (`scripts/list_entries.py`).
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.

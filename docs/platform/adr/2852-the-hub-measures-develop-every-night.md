@@ -107,12 +107,12 @@ Amended on 2027-01-02 ([#5619](https://github.com/DFXswiss/agent/pull/5619)): th
    The line enters only when its duration and what the VM found are both within that maximum or both over it; else it stays out and the row is named as not finished.
    What the VM found is the duration it reported, which a script may have rounded by less than 1 ms in the line.
    Without a reported duration it is the verdict, and a value of production a row takes back (point 18) is always one over the maximum, also when the VM reported the same duration.
-   The text counts a response time by that maximum as well, and not by the one the VM saw.
+   The text counts a response time by that maximum as well, and not by the one the VM saw; it judges the row from before the run by the same one.
    The header of a list is no row and never the line of one, also not for a test run named like its first column.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
    Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out, and its row is named as not finished with this reason.
-   An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before.
+   An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before, and takes a line whose script left it out already.
    A good run that only the file holds has ended the ignore an older entry still says, and it stays ended.
    When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it is newer than what the entry says.
    It writes none while the row has an ignore in force on develop, and the next good run empties the column.

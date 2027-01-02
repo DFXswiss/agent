@@ -604,6 +604,29 @@ def test_a_newer_failure_that_repeats_the_time_of_an_overrun_counts(
         assert {name for name, content in files.items() if OVER in content} <= found.used
 
 
+@pytest.mark.parametrize("folded", [10, 20], ids=["the run of the task", "a newer failure"])
+def test_a_task_beside_an_overrun_of_the_same_time_holds_while_the_folder_is_tidied(
+    tmp_path: Path, folded: int
+) -> None:
+    """The measuring run writes the failure with the time into the file, which says no reason. The short line of the
+    task stays as long as the long one of the overrun does."""
+    made = Tests(tmp_path)
+    for name, minutes, why in ((file(6), 5, LONG_OVER), (file(11), 10, TASK)):
+        content = entries.text_of(TESTS, MARK, {"a": ran(minutes, "fail", UNTIL)}, {"a": why})
+        (entries.folder(made.file) / name).write_text(content, encoding="utf-8")
+    assert made.held()["a"] == ran(10, "fail", UNTIL)
+    results.store(made.file, results.file_rows(made.file) | {"a": results.Run(*ran(folded, "fail", UNTIL))})
+    for minutes in (25, 26, 27):
+        made.renew("b", minutes)
+        assert made.held()["a"] == ran(folded, "fail", UNTIL)
+        said = "".join(entries.held(made.file).values())
+        assert (TASK in said, LONG_OVER in said) == (True, True)
+    made.renew("a", 30, bad=True)
+    assert made.held()["a"] == ran(30, "fail", UNTIL)
+    made.renew("a", 40)
+    assert made.held()["a"] == ran(40)
+
+
 @pytest.mark.parametrize(
     ("before", "limit", "kept"),
     [

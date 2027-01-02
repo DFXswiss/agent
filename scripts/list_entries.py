@@ -11,6 +11,8 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
 - **`ignored_until`** is what the newest run that decides it says: a good run takes it back, a line with a time sets
   it, one with `TAKEN_BACK` takes it back by hand, and a bad run without one says nothing. A bad run repeats the time
   its row has, so an older good run of another branch does not take it back. Of one run the later entry decides.
+  In the CSV file a bad run may have its own time there, the one of its column for the run: the nightly measuring run
+  writes it in place of a good run, and it ignores nothing. It ends what an older entry still says (ADR-3245 point 3).
   When `write` removed a good run because a newer bad one replaced it, a time another branch set before that good run
   holds the bad one if it is merged only then (ADR-3245 point 5).
 - **`NEW`** gives a row that never ran, **`GONE`** takes a row away for good: also a later run of a branch that still
@@ -321,16 +323,19 @@ def _is(form: Form, held: Values, real: Values | None) -> bool:
 
 def _ends(form: Form, name: str, line: Values, run: Values, why: Mapping[Given, str]) -> tuple[bool, set[Given]]:
     """Whether the time the `line` of the row `name` sets holds the row's newest `run` no more, because it was given for
-    another failure alone (module docstring), and what the entries give for the overrun that says so. `why` are the
+    another failure alone (module docstring), and what the entries give for the reasons that decide it. `why` are the
     reasons the entries name. A line that names none repeats the time of an earlier run, so the reasons of that time
-    count for it: one task among them holds the newer run as well, overruns alone do not."""
+    count for it: one task among them holds the newer run as well, overruns alone do not. Beside an overrun the tasks
+    of that time decide as long as it lasts: without their lines the overrun would be all there is."""
     given, ends = _when(line[form.time]), _when(line[-1])
     newer = given != _when(run[form.time])
     own = why.get((given, ends), "")
-    told = {(given, ends): own} if own else {one: reason for one, reason in why.items() if one[1] == ends and reason}
+    same = {one: reason for one, reason in why.items() if one[1] == ends and reason}
+    told = {(given, ends): own} if own else same
     if told and all(map(overrun, told.values())):
         return newer or not own, set(told)
-    return newer and form.has_left(name, line), set()
+    tasks = {one for one, reason in same.items() if not overrun(reason)}
+    return newer and form.has_left(name, line), tasks if len(tasks) < len(same) else set()
 
 
 def _one(
@@ -380,7 +385,8 @@ def _one(
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
         over, told = _ends(form, name, values, run, why)
-        # the list file says no reason, so without its entry the overrun would hold every later failure
+        # the list file says no reason, so without its entry the overrun would hold every later failure, and without
+        # that of a task an overrun of the same time would end it
         used |= {one for one, line in live if (_when(line[form.time]), _when(line[-1])) in told}
         until = "" if over else until
     return (*run[:-1], until), used - {""}

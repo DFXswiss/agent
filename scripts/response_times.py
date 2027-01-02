@@ -71,7 +71,8 @@ set and take back `ignored_until`. Until that time the row holds nothing back, w
 `IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
 `images/harness/topics/tests.md`. A value within the maximum of its row that is entered takes the time back
 by itself, a slower one leaves it: a log with a request over the maximum never takes it back. Nothing
-here changes a duration or its time.
+here changes a duration or its time. A row whose `ignored_until` is its own `measured_at` is not ignored: the nightly
+measuring run wrote it there to end an older ignore (`scripts/list_entries.py`).
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.

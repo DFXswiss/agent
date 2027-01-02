@@ -1837,6 +1837,76 @@ def test_a_new_overrun_takes_no_ignore_of_one_it_left(scene: Scene, before: str,
     assert "- Not finished: 0" in scene.body()
 
 
+def test_an_overrun_enters_once_its_row_has_left_the_one_before(scene: Scene) -> None:
+    """The hub writes the time of its run with the first overrun. Then a person raises the maximum, and the script of
+    the repository leaves that time out of the line of the next one (`scripts/response_times.py`, `merged`)."""
+    default, raised = ",500,", ",900,It waits."
+    develop = {
+        **files(),
+        TIMES: f"{MAXIMA}\n{took('GET /a', OLD, '20.0')}{default}\n",
+        f"{TIMES.removesuffix('.csv')}/README.md": "What these files are.",
+    }
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, maximum)"
+        " VALUES (%s, %s, 'develop', %s, 'GET /a', 'run', %s, 20.0, 500)",
+        (ORG, scene.repo, TIME, OLD),
+    )
+    first, second, third = (f"2026-12-{day}T01:00:00Z" for day in (24, 25, 26))
+    for at, milliseconds, own, keeps, writes in (
+        (first, "630.0", default, "", first),
+        (second, "950.0", raised, "", second),
+        (third, "960.0", raised, second, third),  # the row has not left this one, so the script keeps its time
+    ):
+        line = develop[TIMES].split("\n")[1]
+        was = ",".join(line.split(",")[:4]) + own
+        develop = {**develop, TIMES: f"{MAXIMA}\n{was}\n"}
+        scene.github.develop(develop)
+        scene.reads()
+        limit = float(own.split(",")[1])
+        scene.connection.execute("UPDATE hub.core_list_row SET maximum = %s WHERE entry = 'GET /a'", (limit,))
+        becomes = took("GET /a", at, milliseconds) + keeps + own
+        scene.run((store.Report(TIME, "GET /a", "a line", "fail", float(milliseconds)), was, becomes))
+        assert scene.publish() == 1
+        body = str(scene.github.pulls[-1]["body"]).split("\n")
+        assert {"- Not finished: 0", "- Endpoints and pages: 0 within their maximum, 1 over it"} <= set(body)
+        develop = scene.github.branch().files
+        scene.github.pulls[-1]["state"] = "closed"
+        assert develop[TIMES].split("\n")[1] == took("GET /a", at, milliseconds) + writes + own
+        [row] = lists.parse(TIME, develop[TIMES])
+        assert (row.duration, rules.good(row), rules.ignored(row)) == (float(milliseconds), False, False)
+        scene.connection.execute(
+            "UPDATE hub.core_list_row SET at = %s, duration = %s, ignored_until = %s WHERE entry = 'GET /a'",
+            (row.at, row.duration, row.ignored_until),
+        )
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "at", "taken"),
+    [
+        ("630.0", ("630.0", 900.0), OLD, True),
+        ("630.0", ("630.0", 500.0), OLD, False),  # still over the maximum of develop
+        ("630.0", ("20.0", 900.0), OLD, False),  # never an overrun
+        ("20.0", ("630.0", 900.0), OLD, True),  # the list with its entries decides, not the line of the file
+        ("630.0", None, OLD, True),  # the hub holds no row
+        ("20.0", None, OLD, False),
+        ("630.0", ("950.0", 900.0), AT, True),  # develop has this run already
+    ],
+)
+def test_a_line_leaves_out_an_ignore_only_when_its_row_has_left_the_overrun(
+    line: str, held: tuple[str, float] | None, at: str, taken: bool
+) -> None:
+    own = ",900,It waits."
+    until = datetime.fromisoformat(SOON)
+    develop = None
+    if held is not None:
+        ran_at, (value, limit) = datetime.fromisoformat(at), held
+        develop = lists.Row("x", "run", ran_at, float(value), ignored_until=until, maximum=limit)
+    was = took("x", OLD, line) + SOON + own
+    for brings, sound in (("", taken), (SOON, True), (LATER, False)):
+        change = store.Change(TIME, "x", was, took("x", AT, "950.0") + brings + own)
+        assert publish.sound(change, "fail", 950.0, develop) == sound
+
+
 def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:
     """Also that of an earlier run in the same pull request."""
     scene.run(result("red", "fail", "pass"))
@@ -1900,6 +1970,20 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
     ]
     worse = [row.entry for row in publish.facts(run, rows, 0).worse]
     assert worse == ["passed in an entry", "the list has this run", "GET /fast"]
+
+
+@pytest.mark.parametrize(("read", "written", "worse"), [(900.0, 500, []), (500.0, 900, ["GET /a"])])
+def test_the_row_from_before_the_run_is_judged_by_the_maximum_of_the_written_line(
+    read: float, written: int, worse: list[str]
+) -> None:
+    """The hub had `read` another maximum with develop's row, which held 650 ms."""
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
+    lines = took("GET /a", OLD, "650.0") + ",500,", took("GET /a", AT, "950.0") + ",500,"
+    held = "run", NOW - timedelta(days=1), 650.0, None, None, False, read
+    row = (TIME, "GET /a", "fail", 950.0, *lines, True, None, *held)
+    entered = {(TIME, "GET /a"): took("GET /a", AT, "950.0") + f",{written},"}
+    found = publish.facts(run, [row], 0, None, entered)
+    assert ([one.entry for one in found.slow], [one.entry for one in found.worse]) == (["GET /a"], worse)
 
 
 def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Scene) -> None:

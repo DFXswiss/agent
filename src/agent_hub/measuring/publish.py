@@ -205,12 +205,16 @@ def _ignored(row: lists.Row) -> tuple[datetime | None, bool]:
 
 
 def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> bool:
-    """Whether the line treats the ignore of its row as every repository's scripts do: a good result ends it, any other
-    one keeps it as it was. A measuring run neither sets nor extends one. As it was is what develop's list says with
-    its entries, because one may set an ignore or take it back beside the line of the file (ADR-3245). Where develop
-    has this run already, or a newer one, the line of the file may say it as well."""
+    """Whether the line treats the ignore of its row as every repository's scripts do: a good result ends it, and so
+    does any other one once the row has left the overrun it was given for (`_dropped`); else that one keeps it as it
+    was. A measuring run neither sets nor extends one. As it was is what develop's list says with its entries, because
+    one may set an ignore or take it back beside the line of the file (ADR-3245). Where develop has this run already,
+    or a newer one, the line of the file may say it as well. A script that carries the ignore of an overrun the row has
+    left is sound too: the hub takes it off the line (`_without_ended`)."""
     if rules.good(after):
         return _ignored(after) == (None, False)
+    if _dropped(before, after, develop):
+        return True
     if develop is None:
         return _ignored(after) == _ignored(before)
     if _ignored(after) == _ignored(develop):
@@ -218,6 +222,13 @@ def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> b
     if develop.at is None or _before(develop, after):
         return _set_meanwhile(before, after, develop)
     return _ignored(after) == _ignored(before)
+
+
+def _dropped(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> bool:
+    """Whether the line has no ignore because the row had left the overrun its one was given for (`rules.has_left`). The
+    row is develop's while that is the one from before this run, else the line as it was."""
+    newer = develop is not None and develop.at is not None and not _before(develop, after)
+    return _ignored(after) == (None, False) and rules.has_left(before if develop is None or newer else develop)
 
 
 def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> bool:
@@ -353,10 +364,10 @@ def _without_ended(change: store.Change, develop: lists.Row | None) -> store.Cha
 
 def _prior(develop: lists.Row | None, was: lists.Row | None, now: lists.Row | None) -> lists.Row | None:
     """The row from before the run: develop's with its entries while it is older than what the run entered (`now`), else
-    the line as it was, judged by the maximum the entered line has."""
-    if develop is not None and _before(develop, now):
-        return develop
-    return was if was is None or now is None else replace(was, maximum=now.maximum)
+    the line as it was. Either is judged by the maximum the entered line has: the hub may have read develop's row before
+    somebody changed it."""
+    prior = develop if develop is not None and _before(develop, now) else was
+    return prior if prior is None or now is None else replace(prior, maximum=now.maximum)
 
 
 def _ms(value: float | None) -> str:
