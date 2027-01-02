@@ -404,7 +404,7 @@ def _admit(
     cooling: bool,
     refused: bool,
     turn: bool,
-    spare: Mapping[str, int],
+    spare: Mapping[str, share.Room],
     reads: disk.Reads | None = None,
 ) -> Judgement:
     """`grant` on the caller's device, `moving` when the task's release to a better device was asked, `impossible`
@@ -417,7 +417,7 @@ def _admit(
     figures (`_beside`, module docstring "Several grants per device"). `source`: the caller's device as `dispatch` read
     it, whose capacity also sizes the grant's disk (`disk.clone_mib`). `reads`: the call's disk reservations, given by
     a caller that reads the caller's own again for the answer's `held_back` (ML-16) without a statement more. `spare`:
-    the memory kept free for the measuring runs, by device (`_spare`)."""
+    the room kept free for the measuring runs, by device (`_spare`)."""
     caller = str(source.device_id)
     # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): `dispatch`
     # holds the placement lock already, under which every promise of disk is written, so the first read of a device is
@@ -473,7 +473,8 @@ def _admit(
         if turn:
             return "waiting", TURN
         reserved = local_reserved()
-        if not share.leaves(spare, caller, source.capacity, reserved, need) or not _beside(
+        own = Candidate(caller, online=True, capacity=source.capacity, reserved=reserved)  # no CPU is judged here
+        if share.lacks(spare, own, req.cpus, need) or not _beside(
             db, caller, source.capacity, need=need, local=local, now=now, reserved=reserved
         ):
             return "waiting", BUSY  # the room is kept for a measuring VM, or the grants open there hold it
@@ -738,7 +739,7 @@ def _admit_run(
     the size.
 
     **Room kept for the measuring runs** (`agent_hub.measuring.share`): on a device kept for their guaranteed share the
-    run has to leave the kept memory free, until its ticket waited for `share.WAITED` from `since`, its creation.
+    run has to leave the kept room free, until its ticket waited for `share.WAITED` from `since`, its creation.
 
     The third value: the caller's capacity and disk reservations as the judgement read them, for the figures the ticket
     keeps (`HELD_SQL`); None where it read none: a ticket that waits its `turn`, or a caller that is no candidate."""
@@ -797,8 +798,7 @@ def _admit_run(
         target_need, target_disk = sizes[item.device_id]
         if not room.has_room(item, target_need, booked[item.device_id]):
             continue
-        promised = booked[item.device_id]
-        if not share.leaves(spare, item.device_id, item.capacity, item.reserved, target_need, booked=promised):
+        if share.lacks(spare, item, req.cpus, target_need, booked=booked[item.device_id]):
             continue
         attempt = runplace.place(
             db,
@@ -1565,8 +1565,8 @@ def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> b
 
 def _spare(
     db: room.Connection, device: UUID, req: Request, task_id: UUID, *, now: datetime, online: int, since: datetime
-) -> dict[str, int]:
-    """The memory the test VM of a `test.run` has to leave free for the measuring runs, by device
+) -> dict[str, share.Room]:
+    """The room the test VM of a `test.run` has to leave free for the measuring runs, by device
     (`agent_hub.measuring.share.kept`), while its ticket waits since `since`; none for every other start. A start
     without a scope is asked for its `test.run` only while a device is kept."""
     if req.kind != "work" or req.scope not in (None, TEST_VM_SCOPE):

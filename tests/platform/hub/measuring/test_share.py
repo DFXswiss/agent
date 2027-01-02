@@ -15,6 +15,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.capacity import disk
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
@@ -69,10 +70,11 @@ def waiting(scene: Moves, count: int = 1, cores: int = 4) -> UUID:
 
 
 def kept(scene: Moves, waited: timedelta = timedelta()) -> dict[str, int]:
-    """What a start that has waited so long has to leave free, by device."""
+    """The memory a start that has waited so long has to leave free, by device."""
     online = scene.context.config.device_online_seconds
     with scene.desk.hub.pool.connection() as connection:
-        return share.kept(connection, scene.now(), online, since=scene.now() - waited)
+        found = share.kept(connection, scene.now(), online, since=scene.now() - waited)
+    return {device: room.memory_mib for device, room in found.items()}
 
 
 def test_room_is_kept_only_while_a_vm_of_a_night_or_a_renewal_waits(scene: Moves) -> None:
@@ -121,14 +123,41 @@ def test_the_devices_nearest_to_having_the_room_are_kept(scene: Moves) -> None:
     assert kept(scene).keys() == {devices[3].id}
 
 
-def test_a_device_whose_disk_holds_the_next_vm_comes_first(scene: Moves) -> None:
-    """Although it has less memory free; a device with a full disk is kept only where no other one is left."""
-    scene.desk.online(scene.short, {**works.FULL, "vm_memory_used_mib": 0})
-    scene.desk.online(scene.room, TAKEN)
+def test_a_device_whose_disk_does_not_hold_the_next_vm_does_not_count(scene: Moves) -> None:
+    """Neither as room, although all of its memory is free, nor among the devices half of which stay open."""
+    devices = [scene.short, scene.room, further(scene), further(scene)]
+    for device in devices:
+        scene.desk.online(device, TAKEN)
+    waiting(scene, 9)
+    assert len(kept(scene)) == 2
+    scene.desk.online(devices[0], {**works.FULL, "vm_memory_used_mib": 0})
+    [found] = kept(scene)
+    assert found != devices[0].id
+    for device in devices[1:3]:
+        scene.desk.online(device, {**works.FULL, "vm_memory_used_mib": 0})
+    assert kept(scene) == {}
+
+
+def test_a_paused_device_does_not_count(scene: Moves) -> None:
+    """Neither as room, although it is empty, nor among the devices half of which stay open."""
+    devices = [scene.short, scene.room, further(scene), further(scene)]
+    for device in devices:
+        scene.desk.online(device, TAKEN)
+    scene.desk.online(devices[0], {**ROOM, "vm_memory_used_mib": 0})
+    waiting(scene, 9)
+    assert len(kept(scene)) == 2
+    assert devices[0].id in kept(scene)
+    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.now(), devices[0].id)
+    [found] = kept(scene)
+    assert found != devices[0].id
+
+
+def test_the_device_whose_cpu_holds_the_next_vm_comes_first(scene: Moves) -> None:
+    """Of two with the memory for it, although the other one has more of it."""
+    scene.desk.online(scene.short, {**ROOM, "cpus": 12, "vm_memory_used_mib": 0}, load=(90, 10))
+    scene.desk.online(scene.room, {**ROOM, "cpus": 12}, load=(50, 10))
     waiting(scene)
     assert kept(scene).keys() == {scene.room.id}
-    scene.desk.online(scene.room, {**works.FULL, "vm_memory_used_mib": 32768})
-    assert kept(scene).keys() == {scene.short.id}
 
 
 @pytest.mark.parametrize(
@@ -268,6 +297,32 @@ def test_the_question_for_room_leaves_the_kept_room(scene: Moves) -> None:
     assert room() is True
     scene.desk.online(scene.room, {**works.ROOMY, "vm_memory_used_mib": 4097})
     assert room() is False
+
+
+@pytest.mark.parametrize(
+    ("figures", "load", "room"),
+    [
+        # a check of 2 cores takes 30 GiB of the room an older runner reports, the measuring VM of 4 cores 60 GiB
+        ({disk.ROOM: 90 * works.GIB}, (0, 10), True),
+        ({disk.ROOM: 89 * works.GIB}, (0, 10), False),
+        # 6 of 12 cores free hold both VMs, fewer do not
+        ({"cpus": 12}, (50, 10), True),
+        ({"cpus": 12}, (51, 10), False),
+    ],
+)
+def test_the_kept_room_counts_on_what_binds_the_device(
+    scene: Moves, figures: dict[str, int], load: tuple[int, int], room: bool
+) -> None:
+    """Its memory holds both, its disk or its CPU decides; without a measuring VM that waits the check has its room."""
+    asking = checks.linked(scene)
+    client = scene.fleet.client(scene.short)
+    only(scene, scene.room)
+    scene.desk.online(scene.room, {**works.ROOMY, "vm_memory_used_mib": 0, **figures}, load=load)
+    body = {"session_id": asking, "cpus": 2}
+    assert client.post(checks.BASE + "/room", json=body).json()["room"] is True
+    waiting(scene)
+    assert kept(scene).keys() == {scene.room.id}
+    assert client.post(checks.BASE + "/room", json=body).json()["room"] is room
 
 
 def test_a_placed_test_vm_leaves_the_kept_room_until_it_has_waited(scene: Moves) -> None:

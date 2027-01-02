@@ -408,7 +408,7 @@ def judge(
         if point := single.short(item, vm_class, cpus, held).partition(" ")[0]:
             return point
         need = sum(memory_mib(cores, vm_class) for cores in (cpus, *held))
-        return "" if share.leaves(spare, item.device_id, item.capacity, item.reserved, need) else "memory"
+        return share.lacks(spare, item, cpus, need, held=held)
 
     ranked = passed(load.refreshed(db, found, locked=locked), lacks)
     # ML-22 (module docstring, "Order"): the free figure instead of the score while every device with room has one

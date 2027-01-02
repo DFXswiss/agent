@@ -155,10 +155,14 @@ Amended on 2027-01-02 ([#5795](https://github.com/DFXswiss/agent/pull/5795)): wh
     So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
     The hub therefore keeps room for the share (amendment of 2027-01-02, [#5795](https://github.com/DFXswiss/agent/pull/5795), `agent_hub.measuring.share`).
     Before, a check or a test run could take every room that came free first, because it needs no free share beside it and is tried more often: in the night to 2027-01-02 a run had at most 2 VMs at a time, and none for more than half of the time.
-    While a VM of a night or a renewal waits, a new CI check and the VM of a new test run have to leave a part of the memory free on the kept devices: the free share and the memory of the next measuring VM, or the free share alone where a VM of the organization runs.
-    These are at most as many devices as the share has VMs, and at most half of the online devices that host measuring VMs, rounded down: first those that host a VM of the organization, then those nearest to having the room, as many as the share lacks: before the others the ones whose disk holds the next VM now.
-    So with one device nothing is kept, and the share has its turn there alone; with eight or more the default share of 4 finds a device for each VM.
-    Nothing is starved: every other device is open, a kept one still takes what leaves that memory free, and a check or a test run that has waited for 10 minutes starts wherever it fits.
+    While a VM of a night or a renewal waits, a new CI check and the VM of a new test run have to leave room free on the kept devices: the free share and the memory, the CPU and the disk of the next measuring VM, or the free share alone where a VM of the organization runs.
+    So the room counts on whatever binds the device, judged as the placement of the measuring VM judges it.
+    Kept are at most as many devices as the share has VMs, and at most half of those that count, rounded down.
+    A device counts when it hosts a VM of the organization, or when it can have the room of the next one and its disk holds that VM now; a paused or an offline one never counts.
+    A device too full for a measuring VM has hardly room for a check either, because every start is charged at most 16 GiB of disk: so it is no part of the half that stays open.
+    First come those that host a VM of the organization, then those nearest to having the room, as many as the share lacks: by what is scarcest there, the CPU or the memory.
+    So with one device nothing is kept, and the share has its turn there alone; with eight or more that count the default share of 4 finds a device for each VM.
+    Nothing is starved: every other device is open, a kept one still takes what leaves that room free, and a check or a test run that has waited for 10 minutes starts wherever it fits.
     The size is the largest one that waits within the cores a device may give, else the smallest larger one; for a VM that takes the whole memory of its device nothing is kept, because no free share holds it.
     Sessions, ordinary work VMs and image builds start as before, what runs goes on, and a run by hand keeps nothing.
     Nothing is stored: the hub reads the kept devices from its rows at every such start, so they are open again with the last waiting VM.
@@ -432,6 +436,9 @@ A row can still turn develop red by its age:
   Devices without room are left out here as well: they make a run longer.
   Since the amendment of 2027-01-02 the hub keeps that room (point 12), so what is left is the time until the kept devices have drained: with 17.9 of 20 hours used, about 2 hours in all for the four repositories.
   How much memory the sessions of people hold on each device is not in these figures; where they alone leave less than the free share, no hold gives a VM its room.
+  The hold reaches the whole share only with eight devices that count: with five it keeps 2, and 2 at a time take about 32 hours for the four repositories.
+  What the hub places beyond them needs a device nothing waits for, as before.
+  A pause and the disk of stopped VMs are decisions of people, so the hold lifts no pause and removes no VM.
 - The share of one organization costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
   These are the defaults of one organization and no bound of all devices together: every organization that measures has a share of its own.
 - On a device that is waited for no measuring VM is placed while another one is there.

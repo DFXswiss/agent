@@ -427,8 +427,7 @@ def admit(
         need, target_disk = sizes[item.device_id]
         if not room.has_room(item, need, bookings[item.device_id]):
             continue
-        promised = bookings[item.device_id]
-        if not share.leaves(spare, item.device_id, item.capacity, item.reserved, need, booked=promised):
+        if share.lacks(spare, item, cpus, need, booked=bookings[item.device_id]):
             continue
         found = place(
             db,
