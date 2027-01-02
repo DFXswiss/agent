@@ -104,9 +104,13 @@ of its own. `joined_seq` is the membership it was computed for, read before the 
 answered only to the membership the pair has now, so after a person joined an organization again the row of the
 earlier membership is answered no more. `failed_at` says that a computation of the pair failed since the row was
 stored (`_stored`, `FAILED`): such a row is answered by its age alone, so it runs out `STALE` after its own
-computation however long the failure lasts, and the next stored row of the pair clears it. The sweep computes a pair
-without a row that stands before every other one (`DUE`), and it stores a failure no row says yet before it renews
-its mark (`Owed`).
+computation however long the failure lasts, and a stored row of a computation that began after the failure clears
+it. Success and failure are ordered by the time their attempt began, not by their commits: a computation that began
+before a failure and is stored after it leaves the failure on the row, and a failure of a pair without a row is kept
+as a row that carries it alone, with no list and no time of a computation (`FAILED`, `KEEP`). The sweep computes a
+pair without a row that stands before every other one, the pairs without a list and the failed ones in turns so that
+neither kind keeps the other waiting (`DUE`), and it stores a failure no row says yet before it renews its mark
+(`Owed`).
 
 `PUT /v1/tasks/{task}/model` and the creation of a task never read this table: they decide from the data itself
 (`agent_hub.models.allowed`, `agent_hub.agents.pinning`, `agent_hub.models.access`)."""
@@ -179,14 +183,22 @@ _PAIRS = (
 _NOT_VALID = "(l.computed_at IS NULL OR l.failed_at IS NOT NULL OR l.joined_seq IS DISTINCT FROM m.joined_seq)"
 """A pair without a row that stands (module docstring, "Who reads it"): it has none, a computation of it failed since,
 or its row was computed for another membership."""
+_REASON = f"CASE WHEN {_NOT_VALID} THEN 0 WHEN l.computed_at < %(everyone)s::timestamptz THEN 1 ELSE 2 END"
 DUE = (
-    f"SELECT m.org_id, m.principal_id, l.computed_at, CASE WHEN {_NOT_VALID} THEN 0"
-    f" WHEN l.computed_at < %(everyone)s::timestamptz THEN 1 ELSE 2 END AS reason{_PAIRS}"
-    f"({_NOT_VALID} OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)"
-    " ORDER BY reason, l.computed_at, m.org_id, m.principal_id LIMIT %(count)s"
+    "SELECT d.org_id, d.principal_id, d.computed_at, d.reason FROM (SELECT m.org_id, m.principal_id, l.computed_at,"
+    f" {_REASON} AS reason, l.failed_at IS NOT NULL AS failed,"
+    f" row_number() OVER (PARTITION BY {_REASON}, l.failed_at IS NOT NULL"
+    f" ORDER BY l.failed_at, l.computed_at, m.org_id, m.principal_id) AS place{_PAIRS}"
+    f"({_NOT_VALID} OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)) d"
+    " ORDER BY d.reason, d.place, d.failed, d.org_id, d.principal_id LIMIT %(count)s"
 )
 """The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a pair without a
-row that stands first, then every row while all are asked for, then the old ones, the oldest first."""
+row that stands first, then every row while all are asked for, then the old ones, the oldest first.
+
+The pairs without a row that stands are of two kinds, and each has its share of a pass whatever the number of the
+other: a pair without a list or with one of an earlier membership, and a pair whose computation failed. They are
+taken in turns, one of each kind (`place`), so each kind gets half of the pass and what one does not use goes to the
+other. Among the failed pairs the one whose failure is the oldest comes first, so they take their turns as well."""
 _NAMED_WITH = (
     "WITH direct AS (SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
     " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[])),"
@@ -251,11 +263,16 @@ MEMBERSHIP = (
 )
 """The membership a pair has now, by its primary key: the row computed after this read is stored for it (`put`)."""
 FAILED = (
-    "UPDATE hub.org_model_list SET failed_at = %(now)s"
-    " WHERE org_id = %(org)s AND user_id = %(user)s AND failed_at IS NULL AND computed_at <= %(now)s"
+    "INSERT INTO hub.org_model_list AS l (org_id, user_id, failed_at) VALUES (%(org)s, %(user)s, %(now)s)"
+    " ON CONFLICT (org_id, user_id) DO UPDATE SET failed_at = EXCLUDED.failed_at"
+    " WHERE (l.computed_at IS NULL OR l.computed_at <= EXCLUDED.failed_at)"
+    " AND (l.failed_at IS NULL OR l.failed_at < EXCLUDED.failed_at)"
 )
-"""Store that the computation of a pair at `now` failed, on the row the pair has from before it: that row is answered
-by its age alone from then on (`ANSWERED`), until a computation of the pair is stored (`KEEP`)."""
+"""Store that the computation of a pair that began at `now` failed: on the row the pair has, unless that row is of a
+computation that began later, and for a pair without a row as a row that carries the failure alone (no list, no
+time of a computation, answered to nobody). A row with a failure is answered by its age alone (`ANSWERED`), until a
+computation of the pair that began after the failure is stored (`KEEP`). Success and failure are ordered by the time
+their attempt began, never by the order of their commits; at the same time the failure stands."""
 ALIVE = (
     "INSERT INTO hub.org_model_list_alive AS a (only_row, since, alive_at) VALUES (true, %(fresh)s, %(now)s)"
     " ON CONFLICT (only_row) DO UPDATE SET"
@@ -272,17 +289,20 @@ KEEP = (
     " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s, %(keys)s, %(joined)s)"
     " ON CONFLICT (org_id, user_id) DO UPDATE"
     " SET listed = EXCLUDED.listed, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at,"
-    " access_keys = EXCLUDED.access_keys, joined_seq = EXCLUDED.joined_seq, failed_at = NULL"
-    " WHERE l.joined_seq < EXCLUDED.joined_seq OR (l.computed_at <= EXCLUDED.computed_at"
+    " access_keys = EXCLUDED.access_keys, joined_seq = EXCLUDED.joined_seq,"
+    " failed_at = CASE WHEN l.failed_at >= EXCLUDED.computed_at THEN l.failed_at END"
+    " WHERE l.joined_seq < EXCLUDED.joined_seq"
+    " OR ((l.computed_at IS NULL OR l.computed_at <= EXCLUDED.computed_at)"
     " AND (l.joined_seq IS NULL OR l.joined_seq = EXCLUDED.joined_seq))"
     " RETURNING EXISTS (SELECT 1 FROM before b WHERE b.listed = l.listed),"
     " EXISTS (SELECT 1 FROM before b WHERE " + ANSWERED.format(row="b") + ")"
 )
 """Store the row for the membership `joined` unless a later computation for that membership, or one for a later
-membership, stands there; a row of an earlier membership always gives way. Storing clears `failed_at`. It answers one
-row when it stored: whether the row before said the same, and whether the row before was answered at the time `fresh`
-is `STALE` before (`ANSWERED`); both false without a row before. The row before is read by its key in the same
-statement."""
+membership, stands there; a row of an earlier membership always gives way, and so does a row that carries a failure
+alone. Storing clears `failed_at` only when this computation began after the failure: a failure of a later attempt
+stays on the row, whichever of the two was committed first (`FAILED`). It answers one row when it stored: whether the
+row before said the same, and whether the row before was answered at the time `fresh` is `STALE` before (`ANSWERED`);
+both false without a row before. The row before is read by its key in the same statement."""
 SERVED = (
     "SELECT l.listed, l.computed_at FROM hub.org_model_list l"
     " WHERE l.org_id = %(org)s AND l.user_id = %(user)s AND " + ANSWERED.format(row="l")
@@ -605,8 +625,9 @@ OWED = Owed()
 
 def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed) -> Stored | None:
     """`put` of one pair of a pass: what it found (`NOT_STORED` where a later computation stands), None for a pair
-    that failed (logged, and left out of the passes of the next `EVERY`). The row such a pair has says from then on
-    that a computation failed (`FAILED`): it is answered by its age alone until a computation of the pair is stored.
+    that failed (logged, and left out of the passes of the next `EVERY`). The row of such a pair says from then on
+    that a computation failed (`FAILED`), also where the pair had none: it is answered by its age alone until a
+    computation of the pair that began later is stored.
     Where that cannot be stored either, it stays owed and the sweep stores it before its next mark (`Owed`)."""
     try:
         return put(context, org, user, shared) or NOT_STORED

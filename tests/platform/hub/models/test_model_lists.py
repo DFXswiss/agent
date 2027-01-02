@@ -39,7 +39,8 @@ ACTIVE = (
     "SELECT org_id, principal_id FROM hub.org_member WHERE kind = 'user' AND removed_seq IS NULL"
     " ORDER BY org_id, principal_id"
 )
-STORED = "SELECT org_id, user_id FROM hub.org_model_list ORDER BY org_id, user_id"
+STORED = "SELECT org_id, user_id FROM hub.org_model_list WHERE computed_at IS NOT NULL ORDER BY org_id, user_id"
+"""The pairs with a stored list; a row that carries a failure alone holds none."""
 AT = "SELECT org_id, user_id FROM hub.org_model_list WHERE computed_at = %s ORDER BY org_id, user_id"
 SIGNAL = "access.candidate_rows"
 SUBSCRIPTION_USED_UP = ("subscription", "quota_used_up")
@@ -1461,11 +1462,13 @@ def test_a_failure_whose_own_write_fails_keeps_the_mark_as_it_was(keys: Keys, mo
             _pass(keys, job)
         assert keys.rows(MARK) == mark
     assert _answer(keys)["computed_at"] is None
-    # the write works again: the row says when its computation failed, and only then the mark is renewed
+    # the write works again: what was owed is stored first, and only then the mark is renewed
     monkeypatch.setattr(lists, "FAILED", stored)
+    lists.OWED.mark(keys.hub)
+    assert keys.rows(FAILED_AT, *mine) == [(failed,)]
     keys.hub.clock.advance(minute)
     _pass(keys, job)
-    assert keys.rows(FAILED_AT, *mine) == [(failed,)]
+    assert keys.rows(FAILED_AT, *mine) == [(keys.hub.clock(),)]  # the pair failed again, at the time of this pass
     assert [alive for _since, alive in keys.rows(MARK)] == [keys.hub.clock()]
     assert _answer(keys)["computed_at"] is None
 
@@ -1522,6 +1525,112 @@ def test_a_frame_that_fails_after_the_commit_is_no_failed_computation(
     assert keys.rows("SELECT count(*) FROM hub.org_model_list WHERE failed_at IS NOT NULL") == [(0,)]
     assert len([record for record in caplog.records if "models.lists_unannounced" in record.message]) == len(pairs)
     assert _answer(keys)["computed_at"] == format_time(keys.hub.clock())
+
+
+ROW = "SELECT computed_at, failed_at FROM hub.org_model_list WHERE org_id = %s AND user_id = %s"
+
+
+def _fail(keys: Keys, org: UUID, user: UUID, at: datetime) -> None:
+    """Store that a computation of the pair that began at `at` failed, as a job does."""
+    lists.OWED.add(org, user, at)
+    lists.OWED.mark(keys.hub)
+
+
+def test_a_failure_of_a_later_attempt_stays_on_the_row_whichever_of_the_two_commits_first(keys: Keys) -> None:
+    """Success and failure are ordered by the time their attempt began. A computation that began before a failure
+    and is stored after it leaves the failure on the row (red before: it cleared the failure, and the row stood by
+    the mark of the jobs again); stored before it, the failure is set afterwards; and a computation that began after
+    the failure clears it."""
+    org, user = UUID(keys.org), UUID(keys.bill.scene.writer.id)
+    assert _write(keys, org, user) is True
+    lists._alive(keys.hub, keys.hub.clock())
+    # the failure of the later attempt is committed first, the success of the earlier one after it
+    keys.hub.clock.advance(60)
+    earlier = lists.shared_at(keys.hub, keys.hub.clock())
+    keys.hub.clock.advance(10)
+    later = keys.hub.clock()
+    _fail(keys, org, user, later)
+    lists.write(keys.hub, org, user, earlier)
+    assert keys.rows(ROW, org, user) == [(earlier.now, later)]
+    # the jobs live on: the row is answered by its age alone and runs out
+    keys.hub.clock.advance(200)
+    lists._alive(keys.hub, keys.hub.clock())
+    assert _answer(keys)["computed_at"] == format_time(earlier.now)
+    keys.hub.clock.advance(110)
+    lists._alive(keys.hub, keys.hub.clock())
+    assert _answer(keys)["computed_at"] is None
+    # the other order of commit: the success first, which began after the old failure and clears it, then the
+    # failure of an attempt that began after that success
+    earlier = lists.shared_at(keys.hub, keys.hub.clock())
+    keys.hub.clock.advance(10)
+    later = keys.hub.clock()
+    lists.write(keys.hub, org, user, earlier)
+    assert keys.rows(ROW, org, user) == [(earlier.now, None)]
+    _fail(keys, org, user, later)
+    assert keys.rows(ROW, org, user) == [(earlier.now, later)]
+    # a failure of an attempt that began before the row's computation changes nothing
+    keys.hub.clock.advance(1)
+    _write(keys, org, user)
+    now = keys.hub.clock()
+    _fail(keys, org, user, later)
+    assert keys.rows(ROW, org, user) == [(now, None)]
+    assert _answer(keys)["computed_at"] == format_time(now)
+
+
+def test_a_failure_of_a_pair_without_a_row_is_kept_until_a_later_attempt_is_stored(keys: Keys) -> None:
+    """A pair without a row whose computation fails gets a row that carries the failure alone, which holds no list
+    and is answered to nobody; a computation that began before the failure and is stored after it leaves the failure
+    there (red before: nothing kept the failure, and the earlier computation stood by the mark)."""
+    org, user = UUID(keys.org), UUID(keys.bill.scene.writer.id)
+    earlier = lists.shared_at(keys.hub, keys.hub.clock())
+    keys.hub.clock.advance(10)
+    later = keys.hub.clock()
+    _fail(keys, org, user, later)
+    assert keys.rows(ROW, org, user) == [(None, later)]
+    assert keys.rows(STORED) == []
+    found = _answer(keys)
+    assert (found["computed_at"], found["models"]) == (None, [])
+    lists.write(keys.hub, org, user, earlier)
+    assert keys.rows(ROW, org, user) == [(earlier.now, later)]
+    # the attempt that begins after the failure clears it
+    keys.hub.clock.advance(1)
+    _write(keys, org, user)
+    assert keys.rows(ROW, org, user) == [(keys.hub.clock(), None)]
+
+
+def test_a_missing_row_is_computed_whatever_the_number_of_pairs_that_keep_failing(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More pairs keep failing than a pass holds, and the hub starts anew: the pair without a list has its share of
+    the first pass, and the retries take their turns in the other share (red before: the failed pairs filled every
+    pass, and the missing list was never computed)."""
+    pairs = _pairs(keys)
+    assert len(pairs) >= 4
+    failing, missing = pairs[:-1], pairs[-1]
+    monkeypatch.setattr(lists, "PAIRS", len(failing))
+    assert _pass(keys) == len(failing)
+    assert [(org, user) for org, user in keys.rows(STORED)] == failing
+    for org, user in failing:
+        _fail(keys, org, user, keys.hub.clock())
+    real = lists.compute
+
+    def compute(connection: Any, org: UUID, user: UUID, shared: lists.Shared) -> Json:
+        if (org, user) in failing:
+            raise ValueError("no list")
+        return real(connection, org, user, shared)
+
+    monkeypatch.setattr(lists, "compute", compute)
+    monkeypatch.setattr(lists, "PAIRS", 2)
+    job = lists.Pass()  # a start of the hub: it knows of no failure
+    minute = lists.EVERY.total_seconds()
+    keys.hub.clock.advance(minute)
+    assert _pass(keys, job) == 1
+    assert _computed_now(keys) == [missing]
+    assert list(job.failed) == failing[:1]
+    # no list is missing any more: the retries have the whole pass, the pairs whose failure is the oldest first
+    keys.hub.clock.advance(minute)
+    assert _pass(keys, job) == 0
+    assert sorted(job.failed) == failing[1:3]
 
 
 def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_the_named_job(

@@ -145,8 +145,8 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     The request answers a row only to the membership the pair has now, read by its primary key in the statement that reads the row.
     A person who joins an organization again has a new membership there, so the row of the earlier one is answered no more; the entry of the log names the organization, and the named job computes the pair for the new membership.
     A computation that began in an earlier membership stores its row for that one, and a row of an earlier membership always gives way to one of a later.
-    `failed_at` is the time of a computation of the pair that failed after the row was stored.
-    A row with it is answered by its age alone, so it runs out five minutes after its own computation however long the failure lasts, as every row did before decision 14; the row stored by the next computation of the pair clears it.
+    `failed_at` is the time at which a computation of the pair began that failed.
+    A row with it is answered by its age alone, so it runs out five minutes after its own computation however long the failure lasts, as every row did before decision 14; the row of a computation that began after the failure clears it.
     The job that finds the failure stores it on the row at once; where that write fails as well, the failure stays owed in the memory of the process, and the sweep stores it before it renews its mark or does not renew it.
     The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - before every other pair, after the minute a failed pair is left out.
     The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does first.
@@ -155,6 +155,12 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     A pass that fails before it could judge its pairs renews nothing, so while passes keep failing every row runs out by its own age after five minutes, and the first pass that succeeds begins the mark anew.
     The named job writes no mark.
     A frame that fails after the commit of a row is logged (`models.lists_unannounced`) and is no failed computation of that row.
+    Success and failure are ordered by the time their attempt began, never by the order of their commits: `failed_at` is the time the failed attempt began, a stored row clears it only when its own computation began later, and a failure is not set on a row whose computation began after it; at the same time the failure stands.
+    A failure of a pair without a row is kept as a row that carries it alone: `listed` and `computed_at` are null there, the row holds no list, is answered to nobody and counts as a pair without a row wherever the jobs look for one, and the first stored computation of the pair fills it.
+    This form was chosen over a table of its own because one statement by the primary key then reads and orders both facts of a pair.
+    The pairs without a row that stands are of two kinds, and each has its share of a pass of the sweep whatever the number of the other: the pairs without a list or with one of an earlier membership, and the pairs whose computation failed.
+    The sweep takes them in turns, one of each kind, so each kind has half of the pass and what one does not use goes to the other; among the failed pairs the one whose failure is the oldest comes first.
+    A pair without a list is therefore computed by the next pass that has room for one pair of its kind, also where more pairs keep failing than a pass holds.
 
 ## Consequences
 
