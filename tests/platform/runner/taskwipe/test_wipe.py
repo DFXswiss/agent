@@ -1191,7 +1191,8 @@ LIVE: dict[str, str] = {
     "mac": "UPDATE runner.mac_erase SET outcome = 'failed', confirmed_at = NULL WHERE box_id = 'mb-00000101'",
     "operation": "UPDATE runner.operation SET state = 'executing' WHERE id = %(op_main)s",
     # of a session that never was the main orchestrator: a request of one that was is never taken and holds nothing
-    "checkpoint": "WITH unmarked AS (DELETE FROM runner.orchestrator_session WHERE session_id = %(main)s)"
+    "checkpoint": "WITH unmarked AS (DELETE FROM runner.orchestrator_session WHERE session_id = %(main)s),"
+    " unregistered AS (DELETE FROM runner.orchestrator WHERE session_id = %(main)s)"
     " UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
     "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
     "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
