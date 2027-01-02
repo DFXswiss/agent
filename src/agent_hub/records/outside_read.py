@@ -22,6 +22,10 @@ pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read t
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
 
+A merged row is read again only after a change, or while a live merge request waits for the merge commit no read named
+yet (`facts_of`): every `READ_SECONDS`, for `RECENT_SECONDS` after the row's last change. GitHub may show the merge
+before its commit, and the request ends `merged` only with that commit (follow-up of #5291).
+
 A closed row and one `OUT_OF_SCOPE` are read again every `QUIET_SECONDS` (the review findings of #2549), so a pull
 request that reopens or a repository the installation reaches since is seen within half an hour, and never sooner: such
 a row is never busy. Once it has not changed for `RECHECK_SECONDS` its next read is never (`infinity`), so the closed
@@ -88,6 +92,7 @@ from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
+from agent_hub.merging.policy import OUTSIDE
 from agent_hub.pulls import told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
@@ -150,11 +155,19 @@ DUE: LiteralString = (
     " AND (read_due_at IS NULL OR read_due_at <= %(now)s) ORDER BY read_due_at NULLS FIRST, id LIMIT %(limit)s)"
     " UNION (" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND (updated_at > read_at OR head_at > read_at)"
     " AND read_at < %(busy)s"
-    " ORDER BY read_at, id LIMIT %(limit)s)) d ORDER BY read_at NULLS FIRST, id LIMIT %(limit)s"
+    " ORDER BY read_at, id LIMIT %(limit)s)"
+    " UNION (SELECT p.id, p.repo, p.number, p.read_at, p.ready_operation, p.ready_outcome FROM hub.merge_request q"
+    " JOIN hub.pull_record_pull p ON p.org_id = q.org_id AND p.repo = q.repo AND p.number = q.number"
+    f" WHERE q.org_id = %(org)s AND q.state IN ('queued', 'running') AND q.origin = '{OUTSIDE}'"
+    " AND p.state = 'merged' AND p.facts ->> 'merge_commit' IS NULL AND p.updated_at > %(recent)s"
+    " AND p.read_at < %(busy)s ORDER BY p.read_at, p.id LIMIT %(limit)s)"
+    ") d ORDER BY read_at NULLS FIRST, id LIMIT %(limit)s"
 )
 """The rows due for a read of one organization (module docstring, "The read budget"), the oldest read first: one range
-of `pull_record_pull_due` (not merged, its time come, migration `20261224133446_pull_record_pull_recheck`) and one of
-`pull_record_pull_changed` (changed since its last read, which is older than `READ_SECONDS`)."""
+of `pull_record_pull_due` (not merged, its time come, migration `20261224133446_pull_record_pull_recheck`), one of
+`pull_record_pull_changed` (changed since its last read, which is older than `READ_SECONDS`), and the merged ones whose
+merge commit no read named yet while a live merge request waits for it, for `RECENT_SECONDS` after their last change:
+the live requests of the organization by `merge_request_live`, each row by `pull_record_pull_key`."""
 _SETTLED: LiteralString = (
     "state IS NOT DISTINCT FROM COALESCE(%(state)s, state) AND facts IS NOT DISTINCT FROM %(facts)s"
     " AND updated_at < %(settled)s AND head_at < %(settled)s"
@@ -405,7 +418,8 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
     """The rows `DUE` names, at most `limit`."""
     busy = now - timedelta(seconds=READ_SECONDS)
-    params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "limit": limit}
+    recent = now - timedelta(seconds=RECENT_SECONDS)
+    params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "recent": recent, "limit": limit}
     with transaction(context.pool) as connection:
         return list(connection.execute(DUE, params).fetchall())
 

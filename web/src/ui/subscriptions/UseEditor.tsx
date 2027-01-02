@@ -5,7 +5,7 @@
 // The own sessions are one of the places (`OwnChoice`), which any number of the person's subscriptions can have. A
 // subscription without a chosen use serves them (`own`): the form opens with that place chosen, so that adding another
 // one takes nothing away, and saves nothing before the person changes a choice (ADR-1882, amendment of 2026-12-28).
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
 import { orgsOf, servesOwn } from '../../core/credentials/use';
@@ -154,6 +154,8 @@ export function UseEditor({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useRefusal();
+  // the radio group of this form alone: in one group two forms of a subscription would uncheck each other's choice
+  const group = useId();
   const profile = useStore((state) => state.me.profile, app.store);
   const platform = useStore((state) => (state.orgs.platform === null ? null : state.orgs.platform.state), app.store);
   const userId = useStore((state) => state.me.userId, app.store);
@@ -263,7 +265,7 @@ export function UseEditor({
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="radio"
-          name={`subuse-${id}`}
+          name={group}
           checked={!shared}
           onChange={() => setShared(false)}
           data-testid="subuse.measure"
@@ -273,7 +275,7 @@ export function UseEditor({
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="radio"
-          name={`subuse-${id}`}
+          name={group}
           checked={shared}
           onChange={() => setShared(true)}
           data-testid="subuse.shared"

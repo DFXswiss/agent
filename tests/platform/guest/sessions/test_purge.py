@@ -66,6 +66,7 @@ def store_rows(context: ControlContext, session_id: str) -> None:
             "INSERT INTO prompt_registry (session_id, sha256, prompt_id, registered_at) VALUES (?, 'h', 'p1', 't')",
             (session_id,),
         )
+        db.execute("INSERT INTO guest_meta (key, value) VALUES (?, 'work')", (f"early_stop_scope:{session_id}",))
         db.execute("INSERT INTO guest_meta (key, value) VALUES (?, '{}')", (f"draft_pr:{TASK}",))
         db.execute("INSERT INTO guest_meta (key, value) VALUES (?, '{}')", (f"draft_pr:{OTHER_TASK}",))
 
@@ -96,7 +97,7 @@ def test_purge_removes_an_ended_session_at_once(
     assert not Path(manager.paths.harness_file(FIRST)).exists()
     assert not Path(manager._meta_file(FIRST)).exists()
     assert rows_of(context, FIRST) == dict.fromkeys(SESSION_TABLES, 0)
-    assert f"draft_pr:{TASK}" not in meta_keys(context)
+    assert not {f"draft_pr:{TASK}", f"early_stop_scope:{FIRST}"} & set(meta_keys(context))
     assert f"draft_pr:{OTHER_TASK}" in meta_keys(context)  # another task's state stays
     assert draftpr.settled(context) == {(OTHER_TASK, "example-org/example-repo")}
     assert context.state.session(FIRST) is None
