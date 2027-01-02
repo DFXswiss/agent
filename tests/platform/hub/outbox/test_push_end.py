@@ -155,10 +155,11 @@ def test_the_end_of_a_push_waits_once_and_writes_each_row_once_in_one_order(outb
 def test_a_push_without_rejections_and_common_rows_opens_no_pipeline(outbox: Outbox, sent: Sent) -> None:
     session = outbox.session()[1]
     outbox.ok(metrics(1, outbox, session))  # no event: a push with one takes its scope heads in the pipeline
-    assert process.RECEIPTS in sent.all
+    receipts = sent.all.index(process.RECEIPTS)
+    push = sent.all[: sent.all.index("COMMIT", receipts)]  # behind it the write log's row takes the lock in one of its own
     # the two writes of the `metrics` item share one; the bookkeeping behind them runs without
-    assert sent.all.count(timing.PIPELINE_WAIT) == 1
-    assert sent.all.index(timing.PIPELINE_WAIT) < sent.all.index(process.RECEIPTS)
+    assert push.count(timing.PIPELINE_WAIT) == 1
+    assert push.index(timing.PIPELINE_WAIT) < receipts
 
 
 @pytest.mark.parametrize("table", ["usage_counter", "token_usage"])
