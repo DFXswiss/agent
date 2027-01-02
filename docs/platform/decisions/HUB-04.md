@@ -45,7 +45,8 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
    An organization's row is locked before the audit lock.
    Every entry is checked whole: the root's signature and, for a `device_certify`, `enroll_sig` and `inv_sig`.
    Since PR 5448 a batch holds at most 250 `device_certify` entries, as each has three signatures to verify; more are `request_invalid` with the pointer of the first one too many.
-   `certify-pending` sends more of them in several batches, and `key` writes at most 1,000 wraps per request.)
+   `certify-pending` sends more of them in several batches, and `key` writes at most 1,000 wraps per request.
+   A device named with `--device` that the verified log already certifies counts as done, so the same command can be repeated after one of the batches failed.)
 
 ## Projections and effects (`platform/projection.py`, `platform/projections.py`)
 

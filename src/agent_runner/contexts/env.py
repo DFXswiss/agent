@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.gitpart import Blobs, blob_key
+from agent_runner.contexts.pace import Pace
 from agent_runner.sessions.env import SessionEnv
 
 ATTRIBUTE = "context_env"
@@ -69,6 +70,8 @@ class ContextEnv:
     `object` of a checkpoint of that session named them (`checkpoint.Checkpointer.upload`). Per session, so every
     session's first checkpoint over the limit still reaches the hub and its audit row (ADR-072 section 6). In memory
     only: after a restart of the daemon the next checkpoint over the limit learns it again."""
+    pace: Pace = field(default_factory=Pace)
+    """The size of the pieces of the next checkpoint (`agent_runner.contexts.pace`)."""
     _blobs: Blobs | None = None
 
     @property

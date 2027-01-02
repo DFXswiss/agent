@@ -712,7 +712,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
   - The worker threads have four lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count all lanes, `device_threads_*` the device lane alone.
   - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
-    The registrations of operations (`POST /v1/device/operations`) run on it as well: at most three at once have their turn (`agent_hub.audit.turns`), and none of them waits for a thread behind the polls.
+    The registrations of operations (`POST /v1/device/operations`) run on it as well: at most six at once have their turn (`agent_hub.audit.turns`), and none of them waits for a thread behind the polls.
   - The work starts (`POST /v1/device/work-start`), which every waiting start repeats every few seconds, run on a start lane of their own with half as many threads, `start_threads_*`, so a device reads and confirms the VMs placed on it without waiting behind them.
     A queue there means that many starts wait, not that a device call waits.
   - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
@@ -1830,15 +1830,20 @@ Four things reach the page no faster than the hub can notice them:
 ### 8.5 What a lost event costs
 
 The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
-An older reading never replaces a newer one: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+A pass stores nothing older than what stands there while the clock runs forward: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
 The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
 Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 Clocks that are set back or more than a second apart are not provided for.
+After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself.
+The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time until then: a violation that ends before the clock has caught up may never fire and is not kept, one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
+Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
+These are accepted limits.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
 It is judged when the next pass begins, so an event that was still on its way counts.
-The watch counts the wakes of its job and remembers no reading, so the line is a hint and no proof:
+The watch counts the wakes of its job and not the changes, so the line is a hint and no proof.
+Of a source it remembers what was last reported of each result, since the line of the page shows only the one that decides:
 
 | The timed pass finds | Logged |
 |---|---|
@@ -1847,8 +1852,9 @@ The watch counts the wakes of its job and remembers no reading, so the line is a
 | a known state again after a pass had stored `unknown` | yes |
 | the same state in its colour again after its time had ended | no: nothing says something else |
 | a renewed measurement, the data volume, the version of the hub | no: these have no event |
-| `unknown` or `outdated` | no: time alone brings them |
+| `unknown` or `outdated` | no: time brings them, or a backup file that cannot be read; yes for the `unknown` the probe of a source reported |
 | a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
-| a source whose next result decides after the first one ended | yes, though no event was lost |
+| another result of a source, also one that does not decide its line | yes, with the key of the source |
+| a source whose next result decides after the first one ended, or that reports the same result again after its end | no: no other result was reported |
 
 A change that a pass woken by the event of another item finds is not logged, and neither is one the first pass of a process finds or the one after a failed pass an event woke.

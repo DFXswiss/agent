@@ -460,13 +460,14 @@ def test_an_involvement_row_sent_again_after_a_rotation_is_a_replay(ops: Ops) ->
 @pytest.mark.parametrize("creator_epoch", [1, 2])
 @pytest.mark.parametrize("registers", ["link", "created", "raised"])
 @pytest.mark.parametrize("same_task", [True, False])
-def test_an_adoption_registered_first_leaves_the_link_to_the_creator(
-    ops: Ops, registers: str, creator_epoch: int, *, same_task: bool
+def test_an_adoption_registered_first_is_linked_until_the_creator_takes_the_link_over(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, registers: str, creator_epoch: int, *, same_task: bool
 ) -> None:
-    """Session B found the pull request open and its device says so at once, before the creator's registered anything.
-    Whether the creator is a session of the same task or of another one, and registers under the same epoch or after a
-    rotation of the key, by its link, its row or its own find that turned out to be the creation: the link every other
-    device reads (`GET /v1/device/pr-links`, the CI controller's question for the creator) is the creator's. The
+    """Session B found the pull request open and its device says so at once, before the creator's registered anything:
+    the link is B's with that request. Whether the creator is a session of the same task or of another one, and
+    registers under the same epoch or after a rotation of the key, by its link and its row, its row alone or its own
+    find that turned out to be the creation: with the row the link every other device reads (`GET
+    /v1/device/pr-links`, the CI controller's question for the creator) is the creator's, and both tasks are told. The
     adoption's own link, sent later, finds it there."""
     desk, client = ops.desk, ops.fleet.client(ops.device)
     task, adopter = ops.session()
@@ -499,21 +500,82 @@ def test_an_adoption_registered_first_leaves_the_link_to_the_creator(
         return operation
 
     found, creation = finished(adopter), finished(creator)
+    told: list[list[str]] = []
+    frames = store.mark_frames
+
+    def telling(connection: Any, effects: Any, task_ids: Any) -> None:
+        told.append([str(one) for one in task_ids])
+        frames(connection, effects, task_ids)
+
+    monkeypatch.setattr(store, "mark_frames", telling)
+    links = "SELECT epoch, task_id::text, session_id::text FROM hub.pr_link ORDER BY epoch"
     assert involve(adopter, found, 1, "adopted") == (200, {"replayed": False})
     if registers == "raised":
         assert involve(creator, creation, 1, "adopted") == (200, {"replayed": False})
-    assert desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]
+    assert (desk.rows(links), told) == ([(1, task, adopter)], [[task]])  # no later request or poll
     if creator_epoch > 1:
         rotate(ops, creator_epoch)
+    taken = creator_epoch == 1  # under another epoch the creator has a link of its own
     if registers == "link":
-        assert link(ops, creator, creator_epoch) == (200, {"replayed": False})
-    else:
-        assert involve(creator, creation, creator_epoch, "created") == (200, {"replayed": False})
+        refused = taken and not same_task
+        sent = link(ops, creator, creator_epoch)
+        assert sent == ((409, {"error": "id_conflict"}) if refused else (200, {"replayed": taken}))
+    assert involve(creator, creation, creator_epoch, "created") == (200, {"replayed": False})
+    assert told[1:] == [[other] if same_task or not taken else [other, task]]
     status, answer = error(client.get(f"/v1/device/pr-links/{ops.scene.wg}/{creator_epoch}/{tag(creator_epoch)}"))
     assert (status, answer["task_id"], answer["session_id"]) == (200, other, creator)
+    opened = context.open_pr_link(
+        context.pr_link_body_key(KEYS[creator_epoch]),
+        context.pr_link_key(KEYS[creator_epoch]),
+        wg_id=ops.scene.wg,
+        epoch=creator_epoch,
+        tag=tag(creator_epoch),
+        task_id=other,
+        origin=f"device:{creator}",
+        sealed=answer["sealed"],
+    )
+    assert opened == (REPO, 4212)  # the body came with the session: it opens as the creator's alone
+    assert link(ops, creator, creator_epoch) == (200, {"replayed": True})
     late = link(ops, adopter, creator_epoch)
     assert late == ((200, {"replayed": True}) if same_task else (409, {"error": "id_conflict"}))
-    assert desk.rows("SELECT session_id::text FROM hub.pr_link") == [(creator,)]
+    kept = [(creator_epoch, other, creator)]
+    assert desk.rows(links) == (kept if taken else [(1, task, adopter), *kept])
+    replaced = [(row[2], row[3]) for row in audit_rows(desk, "pr.linked")]
+    assert replaced == ([(tag(1), {"epoch": 1, "replaced": True})] if taken else [])
+
+
+@pytest.mark.parametrize("holder", ["created", "resolved_conflicts", "person"])
+def test_a_creator_takes_over_no_link_but_that_of_an_adoption(ops: Ops, holder: str) -> None:
+    """The link of a session that created the pull request or worked on it, and a person's link, stay when another
+    session registers a creation of it."""
+    scene, desk = ops.scene, ops.desk
+    task, session = ops.session()
+    if holder == "person":
+        person = {"epoch": 1, "tag": tag(1), "sealed": body(task, scene.writer.id, scene.wg, 1), "task_id": task}
+        assert error(scene.writer.browser.post(f"/v1/workgroups/{scene.wg}/pr-links", json=person))[0] == 201
+    elif holder == "created":
+        assert create(ops, session, "created") == (200, {"replayed": False})
+    else:
+        assert resolve(ops, session, 1) == (200, {"replayed": False})
+    before = desk.rows("SELECT to_jsonb(l) FROM hub.pr_link l")
+    _other, creator = ops.session()
+    assert create(ops, creator, "created") == (200, {"replayed": False})
+    assert desk.rows("SELECT to_jsonb(l) FROM hub.pr_link l") == before
+
+
+def create(ops: Ops, session: str, role: str) -> tuple[int, Any]:
+    """The session's `github.create_pull_request` of the pull request, registered as `role` under epoch 1."""
+    operation, _answer = ops.decide(session, "github.create_pull_request")
+    ops.finish(operation)
+    sent = {
+        "session_id": session,
+        "operation_id": operation,
+        "epoch": 1,
+        "tag": tag(1),
+        "role": role,
+        "sealed": body(ops.scene.sessions[session][0], session, ops.scene.wg, 1),
+    }
+    return error(ops.fleet.client(ops.device).post("/v1/device/pr-involvement", json=sent))
 
 
 # --- two writers of one pull request's links at once (`same.serialize`, the lock order of `same`) ---------------------

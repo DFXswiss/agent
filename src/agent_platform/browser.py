@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from agent_platform import workvm
+from agent_platform import outfile, workvm
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -70,6 +70,8 @@ MAX_ERROR_BYTES = 64 * 1024
 MAX_LINE = 1024 * 1024
 """A stream line longer than this (a live frame is at most 512 KiB of picture) is dropped."""
 LIVE_FRAME = "browser_live"
+GROUP_HELP = "the platform browser: operate one yourself, or read a session's: action record, live picture"
+"""The help of the group; `agent_platform.operate` adds the commands that operate a browser."""
 
 _BROWSER_ID = workvm._pattern(browserframe.BROWSER_RE.pattern)
 _COUNT = workvm._COUNT
@@ -232,14 +234,9 @@ def _directory(output: str) -> None:
 
 
 def _write(output: str, name: str, data: bytes) -> dict[str, Any]:
-    """`data` into `output/name` (created or replaced, mode 0600, never through a link)."""
+    """`data` as the new file `output/name` (`outfile`)."""
     path = os.path.join(output, name)
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-    except OSError:
-        raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None
+    outfile.write(path, data)
     return {"file": path, "bytes": len(data)}
 
 
@@ -451,7 +448,7 @@ def _frames(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("browser", "the platform browser of sessions: browser sessions, action record, live picture")
+    group = tree.group("browser", GROUP_HELP)
     listed = tree.command(
         group,
         "list",

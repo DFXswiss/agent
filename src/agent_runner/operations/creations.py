@@ -26,9 +26,11 @@ later cannot have opened a pull request that was open already.
 
 `settle` decides it once each row named is `refused` or `opened`: the find becomes its session's creation when every one
 of them opened nothing or another pull request, and an adoption for good when one of them opened it or the session has
-its creation already (of several finds of one pull request by one session only the first becomes it). Every reader then
-sees the creation: `ci.area.Area.pull`, the link (`contexts.prlinks`) and the involvement (`contexts.involvement`); what
-these two registered as adopted before is due again. It runs when an operation ends (`decided`), before each round of
+its creation already (of several finds of one pull request by one session only the first becomes it). A find judged to
+be the creation at once may be kept after `settle` made an earlier find of its session the creation: `keep_one` decides
+that with its result, in the same transaction and under the lock `settle` decides under. Every reader then sees the
+creation: `ci.area.Area.pull`, the link (`contexts.prlinks`) and the involvement (`contexts.involvement`); what these
+two registered as adopted before is due again. It runs when an operation ends (`decided`), before each round of
 the two and before each question of the CI controller, and whichever of them decided starts both rounds (`told`). Where
 both sessions lost an answer nothing tells who opened it: nobody is its creator.
 """
@@ -157,10 +159,33 @@ several finds of one pull request by one session the first alone becomes its cre
 already, as `judge` answers for a later find (`CREATED`)."""
 AGAIN = tuple(
     f"UPDATE runner.{table} SET state = 'pending', next_at = NULL, updated_at = now()"
-    " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done')"
+    " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done', 'refused')"
     for table in ("context_pr_involvement", "context_pr_link")
 )
-"""What was registered as adopted while the find was undecided is registered again as the creation it is."""
+"""What was registered as adopted while the find was undecided is registered again as the creation it is, also where the
+hub refused the adoption: that answer was not about the creation. A find is decided once, so this asks once more."""
+ARBITER = "SELECT pg_advisory_xact_lock(hashtext('runner.operations.creations'))"
+"""Held to the commit by whoever makes an operation its session's creation (`settle`, `keep_one`), and taken before the
+look for another one: of two at once the later sees the earlier. Taken after the rows of the operations it changes."""
+KEEP_ONE = (
+    "UPDATE runner.operation o SET result = o.result || '{\"existing\": true}'::jsonb WHERE o.id = %s"
+    " AND o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND (o.result->'existing') IS DISTINCT FROM 'true'::jsonb AND jsonb_typeof(o.result->'id') = 'number'"
+    " AND EXISTS (SELECT 1 FROM runner.operation c WHERE c.type = 'github.create_pull_request'"
+    " AND c.state = 'succeeded' AND c.id <> o.id AND c.session_id = o.session_id"
+    " AND lower(c.params->>'repo') = lower(o.params->>'repo') AND c.result->>'number' = o.result->>'number'"
+    " AND c.result->'id' = o.result->'id' AND (c.result->'existing') IS DISTINCT FROM 'true'::jsonb)"
+)
+"""The operation finds the creation its session has of the same pull request (GitHub's ID) already, by the index
+`operation_pull_created`. Without an ID on both sides nothing is taken back: a `POST` that opened one names it."""
+
+
+async def keep_one(conn: AsyncConnection[Any], operation_id: str) -> None:
+    """Of several operations of one session that count as the creation of one pull request the first stays: the one
+    whose result the caller's transaction just stored becomes a find of it (module docstring). Like `settle` it
+    changes this device's plain `result` column alone; the session's answer stays as it was given."""
+    await conn.execute(ARBITER)
+    await conn.execute(KEEP_ONE, (operation_id,))
 
 
 async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
@@ -170,6 +195,7 @@ async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
     async with conn.transaction():
         if not await (await conn.execute(LOCK, {"repo": repo})).fetchall():
             return 0
+        await conn.execute(ARBITER)
         rows = await (await conn.execute(SETTLE, {"repo": repo})).fetchall()
         created = [str(row[0]) for row in rows if not row[1]]
         if created:

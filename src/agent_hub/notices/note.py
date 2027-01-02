@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from itertools import groupby
 from typing import Any
@@ -63,6 +64,15 @@ _DELIVER = (
     "UPDATE hub.pull_note SET delivered_at = %s, delivered_by = %s, delivered_session = %s"
     " WHERE id = ANY(%s) AND told_task_id = %s AND delivered_at IS NULL RETURNING id"
 )
+
+
+def cut(name: str, most: int) -> str:
+    """A name as data of a JSON block: without a character that closes the block, and with at most `most` characters as
+    `json.dumps` escapes it, where one character takes up to twelve. A runner drops a text over its limit whole."""
+    name = name[:most].replace("`", "'")
+    while len(json.dumps(name, ensure_ascii=True)) - 2 > most:
+        name = name[:-1]
+    return name
 
 
 def text(notes: list[tuple[str, int, str, str]]) -> str:

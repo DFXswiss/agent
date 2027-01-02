@@ -5,16 +5,18 @@ The platform browser (`workvm-browser`) draws Chromium with a window into the X 
 serves that display over RFB on the VM's loopback only, for one one-time password at a time:
 
   workvm-vnc start     reads the password (8 letters or digits) on stdin, starts x11vnc for exactly that password
-                       and answers {"ok":true} once the port accepts; a running server is replaced
+                       and answers {"ok":true} once the port accepts; a running server is replaced; a failure is
+                       {"ok":false,"reason":"display"} (the X display is gone) or "server" (the VNC server failed)
   workvm-vnc connect   joins stdin and stdout with the server's port (one viewer; the runner carries the bytes)
   workvm-vnc stop      ends the server and removes the password file
   workvm-vnc selftest  checks that x11vnc and Xvfb are installed
 
 The runner calls it with `sudo -n` over the slot's `limactl shell` and treats every answer as untrusted. Test
 overrides: WORKVM_VNC_DIR (state directory), WORKVM_VNC_PORT, WORKVM_VNC_DISPLAY, WORKVM_VNC_SERVER (the server
-program), WORKVM_VNC_START=direct (no systemd unit).
+program), WORKVM_VNC_X11_DIR (the sockets of the displays), WORKVM_VNC_START=direct (no systemd unit).
 """
 
+import fcntl
 import json
 import os
 import re
@@ -30,6 +32,7 @@ DIR = os.environ.get("WORKVM_VNC_DIR", "/run/workvm-vnc")
 PORT = int(os.environ.get("WORKVM_VNC_PORT", "5900"))
 DISPLAY_NAME = os.environ.get("WORKVM_VNC_DISPLAY", ":99")
 SERVER = os.environ.get("WORKVM_VNC_SERVER", "x11vnc")
+X11_DIR = os.environ.get("WORKVM_VNC_X11_DIR", "/tmp/.X11-unix")
 UNIT = "workvm-vnc"
 PASSWORD_RE = re.compile(r"[A-Za-z0-9]{8}")
 START_SECONDS = 10.0
@@ -41,10 +44,25 @@ def answer(value):
     sys.stdout.flush()
 
 
-def fail(text):
+def fail(text, reason="server"):
+    """Answer why no screen is served: `display` (the X display is gone) or `server` (the VNC server failed)."""
     sys.stderr.write(f"workvm-vnc: {text}\n")
-    answer({"ok": False})
+    answer({"ok": False, "reason": reason})
     return 1
+
+
+def display_up():
+    """Whether the X display takes connections (its socket; a display that is no local number counts as up)."""
+    number = DISPLAY_NAME.removeprefix(":").partition(".")[0]
+    if not number.isdigit():
+        return True
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(1)
+            probe.connect(os.path.join(X11_DIR, f"X{number}"))
+            return True
+    except OSError:
+        return False
 
 
 def password_file():
@@ -123,6 +141,8 @@ def start():
     while not listening():
         if time.monotonic() >= deadline:
             stop()
+            if not display_up():
+                return fail("the display is gone", "display")
             return fail("the server does not accept connections")
         time.sleep(0.1)
     answer({"ok": True})
@@ -182,6 +202,11 @@ def main(argv):
     if len(argv) != 2 or argv[1] not in COMMANDS:
         sys.stderr.write("usage: workvm-vnc start|connect|stop|selftest\n")
         return 2
+    if argv[1] in ("start", "stop"):  # one after the other: a stop beside a start would end the new server
+        os.makedirs(DIR, mode=0o700, exist_ok=True)
+        with open(os.path.join(DIR, "lock"), "w", encoding="ascii") as turn:
+            fcntl.flock(turn, fcntl.LOCK_EX)
+            return COMMANDS[argv[1]]()
     return COMMANDS[argv[1]]()
 
 

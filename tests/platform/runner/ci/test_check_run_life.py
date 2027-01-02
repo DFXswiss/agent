@@ -1314,11 +1314,99 @@ def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Pat
 
 
 def test_a_full_book_keeps_a_place_that_owes_a_check_run() -> None:
-    book = Book(kept=1)
-    book.place((REPO, SHA, UNIT)).owed = True
+    book = Book(kept=2, places={(REPO, SHA, UNIT): Place(owed=True)})
     book.place((REPO, SHA, LINT))
     book.place((REPO, SHA, ALL))
     assert list(book.places) == [(REPO, SHA, UNIT), (REPO, SHA, ALL)]
+
+
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path, reports: str) -> None:
+    """Three names take turns in a book of two, GitHub refused the first two, and the hub is silent, also over a
+    restart: GitHub gets one creation for each of the two and none for the third, which has no room. Red on the old
+    state: each name drove the refusal of another one out, whose next report was then sent again unasked."""
+    scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
+    scene.record.down = True
+    held = AWAITED if reports == "check_runs" else None
+    for restart in (False, True):
+        if restart:
+            scene.start(reports)
+        scene.app.runs.kept = 2
+        for _ in range(3):
+            scene.time += 10
+            for name in (UNIT, LINT, ALL):
+                _reports(scene, "success", "passed", held, name=name)
+        assert scene.created() == 2
+        assert {name for _repo, _sha, name in scene.app.runs.places} == {UNIT, LINT}
+        assert scene.logs.count("ci.check_runs_full places=2") == 1
+    scene.record.down = False
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.time += 10
+    for name in (UNIT, LINT, ALL):
+        _reports(scene, "success", "passed", name=name)
+    assert scene.runs(ALL) == [("success", "passed")]  # an answered name made room
+    assert scene.created() == (3 if reports == "check_runs" else 5)
+    assert len(scene.app.runs.places) == 2
+
+
+def test_a_full_book_takes_up_the_runs_of_the_record_one_after_the_other(tmp_path: Path) -> None:
+    """The file is lost and the book has room for one of the two runs the hub names: the commit is done only once both
+    are ended. Red on the old state: the book grew beyond its bound."""
+    scene = Scene(tmp_path)
+    for name in (UNIT, LINT):
+        _reports(scene, "pending", "queued", name=name)
+    scene.book.unlink()
+    scene.start()
+    scene.app.runs.kept = 2
+    _reports(scene, "pending", "queued", name=ALL)
+    scene.time += SETTLED_S
+    _tidied(scene)
+    assert (len(scene.app.runs.places), scene.app.runs.standing) == (2, {})
+    for _ in range(4):
+        _tidied(scene)
+        assert len(scene.app.runs.places) == 2
+    assert scene.unfinished() == [(SHA, ALL, "queued")]
+    assert len(scene.app.runs.standing) == 1
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_a_stop_right_after_a_refusal_leaves_the_question_for_the_hub(tmp_path: Path, *, written: bool) -> None:
+    """The controller stops before or after its first write of the file that follows GitHub's `403`: the next start
+    finds the creation or the refusal, and sends nothing before the hub answers. Red on the old state where it was
+    written: the file named neither, so the creation was sent again unasked."""
+    scene = Scene(tmp_path)
+    book = scene.app.runs
+    save = book.save
+
+    def stops() -> bool:
+        if scene.created() == 0:
+            return save()
+        if written:
+            save()
+        raise SystemExit
+
+    book.save = stops  # type: ignore[method-assign]
+    scene.double.faults["check_runs"] = [(403, {})]
+    with pytest.raises(SystemExit):
+        _reports(scene, "pending", "queued")
+    scene.start()
+    [place] = scene.app.runs.places.values()
+    assert (place.asked is None, place.refused) == ((True, "queued") if written else (False, None))
+    scene.record.down = True
+    for _ in range(3):
+        scene.time += 10
+        _reports(scene, "pending", "queued", AWAITED)
+    assert scene.created() == 1
+    scene.record.down = False
+    scene.time += 10
+    if written:
+        _reports(scene, "pending", "queued")
+        assert (scene.created(), scene.statuses(UNIT)) == (1, ["pending"])
+        return
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "queued")
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("queued", "queued")])
 
 
 def test_a_refused_end_is_not_repeated_before_the_hub_answers(tmp_path: Path) -> None:

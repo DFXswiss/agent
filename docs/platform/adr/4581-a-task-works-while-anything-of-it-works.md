@@ -63,7 +63,8 @@ What the platform does after a refusal (unchanged by this decision):
   [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) settled it in that one derivation, for every trigger at once: a connect, a disconnect, a retirement, a step of an operation and this heartbeat.
   A resting session whose `accepted` `test.run` only waits for its VM is stored and pushed as `pending` with the cause `test_vm` when its device returns, and as `working` only once the run runs (`tests/platform/hub/attention/test_task_works_device.py`).
   Signals of one device that arrive while its work still waits in the queue are one work, and a batch that fails is logged (`sessions.follow_device_failed`) while the batches after it still run.
-  Beside that path the job of the operations compares, every 30 seconds, the stored states of the tasks with a running operation with the derivation and derives at most ten of them again per pass (`agent_hub.operations.jobs.settle_lagging`); more than ten lagging tasks therefore take several passes, and so does a pass that finds the audit lock held.
+  Beside that path the job of the operations compares, every 30 seconds, the stored states with the derivation and derives the tasks that differ again (`agent_hub.operations.jobs.settle_lagging`).
+  One pass corrects all it found, in short transactions that leave the audit lock to other writers in between ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
   It logs a task (`agent_task_state_lagging_total`) only when it really corrected it: once, after its transaction ended and the audit lock is free, and never a task that an event settled between the search and the lock.
   A change of a device's presence has its signal: a disconnect that ends the device's connection, a connect that finds no live connection of it, a retirement and a heartbeat that clears an offline time.
   A connect that takes the place of a live connection emits none, since it changes no presence, and neither does the disconnect of a socket the hub refuses while it shuts down, whose tasks the comparison of the following process finds.
@@ -180,7 +181,7 @@ What the platform does after a refusal (unchanged by this decision):
 ## Rollout
 
 - The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
-- No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or a pass of the job of the operations, ten tasks per pass, each logged once.
+- No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or the next pass of the job of the operations, each logged once.
 - The first passes after the release therefore change stored states: every task stored `idle` that has an operation in `accepted` or `executing` of a live session on an online device turns `working`, ten per pass of 30 seconds, each with a line `agent_task_state_lagging_total`.
   That includes an operation that never ended and stays `executing` (Bounds): its task stays `working` until its session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685).
   As under Bounds, that expiry leaves out a task whose working mode has a driver of its own: the hub ends no `executing` operation of such a task by these bounds.
