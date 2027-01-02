@@ -11,13 +11,12 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto import enroll
 from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.features import LOG_POLICY
 from agent_hub.http import timing
-from agent_hub.log.platform import PlatformState
-from agent_hub.platform import enrollments, projection
+from agent_hub.log.platform import CERTIFIED, PlatformState, verify_platform_log
+from agent_hub.platform import projection, rules
 from agent_hub.platform.projections import rebuild
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.platform.conftest import CAPACITY, FORMER_CAPACITY, Enrolled, Platform, new_org, new_user
@@ -110,32 +109,28 @@ def test_the_first_entry_that_fails_decides_the_refusal(plat: Platform, hub: Hub
     assert refused(plat, good, unheld, late) == (400, "log_rights", {"pointers": ["/entries/1"]})
 
 
-def test_an_enrollment_verified_before_is_not_verified_again(
-    plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only a certification that repeats the stored enrollment exactly: one without a stored enrollment or with any
-    other value has both signatures checked, and an entry of no form names no enrollment."""
-    checked: list[object] = []
-    verify = enroll.verify_enrollment
-
-    def noted(body: dict[str, object], pk_inv: bytes) -> None:
-        checked.append(body["device_id"])
-        verify(body, pk_inv)
-
-    known, other, unknown = plat.enroll(), plat.enroll(), plat.enroll(store=False)
-    monkeypatch.setattr(enroll, "verify_enrollment", noted)
-    accepted(plat, certified(plat, known), certified(plat, unknown))
-    assert checked == [unknown.device_id]
+@pytest.mark.parametrize(("name", "other"), [("enroll_sig", "inv_sig"), ("inv_sig", "enroll_sig")])
+def test_both_signatures_of_an_enrollment_are_checked_whatever_is_stored(plat: Platform, name: str, other: str) -> None:
+    """The certification decides by its own signatures, and the stored log verifies as a whole."""
+    device = plat.enroll(store=False)
+    changed: Body = {name: device.request[other]}
+    plat.store_enrollment(device, request={**device.request, **changed})
     wrong = {"pointers": ["/entries/0"]}
-    signatures: list[Body] = [{name: known.request[name]} for name in ("enroll_sig", "inv_sig")]
-    changes: list[Body] = [{"os": "linux"}, *signatures]
-    for changed in changes:
-        checked.clear()
-        assert refused(plat, {**certified(plat, other), **changed}) == (400, "log_accept", wrong)
-        assert checked == [other.device_id]
-    claims = [{"body": {"type": "device_certify", "invite_id": invite}} for invite in (None, "\x00")]
-    with hub.pool.connection() as connection:
-        assert enrollments.verified_before(connection, ["text", {"body": "text"}, *claims]) == {}
+    assert refused(plat, {**certified(plat, device), **changed}) == (400, "log_accept", wrong)
+    accepted(plat, certified(plat, device))
+    root = b64u_encode(plat.root.public_key().public_bytes_raw())
+    assert verify_platform_log(plat.entries, root).state.status(device.device_id) == CERTIFIED
+
+
+def test_a_batch_holds_a_bounded_number_of_certifications(plat: Platform, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only entries `device_certify` count, and the first one too many is named; an entry of no form is none."""
+    monkeypatch.setattr(rules, "MAX_CERTIFICATIONS", 2)
+    bodies = enrolled(plat, 3)
+    other = invitation(plat, code())
+    assert refused(plat, bodies[0], other, *bodies[1:]) == (400, "request_invalid", {"pointers": ["/entries/3"]})
+    accepted(plat, bodies[0], other, bodies[1])
+    accepted(plat, bodies[2])
+    rules.check_size(["text", {"body": "text"}, {"body": {"type": "device_invite"}}])
 
 
 def test_a_device_certified_in_the_batch_holds_back_what_it_cannot_read(plat: Platform) -> None:

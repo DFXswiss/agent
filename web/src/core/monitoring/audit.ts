@@ -48,6 +48,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'branch.notice',
   'branch.red',
   'branch.repair',
+  'browser_operate.close',
+  'browser_operate.connect',
   'build_rule.put',
   'central_build.read',
   'central_build.state',

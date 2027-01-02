@@ -129,7 +129,7 @@ from agent_hub.features import (
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.readlog import DEFERRED_KEY, Deferred
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import candidate_rows, pending
+from agent_hub.models import candidate_rows, listnames, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -1961,5 +1961,8 @@ async def post_org_rotation_finish(
         )
 
     rotated, count = await _in_transaction(context, work, once_more=True)
+    # committed: the organization's key has a new epoch and its records are sealed anew, so the stored model lists that
+    # show them are computed again, as after a rotation in one request (ADR-5092; memory only, no statement)
+    listnames.named(orgs=(found,), everyone=True)
     notices.hint_devices(rotated.devices, found)
     return {"epoch": body.epoch, "records": count}

@@ -903,6 +903,11 @@ def _ended(path: str, conclusion: str | None, suite: int, hour: int = 10, status
     return {**run, "id": suite, "created_at": f"2026-12-15T{hour}:00:00Z", "pull_requests": [{"number": NUMBER}]}
 
 
+def _undated(path: str, conclusion: str | None, suite: int, status: str = "completed") -> dict[str, Any]:
+    """A run without a time: it may be the newest one, whatever the others say (`checks.latest`)."""
+    return {**_ended(path, conclusion, suite, status=status), "created_at": None}
+
+
 @pytest.mark.parametrize("message", ["The job has exceeded the maximum execution time of 3m0s",
                                      "The runner has received a shutdown signal."])  # fmt: skip
 def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_change_ended(
@@ -951,6 +956,12 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
         # it was started once more, and that run was lost as well
         ([_ended("a.yml", "cancelled", 3, hour=9), _ended("a.yml", "cancelled", 1)], None, None),
         ([_ended("a.yml", "cancelled", 1), _ended("b.yml", "cancelled", 2)], None, True),
+        # red before: no time tells which run is the newest, and the stopped one hid the other, which a start repeated
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", None, 2, "in_progress")], ["a.yml"], None),
+        ([_undated("a.yml", "cancelled", 1), _ended("a.yml", None, 2, status="queued")], ["a.yml"], None),
+        # the one that still runs is the one that lost a job, or nothing runs any more
+        ([_undated("a.yml", None, 1, "in_progress"), _ended("a.yml", "success", 2)], None, None),
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", "success", 2)], None, None),
     ],
 )
 def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_started_again(

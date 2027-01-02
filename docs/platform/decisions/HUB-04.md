@@ -14,7 +14,7 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
    Appends take the advisory lock `742180102` (next to migration `742180100` and audit
    `742180101`); `hub.platform_entry` is append-only, so a table lock would need privileges the writer lacks.
 3. **`expected_seq`.**
-   Checked against the stored head before the entries: `409 seq_conflict` with
+   Checked against the stored head before the entries are verified (only their number is checked earlier): `409 seq_conflict` with
    `detail.expected_seq`.
    A wrong `seq` of the first entry is `seq_conflict` too, a wrong `seq` later in the batch
    `log_chain` (as `append_platform` of CRY-02).
@@ -43,8 +43,9 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
    number of statements that does not grow with its entries.
    The first entry that fails still decides the refusal.
    An organization's row is locked before the audit lock.
-   A `device_certify` that repeats the stored enrollment exactly is not checked again for `enroll_sig` and `inv_sig`: the hub stored that enrollment only after both verified under the invitation's key.
-   Any other one is checked whole, and the root's signature always.)
+   Every entry is checked whole: the root's signature and, for a `device_certify`, `enroll_sig` and `inv_sig`.
+   Since PR 5448 a batch holds at most 250 `device_certify` entries, as each has three signatures to verify; more are `request_invalid` with the pointer of the first one too many.
+   `certify-pending` sends more of them in several batches, and `key` writes at most 1,000 wraps per request.)
 
 ## Projections and effects (`platform/projection.py`, `platform/projections.py`)
 
@@ -173,7 +174,7 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
     Certification after the expiry of the device invitation is allowed: the invitation
     is checked at enrollment (HUB-08), certification only names it (CRY-02 decision).
     `certify-pending` is
-    all-or-nothing per run; `--device` selects.
+    all-or-nothing per batch of at most 250 certifications; `--device` selects.
     The invitation list keeps the contract's unpaged form (≤ 1000, no
     `before` parameter in the schema).
     `key_revoked` for decertified devices is enforced by the device resolver of
