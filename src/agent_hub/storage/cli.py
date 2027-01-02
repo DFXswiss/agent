@@ -164,6 +164,9 @@ def swap_command(args: argparse.Namespace) -> int:
             except (swap.SwapError, swap.Busy) as error:
                 print(f"agent-hub: {error}", file=sys.stderr)
                 return EXIT_SKIPPED
+            except psycopg.Error as error:
+                print(f"agent-hub: the database ended the run: {type(error).__name__}", file=sys.stderr)
+                return EXIT_SKIPPED
     return 0
 
 

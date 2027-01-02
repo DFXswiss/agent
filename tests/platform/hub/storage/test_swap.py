@@ -146,7 +146,7 @@ def test_the_swap_keeps_every_event_while_the_hub_appends_and_removes(store: Sto
         "swapped",
     ]
     [swapped] = [line for line in found if line["step"] == "swapped"]
-    assert swapped["appends"] >= swapped["reads"] >= 0
+    assert 0 < swapped["waited"] < 0.5
     assert added
     assert store.seqs(session, "session.output") == added
     assert not set(store.seqs(session, "session.hook")) & set(hooks[: len(added)])
@@ -367,13 +367,13 @@ def test_a_busy_table_is_left_alone(
 
         with run_of(migrated_db, sleep, pages=1, lock_timeout_ms=50, attempts=2) as run:
             # the reader goes before the cleanup, which needs the lock as well
-            clean = swap.abort
+            clean = swap._remove
 
-            def abort(run: swap.Swap, patience: float | None = None) -> None:
+            def remove(run: swap.Swap, patience: float | None = None) -> None:
                 reader.rollback()
                 clean(run, patience)
 
-            monkeypatch.setattr(swap, "abort", abort)
+            monkeypatch.setattr(swap, "_remove", remove)
             with pytest.raises(swap.Busy):
                 swap.swap(run, ROOM)
     assert [line["attempt"] for line in lines(run) if line["step"] == "busy"] == [1, 2]
@@ -490,16 +490,163 @@ def test_the_copy_keeps_the_storage_parameters(store: Store, migrated_db: HubDat
         assert swap.describe(run.worker, "hub") == built
 
 
-def test_an_attempt_ends_when_its_locks_took_too_long(
+def test_an_attempt_ends_when_its_statements_take_too_long(
     store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The waits of an attempt add up to a bound: no time left for the last lock gives the attempt up."""
+    """The waits and the work of an attempt add up to one bound, however many statements share it."""
     filled(store, 5)
     before = rows(store)
-    monkeypatch.setattr(swap, "ATTEMPT_LOCK_TIMEOUTS", 0)
+    took = list[float]()
+
+    def slow(held: swap.Executes) -> None:
+        began = time.monotonic()
+        try:
+            for _ in range(40):
+                held.execute("SELECT pg_sleep(0.05)")
+        finally:
+            took.append(time.monotonic() - began)
+
+    monkeypatch.setattr(swap, "_finish", slow)
     with run_of(migrated_db, attempts=1) as run, pytest.raises(swap.Busy):
         swap.swap(run, ROOM)
+    assert next(line["reason"] for line in lines(run) if line["step"] == "busy") in ("Busy", "QueryCanceled")
+    assert len(took) == 1
+    assert took[0] < 1  # 0.3 s and what a loaded machine adds; the statements alone would take 2 s
+    untouched(store, migrated_db, before)
+
+
+def waiting(store: Store, mode: str) -> bool:
+    """Whether a session waits for a lock of this mode on the table."""
+    return store.rows(
+        "SELECT count(*) FROM pg_locks WHERE relation = 'hub.event'::regclass AND mode = %s AND NOT granted", mode
+    ) != [(0,)]
+
+
+def until(what: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 20
+    while not what():
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+
+
+def test_an_append_that_has_read_the_table_goes_first(store: Store, migrated_db: HubDatabase) -> None:
+    """The hub reads the table and then appends in one transaction: one that stands between the two when the exchange
+    asks for its lock is neither ended by PostgreSQL nor in the way."""
+    filled(store, 60)
+    last, failed = store.rows("SELECT max(scope_seq) FROM hub.event")[0][0], list[BaseException]()
+    columns = ", ".join(
+        str(name)
+        for (name,) in store.rows(
+            "SELECT attname FROM pg_attribute WHERE attrelid = 'hub.event'::regclass AND attnum > 0"
+            " AND NOT attisdropped AND attname NOT IN ('id', 'scope_seq')"
+        )
+    )
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+
+        def append() -> None:
+            try:
+                until(lambda: waiting(store, "AccessExclusiveLock"))
+                hub.execute(
+                    f"INSERT INTO hub.event (id, scope_seq, {columns}) SELECT %s, scope_seq + 1, {columns}"
+                    " FROM hub.event WHERE scope_seq = %s".encode(),
+                    (UUID(new_id()), last),
+                )
+                hub.commit()
+            except BaseException as error:
+                failed.append(error)
+                hub.rollback()
+
+        thread = threading.Thread(target=append)
+        with run_of(migrated_db, beside(hub, "ACCESS SHARE", thread.start), pages=1) as run:
+            swap.swap(run, ROOM)
+        thread.join(20)
+    assert failed == []
+    assert [row[1] for row in rows(store)] == list(range(1, last + 2))
+    assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [1]
+
+
+def test_a_waiting_reader_with_an_older_snapshot_misses_nothing(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read of `REPEATABLE READ` that waits for the exchange keeps the snapshot it began with. An event the copy gets
+    after that would be missing in its answer, so the attempt is given up."""
+    filled(store, 60)
+    session, seen = store.session(), list[int]()
+    catch_up, apply = swap._catch_up, swap._apply
+    with migrated_db.connect(migrated_db.writer_role) as reader:
+
+        def read() -> None:
+            row = reader.execute("SELECT count(*) FROM hub.event").fetchone()
+            assert row is not None
+            seen.append(row[0])
+            reader.rollback()
+
+        thread = threading.Thread(target=read)
+        passes = list[int]()
+
+        def caught_up(run: swap.Swap, columns: list[str]) -> int:
+            done = catch_up(run, columns)
+            passes.append(done)
+            if len(passes) == 2:  # the one in front of the first attempt
+                store.event(session, "session.output")
+                reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                reader.execute("SELECT count(*) FROM hub.task")
+            return done
+
+        def applied(run: swap.Swap, columns: list[str], held: swap.Bounded | None = None) -> int:
+            if held is not None and thread.ident is None:
+                thread.start()
+                until(lambda: waiting(store, "AccessShareLock"))
+            return apply(run, columns, held)
+
+        monkeypatch.setattr(swap, "_catch_up", caught_up)
+        monkeypatch.setattr(swap, "_apply", applied)
+        with run_of(migrated_db) as run:
+            swap.swap(run, ROOM)
+        thread.join(20)
+    assert seen == [61]
     assert [line["reason"] for line in lines(run) if line["step"] == "busy"] == ["Busy"]
+    assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [2]
+    assert store.count("event") == 61
+
+
+def test_only_one_run_works_on_the_table(store: Store, migrated_db: HubDatabase) -> None:
+    """A second run, and an `--abort` beside a run, are refused and take nothing from the first."""
+    filled(store, 5)
+    refused = list[str]()
+    with run_of(migrated_db) as other:
+
+        def sleep(_seconds: float) -> None:
+            for what in (lambda: swap.swap(other, ROOM), lambda: swap.abort(other), lambda: swap.drop_old(other)):
+                with pytest.raises(swap.SwapError) as stopped:
+                    what()
+                refused.append(str(stopped.value))
+
+        with run_of(migrated_db, sleep) as run:
+            swap.swap(run, ROOM)
+    assert len(refused) >= 3
+    assert set(refused) == {"another storage-swap works on the table"}
+    assert lines(run)[-1]["step"] == "swapped"
+
+
+def test_a_log_that_cannot_be_removed_after_the_exchange_is_named(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filled(store, 5)
+    before = rows(store)
+    exchange = swap._exchange
+
+    def then_lost(run: swap.Swap, columns: list[str]) -> tuple[float, int]:
+        done = exchange(run, columns)
+        run.worker.close()
+        return done
+
+    monkeypatch.setattr(swap, "_exchange", then_lost)
+    with run_of(migrated_db) as run, pytest.raises(swap.SwapError, match=r"exchanged, but the log is left: .*--abort"):
+        swap.swap(run, ROOM)
+    with run_of(migrated_db) as run:
+        swap.abort(run)
+        swap.drop_old(run)
     untouched(store, migrated_db, before)
 
 
@@ -634,6 +781,18 @@ def test_the_command_needs_both_connections(
 
     monkeypatch.setattr(cli, "_owner_connection", second_fails)
     assert main(["storage-swap"]) == cli.EXIT_UNAVAILABLE
+
+
+def test_a_failure_of_the_database_is_named(
+    migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def full(_run: swap.Swap, _free: int) -> None:
+        raise psycopg.errors.DiskFull("no space")
+
+    monkeypatch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path)))
+    monkeypatch.setattr(swap, "swap", full)
+    assert main(["storage-swap"]) == cli.EXIT_SKIPPED
+    assert capsys.readouterr().err == "agent-hub: the database ended the run: DiskFull\n"
 
 
 def test_what_an_interrupted_run_left_is_removed(store: Store, migrated_db: HubDatabase) -> None:

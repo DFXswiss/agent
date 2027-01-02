@@ -349,12 +349,14 @@ agent-hub storage-swap --abort      # remove what an interrupted run left
   This is computed from the trial; the steps `rows`, `index` and `check` show the progress of the real run.
 - **Locks:** the table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
   A lock that is not granted within `--lock-timeout-ms` (default and maximum 150) is given up and asked for again a second later, up to `--attempts` times (default 60).
-  An attempt takes at most twice that time, its work included, so no request of the hub waits longer than 300 ms for it.
+  An attempt takes at most twice that time, its work included, so no request of the hub, read or append, waits longer than 300 ms for it.
+  An attempt also ends when a read could miss an event in the new table, because it began before the last one was copied; the next attempt follows.
+- **One run at a time:** a second `storage-swap`, and `--abort` or `--drop-old` beside a run, end at once (exit 1) and change nothing.
 - **A vacuum of the table is awaited and never ended**, for up to `--vacuum-wait-minutes` (default 360).
   The finished copy and its log stay and follow the table; no request of the hub waits meanwhile.
   The step `vacuum` names the worker and how long the run has waited, once a minute.
 - Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
-- The output is one JSON line per step; `swapped` names how long the appends and the reads waited, in seconds.
+- The output is one JSON line per step; `swapped` names as `waited` how long a request may have waited for the exchange, in seconds.
 - **Exit 1** names the reason on stderr; `hub.event` is as it was and the copy is removed again.
   When the message goes on with `not removed`, for example because a backup still reads the table, it names what is left: the copy, its trigger and its log.
   Then run `--abort` as soon as that reader is gone, because the copy takes its space and every event is noted in the growing log until then.

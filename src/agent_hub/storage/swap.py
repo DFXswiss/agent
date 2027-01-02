@@ -30,21 +30,29 @@ what the hub says is no longer stored is gone in the same moment.
 **The swap** (`_exchange`), one transaction of the first connection:
 
 1. `SHARE UPDATE EXCLUSIVE` on `hub.event`, without waiting (`_keep_vacuum_off`): a vacuum holds the same lock, and no
-   request of the hub is in its way. Then the retention's place, and `SHARE ROW EXCLUSIVE`: the appends wait from here
-   on, the reads go on.
-2. The second connection applies the rest of the log and commits. It applied all but a `FEW` keys just before the lock.
-3. A `REPEATABLE READ` transaction whose snapshot is older than the last applied row would miss it in the new table. It
-   is awaited (`pg_stat_activity.backend_xmin`) for at most `SNAPSHOT_WAIT_SECONDS`; else the attempt is given up. The
-   sessions that wait for this lock are left out: they hold a snapshot only because they wait, and PostgreSQL gives an
-   append a new one once it has its lock.
-4. The triggers are created on the copy, the catalog descriptions of both tables are compared (`describe`), the sums of
+   request of the hub is in its way. Then the retention's place.
+2. `ACCESS EXCLUSIVE`, asked for once: every request for the table waits from here on. It is never reached over a weaker
+   lock that stops the appends. A transaction that had read the table and then appends would wait for that weaker lock,
+   this command for the transaction, and PostgreSQL would end the append (`deadlock detected`). So it goes first.
+3. The rest of the log, a few keys, is read here and written by the second connection (`_apply`), which commits.
+4. A `REPEATABLE READ` transaction keeps its snapshot, also while it waits for this lock, and would miss rows written
+   into the copy after it. So no session may hold a snapshot older than the last of them (`OLDER_SNAPSHOTS`); they are
+   awaited for at most `SNAPSHOT_WAIT_SECONDS`, else the attempt is given up. Only the waiting appends are left out:
+   they run `READ COMMITTED` and get a new snapshot once they have their lock. With nothing in the log, the usual
+   case, the last row was written before the lock was asked for, and a request that began since is no older.
+5. The triggers are created on the copy, the catalog descriptions of both tables are compared (`describe`), the sums of
    the rows left out are added to `hub.event_pruned`, and the retention's place is moved.
-5. `ACCESS EXCLUSIVE`: the reads wait from here on. `hub.event` moves to the schema `event_swap_old`, the copy to `hub`.
-   Both are entries of the catalog, no row is touched, and the names of table, indexes, constraints and triggers stay.
+6. `hub.event` moves to the schema `event_swap_old`, the copy to `hub`. Both are entries of the catalog, no row is
+   touched, and the names of table, indexes, constraints and triggers stay. The log goes afterwards.
 
-No append and no read waits longer than one attempt, and an attempt takes at most `ATTEMPT_LOCK_TIMEOUTS` times the lock
-timeout from asking for the first lock the hub feels to the end, its work included (`_bound`). An attempt that is given
-up leaves both tables as they were; the next one follows after a pause.
+No request waits longer than one attempt, and an attempt takes at most `ATTEMPT_LOCK_TIMEOUTS` times the lock timeout
+from asking for the lock to the end: every statement gets only what is left of that time (`Bounded`), and a commit made
+under the lock does not wait for the disk (`synchronous_commit`). Its record reaches the disk in front of every later
+one, so a crash cannot keep an append and lose the exchange before it. An attempt that is given up leaves both tables as
+they were; the next one follows after a pause. The trigger of the log is created and removed under the same bound
+(`_locked`).
+
+**One run at a time:** a run, `--abort` and `--drop-old` hold an advisory lock of the database (`_alone`).
 
 **A vacuum** of the table keeps its lock for as long as it works, perhaps for hours. It is never ended: every lock this
 command waits for it gives up before PostgreSQL's `deadlock_timeout`, after which the server would end an automatic one.
@@ -87,13 +95,17 @@ is followed by a pause (`Swap.rest`), so the disk never gets much at once."""
 KEYS = 1000
 """Keys of the log applied in one transaction."""
 FEW = 20
-"""So few keys may be left in the log when the appends are made to wait: their work is a few milliseconds."""
+"""With so few keys in a pass the copy has caught up with the appends."""
+LAST_PASSES = 100
+"""After that, so many more passes at most until one finds the log empty: then the exchange has nothing to apply."""
 MOST_PASSES = 10_000
 SNAPSHOT_WAIT_SECONDS = 0.1
 APPLY_SECONDS = 0.1
 """How long the rest of the log may take while the appends wait, before the attempt is given up."""
 RESERVE_BYTES = 10 * 1024**3
 """What must stay free beside the largest possible copy."""
+ALONE = "agent-hub storage-swap"
+"""The name of the advisory lock of a run."""
 DEFAULT_LOCK_TIMEOUT_MS = 150
 """How long one lock is awaited that a request of the hub may have to wait behind."""
 ATTEMPT_LOCK_TIMEOUTS = 2
@@ -157,10 +169,11 @@ ORDER BY 1
 OLDER_SNAPSHOTS = """
 SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND a.usesysid IS NOT NULL
   AND a.backend_xmin IS NOT NULL AND a.pid <> ALL (%(own)s::int[]) AND age(a.backend_xmin) >= age(%(xid)s::text::xid)
-  AND NOT pg_blocking_pids(a.pid) && %(own)s::int[]
+  AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted AND l.locktype = 'relation'
+    AND l.relation = 'hub.event'::regclass AND l.mode = 'RowExclusiveLock')
 """
-"""The snapshots at least as old as the last row of the copy. A session shows its type only to its own role, so the
-workers of the server are told apart by having no user (`usesysid`)."""
+"""The snapshots at least as old as the last row of the copy, without those of the waiting appends. A session shows its
+type only to its own role, so the workers of the server are told apart by having no user (`usesysid`)."""
 
 COVERED = (
     """EXISTS (SELECT 1 FROM hub.event_audit_cover c WHERE c.scope_id = a.scope_id AND a.scope_seq <= c.covered_seq)"""
@@ -288,11 +301,42 @@ class Swap:
         print(json.dumps({"step": step, **values}, separators=(",", ":")), file=self.out, flush=True)
 
 
+class Bounded:
+    """A connection in a transaction that the hub waits for: each statement, its wait for a lock and its work together,
+    may take until `until` and no longer; afterwards none begins."""
+
+    def __init__(self, run: Swap, connection: Connection, until: float) -> None:
+        self.connection, self.until, self.lock_timeout_ms = connection, until, run.settings.lock_timeout_ms
+        connection.execute("SET LOCAL synchronous_commit = off")
+
+    def limited(self) -> Connection:
+        """The connection for one more statement."""
+        rest = int((self.until - time.monotonic()) * 1000)
+        if rest <= 0:
+            raise Busy("the requests of the hub may wait no longer")
+        self.connection.execute(
+            "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
+            (f"{min(self.lock_timeout_ms, rest)}ms", f"{rest}ms"),
+        )
+        return self.connection
+
+    def execute(self, query: Any, params: Any = None) -> psycopg.Cursor[Any]:
+        return self.limited().execute(query, params)
+
+
+Executes = Connection | Bounded
+
+
+def _until(run: Swap) -> float:
+    """When an attempt that begins now has to be over."""
+    return time.monotonic() + ATTEMPT_LOCK_TIMEOUTS * run.settings.lock_timeout_ms / 1000
+
+
 def _table(schema: str) -> sql.Identifier:
     return sql.Identifier(schema, "event")
 
 
-def _one(connection: Connection, query: str, params: Any = None) -> Any:
+def _one(connection: Executes, query: str, params: Any = None) -> Any:
     row = connection.execute(query.encode(), params).fetchone()
     assert row is not None  # one row always
     return row[0]
@@ -302,7 +346,7 @@ def _exists(connection: Connection, schema: str) -> bool:
     return bool(_one(connection, "SELECT to_regnamespace(%s) IS NOT NULL", (schema,)))
 
 
-def describe(connection: Connection, schema: str) -> list[str]:
+def describe(connection: Executes, schema: str) -> list[str]:
     """What the table `event` of `schema` is made of (`DESCRIBE`), without the name of the schema."""
     rows = connection.execute(DESCRIBE.encode(), {"t": f"{schema}.event", "capture": CAPTURE}).fetchall()
     return [str(row[0]) for row in rows]
@@ -419,13 +463,15 @@ def _retry(run: Swap, attempt: Callable[[], Any], schema: str = LIVE, patience: 
 
 
 def _locked(run: Swap, statements: list[sql.Composed], schema: str = LIVE, mode: str = VACUUM_MODE) -> None:
-    """The statements in one transaction of the worker that waits at most the lock timeout for each lock."""
+    """The statements in one transaction of the worker that waits at most the lock timeout for each lock; on the live
+    table within the bound of an attempt."""
     connection = run.worker
     with connection.transaction():
         _keep_vacuum_off(connection, schema, mode)
         _lock_timeout(connection, run.settings.lock_timeout_ms)
+        within: Executes = Bounded(run, connection, _until(run)) if schema == LIVE else connection
         for statement in statements:
-            connection.execute(statement)
+            within.execute(statement)
 
 
 def _lock_timeout(connection: Connection, milliseconds: int) -> None:
@@ -443,18 +489,7 @@ def _keep_vacuum_off(connection: Connection, schema: str = LIVE, mode: str = VAC
         raise Vacuum from None
 
 
-def _bound(run: Swap, connection: Connection, until: float) -> None:
-    """The next statements of the transaction may take until `until` and no longer, waits and work together."""
-    rest = int((until - time.monotonic()) * 1000)
-    if rest <= 0:
-        raise Busy("the appends may wait no longer")
-    connection.execute(
-        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
-        (f"{min(run.settings.lock_timeout_ms, rest)}ms", f"{rest}ms"),
-    )
-
-
-def _options(connection: Connection) -> list[tuple[str, str, str]]:
+def _options(connection: Executes) -> list[tuple[str, str, str]]:
     """The storage parameters of `hub.event` and of its TOAST table: scope, name and value."""
     return connection.execute(
         "SELECT '' AS scope, option_name, option_value FROM pg_class c, pg_options_to_table(c.reloptions)"
@@ -472,7 +507,7 @@ def _pairs(options: list[tuple[str, str, str]]) -> sql.Composed:
 
 
 def _prepare(run: Swap) -> None:
-    """The working schema, the empty copy, the log and the trigger that fills it, in one transaction."""
+    """The working schema, the empty copy and the log; then the trigger that fills it: it alone makes appends wait."""
     options = [option for option in _options(run.worker) if option[1] != "autovacuum_enabled"]
     # an automatic vacuum of the copy would be in the way of the exchange; the table gets its own value back there
     off = [(scope, "autovacuum_enabled", "false") for scope in ("", "toast")]
@@ -504,12 +539,17 @@ def _prepare(run: Swap) -> None:
             " ELSE INSERT INTO {schema}.log VALUES (NEW.scope_id, NEW.scope_seq); END IF; RETURN NULL; END $$"
         ).format(schema=new),
         sql.SQL("REVOKE ALL ON FUNCTION {}.note() FROM PUBLIC").format(new),
+    ]
+    with run.worker.transaction():
+        for statement in statements:
+            run.worker.execute(statement)
+    trigger = [
         sql.SQL(
             "CREATE TRIGGER {} AFTER INSERT OR UPDATE OR DELETE ON hub.event FOR EACH ROW EXECUTE FUNCTION {}.note()"
         ).format(sql.Identifier(CAPTURE), new),
         sql.SQL("ALTER TABLE hub.event ENABLE ALWAYS TRIGGER {}").format(sql.Identifier(CAPTURE)),
     ]
-    _retry(run, lambda: _locked(run, statements))
+    _retry(run, lambda: _locked(run, trigger))
 
 
 def _ranges(run: Swap, schema: str) -> list[tuple[str, str]]:
@@ -530,14 +570,14 @@ def _rows(run: Swap, columns: list[str]) -> tuple[int, int]:
     for bounds in _ranges(run, LIVE):
         with run.worker.transaction():
             kept, gone = _take(run, columns, source, bounds)
-            _wrote(run)
+            _wrote(run, run.worker)
         copied, left_out = copied + kept, left_out + gone
         run.rest()
     return copied, left_out
 
 
-def _wrote(run: Swap) -> None:
-    run.last_xid = int(_one(run.worker, "SELECT pg_current_xact_id()::text"))
+def _wrote(run: Swap, writer: Executes) -> None:
+    run.last_xid = int(_one(writer, "SELECT pg_current_xact_id()::text"))
 
 
 def _indexes(run: Swap) -> None:
@@ -579,13 +619,43 @@ def _indexes(run: Swap) -> None:
         connection.execute(statement)
 
 
-def _apply(run: Swap, columns: list[str], until: float | None = None) -> int:
-    """Take the next keys out of the log and make the copy agree with `hub.event` for them; the number of keys."""
-    connection = run.worker
-    with connection.transaction():
-        if until is not None:
-            _bound(run, connection, until)
-        keys = connection.execute(
+def _leave(writer: Executes, rows: list[tuple[Any, ...]]) -> None:
+    """Note the rows (scope, position, size) as left out, in the keys and in the sums."""
+    writer.execute(
+        sql.SQL(
+            "WITH gone AS (INSERT INTO {left} (scope_id, scope_seq, size)"
+            " SELECT * FROM unnest(%s::uuid[], %s::bigint[], %s::bigint[]) RETURNING scope_id, scope_seq, size)"
+            " INSERT INTO {sums} AS s (scope_id, events, seq_xor, bytes)"
+            " SELECT scope_id, count(*), bit_xor(scope_seq), sum(size) FROM gone GROUP BY scope_id"
+            " ON CONFLICT (scope_id) DO UPDATE SET events = s.events + EXCLUDED.events,"
+            " seq_xor = s.seq_xor # EXCLUDED.seq_xor, bytes = s.bytes + EXCLUDED.bytes"
+        ).format(left=sql.Identifier(NEW, "left_out"), sums=sql.Identifier(NEW, "left_sum")),
+        tuple([row[place] for row in rows] for place in range(3)),
+    )
+
+
+def _carry(reader: Executes, writer: Executes, columns: list[str], keys: tuple[list[Any], list[Any]]) -> None:
+    """Write the rows of `hub.event` with these keys into the copy, in the server's own form and so unchanged."""
+    whence = reader.limited() if isinstance(reader, Bounded) else reader
+    query = sql.SQL(
+        "COPY (SELECT {} FROM hub.event a JOIN unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
+        " ON a.scope_id = k.scope_id AND a.scope_seq = k.scope_seq) TO STDOUT (FORMAT binary)"
+    ).format(_names(columns, "a"))
+    with whence.cursor() as cursor, cursor.copy(query, keys) as source:
+        found = b"".join(bytes(part) for part in source)
+    where = writer.limited() if isinstance(writer, Bounded) else writer
+    target = sql.SQL("COPY {} ({}) FROM STDIN (FORMAT binary)").format(_table(NEW), _names(columns))
+    with where.cursor() as cursor, cursor.copy(target) as sink:
+        sink.write(found)
+
+
+def _apply(run: Swap, columns: list[str], held: Bounded | None = None) -> int:
+    """Take the next keys out of the log and make the copy agree with `hub.event` for them; the number of keys. `held`
+    is the connection that has locked the table: then it alone can read it, and the worker writes within its bound."""
+    with run.worker.transaction():
+        writer: Executes = run.worker if held is None else Bounded(run, run.worker, held.until)
+        reader: Executes = run.worker if held is None else held
+        keys = writer.execute(
             sql.SQL(
                 "DELETE FROM {log} WHERE ctid = ANY (ARRAY(SELECT ctid FROM {log} LIMIT %s))"
                 " RETURNING scope_id, scope_seq"
@@ -596,14 +666,14 @@ def _apply(run: Swap, columns: list[str], until: float | None = None) -> int:
             return 0
         unique = sorted(set(keys))
         values = ([key[0] for key in unique], [key[1] for key in unique])
-        connection.execute(
+        writer.execute(
             sql.SQL(
                 "DELETE FROM {} e USING unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
                 " WHERE e.scope_id = k.scope_id AND e.scope_seq = k.scope_seq"
             ).format(_table(NEW)),
             values,
         )
-        connection.execute(
+        writer.execute(
             sql.SQL(
                 "WITH back AS (DELETE FROM {} e USING unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
                 " WHERE e.scope_id = k.scope_id AND e.scope_seq = k.scope_seq"
@@ -614,23 +684,32 @@ def _apply(run: Swap, columns: list[str], until: float | None = None) -> int:
             ).format(sql.Identifier(NEW, "left_out"), sql.Identifier(NEW, "left_sum")),
             values,
         )
-        source = sql.SQL(
-            "JOIN unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
-            " ON a.scope_id = k.scope_id AND a.scope_seq = k.scope_seq"
-        )
-        _take(run, columns, source, values)
-        _wrote(run)
+        found = reader.execute(
+            sql.SQL(
+                "SELECT a.scope_id, a.scope_seq, a.size, {} FROM hub.event a"
+                " JOIN unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
+                " ON a.scope_id = k.scope_id AND a.scope_seq = k.scope_seq"
+            ).format(run.rule),
+            values,
+        ).fetchall()
+        kept, gone = [row for row in found if not row[3]], [row for row in found if row[3]]
+        if kept:  # one that is deleted before it is read now stands in the log again
+            _carry(reader, writer, columns, ([row[0] for row in kept], [row[1] for row in kept]))
+        if gone:
+            _leave(writer, gone)
+        _wrote(run, writer)
     return len(keys)
 
 
 def _catch_up(run: Swap, columns: list[str]) -> int:
-    """Apply the log until a pass took only a `FEW` keys, when the copy has caught up with the appends, or until the
-    passes end; the number of keys."""
-    applied = 0
+    """Apply the log until a pass finds it empty, or until the passes end; the number of keys. Appends that never pause
+    leave a few keys each time: then the last passes end it."""
+    applied = few = 0
     for _ in range(MOST_PASSES):
         taken = _apply(run, columns)
         applied += taken
-        if taken <= FEW:
+        few += taken <= FEW
+        if not taken or few > LAST_PASSES:
             break
     return applied
 
@@ -714,17 +793,17 @@ def copy(run: Swap, free_bytes: int) -> list[str]:
     return columns
 
 
-def _await_snapshots(run: Swap) -> None:
+def _await_snapshots(run: Swap, held: Bounded) -> None:
     """Wait until no session can hold a snapshot from before the last row written into the copy (module docstring)."""
     values = {"own": [run.holder.info.backend_pid, run.worker.info.backend_pid], "xid": run.last_xid % 2**32}
     deadline = time.monotonic() + SNAPSHOT_WAIT_SECONDS
-    while _one(run.holder, OLDER_SNAPSHOTS, values):
+    while _one(held, OLDER_SNAPSHOTS, values):
         if time.monotonic() >= deadline:
             raise Busy("a session still reads from a snapshot older than the copy")
         time.sleep(0.01)
 
 
-def _finish(connection: Connection) -> None:
+def _finish(connection: Executes) -> None:
     """Give the copy the triggers of the table and the value it has for automatic vacuums."""
     connection.execute(f"ALTER TABLE {NEW}.event RESET (autovacuum_enabled, toast.autovacuum_enabled)".encode())
     options = [option for option in _options(connection) if option[1] == "autovacuum_enabled"]
@@ -742,7 +821,7 @@ def _finish(connection: Connection) -> None:
             connection.execute(f'ALTER TABLE {NEW}.event {modes[enabled]} TRIGGER "{name}"'.encode())
 
 
-def _book(connection: Connection) -> int:
+def _book(connection: Executes) -> int:
     """Add the rows left out to `hub.event_pruned`, as the retention does for those it deletes; their number."""
     connection.execute(
         f"INSERT INTO hub.event_pruned AS p (scope_id, events, seq_xor, bytes, updated_at)"
@@ -754,9 +833,9 @@ def _book(connection: Connection) -> int:
     return int(_one(connection, f"SELECT COALESCE(sum(events), 0) FROM {NEW}.left_sum"))
 
 
-def _exchange(run: Swap, columns: list[str]) -> tuple[float, float, int]:
-    """One attempt of the swap (module docstring); how long the appends and the reads waited, in seconds, and
-    the number of rows left out."""
+def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
+    """One attempt of the swap (module docstring); how long a request may have waited for it, in seconds, and the number
+    of rows left out."""
     holder = run.holder
     with holder.transaction():
         _keep_vacuum_off(holder)
@@ -764,41 +843,37 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, float, int]:
         if run.place is not None:
             # before the table, in the order of the retention, which holds its place while it deletes
             holder.execute("SELECT 1 FROM hub.event_expiry_cursor WHERE id = 1 FOR UPDATE")
-        until = time.monotonic() + ATTEMPT_LOCK_TIMEOUTS * run.settings.lock_timeout_ms / 1000
-        _bound(run, holder, until)
-        holder.execute("LOCK TABLE hub.event IN SHARE ROW EXCLUSIVE MODE")
-        appends = time.monotonic()
-        while _apply(run, columns, until):
-            if time.monotonic() - appends > APPLY_SECONDS:
+        began = time.monotonic()
+        held = Bounded(run, holder, _until(run))
+        held.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
+        locked = time.monotonic()
+        while _apply(run, columns, held):
+            if time.monotonic() - locked > APPLY_SECONDS:
                 raise Busy("more events came than the lock may wait for")
-        _await_snapshots(run)
-        _bound(run, holder, until)
-        _finish(holder)
-        _same(describe(holder, LIVE), describe(holder, NEW))
-        _bound(run, holder, until)
-        left_out = _book(holder)
+        _await_snapshots(run, held)
+        _finish(held)
+        _same(describe(held, LIVE), describe(held, NEW))
+        left_out = _book(held)
         if run.place is not None:
-            holder.execute(
+            held.execute(
                 "UPDATE hub.event_expiry_cursor SET received_at = %(at)s, scope_id = %(scope)s, scope_seq = %(seq)s"
                 " WHERE id = 1 AND (received_at, scope_id, scope_seq) < (%(at)s, %(scope)s, %(seq)s)",
                 dict(zip(("at", "scope", "seq"), run.place, strict=True)),
             )
-        _bound(run, holder, until)
-        holder.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
-        reads = time.monotonic()
         for statement in (
             sql.SQL("DROP TRIGGER {} ON hub.event").format(sql.Identifier(CAPTURE)),
             sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(OLD)),
             sql.SQL("ALTER TABLE hub.event SET SCHEMA {}").format(sql.Identifier(OLD)),
             sql.SQL("ALTER TABLE {} SET SCHEMA hub").format(_table(NEW)),
-            sql.SQL("DROP FUNCTION {}.note()").format(sql.Identifier(NEW)),
-            *(sql.SQL("DROP TABLE {}").format(sql.Identifier(NEW, name)) for name in ("log", "left_out", "left_sum")),
-            sql.SQL("DROP SCHEMA {}").format(sql.Identifier(NEW)),
         ):
-            _bound(run, holder, until)
-            holder.execute(statement)
-    done = time.monotonic()
-    return done - appends, done - reads, left_out
+            held.execute(statement)
+    return time.monotonic() - began, left_out
+
+
+def _alone(run: Swap) -> None:
+    """Hold the advisory lock of a run until its connection ends."""
+    if not _one(run.holder, "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (ALONE,)):
+        raise SwapError("another storage-swap works on the table")
 
 
 def _gentle(run: Swap) -> None:
@@ -817,25 +892,30 @@ def _by_key(run: Swap) -> None:
 def swap(run: Swap, free_bytes: int) -> None:
     """The whole run: copy, check and exchange. On any failure the copy is removed again and the error goes on."""
     _gentle(run)
+    _alone(run)
     _by_key(run)
     columns = copy_or_clean(run, free_bytes)
 
-    def attempt() -> tuple[float, float, int]:
+    def attempt() -> tuple[float, int]:
         # the keys taken out of the log stay as dead rows until a vacuum; without truncating, no append waits for it
         run.worker.execute(f"VACUUM (TRUNCATE false, SKIP_DATABASE_STATS) {NEW}.log".encode())
         _catch_up(run, columns)
         return _exchange(run, columns)
 
     try:
-        (appends, reads, left_out), attempts = _retry(run, attempt)
+        (waited, left_out), attempts = _retry(run, attempt)
     except BaseException as error:
         _clean(run, error)
         raise
+    try:
+        # removing files makes the server write its log to the disk, and with it the exchange in front of this
+        run.worker.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(NEW)))
+    except psycopg.Error as error:
+        raise SwapError("the tables are exchanged, but the log is left: run storage-swap --abort") from error
     run.emit(
         "swapped",
         attempts=attempts,
-        appends=round(appends, 3),
-        reads=round(reads, 3),
+        waited=round(waited, 3),
         left_out=left_out,
         place=None if run.place is None else run.place[0].isoformat(),
         bytes=int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')")),
@@ -854,8 +934,8 @@ def copy_or_clean(run: Swap, free_bytes: int) -> list[str]:
 
 
 def _clean(run: Swap, error: BaseException) -> None:
-    """`abort` after `error`, over the connection that still works. What is left is named with the way out: in the step
-    `left`, and in the message of a run that gave up."""
+    """`_remove` after `error`, over the connection that still works. What is left is named with the way out: in the
+    step `left`, and in the message of a run that gave up."""
     found = [
         connection
         for connection in (run.worker, run.holder)
@@ -865,19 +945,25 @@ def _clean(run: Swap, error: BaseException) -> None:
     if found:
         rest = replace(run, worker=found[0], holder=found[-1])
         with suppress(Busy, psycopg.Error):
-            abort(rest, run.settings.attempts * RETRY_SECONDS)
+            _remove(rest, run.settings.attempts * RETRY_SECONDS)
             return
         with suppress(psycopg.Error):
             remains = [str(name) for name in _one(rest.worker, REMAINS)]
     run.emit("left", remains=remains, next="storage-swap --abort")
-    if isinstance(error, (SwapError, Busy)):
+    if isinstance(error, (SwapError, Busy, psycopg.Error)):
         raise SwapError(f"{error}; not removed: {', '.join(remains)}: run storage-swap --abort") from error
 
 
-def abort(run: Swap, patience: float | None = None) -> None:
-    """Remove the trigger, the log and the copy of an interrupted run; nothing when there is none. The trigger goes
-    first and alone: only it needs a lock the hub feels."""
+def abort(run: Swap) -> None:
+    """Remove what an interrupted run left; refused while a run goes on."""
     _gentle(run)
+    _alone(run)
+    _remove(run)
+
+
+def _remove(run: Swap, patience: float | None = None) -> None:
+    """Remove the trigger, the log and the copy; nothing when there is none. The trigger goes first and alone: only it
+    needs a lock the hub feels."""
     if not _exists(run.worker, NEW):
         run.emit("abort", removed=False)
         return
@@ -934,6 +1020,7 @@ def check_old(run: Swap) -> None:
 def drop_old(run: Swap) -> None:
     """Remove the exchanged table and give its space back; refused unless `compare_old` finds nothing missing."""
     _gentle(run)
+    _alone(run)
     if not _exists(run.worker, OLD):
         run.emit("drop-old", bytes=0)
         return
