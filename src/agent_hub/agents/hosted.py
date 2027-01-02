@@ -58,6 +58,7 @@ import psycopg
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
@@ -304,15 +305,20 @@ def prompt_gate(state: str | None, claim: str | None, missing_since: datetime | 
 def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, dict[str, Any] | None]:
     """`keeps_on_suspend` of several sessions in one read: the IDs (as text) of those whose suspend keeps their
     orchestrator, each with its `prompt_gate` (`GET /v1/device/state`, ADR-1191)."""
-    rows = connection.execute(
+    rows = kept.rows(connection, kept_on_suspend_read(session_ids))
+    return {str(row[0]): prompt_gate(row[1], row[2], row[3]) for row in rows}
+
+
+def kept_on_suspend_read(session_ids: Sequence[UUID | str]) -> kept.Read:
+    """The read of `kept_on_suspend`."""
+    return kept.Read(
         "SELECT s.id::text, a.state, a.vm_claim, a.vm_claim_missing_since"
         f" FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
         " LEFT JOIN LATERAL (SELECT state, vm_claim, vm_claim_missing_since FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         " WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0",
         (uuid_array(session_ids),),
-    ).fetchall()
-    return {str(row[0]): prompt_gate(row[1], row[2], row[3]) for row in rows}
+    )
 
 
 STARTING = frozenset(

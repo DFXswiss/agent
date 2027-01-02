@@ -471,6 +471,19 @@ export function Empty() {
   );
 }
 
+/** The sentence of the repositories without a current count (`?show=uncounted`) when the hub's answer holds no row:
+ *  that every repository has a current count, or, while the hub's stored state does not name these repositories yet
+ *  (`named` false, `OpenCounts.uncountedNamed`), that they follow. Never the sentence of an overview without a
+ *  repository (`Empty`), which is not what an empty answer says here. */
+export function UncountedEmpty({ named }: { readonly named: boolean }) {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-gray-600" data-testid="open-pulls.uncounted.empty" data-named={String(named)}>
+      {t(named ? 'repos.open.uncounted.empty' : 'repos.open.uncounted.unnamed')}
+    </p>
+  );
+}
+
 /** How many repositories stand outside every figure because the hub cannot read them or they are archived; nothing
  *  without one. An admin of the organization, whom the hub tells their names, gets the way to the page that lists each
  *  with its reason (`to`); any other member reads the number alone. A second sentence says how many the hub has not read
@@ -870,7 +883,15 @@ function All({ org }: { readonly org: string }) {
       text={countKey}
       searchLabel={t('repos.open.all.search')}
       ready={answer !== null}
-      empty={answer === null ? <Read read={read} /> : <Empty />}
+      empty={
+        answer === null ? (
+          <Read read={read} />
+        ) : only ? (
+          <UncountedEmpty named={answer.uncountedNamed !== false} />
+        ) : (
+          <Empty />
+        )
+      }
       testId="open-pulls.all"
     />
   );

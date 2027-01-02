@@ -172,6 +172,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
         "person_act_pull",
+        # the pull request a merge release was given to, in `hub.core_pull_merge_release`: GitHub's node ID as
+        # `hub.core_pull` keeps it in the clear (ADR-1137, ADR-1153, migration 20270101234500_merge_release_identity)
+        "pull_node_id",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -279,6 +282,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the task of a check of the hub's own queue (migration 20270101185500_ci_placement_task)
+            ("ci_placement_task",),
             # the stored community figures of each reader (ADR-4749, migration 20270101140428_community_reader)
             ("community_person",),
             ("community_reader_member",),
@@ -311,6 +316,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_merge_state",),
             # the stored size of an overview setting (KONZEPT E-101, migration 20261231082400_pull_overview_size)
             ("core_pull_overview_size",),
+            # the stored entries of an overview setting no pass has settled yet (KONZEPT E-101, migration
+            # 20270101235000_pull_overview_unsettled)
+            ("core_pull_overview_unsettled",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
@@ -381,6 +389,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
             ("list_total_mark",),
             ("list_total_mark_member",),
+            # which totals of the releases a change moves (KONZEPT E-101, migration 20270101203000_release_total)
+            ("release_total_mark",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -868,6 +878,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_pull_overview_unsettled",  # migration 20270101235000_pull_overview_unsettled
         "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
         "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
@@ -885,6 +896,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
+        "release_total_mark",  # migration 20270101203000_release_total
         "release_gesture_kept",  # migration 20261230080000_release_gesture
         "release_gesture_r",
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
@@ -896,6 +908,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "community_reader_member",
         "community_reader_posted",
         "community_reader_removed",
+        "ci_placement_task",  # migration 20270101185500_ci_placement_task
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

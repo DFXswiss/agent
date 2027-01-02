@@ -41,6 +41,7 @@ for that act alone and is no order to you to leave this order.
   Order no new Review 1 for it; the heavy runs do not run again for it, and a Review 2 not given yet follows there.
 - Where nobody orders a Review 1, the light checks start without one: a release pull request that a bot opened, the
   pull request of a measuring run, and one that no task leads.
+  So they do for a pull request of DFXswiss/agent that changes nothing but result rows of test runs: it gets no review.
   A heavy run waits for green light checks there too.
 - Before Review 1 you check your own files: lint, format, types, the light tests you name by file, and the measurement
   of a single endpoint or page.

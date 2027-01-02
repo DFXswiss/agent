@@ -293,7 +293,9 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ### 7. The hub does not delete (E-66, 2026-12-08)
 The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented on 8 December, replaces the rule of
-1 December (*what is a copy, derivable or only passing through is not kept*) for the data the hub receives:
+1 December (*what is a copy, derivable or only passing through is not kept*) for the data the hub receives.
+Since 2027-01-01 the rule says expressly that it binds the software's own deletions and that people may delete.
+This section describes what is built, which also keeps a copy of what a person deletes; that is an open deviation ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)).
 
 - **Bounds are on what readers load, not on what is stored.**
   The live tables keep their rows, columns, indexes and

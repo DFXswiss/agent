@@ -573,8 +573,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
-        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
-        "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after", "base_sha")),),
+        # and neither is that of the merge base, whose commit stands on the head (20270101124500_ci_check_base)
+        "ci_check": (Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_url")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
@@ -984,6 +985,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the repairs the hub orders for them (ADR-4983, 20270101035000_core_branch_repair): only a changed state is
+        # written
+        "core_branch_repair": (Kept(ORG, ("id",)),),
+        "core_branch_repair_order": (Kept(ORG, ("id",)),),
+        "core_branch_repair_owner": (Kept(ORG, ("repo_id",)),),
         # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
         "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
@@ -1485,6 +1491,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
         ),
+        "release_total": (
+            "3c",
+            "the totals of the reviews and of the grants of each release per person, counted from org_member,"
+            " core_repo, core_pull, core_pull_facts, wg, wg_access and merge_grant by the job release.totals"
+            " (20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "3c",
+            "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
+            " count; the changes are in their own tables (20270101203000_release_total)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
@@ -1566,6 +1583,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
+        ),
+        "core_repo_worked": (
+            "3c",
+            "when a pass last worked out every open pull request of a core repository, only moved forward"
+            " (20270101172000_core_repo_worked); derived from core_pull and core_pull_shown",
         ),
         "core_pull_figure": (
             "3c",
@@ -1818,6 +1840,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
             " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
+        ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

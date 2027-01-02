@@ -106,7 +106,7 @@ Not allowed:
 - Raising the bound, also for one route, one client or one environment.
 - A list of exemptions that anyone other than the owner fills.
 - Measuring something narrower than section 2: only the handler, only the statements, only the time to the first byte, or a percentile.
-- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66) ("The hub does not delete").
+- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66), because the software would do it of its own accord.
 - Cutting what an answer contains below what the caller needs, so that a second call or a client computation has to make up for it.
 
 A list answered without a page or with a large page, and a request that writes many rows, are ordinary calls of this rule.

@@ -55,8 +55,9 @@ attempt that failed before its `POST` sent none: neither counts.
 A pull request of the same account opened outside every such span (hours after a lost answer, or before the session
 asked) is somebody else's and stays `existing`. So is one that another session of this device may have opened (follow-up
 of #4598): the same account does not tell two sessions apart. Such a find is undecided, which this device alone keeps
-(`undecided_by`, the rows of the other sessions' `POST`s): it becomes the session's creation once each of them is known
-to have opened nothing or another pull request. CI counts only a result without `existing` (`ci/area.py`).
+(`undecided_by`, the rows of the other sessions' `POST`s for that head, whatever their base): it becomes the
+session's creation once each of them is known to have opened nothing or another pull request. CI counts only a result
+without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations
@@ -535,7 +536,8 @@ async def _send(
 
 async def _ended(ctx: OperationContext, post: str, outcome: str, pull_id: int | None = None) -> None:
     """Keep how the `POST` ended and decide what waited for it. GitHub's answer stands whatever the store does: a
-    failure is logged and the row stays `sent`, as after a lost answer."""
+    failure is logged and the row stays without an end, which makes no later find the session's own
+    (`operations.creations`)."""
     try:
         async with session(ctx.context.pool) as conn:
             await creations.end(conn, post, outcome, pull_id)

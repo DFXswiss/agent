@@ -26,7 +26,7 @@ export function useOwnPlaces(
     readonly failed: readonly string[];
   }>({ places: null, failed: [] });
   const known = useRef<ReadonlyMap<string, string>>(new Map());
-  // the reads asked, and the one shown (as in `ReleaseReviews.tsx`)
+  // the reads asked, and the one shown (as in `release/useRelease.ts`)
   const asked = useRef(0);
   const shown = useRef(0);
   // those the timer tries again: none while the newest read is under way, so its smaller answer never takes the place of

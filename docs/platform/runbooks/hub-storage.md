@@ -5,7 +5,7 @@ one-time cleanup of what was stored before them, giving the space back to the fi
 Since 2026-12-15 it also covers the one-time removal of the legacy read rows of the audit behind a signed anchor (section 9).
 Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like `agent-hub migrate`.
 
-Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
+Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received of its own accord: the bounds
 below bound the **live** tables, what readers load.
 What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
@@ -107,7 +107,7 @@ deployed, measure the growth and the free disk and size the data disk (section 6
 
 ## 3. Cleanup of what is no real data: dry run, owner's decision, apply
 
-Every deletion is the owner's decision (rule [E-66](../KONZEPT.md#e-66); E-67 allows the manual cleanup): the command
+Every cleanup of this section is the owner's decision and is run by a person, which rule [E-66](../KONZEPT.md#e-66) allows: the command
 measures by default and removes only the classes the owner approved, by name.
 
 ```sh
@@ -450,8 +450,8 @@ Measure the real daily growth after a cleanup with the `growth` line of
   Look at `agent_hub_table_bytes`; the usual
   cause is `context_chunk` or, since E-66, its archive `context_chunk_removed`.
   The job `storage.context_retention`
-  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move alone frees no disk, and
-  nothing is deleted by hand from the archives (rule E-66), so a delete is no answer to this alert.
+  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move alone frees no disk.
+  By hand, rows leave the archives only through an approved class of section 3, so a delete outside it is no answer to this alert.
   `context_chunk_removed` empties itself after 72 hours ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); when it still grows, look for the log line `storage.context_archive chunks= bytes=`.
   Grow
   the volume (section 6) or free space outside the database.

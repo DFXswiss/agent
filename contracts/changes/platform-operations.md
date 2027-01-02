@@ -9,6 +9,8 @@ ADR-027 section 3 (additive), ADR-4753.
   `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
 - New endpoint: `POST /v1/platform/operations/search` (`platform-operations-search`), right `platform:admin`: the same answer over the items that hold `q`, chosen among all stored ones before `limit` cuts.
   `kinds`, `states` and `rules` name the codes whose words hold the text, for only the client knows its words.
+  `numbered` is new and optional: `q` as a name and its bare number (`value.number`) where it reads like the client's label of one; a hit of either counts.
+  An older hub refuses it with `400 request_invalid`, so a client sends it only for such a text.
   It reads only and answers in the form of the `GET`; `GET /v1/platform/operations` itself takes no search text.
   A client that gets `404 not_found` from an older hub reads the whole list and offers no search.
 - The kinds `hub_env` and `live_tests` are the registered operations sources (ADR-4755), one item each with the state of its worst stored result; `value.result` names that result where the source has several.

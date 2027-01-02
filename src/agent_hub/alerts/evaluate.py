@@ -13,11 +13,12 @@ worst and of these the longest lasting; with more, the rule's own row is listed 
 before, so neither a change between two evaluations nor a gap can falsify it: the series is `pending` since that begin
 until the rule's `for` has passed, then `firing` since the evaluation that found it so. A firing period goes on while
 its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
-the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`store`).
+the new one begins with this evaluation, at the time the history keeps as the end of the old one or, when that is
+later, at the time of the evaluation (`store`).
 
-**The time of an evaluation** is PostgreSQL's (`inputs.clock`), which also dates the end of a kept period: one clock for
-every hub process and for both. So the end is never before the evaluation that found it, and a period that begins there
-is never too early for its violation.
+**The time of an evaluation** is PostgreSQL's (`inputs.clock`), which also dates the end of a kept period, or the
+newest time already stored for the rows it judges, when that is later (`time_of`). So time never runs backwards for
+a stored alert, and a period that takes the place of another is never too early for its violation.
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
@@ -75,6 +76,11 @@ def rank(state: State, severity: rules.Severity) -> int:
     if state == "firing":
         return 0 if severity == "critical" else 1
     return {"pending": 2, "no_data": 3, "ok": 4}[state]
+
+
+def time_of(clock: datetime, rows: Iterable[Row]) -> datetime:
+    """The time a pass judges the stored `rows` at (module docstring)."""
+    return max([clock, *(time for row in rows for time in (row.evaluated_at, row.since))])
 
 
 class _Pass:
@@ -256,9 +262,10 @@ def _write(connection: Any, rows: Collection[Row]) -> None:
 def store(connection: Any, rows: Collection[Row], before: Mapping[Key, Row]) -> list[Row]:
     """Write the rows of one evaluation, each key once, over the rows `before`; the rows as they are stored.
 
-    Each firing period that is over is ended first, in order since this evaluation: the history's trigger keeps only the
-    columns that change, and the row that follows can have the same begin. One that takes the place of another begins at
-    the time the trigger gave that one as its end."""
+    Each firing period that is over is ended first, in order since this evaluation and in any case since later than it
+    began: the history's trigger keeps only the columns that change, and the row that follows, like the time of the
+    evaluation (`time_of`), can be the same as its begin. One that takes the place of another begins at
+    the time the trigger gave that one as its end, or with this evaluation when its time is later."""
     over = [
         row
         for row in rows
@@ -268,9 +275,13 @@ def store(connection: Any, rows: Collection[Row], before: Mapping[Key, Row]) -> 
     ]
     if over:
         in_order = rank("ok", "warning")
-        _write(connection, [replace(r, state="ok", rank=in_order, listed=False, since=r.evaluated_at) for r in over])
+        later = {row.key: before[row.key].since + timedelta.resolution for row in over}
+        ended = (replace(r, since=max(r.evaluated_at, later[r.key])) for r in over)
+        _write(connection, [replace(r, state="ok", rank=in_order, listed=False) for r in ended])
         keys = ([row.rule for row in over], [row.labels for row in over])
         ends = dict(zip([row.key for row in over], connection.execute(ENDS, keys).fetchall(), strict=True))
-        rows = [replace(r, since=ends[r.key][0]) if r.state == "firing" and r.key in ends else r for r in rows]
+        rows = [
+            replace(r, since=max(ends[r.key][0], r.since)) if r.state == "firing" and r.key in ends else r for r in rows
+        ]
     _write(connection, rows)
     return list(rows)

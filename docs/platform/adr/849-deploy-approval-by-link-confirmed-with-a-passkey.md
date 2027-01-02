@@ -268,7 +268,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   The hub never sees label, repository or target string.
 - The page shows, before the target is stored, the three fingerprints of 3.1 next to the instruction to compare them with the output of the gate's installer at the device, and after it the reader's public key line for `reader.pub`.
 - **It holds no credential and gives no access to any target.**
-- **Retire instead of delete** ([E-66](../KONZEPT.md#e-66)): retiring sets `retired_at` and changes nothing else; a retired target accepts no entry, its people leave the attention of section 7, and its entries stay readable for members.
+- **Retire instead of delete** (a choice of this design; [E-66](../KONZEPT.md#e-66) does not forbid a deletion by a person): retiring sets `retired_at` and changes nothing else; a retired target accepts no entry, its people leave the attention of section 7, and its entries stay readable for members.
   Changing the people to ask is a new version of the plaintext row with the audit item of section 8; changing a key or the sealed body means retiring the target and creating a new one.
 
 ### 5. Approval passkeys
@@ -299,7 +299,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - The hub keeps them in a table of their own, `approval_passkey`, never among the sign-in passkeys, so the sign-in and a fresh proof never know them (03-api.md section 4.1b).
 - For each approval passkey the section shows the **allowed-signers line** `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal left for the operators to fill, and its **SHA-256 fingerprint**; the operators install a line by hand after comparing the fingerprint with the person outside the platform.
   **The platform never writes an allowed-signers list.**
-- Retiring an approval passkey is possible at any time; the hub keeps it marked retired and never offers it again (E-66), and the section says that its line must also be removed from every device, because the platform cannot do it.
+- Retiring an approval passkey is possible at any time; the hub keeps it marked retired and never offers it again, and the section says that its line must also be removed from every device, because the platform cannot do it.
 
 ### 6. Requirements on the device (the gate of DFXServer/server)
 The gate meets these already or gets them in its own repository; this decision only names them, so the platform's side and the device's side fit:

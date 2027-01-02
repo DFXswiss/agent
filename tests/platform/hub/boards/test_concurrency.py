@@ -116,19 +116,20 @@ def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
     assert order(desk, [first, last, created]) == [last, first, created]
 
 
-def test_a_move_to_the_end_stays_below_a_create_not_committed(desk: Desk) -> None:
+def test_a_move_to_the_end_waits_for_a_create_and_stays_below_it(desk: Desk) -> None:
     """A create took its rank and has not committed when a move to the end starts. The insert holds the audit lock (the
     trigger `task_core_pull_titles`), which the move takes after the lock of the ranks and before its task's row and its
-    gap: the move waits there, the insert commits, and only then the move reads its gap. It stays below the next new
-    rank and takes no rank of a new task's form, so both commit."""
+    gap: the move waits there, the insert commits, and only then the move reads its gap, in which it sees the new task.
+    It stands between the last task and the new one and takes no rank of a new task's form, so both commit."""
     first, last = capture(desk), capture(desk)
+    created = new_id()
 
     def create(connection: Any) -> None:
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
             " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
             " WHERE id = %s",
-            (new_id(), last),
+            (created, last),
         )
 
     found = _race(desk, create, lambda: move(desk, first, after=last))
@@ -137,7 +138,7 @@ def test_a_move_to_the_end_stays_below_a_create_not_committed(desk: Desk) -> Non
     assert not rank.insert_form(moved)
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
     assert len({row[0] for row in found}) == len(found) == 3
-    assert rank_of(desk, last) < moved
+    assert order(desk, [first, last, created]) == [last, first, created]
 
 
 def test_two_inserts_of_the_previous_code_take_two_ranks(desk: Desk) -> None:

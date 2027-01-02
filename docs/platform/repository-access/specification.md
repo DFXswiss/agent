@@ -32,7 +32,7 @@ Rules for every package:
    So "in person" means the person or their agent with full access, and "never a session" means an agent that acts as a session without it.
 6. There is no feature switch.
    Each package is active wherever it is deployed.
-7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (E-66, ADR-111).
+7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (ADR-111; a choice of this design where a person removes something, not a demand of E-66).
 8. A removed assignment, a removed membership and a removed admin role end the access from the commit of the removal; no prepared row can prolong it (section 3.5).
 9. No figure, total, count, chart or state a page shows is computed while a request is answered (E-101); section 2.17 says where each one is stored.
 
@@ -1546,6 +1546,7 @@ The groups in short; the numbers in brackets are the notes below the table:
    An admin sees every record, and `missing.repos` goes to admins only.
 3. An owner without a repository is no `404` here, so an admin can map a new owner; section 5.7 says what the answer holds.
 4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings` and `/release-reviews`.
+   `/v1/me/release-reviews` takes the same filter in each organization.
    `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.

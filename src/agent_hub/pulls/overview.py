@@ -24,11 +24,13 @@
   setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
   a pass that held it commits from its snapshot without the new setting (Review 2 of #4672). So every save that
   changed the setting wakes the job `coordinator.saved_settings` after its commit (`nextstore.saved`): it settles
-  that one organization by what the last pass worked out (`shown.settle` with `after_save`) and sends
+  that one organization from the stored state of any hub's passes (`nextstore.settle_saved`) and sends
   the frame `pulls` again, so the page reads the new setting with its counts within one second, pushed by the save
   and not by a timer (CONTRIBUTING E-105). Its size lies beside its names: the statement that
   writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
-  either (Review 2 of #4672).
+  either (Review 2 of #4672). The entry of each name, not counted and marked as without a current count, lies there
+  as well (`unsettled`, the trigger of migration `20270101235000_pull_overview_unsettled`), so these reads build and
+  mark no entry (Review 2 of #5076).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or
@@ -43,7 +45,9 @@ compares a time.
   contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of the setting, for the preview of
   a page, and adds `repos_total`; the figures stay those of the whole setting. With `show=uncounted`
   (contracts/changes/PULLS-UNCOUNTED-REPOS.md) `repos` holds only the repositories `uncounted` counts, in the setting's
-  order, as the pass stored them (`shown.UNCOUNTED`); every figure stays that of the whole setting.
+  order, as the pass stored them (`shown.UNCOUNTED`); every figure stays that of the whole setting. That answer adds
+  `uncounted_named`: false while the stored row is one from before the mark, so an empty `repos` that names nothing is
+  told apart from one that says that every repository has a count.
 - `open_list(...)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the organization, owner decision of 2026-12-19 on
   the one entry "Pull Requests"): the open pull requests of one repository of the setting, exactly the rows its count of
   `counts` counts, newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
@@ -270,7 +274,9 @@ def counts(
     `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them.
     `reader` is the caller, for the bars of the whole setting; a scope within a workgroup has none. With `uncounted`
     the repositories are only the ones the stored state marks as without a current count (`shown.UNCOUNTED`), so they
-    are as many as the figure `uncounted` beside them, which the same row stores."""
+    are as many as the figure `uncounted` beside them, which the same row stores. `uncounted_named` beside them says
+    whether the stored entries carry that mark at all (`shown.Counted.marked`): false for a row a hub from before
+    stored, whose empty `repos` then names nothing and is no statement that every repository has a count."""
     counted, aged = shown.counted(connection, org_id), older or shown.ALL
     figures = persons.read(connection, org_id, scope, aged) if counted.known else None
     repos = [
@@ -293,6 +299,7 @@ def counts(
         "people": people,
         "repos": repos if limit is None else repos[:limit],
         **({} if limit is None else {"repos_total": counted.size}),
+        **({"uncounted_named": counted.marked} if uncounted else {}),
         "total": None if split is None else split[shown.ALL]["open"],
         "uncounted": counted.uncounted,
         "figures": split,

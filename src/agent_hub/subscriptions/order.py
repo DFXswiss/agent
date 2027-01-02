@@ -45,6 +45,12 @@ one whole reading of the time of its newest window. With an owner these are the 
 newest one, as that hub showed them (`whole_reading`). A state with a mark and no `whole` is another thing: only partial
 readings are known, and every window stands.
 
+All these times are of the devices' clocks, which decide the order of the reports alone. What a reading proves of the
+login is bound to the hub's clock (`Kept.shown`, the column `shown_at`): the newest time at which a reading worked,
+never later than the time the hub received it, so one of a clock that runs fast proves nothing from after its arrival
+(`agent_hub.models.refused_login`). A refusal from after it ends it. It is null for a reading the hub does not know that
+time of, as for every row of the hub before the column.
+
 The writes of one subscription's readings happen one after the other: every report holds the subscription's record from
 its first statement on (`agent_hub.subscriptions.outcomes.of_former`), as a move or a removal of the record does.
 """
@@ -55,7 +61,7 @@ import hashlib
 import json
 import struct
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
@@ -139,13 +145,16 @@ class Window:
 class Kept:
     """What the hub keeps of a subscription's readings (module docstring). `at` and `device`: the newest reading, or
     refusal while `since`, the start of the refusal, is set; `whole`: the newest complete reading or refusal, None while
-    only partial readings are known; `windows`: those that stand, by name, none during a refusal."""
+    only partial readings are known; `windows`: those that stand, by name, none during a refusal. `shown`: when a
+    reading last showed that the login works, by the hub's clock, None when that is not known or during a refusal; it
+    decides nothing of the other fields and is no part of a comparison."""
 
     at: datetime
     device: UUID
     whole: datetime | None
     windows: tuple[Window, ...] = ()
     since: datetime | None = None
+    shown: datetime | None = field(default=None, compare=False)
 
     def time_of(self, window: Window) -> datetime:
         """When a window that stands was last known: the newest complete reading confirmed every one of them."""
@@ -155,12 +164,13 @@ class Kept:
 @dataclass(frozen=True)
 class Report:
     """One report: its time and device, the windows a reading that worked names (None: the provider refused it), and
-    whether it is a `complete` one."""
+    whether it is a `complete` one. `received`: when the hub received it, None when that is not known."""
 
     at: datetime
     device: UUID
     windows: tuple[Named, ...] | None
     whole: bool = True
+    received: datetime | None = None
 
 
 def kept_of(windows: Iterable[Window], *, whole: datetime | None, at: datetime, device: UUID) -> Kept:
@@ -173,6 +183,24 @@ def kept_of(windows: Iterable[Window], *, whole: datetime | None, at: datetime, 
 
 def after(kept: Kept | None, report: Report) -> Kept:
     """The state after one more report; `kept` itself when the report changes nothing (module docstring)."""
+    found = _ordered(kept, report)
+    shown = None if found.since is not None else _shown(None if kept is None else kept.shown, report)
+    return found if found.shown == shown else replace(found, shown=shown)
+
+
+def _shown(former: datetime | None, report: Report) -> datetime | None:
+    """`Kept.shown` of a readable state after one more report: a reading that worked moves it on, a refusal from after
+    it ends it, and a report the hub does not know the arrival of changes nothing."""
+    if report.received is None:
+        return former
+    at = min(report.at, report.received)
+    if report.windows is not None:
+        return _newest(former, at)
+    return None if former is not None and former < at else former
+
+
+def _ordered(kept: Kept | None, report: Report) -> Kept:
+    """`after` without `Kept.shown`."""
     if report.windows is None:
         return _after_refusal(kept, report.at, report.device)
     at, device = report.at, report.device
@@ -243,8 +271,8 @@ def whole_reading(kept: Kept) -> Kept:
 
 _OWNER = (
     'SELECT "window", used_percent, resets_at, severity, fetched_at, device_id, whole_at, mark,'
-    " NULL::timestamptz AS since FROM hub.quota_snapshot WHERE owner_id = %(owner)s::uuid"
-    " UNION ALL SELECT NULL, NULL, NULL, NULL, COALESCE(refused_at, since), device_id, NULL, NULL, since"
+    " shown_at, NULL::timestamptz AS since FROM hub.quota_snapshot WHERE owner_id = %(owner)s::uuid"
+    " UNION ALL SELECT NULL, NULL, NULL, NULL, COALESCE(refused_at, since), device_id, NULL, NULL, NULL, since"
     " FROM hub.quota_unreadable WHERE owner_id = %(owner)s::uuid"
 )
 """The windows that are kept with their owner, and the refusal. The newest refusal is null in a row of the hub before
@@ -259,11 +287,11 @@ _ENDED = 'DELETE FROM hub.quota_snapshot WHERE owner_id = %(owner)s AND "window"
 """The windows that stand no more; the history keeps them."""
 _STANDING = (
     'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id,'
-    " whole_at, mark) VALUES (%(owner)s, %(window)s, %(used)s, %(resets)s, %(severity)s, %(at)s, %(device)s,"
-    ' %(whole)s, %(mark)s) ON CONFLICT (owner_id, "window") DO UPDATE SET'
+    " whole_at, mark, shown_at) VALUES (%(owner)s, %(window)s, %(used)s, %(resets)s, %(severity)s, %(at)s, %(device)s,"
+    ' %(whole)s, %(mark)s, %(shown)s) ON CONFLICT (owner_id, "window") DO UPDATE SET'
     " used_percent = EXCLUDED.used_percent, resets_at = EXCLUDED.resets_at, severity = EXCLUDED.severity,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, whole_at = EXCLUDED.whole_at,"
-    " mark = EXCLUDED.mark"
+    " mark = EXCLUDED.mark, shown_at = EXCLUDED.shown_at"
 )
 
 
@@ -273,18 +301,19 @@ def of_owner(connection: Connection, owner: UUID | str) -> Kept | None:
     windows: list[Window] = []
     marks: set[str | None] = set()
     whole: datetime | None = None
-    for name, used, resets, severity, at, device, whole_at, mark, since in connection.execute(
+    shown: datetime | None = None
+    for name, used, resets, severity, at, device, whole_at, mark, shown_at, since in connection.execute(
         _OWNER, {"owner": owner}
     ).fetchall():
         if since is not None:
             return Kept(at, device, at, since=since)
         windows.append(Window(name, used, resets, severity, at, device))
         marks.add(mark)
-        whole = _newest(whole, whole_at)
+        whole, shown = _newest(whole, whole_at), _newest(shown, shown_at)
     if not windows:
         return None
     first = min(windows, key=lambda window: (-window.at.timestamp(), window.name))
-    kept = kept_of(windows, whole=whole, at=first.at, device=first.device)
+    kept = replace(kept_of(windows, whole=whole, at=first.at, device=first.device), shown=shown)
     return kept if marks == {mark_of(kept)} else whole_reading(replace(kept, device=first.device))
 
 
@@ -296,7 +325,7 @@ def keep_with_owner(connection: Connection, owner: UUID | str, kept: Kept) -> No
         connection.execute(_REFUSED, {**names, "since": kept.since, "at": kept.at, "device": kept.device})
         return
     connection.execute(_READABLE, names)
-    names |= {"whole": kept.whole, "mark": mark_of(kept)}
+    names |= {"whole": kept.whole, "mark": mark_of(kept), "shown": kept.shown}
     values = [
         {
             **names,
@@ -320,9 +349,12 @@ def _report(connection: Connection, owner: UUID | str, report: Report) -> None:
         keep_with_owner(connection, owner, found)
 
 
-def refused(connection: Connection, owner: UUID | str, at: datetime, device: UUID) -> None:
-    """The provider refused the reading that is kept with `owner` at `at`."""
-    _report(connection, owner, Report(at, device, None))
+def refused(
+    connection: Connection, owner: UUID | str, at: datetime, device: UUID, *, received: datetime | None = None
+) -> None:
+    """The provider refused the reading that is kept with `owner` at `at`; `received`: when the hub received the
+    report."""
+    _report(connection, owner, Report(at, device, None, received=received))
 
 
 def worked(
@@ -333,6 +365,8 @@ def worked(
     windows: Iterable[Named],
     *,
     whole: bool,
+    received: datetime | None = None,
 ) -> None:
-    """A reading that is kept with `owner` worked at `at`, with its `windows`; `whole`: it is a `complete` one."""
-    _report(connection, owner, Report(at, device, tuple(windows), whole))
+    """A reading that is kept with `owner` worked at `at`, with its `windows`; `whole`: it is a `complete` one;
+    `received`: when the hub received it."""
+    _report(connection, owner, Report(at, device, tuple(windows), whole, received))
