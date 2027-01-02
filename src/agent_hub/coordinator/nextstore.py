@@ -49,7 +49,8 @@ repositories of which it worked out every open pull request it listed (`_note_wo
 first save counts them as well, and keeps the flag `counted` of the rows of each organization without a page as the
 first save would set it (`_precounted`, `shown.precount`), with its note of such an organization in the transaction of
 the last step, so that save finds the note and the rows of one pass, flips none of them and its counts come with one
-frame, not after a rewrite of every row (Review 2 and Review 1 of #5545).
+frame, not after a rewrite of every row (Review 2 and Review 1 of #5545). A save during those steps waits for no pass:
+their last step settles it with the note, and no settlement flips their rows before (Review 2 of #5545 at 6c2198b).
 """
 
 from __future__ import annotations
@@ -354,11 +355,18 @@ def _precounted(
     holds the organization for one statement of at most `shown.WRITE` rows: a save waits behind it for less than
     `shown.WAIT_MS`. Around them this hub holds the preparation of the organization (`shown.preparing`), so no other
     hub's steps come between: where one holds it, that one prepares and notes. A failure other than a lost connection,
-    which raises, is logged: the first save then flips those rows itself, as the next pass notes them."""
+    which raises, is logged: the first save then flips those rows itself, as the next pass notes them.
+
+    A first save during the steps stops none of them, and no settlement runs meanwhile (`shown.settle` is `Contended`
+    while this hub prepares): the last step settles the organization with its note in its transaction and sends the
+    frame `pulls` after its commit, so the page gets every count with the note that proves them, flipped by no one in
+    between, and not only with the next pass (Review 2 of #5545 at 6c2198b). The job the save woke finds the
+    organization held until then and tries again after `PAUSE_SECONDS` (`settle_saved`)."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)
     done = set(worked)
+    told: list[bool] = []
 
     def find(connection: Connection) -> shown.Prepared | None:
         return shown.precounting(connection, org, context.clock(), worked=worked, listed_at=listed_at)
@@ -373,11 +381,16 @@ def _precounted(
                     connection: Connection, ready: shown.Prepared = prepared, cursor: shown.Cursor = at
                 ) -> shown.Cursor | None:
                     found = shown.precount(connection, org, ready, cursor)
-                    if found is None and listed:  # the last step: the note with its rows
-                        shown.worked_out(connection, listed, done, listed_at)
+                    if found is None:  # the last step: the note with its rows, and a save's settlement with both
+                        if listed:
+                            shown.worked_out(connection, listed, done, listed_at)
+                        if shown.saved_meanwhile(connection, org):
+                            told.append(shown.settle(connection, org, context.clock(), worked=(), prepared=True))
                     return found
 
                 at = _written(context, [org], step)
+            if told and told[-1]:  # after the commit of the last step, of its last attempt
+                frames.counted([org])
             if prepared is None and listed:  # a page by now: its settlement reads the note as every other one
                 _note_worked(context, rows, {org: done}, listed_at)
     except shown.Contended:
@@ -467,8 +480,10 @@ def settle_saved(context: Any) -> int:
 
     At a first save the passes have kept the rows of the repositories their note proves counted (`shown.precount`), so
     the settlement flips none of them and counts every figure from the rows in one run, and the page gets all of its
-    counts with one frame, no rewrite of every row before it (Review 2 and Review 1 of #5545). The number of
-    organizations whose figures changed."""
+    counts with one frame, no rewrite of every row before it (Review 2 and Review 1 of #5545). A save while a pass
+    still prepares those rows, before any note proves them, finds the organization held (`shown.settle` is
+    `Contended`) and is noted again as above: the last step of that preparation settles it with its note and sends the
+    frame (Review 2 of #5545 at 6c2198b). The number of organizations whose figures changed."""
     changed, orgs = 0, SAVED.take()
     for wait_ms in (0, shown.WAIT_MS):
         held: list[UUID] = []

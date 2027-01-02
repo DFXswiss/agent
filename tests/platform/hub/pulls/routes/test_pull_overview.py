@@ -1548,6 +1548,97 @@ def test_a_late_pass_leaves_the_rows_a_newer_pass_noted_and_notes_with_its_last_
     assert len(desk.fleet.rows(NOTED, seed.org)) == 2
 
 
+@pytest.mark.parametrize("settlement_first", [True, False], ids=["settlement first", "preparation first"])
+def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_last_step(
+    desk: Desk,
+    seed: Seed,
+    published: publish.MemoryPublisher,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    settlement_first: bool,
+) -> None:
+    """Review 2 of #5545 at 6c2198b: the first save of an organization without a page comes after the first step of
+    the first sweep, before any note of a pass proves its rows. With the settlement the save woke first, it changes
+    nothing while the pass prepares the rows (`shown.settle` is `Contended`): it flips no prepared row back and is noted
+    again. With the next step of the preparation first, that step does not take the save for the end of the sweep: the
+    steps go on. In both orders the last step notes the repositories with every row prepared and settles the
+    organization in the same transaction, flipping no row, and its frame brings every count; the job's next run then
+    changes nothing."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    seed.run(  # no earlier note: the first sweep after a deployment, or the organization's first pass
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    flips: list[bool] = []
+    flip, written, worked_out = pulls_shown._flip, nextstore._written, pulls_shown.worked_out
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    events: list[str] = []
+    told: list[int] = []
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        if not events and desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]:  # after the first step that flipped one
+            events.append("save")
+            put(desk, ["example-org/app", "example-org/docs"], counted=False)
+            told.append(len(frames(published)))
+            if settlement_first:
+                assert nextstore.settle_saved(hub) == 0
+                assert (nextstore.SAVED.take(), saved[-1]) == ([org], (nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS))
+                assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]  # no prepared row flipped back
+                assert len(frames(published)) == told[-1]
+        return found
+
+    def noting(connection: Any, *args: Any) -> int:
+        events.append("note")
+        assert connection.execute(COUNTED_ROWS, (org,)).fetchall() == [(len(pulls),)]  # every row prepared
+        return worked_out(connection, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "_flip", flipping)
+        patch.setattr(nextstore, "_written", writing)
+        patch.setattr(pulls_shown, "worked_out", noting)
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert events == ["save", "note"]
+    assert flips
+    assert not any(flips)  # the settlement of the last step flips no row
+    assert len(frames(published)) == told[0] + 1  # the last step's frame, with every count
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 3}, {"repo": "example-org/docs", "open": 1}],
+        "total": 4,
+        "uncounted": 0,
+    }
+    nextstore.SAVED.put([org])  # the job's next run, woken by the save or after its pause
+    flips.clear()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "_flip", flipping)
+        assert nextstore.settle_saved(hub) == 0
+    assert not any(flips)
+    assert nextstore.SAVED.take() == []
+
+
+def test_no_settlement_runs_while_a_hub_prepares_the_rows(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545 at 6c2198b: while a hub holds the preparation of an organization's rows (`shown.preparing`),
+    every settlement of it is `Contended` and changes nothing; that hub's own last step settles (`prepared`)."""
+    pageless(desk, seed)
+    put(desk, ["example-org/app"], counted=False)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    stored = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    with hub.pool.connection() as other, pulls_shown.preparing(other, org):
+        with pytest.raises(Contended):
+            nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=()), again=False)
+        assert desk.fleet.rows(stored, seed.org) == [(0,)]
+        nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=(), prepared=True))
+        assert desk.fleet.rows(stored, seed.org) == [(1,)]
+
+
 def org_id_of(desk: Desk) -> UUID:
     return UUID(str(desk.scene.org))
 

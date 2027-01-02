@@ -434,9 +434,9 @@ CURRENT_REPOS: LiteralString = (
     " coalesce((e.value ->> 'only_created')::boolean, false) FROM hub.core_pull_counted c CROSS JOIN LATERAL"
     " jsonb_array_elements(c.repos) AS e(value) WHERE c.org_id = ANY(%s) AND e.value ->> 'id' IS NOT NULL"
 )
-"""The repositories of the organizations, each with whether every open pull request of it counts."""
-PAGED: LiteralString = "SELECT org_id FROM hub.core_pull_counted WHERE org_id = ANY(%s)"
-"""The organizations with a stored row of their figures, whose rows count by it (`CURRENT_REPOS`)."""
+"""The repositories of the organizations, each with whether every open pull request of it counts. An organization with
+none has no row, or the row of its first save only (`first`), which names no repository the hub reads: its rows keep
+their flag (`store`)."""
 
 
 def _flags(source: Source) -> LiteralString:
@@ -457,14 +457,15 @@ def store(
 ) -> dict[UUID, UUID]:
     """Store the facts of a page of `source` with what happens next on each (`steps`), and the figures of each
     organization of which a row changed; the caller holds `held`. The organization of each changed pull request, by its
-    ID. A row of an organization without a stored row of its figures keeps its flag `counted`, a new one is not
-    counted: the passes keep that flag for the first save (`precount`), and no page of a pass takes it back meanwhile
-    (Review 1 of #5545)."""
+    ID. A row of an organization without a stored entry of a repository (`CURRENT_REPOS`: no row of its figures, or
+    only the one of its first save, `first`) keeps its flag `counted`, a new one is not counted: the passes keep that
+    flag for the first save (`precount`), and no page of a pass takes it back meanwhile, also not between a first save
+    and its settlement (Review 1 and Review 2 of #5545)."""
     from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
 
     orgs = sorted({item.org for item in found.values()})
     whole = {(org, repo): every for org, repo, every in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
-    paged = {row[0] for row in connection.execute(PAGED, (orgs,)).fetchall()}
+    paged = {org for org, _repo in whole}
     pageless = [ident for ident, item in found.items() if item.org not in paged]
     flags = dict(connection.execute(_flags(source), (pageless,)).fetchall()) if pageless else {}
     own = created.among(connection, list(found)) if source is COVERED else set()
@@ -758,12 +759,30 @@ def _pageless(connection: Connection, org_id: UUID) -> bool:
     return found is not None and not found[0]
 
 
+def saved_meanwhile(connection: Connection, org_id: UUID) -> bool:
+    """Whether the organization whose rows the caller prepares (`preparing`) has a setting or a row of its figures by
+    now: a save during the steps, which only the caller's last step settles (`settle` with `prepared`)."""
+    return not _pageless(connection, org_id)
+
+
 PREPARE: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('core_pull_precount:' || %s::uuid, 0))"
 )
 UNPREPARE: LiteralString = (
     "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('core_pull_precount:' || %s::uuid, 0))"
 )
+UNPREPARED: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_precount:' || %s::uuid, 0))"
+)
+"""The preparation of the organization's rows (`PREPARE`) for the rest of the caller's transaction, only tried: false
+while a hub prepares them (`preparing`). Advisory locks of a transaction and of a session on one key exclude each
+other between two sessions, so no preparation starts before that transaction ended either."""
+
+
+def _free(connection: Connection, org_id: UUID) -> bool:
+    """Whether no hub prepares the rows of the organization now (`UNPREPARED`)."""
+    row = connection.execute(UNPREPARED, (org_id,)).fetchone()
+    return row is not None and bool(row[0])
 
 
 @contextmanager
@@ -772,7 +791,8 @@ def preparing(connection: Connection, org_id: UUID) -> Iterator[None]:
     `connection` and beside the lock of its figures (`held`), which each step takes and gives back: one hub at a time
     prepares them, from the start of its steps to its note, so no two passes with different repositories worked out
     flip the same rows in and out by turns (Review 2 of #5545). Where another hub holds it, `Contended`: that one
-    prepares them, and its note follows its rows."""
+    prepares them, and its note follows its rows. No settlement of the organization runs meanwhile (`settle`,
+    `UNPREPARED`): the caller's last step settles it where a save came during the steps."""
     with connection.transaction():
         row = connection.execute(PREPARE, (org_id,)).fetchone()
     if row is None or not row[0]:
@@ -835,11 +855,12 @@ def precount(connection: Connection, org_id: UUID, prepared: Prepared, at: Curso
     hears of the save (CONTRIBUTING E-105). The caller notes the pass's repositories (`worked_out`) in the transaction
     of the last step, so a note of this pass never stands before its rows (Review 2 of #5545). Nothing reads the flag of
     such an organization: without a stored row it has no known count (`counted`), so no list or figure shows a row, and
-    `settle` decides every row again at the save, with `PROVEN`, whatever this left. An organization that has a
-    setting or a row by now is left to `settle`: a save committed before this snapshot is settled by the job it woke,
-    which waits for the lock this caller holds (`held`)."""
-    if not _pageless(connection, org_id):
-        return None
+    `settle` decides every row again, with `PROVEN`, whatever this left.
+
+    A first save during the steps stops none of them: no settlement runs while they last (`settle` without `prepared`
+    is `Contended`, `UNPREPARED`), so the steps go on to the end of their sweep and the caller settles the organization
+    in the transaction of the last step, with its note (Review 2 of #5545 at 6c2198b: a step that took the save for the
+    end noted rows it had not prepared, and a settlement before it found no note and flipped the prepared rows back)."""
     phase, after = at
     flip, repos = (_out, prepared.kept) if phase == 0 else (_in, prepared.whole)
     asked = {"org": org_id, "repos": list(repos), "created": [], "after": after, "limit": WRITE}
@@ -1107,6 +1128,7 @@ def settle(
     now: datetime,
     *,
     worked: Collection[UUID],
+    prepared: bool = False,
 ) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
     it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. Empty between
@@ -1122,6 +1144,12 @@ def settle(
     Their rows the passes counted already (`precount`, kept by `store`), so the first save flips none of a proven
     coordinated one and counts the figures from the rows (Review 2 and Review 1 of #5545).
 
+    While a hub prepares the rows of the organization (`preparing`), it is `Contended` and changes nothing: that hub
+    settles it in the transaction of its last step, with the note that proves those rows (`prepared`, the caller's own
+    preparation, `agent_hub.coordinator.nextstore._precounted`). So a first save during the first sweep, before any
+    note, neither flips the rows prepared so far back nor waits for the next pass: its counts come with the note that
+    proves them (Review 2 of #5545 at 6c2198b).
+
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
     `LATE_SECONDS` (`BEHIND`) -, and only then its `worked_at` moves. One of which some are missing keeps the count it
@@ -1132,6 +1160,8 @@ def settle(
     setting (`_with_created`), and only a repository of the setting without a current count is `uncounted`."""
     from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
 
+    if not prepared and not _free(connection, org_id):
+        raise Contended(str(org_id))
     present = setting(connection, org_id, now)
     asked_for, own = len(present), created.repositories(connection, org_id)
     present = _with_created(present, own)

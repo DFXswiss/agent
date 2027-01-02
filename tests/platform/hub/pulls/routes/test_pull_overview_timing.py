@@ -588,6 +588,103 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     assert max(wholes) < 1.0, taken  # CONTRIBUTING E-105: every count within one second of the save
 
 
+def saved_in_the_sweep(
+    hub: Any, admin: Any, org: UUID, rows: list[Any], pulls: list[UUID], *, settlement_first: bool
+) -> dict[str, float]:
+    """One first sweep of `nextstore._precounted` over the rows of the organization without a page and without any
+    note, with the first save of the setting after its first step that flips rows: with `settlement_first` the run of
+    `coordinator.saved_settings` the save woke follows at once, else the next step. The seconds of the last step whole
+    (`last`, from the lock asked for to its release: it notes, settles and holds the organization), from its start to
+    the frame `pulls` (`note`), and from the save's request to that frame (`save`)."""
+    written, flip = nextstore._written, shown._flip
+    calls: list[tuple[float, float]] = []
+    told: list[float] = []
+    flips: list[bool] = []
+    began: list[float] = []
+    saving: list[bool] = []
+
+    def timed(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        if saving:  # the save's own settlement: no step of the sweep
+            return written(context, orgs, work, **kwargs)
+        start = time.perf_counter()
+        found = written(context, orgs, work, **kwargs)
+        calls.append((start, time.perf_counter()))
+        if len(calls) == 3 and not began:  # the preparation, the step out and the first step in
+            began.append(time.perf_counter())
+            saving.append(True)
+            try:
+                response = admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
+                assert response.status_code == 200, response.text
+                if settlement_first:
+                    assert nextstore.settle_saved(hub) == 0  # held by the preparation: noted again
+                    assert nextstore.SAVED.take() == [org]
+            finally:
+                saving.clear()
+        return found
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nextstore, "_written", timed)
+        patch.setattr(shown, "_flip", flipping)
+        patch.setattr(frames, "counted", lambda orgs: told.append(time.perf_counter()))
+        patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
+        nextstore.SAVED.take()
+        nextstore._precounted(hub, org, pulls, rows, hub.clock())
+        nextstore.SAVED.take()
+    assert len(told) == 1, told  # the last step's frame, with every count
+    assert flips
+    assert not any(flips)  # no row flipped by a settlement, neither before the note nor with it
+    last_start, last_end = calls[-1]
+    return {"last": last_end - last_start, "note": told[0] - last_start, "save": told[0] - began[0]}
+
+
+@pytest.mark.timing
+def test_a_first_save_during_the_first_sweep_at_the_volume_comes_with_the_note_of_its_rows(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #5545 at 6c2198b, at the volume: the first save comes after the first step of the first sweep of an
+    organization without a page, before any note of a pass proves its rows, once with the settlement the save woke
+    first and once with the next step first. No settlement flips a prepared row meanwhile; the steps go on to the end
+    of the sweep, and the last one notes the repositories, settles the organization from that note and the prepared
+    rows and holds it for less than `shown.WAIT_MS`, every statement below the maximum; its frame brings every count
+    within one second of that note, which is when the hub first knows them (CONTRIBUTING E-105). The time from the save
+    to that frame is printed: it is the rest of the sweep, where before the fix the save waited for the next pass or
+    noted rows it had not prepared."""
+    now, org = desk.hub.clock(), desk.scene.org
+    seeded(desk, owner, migrated_db)
+    admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
+    assert admin.put(path, json={"repos": SETTING}).status_code == 200
+    pulls = counted(owner, migrated_db, org, now)
+    hub, ident = desk.hub.app.state.hub, UUID(str(org))
+    with desk.hub.pool.connection() as connection:
+        rows = [row for row in connection.execute(nextstore.OPEN).fetchall() if row[1] == ident]
+    figures = timing.Timings()
+    found: dict[str, dict[str, float]] = {}
+    for settlement_first in (True, False):
+        for statement in UNSET:
+            owner.execute(statement, {"org": org})
+        quiet(migrated_db, *FACTS, "hub.core_pull_overview", "hub.core_repo_worked")
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(timing, "TIMINGS", figures)
+            for name in ("precount", "settle"):
+                patch.setattr(shown, name, timing.owned("job", nextstore.JOB.name, getattr(shown, name)))
+            took = saved_in_the_sweep(hub, admin, ident, rows, pulls, settlement_first=settlement_first)
+        found["settlement first" if settlement_first else "preparation first"] = took
+        all_counted(owner, admin, org, len(pulls))
+    snapshot = figures.snapshot()
+    assert snapshot.failures == 0
+    longest = max(one.largest for one in snapshot.statements)
+    shown_ms = {name: {key: round(value * 1000, 1) for key, value in one.items()} for name, one in found.items()}
+    print("a first save during the first sweep, in ms:", shown_ms, f"the longest statement {longest * 1000:.1f} ms")
+    job_summary(f"`routes/test_pull_overview_timing.py` (first save during the first sweep), in ms: {shown_ms}")
+    assert longest < LIMIT_SECONDS  # ADR-1191
+    assert max(one["last"] for one in found.values()) < shown.WAIT_MS / 1000  # a save waits behind it in its bound
+    assert max(one["note"] for one in found.values()) < 1.0  # CONTRIBUTING E-105: every count within 1 s of the note
+
+
 @pytest.mark.timing
 def test_every_request_of_every_route_of_the_overview_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
