@@ -108,7 +108,7 @@ def test_the_sessions_and_open_pings_of_a_part_are_read_once(outbox: Outbox, sel
     items = [alert(outbox, 2), *(read(outbox, seq, sessions[seq % 2]) for seq in range(3, 11))]
     assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * 9
     assert len(selects) == 2, selects
-    rows = outbox.desk.rows("SELECT session_id, actor_id, actor_kind FROM hub.audit WHERE action = %s", (READ,))
+    rows = outbox.desk.rows("SELECT session_id, actor_id, actor_kind FROM hub.audit WHERE action = %s", READ)
     assert {(str(row[0]), str(row[1]), row[2]) for row in rows} == {(each, each, "main_agent") for each in sessions}
 
 
