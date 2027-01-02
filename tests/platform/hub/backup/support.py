@@ -835,6 +835,12 @@ class Estate:
                 (core_repo, org, now),
             ),
             (
+                # the check results the pull readers wait for on a pull request of it (ADR-4716)
+                "INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)"
+                """ VALUES (%s, 7, %s, %s, '[["CI", "Tests", 3, "failure", null, false]]', false, %s)""",
+                (core_repo, org, "b" * 40, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),
