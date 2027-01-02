@@ -731,9 +731,12 @@ LIST_PAGES = (
     RELEASE_STEPS,
     RELEASE_SIGN,
     "/o/0193002d-0000-7000-8000-000000000001/github-quota",
+    "/o/0193002d-0000-7000-8000-000000000001/t/0193002d-0000-7000-8000-000000000002/todos",
+    "/subscriptions/access/kas",
 )
 """The list pages behind the first ten entries of another page (06-web.md section 12.3c), the ones of
-`test_spa_routes_have_the_list_pages_behind_ten_entries` (the last one: M-PR3813)."""
+`test_spa_routes_have_the_list_pages_behind_ten_entries` (`github-quota`: M-PR3813), and the full lists of a task's
+to-dos and of the organizations' KAS logins (M-PR5398)."""
 
 
 @pytest.mark.timing

@@ -747,6 +747,10 @@ def test_a_tell_without_a_text_hands_no_notice() -> None:
     told = watch._tell_notice(link, guard)
     assert told is not None
     assert "agent/approval is red" in told[0]
+    unread = watch._tell_notice(link, {**guard, "reason": "checks_unread"})
+    assert unread is not None
+    assert "does not know whether one is red" in unread[0]
+    assert unread[2] != told[2]  # a notice of its own: neither replaces the other while both wait
     assert watch._tell_notice(link, {"event": "waiting", "head_key": None, "reason": "not_read_yet"}) is None
 
 

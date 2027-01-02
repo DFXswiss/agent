@@ -62,6 +62,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.IDLE_LIVE in runner_ws.FEATURES  # ADR-4588 as amended 2026-12-31
     assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
     assert features.HOLD_FILES in runner_ws.FEATURES  # ADR-4767
+    assert features.CHECKS_UNREAD in runner_ws.FEATURES  # ADR-695 as amended 2027-01-01
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.OWN_RECORDS in FULL  # ADR-1882 as amended 2026-12-28

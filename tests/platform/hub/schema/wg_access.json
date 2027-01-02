@@ -11,5 +11,15 @@
   "closed": [
     ["access", ["read", "write"]]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["wg_access_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["wg_access_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["wg_access_release_total_new", "A", ["row", "insert"], "release_total_mark"]
+  ],
+  "notes": {
+    "triggers": [
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
+    ]
+  }
 }
