@@ -100,8 +100,6 @@ BATCH = 1000
 REPOS_OF = "SELECT id, repo_id FROM hub.core_pull WHERE org_id = %s AND state = 'open'"
 SAVES = 20
 """The saves during a running pass (`test_a_save_during_a_running_pass_is_settled_within_one_second`)."""
-RUNS = 2 * (REPOS * PULLS // shown.FIRST_ROWS + 1)
-"""More runs of `coordinator.saved_settings` than a first save of the volume needs (`shown.FIRST_ROWS` rows each)."""
 
 
 def settled(
@@ -116,10 +114,8 @@ def settled(
     """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
     with every figure counted again, of the pass that worked out `worked`; with `whole` the one of the job
     `coordinator.saved_settings` after a save, which works nothing out (`nextstore.settle_saved`), run by that job
-    itself, with the organizations `together` saved in the same moment after it, and its next runs as long as it notes
-    an organization again for the rest of its counts (`shown.FIRST_ROWS`, Review 2 of #5545). The longest of its
-    statements in seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of each whole
-    run of the job."""
+    itself, with the organizations `together` saved in the same moment after it. The longest of its statements in
+    seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the job's whole run."""
     figures = timing.Timings()
     saving = whole is not None
     end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
@@ -130,17 +126,11 @@ def settled(
             patch.setattr(shown, "settle", end)
             patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
             nextstore.SAVED.put([org, *together])
-            for _ in range(RUNS):
-                started = time.perf_counter()
-                nextstore.settle_saved(context)
-                if whole is not None:
-                    whole.append(time.perf_counter() - started)
-                again = nextstore.SAVED.take()
-                if not again:
-                    break
-                nextstore.SAVED.put(again)  # the job's next run, which its wake starts at once
-            else:
-                pytest.fail(f"the job still noted organizations after {RUNS} runs")
+            started = time.perf_counter()
+            nextstore.settle_saved(context)
+            if whole is not None:
+                whole.append(time.perf_counter() - started)
+            assert nextstore.SAVED.take() == []  # settled in its one run
         else:
             nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
     found = figures.snapshot()
@@ -265,15 +255,12 @@ def first_save(
     pulls: list[UUID],
     whole: list[float],
 ) -> float:
-    """The first save of the setting at the volume: no row of the organization yet and no row counted, so the run of the
-    job `coordinator.saved_settings` after it counts every repository from the passes' note (`shown.PROVEN`), with every
-    flip and figure (Review 2 of #5163). The longest of its statements in seconds (`settled`), the whole run in
-    `whole`."""
-    for statement in (
-        "DELETE FROM hub.core_pull_counted",
-        "UPDATE hub.core_pull_shown SET counted = false",
-        "UPDATE hub.core_pull_figure SET value = 0",
-    ):
+    """The first save of the setting at the volume: no row of the organization yet and no figure, the rows counted as
+    the passes keep them for an organization without a page (`shown.precount`), so the run of the job
+    `coordinator.saved_settings` after it counts every repository from the passes' note (`shown.PROVEN`) and every
+    figure from the rows (Review 2 of #5163, Review 1 of #5545). The longest of its statements in seconds (`settled`),
+    the whole run in `whole`."""
+    for statement in ("DELETE FROM hub.core_pull_counted", "UPDATE hub.core_pull_figure SET value = 0"):
         owner.execute(statement)
     quiet(database, *FACTS)
     longest = settled(pool, org, now, pulls, whole=whole)
@@ -487,61 +474,32 @@ UNSET = (
     "UPDATE hub.core_pull_shown SET counted = false",
     "UPDATE hub.core_pull_figure SET value = 0",
 )
-"""No setting, no row of the organization and no row counted: the state before the first save of a setting."""
+"""No setting, no row of the organization, no figure and no row counted: the state before the passes kept the rows of
+an organization without a page (`shown.precount`)."""
 
 
-def saved_runs(
-    hub: Any,
-    ident: UUID,
-    *,
-    began: float,
-    told: list[tuple[float, list[UUID]]],
-    figures: timing.Timings,
-    first: Callable[[bool], None] | None,
-) -> list[float]:
-    """The runs of `coordinator.saved_settings` a first save of `ident` wakes, as long as it notes the organization
-    again (`shown.FIRST_ROWS`): the seconds of each to its one frame `pulls` with more counts (`told`), the first from
-    `began` (the request) and each later one from its own start, which the wake of the run before gives at once.
-    `first` checks the page after the first run, told whether more runs follow."""
-    taken: list[float] = []
-    for run in range(RUNS):
-        told.clear()
-        with pytest.MonkeyPatch.context() as timed:
-            timed.setattr(timing, "TIMINGS", figures)
-            nextstore.settle_saved(hub)  # the run the save, or the run before, woke
-        assert [orgs for _at, orgs in told] == [[ident]], told  # one frame with more counts
-        taken.append(told[0][0] - began)
-        again = nextstore.SAVED.take()
-        if run == 0 and first is not None:
-            first(bool(again))
-        if not again:
-            return taken
-        assert again == [ident], again
-        nextstore.SAVED.put(again)
-        began = time.perf_counter()  # its wake starts the next run at once
-    pytest.fail(f"the first save still had repositories to count after {RUNS} runs")
-
-
-def partly(admin: Any, counts_path: str, more: bool) -> None:
-    """The page after the first run of a first save: some repositories count, and while more runs follow it names
-    those still without a count (`uncounted`)."""
-    first = admin.get(counts_path).json()
-    assert any(one.get("open") is not None for one in first["repos"]), first["repos"][:3]
-    if more:
-        assert first["uncounted"] > 0, (first["total"], first["uncounted"])
+def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: timing.Timings) -> None:
+    """The end of a pass for an organization without a page, as `nextstore._precounted` runs it: the flag `counted` of
+    every row of a repository the pass worked out completely (`shown.precount`), each statement measured at the hub."""
+    context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
+    job = timing.owned("job", nextstore.JOB.name, shown.precount)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(timing, "TIMINGS", figures)
+        moved = nextstore._written(context, [org], lambda connection: job(connection, org, now, worked=pulls))
+    assert moved  # every row flipped, as the first pass after the seed leaves them
 
 
 @pytest.mark.timing
 def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """Review 2 of #5163, #5337 and #5545: the first save of the setting at the volume, whole - the admin's request
-    `PUT`, then the runs of `coordinator.saved_settings` it wakes, each of which counts whole repositories of at most
-    `shown.FIRST_ROWS` rows from the passes' note (`shown.PROVEN`) with their flips and every figure and tells the page
-    (`frames.counted`), the next one woken at once until every repository counts. The first frame with counts comes
-    within one second of the request and each later one within one second of its run's start (CONTRIBUTING E-105), so
-    no run rewrites every row before the page hears of it; until the last one the page names the repositories still
-    without a count (`uncounted`). `FIRST_SAVES` times from no setting; then the page reads every count."""
+    """Review 2 of #5163, #5337 and #5545, Review 1 of #5545: the first save of the setting at the volume, whole - the
+    admin's request `PUT`, then the one run of `coordinator.saved_settings` it wakes, which counts every repository
+    from the passes' note (`shown.PROVEN`) and every figure from the rows the passes kept counted for the organization
+    without a page (`shown.precount`, run here as the pass runs it and measured per statement), up to the one frame
+    `pulls` with all counts (`frames.counted`) - within one second of the request, measured from the save to that last
+    count (CONTRIBUTING E-105). No row is written before the frame: the run flips none. `FIRST_SAVES` times from no
+    setting; then the page reads every count."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
@@ -549,31 +507,39 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     assert admin.put(path, json={"repos": SETTING}).status_code == 200
     pulls = counted(owner, migrated_db, org, now)  # the passes' note of every repository
     hub, ident = desk.hub.app.state.hub, UUID(str(org))
+    pool = desk.hub.pool
     told: list[tuple[float, list[UUID]]] = []
     wholes: list[float] = []
-    every: list[int] = []
-    figures = timing.Timings()
+    figures, kept = timing.Timings(), timing.Timings()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(frames, "counted", lambda orgs: told.append((time.perf_counter(), list(orgs))))
         patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
         patch.setattr(shown, "settle", timing.owned("job", nextstore.SAVED_JOB, shown.settle))
-        for save in range(FIRST_SAVES):
+        for _ in range(FIRST_SAVES):
             for statement in UNSET:
                 owner.execute(statement, {"org": org})
+            precounted(pool, ident, now, pulls, kept)
             quiet(migrated_db, *FACTS, "hub.core_pull_overview")
             nextstore.SAVED.take()
+            told.clear()
             began = time.perf_counter()
             response = admin.put(path, json={"repos": SETTING})
             assert response.status_code == 200, response.text
-            first = (lambda more: partly(admin, counts_path, more)) if save == 0 else None
-            runs = saved_runs(hub, ident, began=began, told=told, figures=figures, first=first)
-            wholes.extend(runs)
-            every.append(len(runs))
+            with pytest.MonkeyPatch.context() as timed:
+                timed.setattr(timing, "TIMINGS", figures)
+                assert nextstore.settle_saved(hub) == 1  # the one run the save woke
+            assert [orgs for _at, orgs in told] == [[ident]], told  # one frame, with every count
+            assert nextstore.SAVED.take() == []  # nothing left for another run
+            wholes.append(told[-1][0] - began)  # from the save to the last count
+    found_kept = kept.snapshot()
+    assert found_kept.failures == 0
+    longest_kept = max(one.largest for one in found_kept.statements)
+    print(f"the passes' flags of an organization without a page, the longest statement: {longest_kept * 1000:.1f} ms")
+    assert longest_kept < LIMIT_SECONDS  # ADR-1191: every statement of the pass below the maximum
     found_figures = figures.snapshot()
     assert found_figures.failures == 0
     for one in sorted(found_figures.statements, key=lambda one: one.largest, reverse=True)[:6]:
         print(f"  first save: {one.largest * 1000:6.1f} ms of {one.count}: {one.shape.text[:100]!r}")
-    print("a first save at the volume, the runs of each:", every)
     found = owner.execute(
         "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted FROM hub.core_pull_counted"
         " WHERE org_id = %s",
@@ -584,10 +550,10 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     assert counts.status_code == 200, counts.text
     answer = counts.json()
     assert (answer["uncounted"], answer["total"]) == (0, len(pulls)), (answer["uncounted"], answer["total"])
-    taken = {"most": round(max(wholes) * 1000, 1), "runs": every, "each": [round(one * 1000, 1) for one in wholes]}
-    print("a first save at the volume, each run to its frame with counts, in ms:", taken)
-    job_summary(f"`routes/test_pull_overview_timing.py` (first save), each run to its frame in ms: {taken}")
-    assert max(wholes) < 1.0, taken  # CONTRIBUTING E-105: each frame within one second of what started its run
+    taken = {"most": round(max(wholes) * 1000, 1), "each": [round(one * 1000, 1) for one in wholes]}
+    print("a first save at the volume, from its request to the last count, in ms:", taken)
+    job_summary(f"`routes/test_pull_overview_timing.py` (first save), from the save to the last count in ms: {taken}")
+    assert max(wholes) < 1.0, taken  # CONTRIBUTING E-105: every count within one second of the save
 
 
 @pytest.mark.timing
