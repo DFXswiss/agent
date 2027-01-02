@@ -700,8 +700,10 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - `hub.request method= route= kind= status= ms= max_ms= budget=ok|over statements= db_ms=`; `max_ms` is the maximum of the route, and `budget` is `over` when `ms` is above it
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
-  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
-  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.
+  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= turn_wait_ms= outbound_ms= outbound= in_flight=`
+  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop.
+    `turn_wait_ms` is the wait of a device call that takes the lock of the audit chain for its turn in the process (`agent_hub.audit.turns`), during which it holds no thread and no connection.
+    `outbound_ms` and `outbound` are the time and number of its calls to the log store and to GitHub.
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
@@ -710,11 +712,12 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
   - The worker threads have four lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count all lanes, `device_threads_*` the device lane alone.
   - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
+    The registrations of operations (`POST /v1/device/operations`) run on it as well: at most three at once have their turn (`agent_hub.audit.turns`), and none of them waits for a thread behind the polls.
   - The work starts (`POST /v1/device/work-start`), which every waiting start repeats every few seconds, run on a start lane of their own with half as many threads, `start_threads_*`, so a device reads and confirms the VMs placed on it without waiting behind them.
     A queue there means that many starts wait, not that a device call waits.
   - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
     So a stream opens while every thread of the device calls is taken.
-  - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
+  - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 18, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than the default maximum of 500 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
@@ -730,7 +733,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
 - **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
-  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - `prepared` and `unprepared` count the connections of the device lane (18 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
   - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
     It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.

@@ -139,10 +139,10 @@ def test_a_count_that_fails_after_the_commit_never_fails_the_request(
     hub = browser.hub
     account, agent = account_agent(browser)
 
-    def broken(_connection: object, _user: object) -> int:
+    def broken(_connection: object, _user: object) -> tuple[int, int]:
         raise psycopg.OperationalError("the database went away")
 
-    monkeypatch.setattr(store, "unread", broken)  # the count `publish_rows` reads after the commit
+    monkeypatch.setattr(store, "counted", broken)  # the count `publish_rows` reads after the commit
     second = secrets.token_bytes(16)
     with hub.pool.connection() as connection:
         connection.execute(
@@ -195,11 +195,11 @@ def test_marking_notifications_read_by_an_agent_is_audited(browser: FakeBrowser)
     unread = rows(hub, "SELECT kind FROM hub.notification WHERE read_at IS NULL")
     assert unread == [("agent.account_change",)]
     client = agent.client(hub)
-    assert client.post("/v1/notifications/read", json={"all": True, "account": True}).json() == {"unread": 0}
+    assert client.post("/v1/notifications/read", json={"all": True, "account": True}).json()["unread"] == 0
     assert rows(hub, "SELECT count(*) FROM hub.notification WHERE read_at IS NULL") == [(0,)]
     (found,) = rows(hub, "SELECT id FROM hub.notification WHERE org_id IS NULL")
-    assert client.post("/v1/notifications/read", json={"ids": [str(found[0])]}).json() == {"unread": 0}
-    assert client.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    assert client.post("/v1/notifications/read", json={"ids": [str(found[0])]}).json()["unread"] == 0
+    assert client.post("/v1/notifications/read", json={"all": True}).json()["unread"] == 0
     audit = rows(
         hub, "SELECT actor_id, detail, agent_id FROM hub.audit WHERE action = 'notification.read' ORDER BY seq"
     )

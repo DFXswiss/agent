@@ -1520,11 +1520,12 @@ No extra step of a person is needed because the one who asks is an agent: the hu
 
 **Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
 A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
-One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+One that changes only them waits (`rules_release`) until an admin of that repository releases exactly it at exactly its head.
+An admin is here who is an admin, on the platform, of the organization the repository belongs to (its own GitHub installation reaches it), without any GitHub account, or whose connected GitHub account is an admin of the repository.
 `pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
 Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
 For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
-The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+The answer is `released`, or `blocked` with the reason (`account_unknown` or `right_missing`: your user is no such admin; `stale_head`: the head moved).
 An agent acting as a session is refused (`mode_needs_instruction`).
 
 ```

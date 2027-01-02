@@ -72,7 +72,9 @@ them:
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
   A workflow it left out because it still ran, and that is lost the same way later, gets the start it did not get then:
   one further `ci_recover` (`RESTARTS`), only while no lost workflow was started once more yet
-  (`Assessment.light_first_loss`) by facts proven until `runs.KNOWN_AFTER` after the start before it.
+  (`Assessment.light_first_loss`) by facts proven until `runs.KNOWN_AFTER` after the start before it, and not before
+  `CI_WAIT_SECONDS` after that start, whose run may show late. A workflow that start brought no run of by then, as
+  after one GitHub refused, gets the further one as well, since nothing ran.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
@@ -784,7 +786,7 @@ def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, wa
         return False
     attempt = f"{cycle_attempt(view)}{RECORDS}{TIME_LIMIT}"
     marked = {RECORDS: "true"}
-    proven = _lost_later(assessment, done)
+    proven = _lost_later(assessment, done, now)
     if proven is not None:
         attempt, marked = f"{attempt}{RESTARTS}", {**marked, PROVEN: proven.isoformat()}
     key = standing_key(view, view.head_sha, "ci_recover", attempt, done, marked=True)
@@ -798,12 +800,16 @@ def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, wa
     return now - done.restarted_at < timedelta(seconds=RERUN_WAIT_SECONDS)
 
 
-def _lost_later(assessment: Assessment, done: Done) -> datetime | None:
+def _lost_later(assessment: Assessment, done: Done, now: datetime) -> datetime | None:
     """Until when the facts prove that only workflows without a second start were lost since the one the head had, so
     they get the further one; None where they do not, or the head had `RESTARTS` of them. Facts from before the first
-    one showed its run name the workflow it started as lost for the first time as well, hence the proof."""
+    one showed its run name the workflow it started as lost for the first time as well, hence the proof and, for a run
+    that shows late, the wait of `CI_WAIT_SECONDS` the recovery has (`_light`). A workflow whose start brought no run by
+    then, as after one GitHub refused, gets the further one too: nothing ran."""
     proven, before = assessment.proven_at, done.restarted_at
     if not assessment.light_first_loss or before is None or done.restarts >= RESTARTS:
+        return None
+    if now - before < timedelta(seconds=CI_WAIT_SECONDS):
         return None
     return proven if proven is not None and proven >= before + KNOWN_AFTER else None
 

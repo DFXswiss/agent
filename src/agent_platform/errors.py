@@ -351,7 +351,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected agent with full access, runs `agent-platform wg settings publish --wg <wg_id>`; the hub takes its "
         "constraints from nobody else. Everybody else with write access to the workgroup, and their connected agent "
         "with full access alike, saves the settings once more, which publishes them (`agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else)."
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else). While "
+        "`merge_constraints` is `disputed`, the hub takes no publication for that save from anybody: then the person "
+        "who made it saves the settings once more as well."
     ),
     ("constraints_unpublished", "constraints_mismatch"): (
         "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
@@ -1298,8 +1300,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
         "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
         "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
-        "request for it at least five minutes after the last push through the platform and the hub still takes a "
-        "record of that review; the command then starts the checks."
+        "request for it at least five minutes after the last push through the platform, that read is newer than "
+        "everything the hub has seen of the pull request, and the hub still takes a record of that review; the "
+        "command then starts the checks. Where the hub saw the earlier head again meanwhile, the session reads the "
+        "pull request once more and gives the same record again."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

@@ -13,7 +13,8 @@
     ["released_at", "timestamp with time zone"]
   ],
   "unique": [
-    "repo_id, number, head_sha, account_id, person_id"
+    "repo_id, number, head_sha, account_id, person_id",
+    "repo_id, number, head_sha, person_id) WHERE (account_id IS NULL"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -22,10 +23,12 @@
   "notes": {
     "columns": [
       "the release of one pull request that changes rules documents by an admin of its repository on GitHub, at one head",
-      "(ADR-4767, migration 20261231140500_rules_release), with the agent and the session that passed it on"
+      "(ADR-4767, migration 20261231140500_rules_release), with the agent and the session that passed it on; without an",
+      "account by an admin of the organization the repository belongs to (migration 20270102001500_rules_release_org_admin)"
     ],
     "unique": [
-      "one release per person and account for a head; its index is also the probe of the merge decision"
+      "one release per person and account for a head; its index is also the probe of the merge decision",
+      "one release per admin of the organization for a head, who names no account"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository, whose facts the hub keeps in the clear (ADR-1137)"
