@@ -793,7 +793,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: (`session_id`,`seq`) PK, `kind` CHECK in (`requested`,`answered`,`cut`,`closed`), `at` (hub time of the change), `requested_at`, `target` NULL, `cut`, `event_id` NULL (CHECK `cut` = (`event_id` NOT NULL)), `need_mib` ≥ 0, `outcome` CHECK in (`releasing`,`cutting`,`busy`) NULL, `closed_at` NULL; no foreign key, the writer may only add rows (hub migration `0103_task_move_marks`)
   - Notes: ADR-631, KONZEPT E-66: the release mark of a main session (`session.release_*`, below) after each change - a request, the device's answer, its cut with the turn's prompt, the clearing of the mark - kept for good, so the next request, which replaces the columns, loses nothing (`agent_hub.sessions.prompts.release_history`); exported with the org
 - Table: `task_mode`
-  - Columns: (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`,`hub`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL,
+  - Columns: (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`,`hub`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`,`hub_leads_off`) NULL, `driver_state` jsonb NULL,
     `settings_sealed` jsonb NULL; index (`chosen_by`) WHERE `state` = `on` (hub migration 0057, KOR-75);
     `wg_id` uuid NOT NULL, the workgroup of the task, set by the trigger `task_mode_wg` before every insert, and the index `task_mode_monitor` (`wg_id`, `changed_at` DESC, `task_id` DESC) WHERE `mode` = `monitor` and `state` = `on` (both hub migration `20261227070500_task_mode_wg`, ADR-1191)
   - Notes: working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org
@@ -1040,7 +1040,8 @@ The record of a task whose device joined the tunnel of a person's terminal follo
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as a connect does; only a connect through a hub process of an older release leaves such a time.
 The signal stores nothing itself: what follows it is the one derivation, so the heartbeat stores no state a connect of the same device would not store (ADR-4581 section 1).
 The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`).
-It derives every task that works, waits or is unknown or has a running operation or a session of the index `session_unsettled`, corrects each whose stored state disagrees in transactions of at most ten tasks, and logs each one it corrected, once.
+It derives every task that works, waits or is unknown or has a running operation or a session of the index `session_unsettled`, corrects each whose stored state disagrees, and logs each one it corrected, once.
+It corrects them in transactions of at most ten tasks that begin no further task once they would hold the audit lock longer than 50 ms, with a pause between two of them, and goes on in the same pass until none is left (ADR-4759 section 6).
 The passed end of a wait has no event, so that correction is not logged.
 Its log line names a correction as a lag it corrected, whose signal was still queued or lost by the event path, never as a proven loss; it does not find a resting task that is only being woken, whose record follows by the signal alone.
 So `idle` without a reason means that no session of the task works, that nothing of it waits, and that no device of it is silent.
@@ -3153,6 +3154,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_at` alone.
   - Since migration `20261224111500_pull_record_pull_light`, behind the same switch, all NULL without a default: `light_head` text (CHECK a full SHA) and `light_at` timestamptz, both or none (CHECK `pull_record_pull_light`), the start of the light checks a clean Review 1 record of the head asked for.
     `light_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): what the job `records.outside_light` made of it.
+    With the outcome `done`, `light_at` becomes the time the start was sent, by which a read before it is told from one after it.
     `read_due_at` timestamptz: the time the hub's last read named for the next one, a minute while the row is busy, else half an hour (`agent_hub.records.outside_read`, "The read budget").
     Partial index `pull_record_pull_light_due` (`light_at`, `id`) of the starts without an outcome.
     `pull_record_pull_due` is made anew as (`org_id`, `read_due_at` NULLS FIRST, `id`) of the rows open or unread, with `pull_record_pull_changed` (`org_id`, `read_at`, `id`) of the rows whose `updated_at` or `head_at` is after `read_at`, and `pull_record_pull_compare` (`ready_at`, `id`) of the Readies GitHub answered without their head once a later read named facts (`ready_outcome` `compare`).
@@ -4799,7 +4801,7 @@ wipe never changes the identity (legacy rule).
     While such a prompt is neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`pending`), at most `PENDING_S` (15 minutes) of the session's rest, added up over its turns, because the guest may have lost it.
     Its acceptance or refusal sends `NOTIFY runner_notices` in the transaction that stores it (`agent_runner.notices.session_state`), which wakes the fetch after the commit.
     A registration again with another list keeps only what both lists hold until the guest answers, or the whole new list when the refusal of the attempt bound before was read: with `2xx` it holds the new list, with a refusal other than `state_conflict` (as `id_conflict`) the list kept before (`_keeping`).
-    Without such an answer the shorter list stays, and a job only one of them names is not held back.
+    Without such an answer the shorter list stays until the acceptance names the registration the guest took (`notice_attempts`), and a job only one of them names is not held back.
     An answer that could not be stored stays in the runner's memory (`Memory.unstored`) and is stored before anything else is handed (`_store_answers`).
     A new prompt of the coordinator is stored with an empty list, which says that nothing of it was sent yet (`acting.continuation`, `holds_jobs`).
     NULL there is the prompt of an older runner, which may have registered it: only the job that names it counts as its content until the guest answers `2xx`.
@@ -4827,6 +4829,14 @@ wipe never changes the identity (legacy rule).
     Once the guest accepted the prompt, every fetch reports it until the hub took it or answered `404`, listed or not, also after a restart of the daemon (`unreported`, `cleared`).
     A prompt the guest refused or never took reports nothing, and one an older runner handed has no value.
   - Statements: `_SEND` and `_CLEAR` update one row by the primary key `prompt_id`; `_UNREPORTED` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index in its order.
+- Column: `platform_prompt.notice_attempts` jsonb NULL (#5547, runner migration `20270102012500_platform_prompt_attempts`)
+  - Notes: what each registration of the prompt named, until the guest accepted one: a list of `{first, last, covers}` in the order they were sent, where the registrations from the attempt `first` to the attempt `last` named `covers` (`agent_runner.credentials.acting.sent_with`).
+    It is written with `notice_covers` right before a registration goes to the guest, for the kinds that keep `notice_covers`, and holds IDs only, at most 20 entries (`SENT_ITEMS`), the newest ones.
+    The guest's `prompt_accepted` names the attempt it took: `notice_covers` becomes exactly what that one named, and the column NULL again (`acting.prompt_accepted`).
+    So a refused row that only the retry named is reported although the retry's answer was lost, also after a restart of the daemon.
+    A later answer of the guest to a registration still under way no longer changes `notice_covers` then (`notices.delivery._BACK`).
+    Without an attempt in the record (an older guest), or without an entry for it, `notice_covers` stays what every registration named.
+  - Statements: `_KEPT` reads and `_SEND` writes it with the one row they read and write anyway; `acting._MATCHED` updates one row by the primary key `prompt_id`, once per accepted prompt with an entry.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

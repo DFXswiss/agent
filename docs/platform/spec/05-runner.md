@@ -5699,6 +5699,10 @@ That report covers only the item that names the prompt, since another one may ha
 others again.
 For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`), for a notice of an
 open pull request the order and the marks of the refused rows kept the same way.
+Registrations of one prompt may name different jobs or rows, and the answer to each may be lost: the runner keeps what
+each one named with its attempt (`notice_attempts`), and the acceptance names the one the guest took, so exactly that
+one's are reported, also after a restart of the daemon.
+With a guest that names no attempt only what all of them named is reported.
 A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal

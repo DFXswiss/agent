@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -23,6 +24,7 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGEN
 from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
+from agent_hub.operations import copies
 from agent_hub.scheduler import jobs as scheduler_jobs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import child_retry, first_start, jobs, start_figures
@@ -32,7 +34,7 @@ from agent_hub.stream import publish
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTION_KINDS
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.held_lock import passes_until, queued
-from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.lock_waits import LIMIT, STEP, until_waiting, waiting
 from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _log, _session
@@ -288,39 +290,70 @@ def test_two_that_start_the_same_child_at_once_start_it_once(
     _started_once(keys, published, child)
 
 
-def test_a_registration_its_repetition_and_the_net_start_the_child_once(
+@pytest.mark.parametrize("joins", [True, False], ids=["same process", "another process"])
+def test_a_registration_its_repetition_and_the_net_start_the_child_once(  # noqa: PLR0917 - the fixtures
     keys: Keys,
     parent: tuple[str, Any],
     published: publish.MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
     migrated_db: HubDatabase,
+    joins: bool,
 ) -> None:
     """The runner sends the same registration twice at the same moment and the net runs beside both, all of them held
     up at a lock: one child, one decision, one order and one hint. The holder has a connection of its own, since the
-    three and the look at them take every connection of the test's pool."""
+    waiting ones and the look at them take every connection of the test's pool.
+
+    A repetition takes one of two ways (`agent_hub.operations.copies`). In the process of the registration that still
+    runs it joins that one: it waits without a connection, so one registration and the net wait for the lock, and both
+    requests get the one answer. In another process of the hub it is a registration of its own, which the test gets by
+    leaving the join out: three wait for the lock, and the database answers the later one as a repetition. A repetition
+    that comes after the end is answered by the database in either case."""
     session, ops = parent
     settings.bind(keys.hub.config)
     monkeypatch.setattr(first_start, "GRACE_SECONDS", 0.0)
     monkeypatch.setattr(first_start, "WAITS_MS", (10_000,))
     left = _lost(keys, parent, monkeypatch, queued=True)
     body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+    asked: list[None] = []
+    join = copies.joined
+
+    async def counted(device: UUID, request: Any, registered: Any) -> Any:
+        asked.append(None)
+        return await (join(device, request, registered) if joins else registered())
+
+    monkeypatch.setattr(copies, "joined", counted)
     answers: list[dict[str, Any]] = []
     passes: list[int] = []
     threads = [
         *(threading.Thread(target=lambda: answers.append(dict(ops.register(body).json()))) for _ in range(2)),
         threading.Thread(target=lambda: passes.append(first_start.run(keys.hub))),
     ]
-    with migrated_db.admin() as holder, holder.transaction():
-        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    try:
+        with migrated_db.admin() as holder, holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            for thread in threads:
+                thread.start()
+            if joins:
+                until_waiting(keys.hub.pool, 2, what="the registration and the net")
+                until = time.monotonic() + LIMIT
+                while len(asked) < 2:
+                    assert time.monotonic() < until, "the repetition never reached the hub"
+                    time.sleep(STEP)
+                assert waiting(keys.hub.pool) == 2
+            else:
+                until_waiting(keys.hub.pool, 3, what="both registrations and the net")
+    finally:  # no request of a failed test is left to the end of the hub
         for thread in threads:
-            thread.start()
-        until_waiting(keys.hub.pool, 3, what="both registrations and the net")
-    for thread in threads:
-        thread.join(30)
+            thread.join(30)
     [child] = {str(answer["child_session_id"]) for answer in answers}
-    assert sorted(answer.get("replayed", False) for answer in answers) == [False, True]
+    assert sorted(answer.get("replayed", False) for answer in answers) == [False, not joins]
     assert answers[0]["child_access"] == answers[1]["child_access"] is not None
     assert passes == [1]
+    late = ops.register(body).json()
+    assert (late["replayed"], late["child_session_id"]) == (True, child)
+    assert late["child_access"] == answers[0]["child_access"]
+    assert len(asked) == 3
+    assert not copies._RUNNING
     assert first_start.run(keys.hub) == 0
     for started in (left, child):
         _started_once(keys, published, started)

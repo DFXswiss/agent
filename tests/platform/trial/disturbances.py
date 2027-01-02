@@ -521,14 +521,14 @@ NO_PROGRESS = frozenset(
     {
         *(machine.CHECKS_PENDING, machine.LIGHT_MISSING, machine.RERUN_PENDING, machine.BASE_RED, machine.SILENT),
         *(machine.AUTO_FIX, machine.CONFLICT_LIST, machine.TURN_OPEN, machine.MERGE_UNKNOWN),
-        *(machine.NO_CHANGE_YET, machine.FORK_HEAD),
+        *(machine.NO_CHANGE_YET, machine.FORK_HEAD, machine.CARRY_PENDING, machine.REVIEW2_UNREAD),
         *WORKED,
         *READ_REASONS,
     }
 )
 """The reasons of the hub that do not show that it knows the end of a check: it waits for one still, it could not read,
 it names work somebody does, which may have begun before that end, or the machine names it whatever the checks are, as
-the waits for a conflict, for an open turn and for GitHub's merge state."""
+the waits for a conflict, for an open turn, for GitHub's merge state and for what the hub is to know of a review."""
 NEXT_JOBS = (machine.REVIEW_2, machine.CLOSING, machine.ASK, machine.FIX_CHECKS)
 """The jobs the hub orders once it knows how the light checks of a head ended."""
 

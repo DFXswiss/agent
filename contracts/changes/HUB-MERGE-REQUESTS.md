@@ -40,8 +40,14 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
-  It begins at most 0.25 s after that; while a pass still runs, that pass looks for facts that reached 600 s before its next decision, and for those that reach it during its last decision the next pass begins right after it, at the earliest 0.25 s after the last look.
-  After a lost wake or a restart of the hub it begins within 60 s.
+  The hub knows when the facts of each view reach 600 s: it reads these times before the first step of its process, and every later view adds its own when it is stored.
+  After each single step, a look, a decision or a statement, it compares them with the clock, and when a view reached its time meanwhile, the look that marks it begins before the next step, or together with that step when a look ran right before it.
+  So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
+  The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
+  What an event names waits for one such look at most, however many views reach their time.
+  After a change, a failed build or an unreadable repository the look begins at most 0.25 s later, or, while a pass runs, before its next decision.
+  A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times likewise.
+  After a lost wake it begins within 60 s, and after a restart of the hub with the first pass of its process.
   Until then the answer may still call these facts current, while the merge itself refuses them at once.
   A reconciliation that finds a repository readable again or a moved base begins it right after the commit of its first page, whatever its other pages take and also when they fail.
   The flag turns off with the next decision on newer facts, or on the same ones once their repository can be read again and the decision itself would take them: not while GitHub still computes the merge state.

@@ -124,7 +124,7 @@ from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.sync import TICK, branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
-from agent_hub.records import contained, outside_checks
+from agent_hub.records import contained, outside_checks, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
@@ -1414,8 +1414,9 @@ def enqueue(
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
     read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`). A pull request the delivery closed
     lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`), and one it
-    opened or ended lets the stored states of the links follow at once (`Reads.moved`, `contexts.linkstates.wake`). By
-    which level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
+    opened or ended, or a title tied to a task, lets the stored states of the links follow at once (`Reads.moved`,
+    `contexts.linkstates.wake_moved`), and the holds outside the core repositories (`outside_hold.wake`). By which
+    level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
     repository the delivery is a sign against (`agent_hub.automerge.asked`). A pull request outside the core
     repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`)."""
     target = QUEUE if queue is None else queue
@@ -1455,5 +1456,6 @@ def enqueue(
     if isinstance(reads, Reads) and reads.moved:
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
-        linkstates.wake()
+        linkstates.wake_moved()
+        outside_hold.wake()  # a title may tie a link set `off` to its pull request: it holds no other one any more
     return taken
