@@ -140,12 +140,18 @@ def _seed(
 
 
 def _measure(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]]
+    ops: Ops,
+    monkeypatch: pytest.MonkeyPatch,
+    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]],
+    trace: Callable[[], str] | None = None,
 ) -> None:
-    """Every route's `CALLS` calls below the bound, each after its reset (module docstring)."""
+    """Every route's `CALLS` calls below the bound, each after its reset (module docstring). `trace` says what the hub
+    did since it was asked last: asked before and after each measured call, outside the timer, its answer is printed for
+    the slowest call of each route and named with every call over the bound."""
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     measured: dict[str, list[float]] = {}
+    told: dict[str, list[str]] = {name: [] for name in routes}
     for name, (call, reset) in routes.items():
         for _ in range(WARM):
             reset()
@@ -154,14 +160,26 @@ def _measure(
         found = []
         for _ in range(CALLS):
             reset()
+            if trace is not None:
+                trace()
             before = len(timer.seen)
             call()
             assert len(timer.seen) == before + 1, name
             found.append(timer.seen[-1])
+            told[name].append(trace() if trace is not None else "")
         measured[name] = found
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {name: [round(v * 1000, 1) for v in durations if v >= BOUND_SECONDS] for name, durations in measured.items()}
+        if trace is not None:
+            print("  slowest call:", told[name][durations.index(max(durations))])
+    over = {
+        name: [
+            f"{spent * 1000:.1f} {said}".strip()
+            for spent, said in zip(durations, told[name], strict=True)
+            if spent >= BOUND_SECONDS
+        ]
+        for name, durations in measured.items()
+    }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
 
 

@@ -314,10 +314,13 @@ The pass of every minute was the way by which a change reached the guard and the
   Nor does it wait for an outdated next step, since the switch-off itself changes that step; its notice then names none.
   When another task becomes responsible before a device took that order, section 10 retires it; it told nobody then, so the next task the hub stopped leading it for is told at once.
   One that no device took yet and that names a Review 2 model the head no longer needs is retired too (`openpulls.store._retire_words`), and the same decision orders it anew with the right model or without one.
+  So is one that can no longer be handed, because the head moved or its session ended before a device took it (amendment of 2027-01-02, #5873): it told nobody, so the word stays owed.
 - The start of a new session, of a closed task or one whose session ended, only comes without the hour of section 6.
   A new session never believed that the hub leads, so section 10 holds for it as for every start: none while only a person has the next step, while something runs, while the stored step is outdated for a moment, or beyond the limit.
   The base merge of section 11 does not hold it back either.
   Once a session has the next step, the start follows without the hour.
+  A start that section 10 retired because its step is done or runs still ends the debt, so its session gets no notice beyond the next step (amendment of 2027-01-02, #5873).
+  One retired for the Review 2 model it named is replaced by the same decision, where the next step and the limit allow it; otherwise the usual rules decide.
 - **No silence while the hub leads**: an order that waits while the hub leads the pull request is not listed, so no device can take it.
   The silence of section 10 therefore begins at the earliest at the end of that lead: when the mode of the task, or of another task the hub drove the pull request for, went off, or that task was closed (`openpulls.store._lead_ended`).
   It is read by keys, and only where the order `unheard` would be recorded.

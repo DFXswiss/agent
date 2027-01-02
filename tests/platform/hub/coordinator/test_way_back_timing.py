@@ -1,5 +1,5 @@
 """U-HUB-coordinator (timing, ADR-1191 section 6, ADR-1417 addendum "The way back"): the statements and the two routes
-of the way back, each call within 100 ms on a real PostgreSQL, at a production-like volume. The rows are those of
+of the way back, each call within the maximum on a real PostgreSQL, at a production-like volume. The rows are those of
 `test_coordinator_timing._led_beside` - `ENROLLED` tasks of 100 workgroups that lead, each in the mode by the hub with a
 driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull request too - and beside them
 (`_beside`):
@@ -10,11 +10,15 @@ driver state of `KEPT` other pull requests, `JOBS` of them with the measured pul
   undelivered notice of its pull request, and a delivered notice of every other pull request;
 - `JOBS` pull requests the measured task pushed to, half of them driven by the hub for another task.
 
-`test_coordinator_timing.test_the_way_back_stays_below_100_ms` measures the same reads for a task with one pull request.
-Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
+`test_coordinator_timing.test_the_way_back_stays_below_the_maximum` measures the same reads for a task with one pull
+request. For the slowest call of each route the output says what the hub did in it (`_trace`): two calls of earlier runs
+took about 100 ms where the others took less than 10, and no figure told why. Marked `timing`: those tests run only in a
+measuring run (CONTRIBUTING, "Tests marked `timing`"); `_trace` has a test of every run."""
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -25,8 +29,9 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import jobs, machine, store, withdraw
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum, timing
 from agent_hub.modes import store as modes
 from agent_hub.notices import pull as pull_notice
 from agent_hub.openpulls import store as guard
@@ -35,7 +40,7 @@ from agent_hub.supervision import facts
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, _pull, _session
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, _on, _pull, _session
 from tests.platform.hub.coordinator.test_coordinator_timing import ENROLLED, JOBS, KEPT, _led_beside, _timed
 from tests.platform.hub.monitorops.test_notices_timing import _measure
 from tests.platform.hub.operations.support import Ops
@@ -248,6 +253,64 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
     )
 
 
+PAST = 1_000
+"""The ended operations and the older state changes of the session with the conflict job (`_past`)."""
+_PAST = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,"
+    " finished_at) SELECT gen_random_uuid(), s.org_id, s.wg_id, s.task_id, s.id, %(device)s, %(actor)s,"
+    " 'github.commit', 'succeeded', a.at, a.at FROM hub.session s, generate_series(1, %(past)s) n,"
+    " LATERAL (SELECT %(now)s::timestamptz - make_interval(days => 1, mins => n) AS at) a WHERE s.id = %(session)s",
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reason) SELECT %(session)s, 1000 + n,"
+    " CASE WHEN mod(n, 2) = 0 THEN 'idle' ELSE 'working' END, a.at, a.at, 'platform_prompt'"
+    " FROM generate_series(1, %(past)s) n,"
+    " LATERAL (SELECT %(now)s::timestamptz - make_interval(days => 1, mins => %(past)s - n) AS at) a",
+)
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_kept_conflict_job_stay_below_the_maximum(ops: Ops, migrated_db: HubDatabase) -> None:
+    """Whether a session may still work on the conflict job of a task that left the mode (`store.still_fixing`), and its
+    two statements alone: the states such tasks keep of the pull request (`store._LEFT_CONFLICTS`), beside `JOBS` tasks
+    in the mode that keep one too, and what the session does (`store._ON_CONFLICT`), with `PAST` ended operations and as
+    many state changes from before the job."""
+    task, repo_id, now = _beside(ops, migrated_db)
+    [(session,)] = ops.desk.rows("SELECT id FROM hub.session WHERE task_id = %s", task)
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s AND number = %s", repo_id, NUMBER)
+    named = {"device": ops.device.id, "actor": ops.scene.writer.id, "past": PAST, "now": now, "session": session}
+    with statement_budget.fixture_setup("volume"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")  # rows of the past: no trigger runs for them
+        for statement in _PAST:
+            admin.execute(statement, named)
+    order = machine.Order(
+        id=UUID(uuid7()),
+        kind=machine.CONFLICT,
+        head=HEAD,
+        at=store.in_ms(now),
+        delivered_at=store.in_ms(now),
+        session_id=UUID(str(session)),
+        leads=True,
+    )
+    job = machine.State(step=machine.CONFLICT, repo=REPO, number=NUMBER, head=HEAD, since=order.at, order=order)
+    _set_mode(ops, task, "off", modes.PERSON, {**_kept(now), **job.json(now)})
+    quiet(migrated_db, "hub.operation", "hub.session_transition", "hub.task_mode")
+
+    def on_conflict() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert store._on_conflict(connection, order, now)
+
+    def fixing() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert store.still_fixing(connection, pull_id, now)
+
+    _timed(
+        (
+            ("store._LEFT_CONFLICTS", _reader(ops, store._LEFT_CONFLICTS, (pull_id,), 1), _unchanged),
+            (f"store._ON_CONFLICT ({PAST} ended operations)", on_conflict, _unchanged),
+            ("store.still_fixing", fixing, _unchanged),
+        )
+    )
+
+
 @pytest.mark.timing
 def test_the_mode_routes_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     """`DELETE` and `PUT` of the mode `coordinator` by a person, for a task with `KEPT + 1` kept pull requests: the
@@ -284,4 +347,55 @@ def test_the_mode_routes_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase, m
         "PUT the mode (afresh)": (on, by_person),
         "PUT the mode (after the hub's end)": (on, by_hub),
     }
-    _measure(ops, monkeypatch, routes)
+    _measure(ops, monkeypatch, routes, _trace(monkeypatch))
+
+
+def _trace(monkeypatch: pytest.MonkeyPatch) -> Callable[[], str]:
+    """Says what the hub did since it was asked last, so that one slow call names where its time went: its statements
+    with the three slowest, how often a transaction was rolled back - a mode's row another transaction held, and each
+    time `modes.routes.HELD_RETRY_SECONDS` until the next try -, the garbage collections of the process and the pressure
+    of the machine. A slow `COMMIT` is the disk; what is in none of them is the hub's own work or a wait for a
+    connection."""
+    seen: list[tuple[float, str]] = []
+    asked = [time.perf_counter()]
+    kept = timing.TIMINGS.statement
+
+    def statement(owner: str, shape: Any, seconds: float, limit: float = maximum.DEFAULT_SECONDS) -> None:
+        seen.append((seconds, " ".join(shape.text.split())[:100]))
+        kept(owner, shape, seconds, limit)
+
+    monkeypatch.setattr(timing.TIMINGS, "statement", statement)
+
+    def said() -> str:
+        since, asked[0] = asked[0], time.perf_counter()
+        found = sorted(seen, reverse=True)
+        seen.clear()
+        paused = sum(end - max(begun, since) for begun, end in list(statement_budget.COLLECTIONS) if end > since)
+        slowest = "; ".join(f"{seconds * 1000:.1f} ms {text}" for seconds, text in found[:3])
+        return (
+            f"{len(found)} statements in {sum(seconds for seconds, _text in found) * 1000:.1f} ms ({slowest}),"
+            f" {sum(text == 'ROLLBACK' for _seconds, text in found)} rolled back,"
+            f" garbage collection {paused * 1000:.1f} ms, {statement_budget.pressure()}"
+        )
+
+    return said
+
+
+def test_the_trace_of_a_slow_mode_call_names_its_cause(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test run: another transaction holds the mode's row, so the switch-off tries again until it gives up. The
+    trace of that call names the tries, and the one of the next call nothing of them."""
+    task, _session_id = _on(ops)
+    path = f"/v1/tasks/{task}/modes/coordinator"
+    trace = _trace(monkeypatch)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        trace()
+        assert ops.scene.writer.browser.delete(path).status_code == 503
+        held = re.search(r"(\d+) rolled back", trace())
+    assert held is not None
+    assert int(held[1]) >= 2
+    trace()
+    assert ops.scene.writer.browser.delete(path).status_code == 200
+    freed = trace()
+    assert " 0 rolled back" in freed
+    assert not freed.startswith("0 statements")
