@@ -44,7 +44,8 @@ registration runs in one transaction:
      of parents; none = every type; for the main session of a task handled by `orchestrator` also the computed
      built-in `task_orchestrator`, ADR-1012 section 2); for `subagent.request` a `child_profile` resolves in the
      task's workgroup and is within the requesting session's effective profile without that computed profile (the
-     ceiling of the children an orchestrator session starts), and is never the built-in `orchestrator` or
+     ceiling of the children an orchestrator session starts) - or is the built-in `review` and that profile may open or
+     change a pull request (`agent_hub.profiles.model.may_start`) -, and is never the built-in `orchestrator` or
      `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
@@ -1123,8 +1124,9 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     if request.child_profile in profile_model.ASSIGNED_ONLY_BY_THE_PLATFORM:
         return False  # only a hosted orchestrator's creation or a task's handling gives them
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
-    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2)
-    return child is not None and profile_model.within(
+    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2); who
+    # may open or change a pull request may also start its reviewer (ADR-094 §1, amendment of 2027-01-02)
+    return child is not None and profile_model.may_start(
         child, profiles.effective(connection, request.session_id, computed=False)
     )
 

@@ -15,15 +15,15 @@ in the platform browser - click, hover, type, select, press, evaluate, upload, d
 the hub decides it, and runner and guest only apply the profile they are sent (E-76).
 
 A profile is resolved into a `Profile` **when it is assigned** and stored as a snapshot (`as_json`): a later change of a
-definition never widens or narrows a running assignment. `within(child, parent)` is the one rule "a child never has
-more than its parent".
+definition never widens or narrows a running assignment. `within(child, parent)` is the rule "a child never has more
+than its parent"; its one exception is the verdict of a reviewer (`orders_reviews`, `may_start`, `narrowed`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -316,8 +316,10 @@ never one of its children."""
 
 
 def applied(profile: Profile) -> Applied:
-    """What a device applies to a session of `profile` beyond its types (`APPLIED`; nothing for any other profile)."""
-    return APPLIED.get(profile.name, Applied())
+    """What a device applies to a session of `profile` beyond its types (`APPLIED`; for a profile that orders reviews
+    `children_at_hub` alone: its runner would compare a reviewer with `within` and refuse it; nothing for any other)."""
+    found = APPLIED.get(profile.name, Applied())
+    return replace(found, children_at_hub=True) if orders_reviews(profile) else found
 
 
 def analysis(reads: str) -> Profile:
@@ -343,6 +345,38 @@ def within(child: Profile, parent: Profile | None) -> bool:
     if parent is None:
         return True
     return child.operations <= parent.operations and REACHES.index(child.reads) <= REACHES.index(parent.reads)
+
+
+REVIEWER = "review"
+"""The built-in profile of a review subagent; the name is reserved, so no own profile carries it."""
+VERDICT = "review.verdict"
+STARTS_A_CHILD = "subagent.request"
+CHANGES_A_PULL = frozenset({"github.create_pull_request", "github.push", "github.rebase"})
+"""The types that open a pull request or change its head."""
+
+
+def orders_reviews(profile: Profile) -> bool:
+    """Whether a session with `profile` may start a reviewer although it may give no verdict itself (ADR-094 section 1,
+    amendment of 2027-01-02): it may open or change a pull request, whose two reviews its task has to order."""
+    return STARTS_A_CHILD in profile.operations and not CHANGES_A_PULL.isdisjoint(profile.operations)
+
+
+def may_start(child: Profile, parent: Profile | None) -> bool:
+    """Whether a session with `parent` may start a child with the profile `child`: one within its own, or a reviewer of
+    its pull requests, who gets no more than `narrowed` leaves."""
+    return within(child, parent) or (child.name == REVIEWER and parent is not None and orders_reviews(parent))
+
+
+def narrowed(own: Profile, above: Profile | None) -> Profile:
+    """What a session with the snapshot `own` has below `above`, the effective profile of its parent or its task: the
+    types both allow and the narrower reach, under its own name. A reviewer below a profile that orders reviews keeps
+    the verdict as well, and nothing else that profile lacks."""
+    if above is None:
+        return own
+    operations = own.operations & above.operations
+    if own.name == REVIEWER and orders_reviews(above):
+        operations |= own.operations & {VERDICT}
+    return Profile(own.name, operations, min(own.reads, above.reads, key=REACHES.index))
 
 
 def invalid_operations(operations: Iterable[str]) -> list[int]:
