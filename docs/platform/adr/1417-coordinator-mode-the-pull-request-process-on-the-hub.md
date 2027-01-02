@@ -672,7 +672,8 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
   It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
   The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
-  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once, although the mode of the task stays on.
+  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once.
+  The mode of the task ends later: one the hub switched on with `coordinator.withdraw`, one a person chose only when it is switched off.
   One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
@@ -857,11 +858,14 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   It ends with the session, with the end of the job's turn, with a new head, or at the latest with the machine's own bound for such a job.
   The driver state stays on the row (rule [E-66](../KONZEPT.md#e-66)).
 - **The audit tells it for each pull request.**
-  When the hub ends the mode itself (`chooser_left`, `hub_leads_off`), it writes one row `task.mode_driver {mode, step: observe, head, number?}` for each pull request it kept, without a job or a reason (`coordinator.store.hub_ended`).
+  When the mode ends, whoever ends it, the hub writes one row `task.mode_driver {mode, step: observe, head, number?}` for each pull request it kept, without a job or a reason (`coordinator.store.end_rows`).
+  These rows and the row `task.mode_off` are one append, so the audit lock is held for no second one.
   So the figures count a withdrawn job neither as lost nor, when it is given again, as doubled, and a standstill after the end counts as a wait.
   The row of the task's newest pull request names no number, as every other row of it: the parity comparison takes a number for a pull request besides the newest one (`prflow.parity_waits`).
   When the mode goes on, the reason of each wait that still stands is written again (`coordinator.store.went_on`), because a decision writes a reason only when it changes.
-  A person's or a session's switch-off writes no such row.
+  A pull request that ended or got a new head while the mode was off gets no such row; the next decision names what it waits for.
+  After a person's or a session's switch-off the machine starts over, so no reason is written again.
+  A kept state never undoes a switch: the audit's own check judges each of these rows first, and one it refuses is logged and left out alone (`coordinator.store._auditable`).
 - **The session learns it, and somebody is responsible at once.**
   The guard's order of a pull request the kept driver state names waits neither for its ten minutes nor for its hour, once per pull request and switch-off, and its notice begins with the sentence that the session leads the pull request itself again (`agent_hub.openpulls.store._left_by_hub`, `agent_hub.notices.pull.LEFT_BY_HUB`).
   The switch-off notes the task for the job `coordinator.step` ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 5), which orders the notice within a second (`agent_hub.openpulls.jobs.owed`).
@@ -978,6 +982,9 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   A job `write_back` no session got comes again as well: its write counts as not given back yet.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
+  A state parked for another task that drives the pull request now is not bound to the 15 minutes: it stays until that task has taken it over or nobody awaits it any more (`store._awaited`), and when it cannot be read, that task takes it over through `machine.rebuilt`.
+  Once given up there it stays given up, also when the pass that would take it over fails in another way.
+  When the other task leaves without it, the task that parked it goes on from it.
   Known limit: a session may get a job to fix the head or its conflict a second time.
 - **A malformed key.**
   A state kept in `others` under a key that names no pull request (`store.pull_of`) costs that entry alone.
