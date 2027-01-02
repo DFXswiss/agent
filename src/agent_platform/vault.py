@@ -820,8 +820,23 @@ def _collection_options(sub: Any) -> None:
     sub.add_argument("--org", help="the collection of this organization")
 
 
+def _register_show(tree: Tree, group: Any) -> None:
+    sub = tree.command(
+        group,
+        "show",
+        show,
+        "one value of an item of your own personal collection, in this answer or with --output in a file",
+        writes=True,
+        example="agent-platform vault show --id <item_id> --field password",
+        words="tresor wert anzeigen zeigen geheimnis passwort lesen vault show reveal value secret password read",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--field", required=True, help="the field of the item's kind, for example password or key")
+    sub.add_argument("--output", help="write the value into this file (created or replaced, mode 0600), not the answer")
+
+
 def register(tree: Tree) -> None:
-    group = tree.group("vault", "the agent vault: items sessions use without seeing them (a value only with show)")
+    group =tree.group("vault", "the agent vault: items sessions use without seeing them (a value only with show)")
     sub = tree.command(
         group,
         "list",
@@ -870,18 +885,7 @@ def register(tree: Tree) -> None:
         words="tresor widerrufen sperren geheimnis vault revoke disable secret",
     )
     sub.add_argument("--id", required=True)
-    sub = tree.command(
-        group,
-        "show",
-        show,
-        "one value of an item of your own personal collection, in this answer or with --output in a file",
-        writes=True,
-        example="agent-platform vault show --id <item_id> --field password",
-        words="tresor wert anzeigen zeigen geheimnis passwort lesen vault show reveal value secret password read",
-    )
-    sub.add_argument("--id", required=True)
-    sub.add_argument("--field", required=True, help="the field of the item's kind, for example password or key")
-    sub.add_argument("--output", help="write the value into this file (created or replaced, mode 0600), not the answer")
+    _register_show(tree, group)
     sub = tree.command(
         group,
         "policy",

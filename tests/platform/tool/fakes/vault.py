@@ -263,11 +263,16 @@ def install(hub: HubFake) -> None:
 
     path = r"/v1/vault/items/(?P<item_id>[0-9a-f-]+)"
     install_telegram(hub, found, path)
-    hub.add_route("PUT", path + "/vm", release_route(found))
-    hub.add_route("PUT", path + r"/vm/sessions/(?P<session_id>[0-9a-f-]+)", confirm_route(found))
+    install_released(hub, found, path)
     hub.add_route("GET", r"/v1/vault/items", listing)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)
     hub.add_route("PUT", path + "/policy", policy)
     hub.add_route("POST", path + "/revoke", revoke)
+
+
+def install_released(hub: HubFake, found: Vault, path: str) -> None:
+    """The release into the VMs of a task, its confirmations, and the report of a shown value (module docstring)."""
+    hub.add_route("PUT", path + "/vm", release_route(found))
+    hub.add_route("PUT", path + r"/vm/sessions/(?P<session_id>[0-9a-f-]+)", confirm_route(found))
     hub.add_route("POST", path + "/reveal", reveal_route(found))

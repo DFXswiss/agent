@@ -348,7 +348,6 @@ class Hub:
 
     def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:
         stored = self.org_record
-        version = 0 if stored is None else int(stored["header"]["version"])
         if (method, part) == ("GET", ""):
             if isinstance(self.kas_answer, Exception):
                 raise self.kas_answer
