@@ -462,10 +462,6 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: settings/telegram (ADR-1495: one test message `Testnachricht: Monitor-Meldungen kommen an.` that the hosted orchestrator passes on to the linked chats through the path of the monitors' dead-man alert, `POST /v1/me/telegram/test`, at most one open per owner; the section has no button for it yet, the user or the user's own agent sends it with the tool)
   - Command: `telegram test`
   - State: done
-- Action: telegram-messages
-  - Screen: screens/orchestrator (the chat of the hosted orchestrator's task, where a prompt that came from a linked Telegram account is marked as such, ADR-706 section 1; an agent with full access reads these messages alone, ADR-5431 section 8, and answers with a prompt to the orchestrator)
-  - Command: `telegram messages --limit --before`, `task prompt`
-  - State: done
 - Action: org-skills-show
   - Screen: settings/org-skills on the page screens/org-skills (`/o/:org/skills`, ADR-642: the organization's skill source and the workgroup overrides; the starts in the org audit, linked; ADR-433)
   - Command: `org skills show`
@@ -1714,7 +1710,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/me/agents`
   - Actions: agents-list
 - Route: `GET /v1/me/orchestrator`
-  - Actions: hosted-orchestrator-open, hosted-orchestrator-start, telegram-link, telegram-messages
+  - Actions: hosted-orchestrator-open, hosted-orchestrator-start, telegram-link
 - Route: `GET /v1/me/telegram`
   - Actions: telegram-status
 - Route: `POST /v1/me/agents`

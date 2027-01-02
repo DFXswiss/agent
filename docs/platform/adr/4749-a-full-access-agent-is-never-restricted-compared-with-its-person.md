@@ -259,7 +259,7 @@ The working rules on who merges into `main` without an order stay as they are (s
 - **D9, acting as support.**
   Place: the rows `support-area` and `support-read-write`.
   Blocks: the agent of a support person reaches no workgroup released to support.
-  Open work: the platform log names the agents of a support person and their removal, then the agent is admitted (ADR-5431 section 9).
+  Open work: a design is being decided (ADR-5431 section 8).
   Set by: [ADR-096](096-support-release.md) section 6, which left the case open.
 - **D10, the consents of a new provider account.**
   Place: `src/agent_runner/login/requests.py`, `_plan`, opened by [ADR-5431](5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md).
@@ -270,9 +270,9 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks today: nothing for an operator's agent with full access that the device's own verified log proves; before, the device request `process.profile` of every agent ended `forbidden`.
   Set by: [ADR-465](465-operator-profiles.md) decision 2.
 - **D12, the messages of the linked Telegram account.**
-  Place: `src/agent_runner/telegram/bridge.py:160`, and `src/agent_platform/telegrammessages.py`, opened by ADR-5431 section 8.
-  Blocks today: nothing for the reading; `telegram messages` gives an agent with full access what the linked account wrote, and it answers with a prompt to the orchestrator as its person does; before, the messages reached the hosted orchestrator and no locally connected agent.
-  Open work: a message the agent itself sends to the linked chats (ADR-5431 section 9).
+  Place: `src/agent_runner/telegram/bridge.py:160`.
+  Blocks: the messages reach the hosted orchestrator and no locally connected agent.
+  Open work: a pull request of its own, #5556 (ADR-5431 section 8).
   Set by: [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
 - **D13, a task or pull request another orchestrator of the person leads.**
   Place: `orchestration/gate.py`, `Recheck.passed`, opened by ADR-5431 section 6.

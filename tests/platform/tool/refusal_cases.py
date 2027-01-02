@@ -514,7 +514,6 @@ ELSEWHERE: dict[str, str] = {
     "install-connector": "writes the configuration of a chat program of this computer (test_mcp)",
     "window log": "follows a task until its window closes (test_window)",
     "window screen": "needs the pane of a running session on a device (test_windowscreen)",
-    "telegram messages": "needs the task of a hosted orchestrator with prompts of the channel (test_telegram_messages)",
     "task ci-rerun": "names a run of the platform's own checks (test_ci_start, test_task_ci)",
     "task move": "names a status of a workflow (test_workflows_realhub)",
     "task offer-answer": "needs an offer of a rule (test_automation)",

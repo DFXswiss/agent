@@ -1,6 +1,6 @@
 # ADR-5431: A device serves the consents and the process profile of an agent with full access
 
-Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, D8, D10, D11, D12 and D13, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)).
+Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, D8, D10, D11 and D13, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)).
 It amends [ADR-100](100-parallel-subscription-logins.md) section 5, [ADR-1892](1892-subscriptions-owned-by-an-organization.md), [ADR-465](465-operator-profiles.md) decision 2 and [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 1.
 
 - [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-91](../KONZEPT.md#e-91), [E-76](../KONZEPT.md#e-76)
@@ -98,25 +98,10 @@ This section amends [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-m
   The text to type is an argument or the standard input of the call and goes into `ssh` alone.
 - The person is told as of every device request of its agent (section 4), and while the connection of a writer lasts, a turn typed into the pane is audited with that person as its writer (ADR-544, `terminal.attached`).
 
-### 8. The messages of the linked Telegram account (D12)
+### 8. Open work
 
-- A text of a linked Telegram account is a `prompt` of the task of the person's hosted orchestrator, with the channel in its sealed body (ADR-706 sections 1 and 4).
-  The person reads it in the chat of that task and answers there; the orchestrator's answers go to the linked chats.
-- An agent with full access reads the same with `agent-platform telegram messages [--limit] [--before]`: the prompts of that task whose body names the channel, each verified and opened with the agent's own key, oldest first.
-  It answers as its person does on the platform, with a prompt to the orchestrator, which section 6 no longer holds back.
-- Who reads: the hub names the caller as an agent with full access (`GET /v1/me/orchestration`, `full_access`), or the command reads nothing.
-  An agent with the rights of a session is refused before the task is asked for, a revoked agent at the signature of its first request, and no request names a user, so the agent of another person reaches only what is its own person's.
-- No part of the hub or the device changes and no right is added: the agent's key opens only what its person's log gives it.
-  Nothing is stored, and the texts go to the answer of the command alone.
-- The read leaves the rows every read of an agent leaves; the prompt the agent answers with is audited with agent and person, and the person is told of it where another orchestrator leads the task (section 6).
-
-### 9. Open work
-
-- D9, acting as support: open.
-  A customer's verifiers know a support person by the keys the platform log certifies for the role (ADR-096), and that log names no agent.
-  The agent of a support person is admitted once the platform log names the agents of a support person and their removal, so that every verifier of a customer sees both; that is a change of the platform log and of its three verifiers and gets a decision and a pull request of its own.
-- D12, a message the agent itself sends to the linked chats, and the delivery of a new message to a local agent without a call: open.
-  Both need a request the device that runs the bot serves for the person's agent, in the form of sections 1 and 2.
+- D9, acting as support: open work; a design is being decided.
+- D12, the messages of the linked Telegram account: open work; a pull request of its own, #5556.
 
 ## Consequences
 
@@ -137,5 +122,4 @@ This section amends [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-m
 - `tests/platform/hub/orchestration/test_gate.py`: an agent with full access writes on what another orchestrator leads, from the signed request to the stored write, and its person is told; an agent with the rights of a session, another person's agent and a revoked agent do not pass.
 - `tests/platform/hub/agents/route_parity_cases.py`, case `led_task`: the person and the person's agents leave the same rows on a led task.
 - `tests/platform/tool/test_windowscreen.py`: the screen read and the keys typed on a pseudo terminal, from the command to a pane and back; a reader's keys not taken; no connection past a refusal of the hub or the device; the renderer of the screen.
-- `tests/platform/tool/test_telegram_messages.py`: an agent with full access reads what the linked account wrote, from the command to the opened prompts; an agent without full access, a revoked agent and a person without an orchestrator read nothing.
 - `tests/platform/tool/test_missionclaim.py` and `tests/platform/tool/test_pr_merge.py`: the tool holds back no agent the hub names as one with full access.

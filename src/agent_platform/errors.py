@@ -658,15 +658,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "session_not_in_task"): (
         "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
     ),
-    ("hub_refused", "full_access_needed"): (
-        "`telegram messages` is for an agent with full access, and the hub does not name this agent as one "
-        "(`agent-platform api GET /v1/me/orchestration` answers `full_access`), so nothing was read. "
-        "The hosted orchestrator gets the Telegram texts as its prompts already."
-    ),
-    ("not_found", "no_orchestrator_task"): (
-        "This account has no hosted orchestrator, so no Telegram text reached the platform: "
-        "`agent-platform api GET /v1/me/orchestrator` shows its status, `agent-platform telegram status` the bot."
-    ),
     ("invalid_argument", "type_too_long"): (
         "`window screen --type` takes at most 4096 characters in one call: type the text in parts, or send it as a "
         "prompt with `agent-platform task prompt`."

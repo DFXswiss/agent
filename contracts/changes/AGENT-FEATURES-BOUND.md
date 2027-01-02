@@ -24,7 +24,7 @@ No new route, no new field, no new audit action, no new error code, and no featu
 - A hub of 72 keeps all 72 tokens of today, so hub and runners can be updated in any order.
 - The stored fleet answer keeps its form as before.
 
-## 88 since `log.agent_access`, `log.agent_chain` and `notice.checks_unread` (2027-01-02)
+## 88 since `log.agent_access`, `notice.checks_unread` and `browser.operate` (2027-01-02)
 
 - A fully configured device announces 80 tokens with these three, so the bound of 80 has no room for a further one.
   The hub keeps up to 88 (`MAX_FEATURES`), and `devices[].features`, `extra` (88) and `missing` (176) follow; the fixtures at and over the bound too.
