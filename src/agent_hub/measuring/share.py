@@ -13,7 +13,8 @@ sessions, work VMs, image builds, and what runs already stays.
   device alone the turn of `place` stays the only rule;
 - the devices that host a VM of the organization are the first of them, so the next VM follows without a new wait. There
   only the free share stays free, because the VM leaves its own room;
-- the others are those nearest to having the room, as many as the share lacks;
+- the others are those nearest to having the room, as many as the share lacks: first those whose disk holds the next VM
+  now, then those with the least memory to come free;
 - on a kept device a check or a test VM still starts while it leaves that memory free;
 - one that has waited for `WAITED` starts wherever it fits: the hold delays it once by that time at most.
 
@@ -34,6 +35,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.capacity import disk
 from agent_hub.measuring import settings
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Capacity
@@ -71,6 +73,11 @@ class _Device:
         if vm_size.CLASSES[self.vm_class].size(cores) is None or vm_size.takes_budget(cores, self.vm_class):
             return None
         return vm_size.memory_mib(cores, self.vm_class, self.capacity.vm_memory_budget_mib)
+
+    def disk_short(self, cores: int) -> bool:
+        """Whether its disk, as last reported, does not hold a VM of `cores` now."""
+        need = disk.clone_mib(self.capacity, disk.need_mib(cores, self.vm_class))
+        return disk.judge(self.capacity, need) != disk.FITS
 
     def share(self, percent: int) -> int:
         """The free share in MiB, rounded up as `place` judges it."""
@@ -118,8 +125,9 @@ def _chosen(
             continue
         least, budget = device.share(percent) + memory, device.capacity.vm_memory_budget_mib
         if least <= budget:  # else it never has the room, however empty it is
-            nearest.append((device.capacity.vm_memory_used_mib + least - budget, device.id, least))
-    for _lacks, ident, least in sorted(nearest)[: max(min(missing, most - len(found)), 0)]:
+            lacks = device.capacity.vm_memory_used_mib + least - budget
+            nearest.append((device.disk_short(need), lacks, device.id, least))
+    for _short, _lacks, ident, least in sorted(nearest)[: max(min(missing, most - len(found)), 0)]:
         found[ident] = least
     return found
 

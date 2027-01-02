@@ -2670,7 +2670,7 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    So that it finds room, the hub keeps some for it while a VM of a night or a renewal waits (`agent_hub.measuring.share`): a new CI check and the VM of a new `test.run` have to leave memory free on the kept devices.
    On one that hosts a VM of the organization this is the free share, on the others the free share and the memory of the next VM.
-   Kept are at most `Bounds.guaranteed` devices and at most half of the online ones that announce `ci.measuring`, rounded down: those that host one first, then those nearest to having the room, as many as the share lacks.
+   Kept are at most `Bounds.guaranteed` devices and at most half of the online ones that announce `ci.measuring`, rounded down: those that host one first, then those nearest to having the room, as many as the share lacks (the ones whose disk holds the next VM now before the others).
    A check or a `test.run` that has waited for 10 minutes (`share.WAITED`) starts wherever it fits.
    The starts of kind `ci`, by which the placed checks and the measuring VMs themselves ask for their VM, ordinary work VMs, sessions and image builds are never held back.
    The job takes the placement lock alone, never the global audit lock, and tries a VM again for half a second while another transaction holds it, a whole pass for 2.5 seconds.

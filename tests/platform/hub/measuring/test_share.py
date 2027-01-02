@@ -121,6 +121,16 @@ def test_the_devices_nearest_to_having_the_room_are_kept(scene: Moves) -> None:
     assert kept(scene).keys() == {devices[3].id}
 
 
+def test_a_device_whose_disk_holds_the_next_vm_comes_first(scene: Moves) -> None:
+    """Although it has less memory free; a device with a full disk is kept only where no other one is left."""
+    scene.desk.online(scene.short, {**works.FULL, "vm_memory_used_mib": 0})
+    scene.desk.online(scene.room, TAKEN)
+    waiting(scene)
+    assert kept(scene).keys() == {scene.room.id}
+    scene.desk.online(scene.room, {**works.FULL, "vm_memory_used_mib": 32768})
+    assert kept(scene).keys() == {scene.short.id}
+
+
 @pytest.mark.parametrize(
     ("sizes", "least"),
     [
