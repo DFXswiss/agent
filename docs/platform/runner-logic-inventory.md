@@ -4452,7 +4452,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check, admit
   - Where: `src/agent_runner/profiling/requests.py` `is_operator` (70), `_capture` (136)
-  - Decides: Whether a `process.profile` request is served: only the user's own request (no agent) of a user with the platform role `operator` in the verified platform log, and only one capture per target at a time.
+  - Decides: Whether a `process.profile` request is served: only the request of a user with the platform role `operator` in the verified platform log, signed by the user or by the user's agent that the verified log proves to have full access (ADR-5431, ADR-4880 section 7: a verifier that reads the log itself), and only one capture per target at a time.
   - Package: -
 - ID: MI-19
   - Risk: low
@@ -4633,8 +4633,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: policy-check, threshold
-  - Where: `src/agent_runner/reconcile/logs.py` `sync_logs`, `refresh_org`, `_divergence`; `src/agent_runner/reconcile/wraps.py` `check`, `sync_wraps`; `src/agent_runner/requests/service.py` `RequestService.verify`, `judge` (383-548)
-  - Decides: that an org stops acting on a log rollback or fork, that a wrap or request is refused unless the verified log entitles its author and this device, and that a request older than its life (15 minutes; 12 hours for a terminal) or more than 120 s in the future is refused.
+  - Where: `src/agent_runner/reconcile/logs.py` `sync_logs`, `refresh_org`, `_divergence`; `src/agent_runner/reconcile/wraps.py` `check`, `sync_wraps`; `src/agent_runner/requests/service.py` `RequestService.verify`, `judge` (383-548), `full_agent_of`, `own_org`
+  - Decides: that an org stops acting on a log rollback or fork, that a wrap or request is refused unless the verified log entitles its author and this device, that a request older than its life (15 minutes; 12 hours for a terminal) or more than 120 s in the future is refused, and that an agent has full access only by the verified log (ADR-5431).
   - Package: -
 - ID: SE-63
   - Risk: low

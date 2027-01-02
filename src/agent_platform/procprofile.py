@@ -2,7 +2,8 @@
 section 5.6, ADR-465; twin of nothing in the web - the command line is the only way to ask for one).
 
 The device request `process.profile` goes to the device (`devicereq.submit`); only a user with the platform role
-`operator`, signing the request itself, is served (the device answers anyone else `failed` `forbidden`). Targets:
+`operator` is served, signing the request itself or through its agent with full access (ADR-5431; the device answers
+anyone else `failed` `forbidden`). Targets:
 `--target control|server --vm <VM ID or Lima name>` (the guest's control or API process of a running VM of the device)
 or `--target runner` (the device's runner and its children). `--mode record` (default) samples `--seconds` (1-300,
 default 30) at `--rate` (1-1000, default 100) with the flags `--threads`, `--gil`, `--idle`, `--native`,

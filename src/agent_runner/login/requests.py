@@ -106,6 +106,7 @@ from agent_runner.login.automation import (
     AutomationFailed,
     DeviceCode,
     Plan,
+    Withheld,
     mailbox_fields,
 )
 from agent_runner.login.full_login import FullLogin
@@ -123,7 +124,7 @@ from agent_runner.login.sandbox import (
 from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
 from agent_runner.quota import program_account
-from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
+from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp, RequestClosed
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vnc.screens import Offer, screens_for
@@ -518,6 +519,8 @@ async def _automate(
             budget=flow.remaining() - opts.code_margin,
             clock=time.time,
         )
+    except Withheld as withheld:  # the right of an agent's consents ended: the login ends, no person is asked instead
+        raise Failed(withheld.code) from None
     finally:
         try:
             await sandbox.close()
@@ -600,10 +603,43 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     account = wanted.get("account")
     if isinstance(account, dict) and account.get("consents") and not flow.request.person:
         # consents are the account holder's, declared by the user - or an admin of the organization that owns the
-        # subscription (ADR-1892) -, never by an agent (ADR-100 section 5)
+        # subscription (ADR-1892) -, or by that person's agent with full access on the person's order (ADR-4749 D10,
+        # ADR-5431: proven by this device's own verified log); from every other agent they are dropped
+        if flow.full_agent():
+            await _still_served(flow)
+            _line(flow, f"consents_by_agent agent={flow.request.user} person={flow.request.agent_of}")
+            return Plan(mailbox, email, account, partial(_consents_allowed, flow))
         _line(flow, "consents_ignored")
         account = {name: value for name, value in account.items() if name != "consents"}
     return Plan(mailbox, email, account if isinstance(account, dict) else None)
+
+
+async def _consents_allowed(flow: Flow) -> None:
+    """`Plan.allowed` of an agent's consents: directly before they are submitted the agent has full access by this
+    device's verified log as it stands now, and the hub still serves the request (`_still_served`); `Withheld` with the
+    code of the login otherwise, and nothing is submitted."""
+    try:
+        if not flow.full_agent():
+            _line(flow, "consents_refused reason=no_full_access")
+            raise Failed("forbidden")
+        await _still_served(flow)
+    except Failed as failed:
+        raise Withheld(failed.code) from None
+
+
+async def _still_served(flow: Flow) -> None:
+    """Ask the hub once more whether it still serves the request before the consents of an agent are used for a new
+    account, which lasts (`Flow.confirm`, ADR-4880 section 8): `Failed("forbidden")` when it does not, for example
+    because the agent was revoked since the device fetched the request. Without an answer of the hub nothing is done
+    either, but that is `Failed("upstream_unreachable")`, never a refusal for want of a right."""
+    try:
+        await flow.confirm()
+    except RequestClosed as closed:
+        if closed.unanswered:
+            _line(flow, "consents_refused reason=hub_unanswered")
+            raise Failed("upstream_unreachable") from None
+        _line(flow, "consents_refused reason=closed")
+        raise Failed("forbidden") from None
 
 
 async def _address(

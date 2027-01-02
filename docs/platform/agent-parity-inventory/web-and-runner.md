@@ -327,19 +327,19 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 
 ### E12: only a person declares the consents of a new provider account
 
-- Verdict: `kept for the person today, to be opened`, group D (D10).
-- Blocks: the consents in an agent's request; they are dropped and only the runner's log says so (`consents_ignored`).
-- Decision: [ADR-100](../adr/100-parallel-subscription-logins.md) section 5 and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md).
-- Protects: the person from a declaration they did not make.
-- Without it: an agent could accept a provider's terms for the person.
+- Verdict: `equal` for an agent with full access since [ADR-5431](../adr/5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md) (group D, D10); `not full access` for every other agent.
+- Blocks: the consents in a request of an agent whose full access the device's own verified log does not prove; they are dropped and the runner's log says so (`consents_ignored`).
+- Decision: [ADR-100](../adr/100-parallel-subscription-logins.md) section 5 and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), as amended by ADR-5431.
+- Protects: the person from a declaration that neither they nor their agent with full access made.
+- Without it: a session could accept a provider's terms for the person.
 
 ### E13: only a person takes a profile of a platform process
 
-- Verdict: `kept for the person today, to be opened`, group D (D11).
-- Blocks: the request `process.profile` of an operator's agent; it ends `forbidden`.
-- Decision: [ADR-465](../adr/465-operator-profiles.md) decision 2.
+- Verdict: `equal` for an operator's agent with full access since [ADR-5431](../adr/5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md) (group D, D11); `not full access` for every other agent.
+- Blocks: the request `process.profile` of an agent whose full access the device's own verified log does not prove; it ends `forbidden`.
+- Decision: [ADR-465](../adr/465-operator-profiles.md) decision 2, as amended by ADR-5431.
 - Protects: the processes of the platform from a capture started by a session.
-- Without it: an operator's agent, the hosted orchestrator included, could sample these processes.
+- Without it: a session of an operator could sample these processes.
 
 ### E14: the hosted orchestrator's own session writes no files
 

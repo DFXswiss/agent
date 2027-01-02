@@ -22,6 +22,7 @@ They share one claim on the passes, leads per task and per pull request, and one
 ## Refusals
 - `409 conflict` with `detail.reason` `claim_held`, `claim_not_held`, `led_by_other`, `lead_not_held` or `lead_name_missing`; `claim_held` and `led_by_other` name `holder` and `until`.
 - Every write of an orchestrator on a task or a pull request the hub sees in the clear is refused `led_by_other` while another orchestrator leads it (`agent_hub.orchestration.gate`, called by the request pipeline).
+  Since [ADR-5431](ADR-5431.md) only an orchestrator whose agent has no full access is refused so; the person of an agent with full access is told of its write instead.
 - The lead is judged before the write and once more in the write's own transaction under the audit lock, under which every lead changes hands, so a handover in between refuses the write (`agent_hub.audit.chain.rechecked`).
 - The claim refuses no write on a task or a pull request, also not of a pass that goes on after a pause; the session's own rules cover that case (ADR-2807 section 6).
 - The person in the web, a local agent without a name and an ordinary session are never refused for a lead.

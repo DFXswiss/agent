@@ -37,6 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import redrepair
+from agent_hub.agents.fullaccess import has_full
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
@@ -133,11 +134,14 @@ def _followed(user: UUID | None, state: str) -> None:
 
 def _led(connection: Any, row: Any, number: int | None, now: datetime) -> bool:
     """Whether another orchestrator of the user leads the pull request than the one that asked, as `gate.check` judges
-    the request; a request of no orchestrator is held by nobody."""
+    the request; a request of no orchestrator is held by nobody, and neither is one of an agent that has full access
+    by now (ADR-4749 D13, ADR-5431; the person was told when it asked)."""
     if row[22] is None or number is None:
         return False
     lead = gate.lead_of_pull(connection, row[12], Led.pull(row[2], number), now)
-    return lead is not None and lead.holder != Holder(row[21], row[22])
+    if lead is None or lead.holder == Holder(row[21], row[22]):
+        return False
+    return row[13] is None or not has_full(connection, row[13], row[12])
 
 
 def _changed(connection: Any, row: Any, aim: target.Target, run: store.Run | None, now: datetime) -> str | None:

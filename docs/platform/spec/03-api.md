@@ -361,7 +361,8 @@ The hub is operated as exactly one process
   - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}`, one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b) or one step confirmation (below)
 - Endpoint: `GET /v1/me/orchestration`
   - Right: user, never the agent of an ordinary session (`403 mode_needs_instruction`)
-  - Request → Response: optional `repo` and `number` → `{caller,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
+  - Request → Response: optional `repo` and `number` → `{caller,full_access,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
+    `full_access` says whether the caller is an agent with full access, which no lead holds back (ADR-5431).
 - Endpoint: `POST /v1/me/orchestration/claim`
   - Right: as above, a caller with a name (`Agent-Lead` of a local agent, or the hosted orchestrator)
   - Request → Response: `{action,seconds,to}` → `{claim}`; `409 conflict` `claim_held` or `claim_not_held`
@@ -962,6 +963,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `inputs_unknown` (a re-run keeps its run's inputs: a run somebody else dispatched of a workflow that takes inputs),
     `run_active` with `run_id` or `request` (what holds the slot) and `runs_unknown` (the hub's copy of the runs is not whole and current, a delivery of a run that may be the branch's could not be applied, or an unfinished run of it has a workflow file the hub does not know).
     Before all of them, as for every write on a pull request: `led_by_other` while another orchestrator of the user leads the pull request of the branch or of the run (ADR-2807, `agent_hub.orchestration.gate`).
+    That refusal meets only an orchestrator whose agent has the rights of a session: an agent with full access is held back by no lead, as its person is not (ADR-5431 section 6).
     The same user's same `idempotency_key` answers the first request again, with other fields `409 conflict` reason `idempotency_mismatch`.
     The job `workflowruns.send` (every 5 seconds) judges the request again, commits its claim and sends it once: `sent`,
     `refused` (also `expired` after one hour without a writer, `rights_lost`, `run_changed`, `no_open_pull` when the branch has another pull request by then, `led_by_other`, `repository_kept` when the hub coordinates by then a repository it did not at the request, or GitHub's answer `http_<status>`) or `unsettled` (GitHub may have taken it; never sent again).

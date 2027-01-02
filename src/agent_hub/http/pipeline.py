@@ -56,7 +56,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from agent_hub.agents.keys import touch
 from agent_hub.agents.scope import ACTIVE, agent_allowed, needs_confirmation, session_paired, steps_confirmable
 from agent_hub.agents.store import source_key
-from agent_hub.audit.chain import ACTING_AGENT, Check, rechecked
+from agent_hub.audit.chain import ACTING_AGENT, rechecked
 from agent_hub.audit.recorder import Recording, recording
 from agent_hub.auth.gate import PendingSignature, SignedHeaders, response_headers, signed_headers, verify_request
 from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_PREFIX, Principal
@@ -78,8 +78,10 @@ from agent_hub.http.routing import (
     off_parameters,
 )
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
-from agent_hub.orchestration.gate import GUARDED
+from agent_hub.notifications.rules import publish_rows_async
+from agent_hub.orchestration.gate import GUARDED, Recheck
 from agent_hub.orchestration.gate import check as check_lead
+from agent_hub.orchestration.gate import committed as lead_told
 from agent_hub.orchestration.holder import holder_of
 from agent_hub.stepconfirm.gate import BODY_KEY, USED_KEY, Outcome, Step, admit
 from agent_hub.stepconfirm.gate import raw_path as step_raw_path
@@ -400,15 +402,26 @@ class HubPipeline:
 
     async def _check_lead(
         self, context: HubContext, scope: Scope, match: RouteMatch, principal: Principal, body: bytes
-    ) -> Check | None:
-        """An orchestrator's write on what another orchestrator leads is refused (`agent_hub.orchestration.gate`); the
-        check the route's own transactions repeat."""
+    ) -> Recheck | None:
+        """An orchestrator's write on what another orchestrator leads is refused unless its agent has full access
+        (`agent_hub.orchestration.gate`); the check the route's own transactions repeat."""
         route = (str(scope.get("method")), str(route_path(match.route)))
         holder = holder_of(principal, scope["headers"]) if route in GUARDED else None
         if holder is None:
             return None
-        user = cast(UUID, principal.principal_id)
-        return await asyncio.to_thread(check_lead, context, user, holder, route, match.path_params, body)
+        user, agent = cast(UUID, principal.principal_id), acting_agent(principal)
+        return await asyncio.to_thread(check_lead, context, user, holder, route, match.path_params, body, agent)
+
+    @staticmethod
+    async def _tell_of_lead(context: HubContext, lead: Recheck | None) -> None:
+        """After the write: the notices its transactions committed for the person whose agent with full access wrote
+        on what another orchestrator leads (`gate.ACT`). Telling never changes the answer of the write."""
+        if lead is None or not lead.told:
+            return
+        try:
+            await publish_rows_async(context, await asyncio.to_thread(lead_told, context, lead.told))
+        except Exception:
+            LOG.error("lead: the notice of a write on a led target could not be published", exc_info=True)
 
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
@@ -441,8 +454,13 @@ class HubPipeline:
         acting = ACTING_AGENT.set(acting_agent(principal))
         try:
             if write:
-                with recording() as recorded, rechecked(lead):
-                    await self._run(context, scope, spec, prepend(request, receive), send, match=match, noted=recorded)
+                try:
+                    with recording() as recorded, rechecked(lead):
+                        await self._run(
+                            context, scope, spec, prepend(request, receive), send, match=match, noted=recorded
+                        )
+                finally:
+                    await self._tell_of_lead(context, lead)
             else:
                 await self._run(context, scope, spec, prepend(request, receive), send, match=match)
         finally:

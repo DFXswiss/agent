@@ -1,8 +1,13 @@
 """Device request `process.profile` (`<area>/requests.py:HANDLERS`; 05-runner.md section 5.6, ADR-465): a py-spy
 profile of a platform process for a platform operator.
 
-Who: only a request the user signed itself (not one of the user's agents: no session, also not a hosted orchestrator,
-can start a capture) of a user with the platform role `operator` in the verified platform log (`orgs.book`).
+Who: a request of a user with the platform role `operator` in the verified platform log (`orgs.book`), signed by the
+user itself or by the user's agent with full access (ADR-4749 D11, ADR-5431): the device's own verified log of the
+user's private organization names the agent as an active agent of that user with the kind of access `full`, and no
+verified log shows it revoked (`requests.service.full_agent_of`). An agent of a session, an agent whose log proves no
+kind and the agent of another person cannot start a capture. Right before the capture of an agent's request the device
+asks the hub once more whether it still serves the request (`Flow.confirm`), so an agent revoked since is not served;
+without an answer of the hub there is no capture either, answered `upstream_unreachable`.
 Anyone else gets `failed` `forbidden` (log line `runner.profile refused`).
 
 What (`contracts/requests/process.profile.request.json`): `target` `control` or `server` of the running VM `vm` of
@@ -41,6 +46,7 @@ from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.model.operator import OPERATOR_ROLE
 from agent_runner.orgs.book import book_for
 from agent_runner.profiling import host
+from agent_runner.requests.service import RequestClosed
 from agent_runner.vm import records
 from agent_runner.vm.tasks import manager_for
 
@@ -67,10 +73,21 @@ def _line(flow: Any, text: str) -> None:
     flow.context.log.flush()
 
 
+def own_request(flow: Any) -> bool:
+    """The user signed the request in person; otherwise one of the user's agents did. It is no check of a right: it
+    tells which proof the request needs (`is_operator`), and whether the journal names an agent beside the person."""
+    return bool(flow.requester == flow.user)
+
+
 def is_operator(flow: Any) -> bool:
-    """The request is the user's own (no agent) and the user holds the platform role `operator`."""
+    """The user the request acts for holds the platform role `operator`, and the request is the user's own or that of
+    the user's agent with full access (`Flow.full_agent`: proven by this device's verified log of the user's private
+    organization, ADR-5431). An agent of a session, an agent whose log proves no kind, a revoked agent and the agent
+    of another person are refused as before."""
     state = book_for(flow.context).platform_state
-    return flow.requester == flow.user and state is not None and state.has_role(flow.user, OPERATOR_ROLE)
+    if state is None or not state.has_role(flow.user, OPERATOR_ROLE):
+        return False
+    return own_request(flow) or bool(flow.full_agent())
 
 
 def parse(body: dict[str, Any]) -> tuple[str, str | None, profiler.Options]:
@@ -125,12 +142,29 @@ def chunks(data: bytes) -> list[str]:
 
 async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
     fields: dict[str, object] = {"user": flow.requester}
+    if not own_request(flow):
+        fields["person"] = flow.user  # an agent's request: the journal names the agent and the person it acts for
     try:
         await _capture(flow, runner, fields)
     except asyncio.CancelledError:
         # replaced by a newer request for the same process, past the request's 15 minutes, or the daemon stops
         _line(flow, f"capture {profiler.fields_text({**fields, 'result': 'cancelled'})}")
         raise
+
+
+async def _still_served(flow: Any) -> None:
+    """Right before the capture of an agent's request the device asks the hub once more whether it still serves the
+    request (`Flow.confirm`, ADR-4880 section 8): no capture for an agent revoked since the device fetched it
+    (`forbidden`), and none without an answer of the hub, which is `upstream_unreachable` and never a refusal for want
+    of a right. The person's own request needs no question."""
+    if own_request(flow):
+        return
+    try:
+        await flow.confirm()
+    except RequestClosed as closed:
+        if closed.unanswered:
+            raise Refusal("upstream_unreachable", "hub_unanswered") from None
+        raise Refusal("forbidden", "closed") from None
 
 
 async def _capture(flow: Any, runner: Capture, fields: dict[str, object]) -> None:
@@ -146,6 +180,7 @@ async def _capture(flow: Any, runner: Capture, fields: dict[str, object]) -> Non
             fields.update(seconds=options.seconds, rate=options.rate)
         fields["flags"] = ",".join(options.flags) or "-"
         key = "runner" if vm is None else f"{vm}/{target}"
+        await _still_served(flow)
         try:
             CAPTURES.acquire(key)
         except profiler.ProfileError:

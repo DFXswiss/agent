@@ -658,6 +658,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "session_not_in_task"): (
         "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
     ),
+    ("invalid_argument", "type_too_long"): (
+        "`window screen --type` takes at most 4096 characters in one call: type the text in parts, or send it as a "
+        "prompt with `agent-platform task prompt`."
+    ),
+    ("invalid_argument", "type_control_character"): (
+        "`window screen --type` takes text, line breaks and tabs only: press a key with `--key` (enter, escape, tab, "
+        "backspace, up, down, left, right, ctrl-c, ctrl-o)."
+    ),
     ("invalid_argument", "view_name_taken"): (
         "Another of your own views already has this name (any case): choose another name, or save into that view with "
         "`--view <name>`; the list of views shows their names."

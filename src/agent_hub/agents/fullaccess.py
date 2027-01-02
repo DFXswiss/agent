@@ -50,12 +50,13 @@ _KIND = (
 )
 """The kind of access of a row: `full` for a local agent and the hosted orchestrator (the profile snapshot of its task,
 as `agents.keys.resolve_agent` reads it), `session` for an agent of any other session."""
-_AGENT = (
+_AGENT_READ = (
     f"SELECT a.state, a.user_id, a.confirmed_at IS NOT NULL, {_KIND}, u.disabled_at IS NOT NULL, a.own_identity,"
     " a.gen, a.cert, a.kem_pub, a.sig_pub, i.sig_pub"
     " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id"
-    " LEFT JOIN hub.user_identity i ON i.user_id = a.user_id WHERE a.id = %s FOR SHARE OF a"
+    " LEFT JOIN hub.user_identity i ON i.user_id = a.user_id WHERE a.id = %s"
 )
+_AGENT = _AGENT_READ + " FOR SHARE OF a"
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,23 @@ def still_full(connection: Connection, agent_id: UUID, person: UUID) -> FullAgen
     """`require_active_full` without a request: the agent `agent_id` of `person` is still active and has full access.
     For an act the hub completes later on an approval the agent gave before (`agent_hub.agents.proof.act_on`)."""
     lock_audit(connection)
-    row = connection.execute(_AGENT, (ORCHESTRATOR, agent_id)).fetchone()
+    return _judged(connection.execute(_AGENT, (ORCHESTRATOR, agent_id)).fetchone(), agent_id, person)
+
+
+def has_full(connection: Connection, agent_id: UUID, person: UUID) -> bool:
+    """Whether the agent `agent_id` of `person` is active and has full access now, read without a lock: only for a
+    check that lifts a working rule between the person's own agents and opens no step of the person (the lead of an
+    orchestrator, `agent_hub.orchestration.gate`, ADR-5431). An act that needs the person calls
+    `require_active_full`."""
+    try:
+        _judged(connection.execute(_AGENT_READ, (ORCHESTRATOR, agent_id)).fetchone(), agent_id, person)
+    except HubError:
+        return False
+    return True
+
+
+def _judged(row: tuple[Any, ...] | None, agent_id: UUID, person: UUID) -> FullAgent:
+    """The decision of the module docstring over the row of the agent."""
     if row is None:
         raise HubError("forbidden")
     state, user, confirmed, kind, disabled, own_identity = row[:6]

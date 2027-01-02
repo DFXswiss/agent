@@ -106,6 +106,15 @@ class AutomationFailed(Exception):
         return self.reason if self.reason in REASONS else "browser_failed"
 
 
+class Withheld(Exception):
+    """The consents of a new account may no longer be submitted (`Plan.allowed`): the login ends with `code`, and
+    nothing falls back to the relay."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 @dataclass(frozen=True)
 class Plan:
     """What an automatic login signs in with: the mailbox, the address and the data of a new account."""
@@ -113,6 +122,9 @@ class Plan:
     mailbox: Mailbox
     email: str
     account: Mapping[str, Any] | None = None
+    allowed: Callable[[], Awaitable[None]] | None = None
+    """Asked directly before the consents of `account` are submitted, when they count only while a right holds (an
+    agent's, ADR-5431 section 2): it returns when the right holds now and raises `Withheld` otherwise."""
 
 
 @dataclass(frozen=True)
@@ -369,6 +381,9 @@ class Driver:
             for part, value in zip(parts, (day, month, year), strict=True):
                 if part in page.marks:
                     await self.sandbox.type(target(part), value)
+        if self.plan.allowed is not None:
+            # the right the consents count by holds at the moment they are given, not only when the plan was made
+            await self.plan.allowed()
         for box in boxes:
             await self.sandbox.click(target(box.mark))
         await self.sandbox.click(target("submit"))
@@ -479,7 +494,7 @@ async def _drive(
         return await driver.run()
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
-    except (AutomationFailed, RequestClosed):
+    except (AutomationFailed, RequestClosed, Withheld):
         raise
     except Exception as exc:
         raise AutomationFailed(type(exc).__name__) from None

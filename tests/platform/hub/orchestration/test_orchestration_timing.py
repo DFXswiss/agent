@@ -133,7 +133,11 @@ def test_the_orchestrators_calls_stay_below_the_maximum(
     def refused(answer: tuple[int, Any]) -> None:
         assert refusal(answer)[1] == "led_by_other", answer
 
-    wg = crew.checkpoints.scene.wg
+    def passed(answer: tuple[int, Any]) -> None:
+        assert answer[0] < 500, answer
+        assert refusal(answer)[1] != "led_by_other", answer
+
+    wg, limited = crew.checkpoints.scene.wg, crew.limited()
     events, query = scene.bodies["/v1/events"], f"?repo=dfxswiss/agent&number={NUMBER}"
     bench.routes = {
         f"GET {PATH}": lambda: ok(crew.main.send("GET", PATH)),
@@ -142,13 +146,17 @@ def test_the_orchestrators_calls_stay_below_the_maximum(
         f"POST {PATH}/leads": lambda: ok(crew.main.lead("set", target, until=crew.later(hours=2))),
         f"POST {PATH}/watched": lambda: ok(crew.main.watch("add", task)),
         "check: a prompt of a led task": lambda: refused(
-            crew.main.send("POST", f"/v1/tasks/{task}/prompts", {}, contract=False)
+            limited.send("POST", f"/v1/tasks/{task}/prompts", {}, contract=False)
         ),
         "check: a merge of a led task's pull request": lambda: refused(
-            crew.away.send("POST", f"/v1/workgroups/{wg}/merge-requests", target, contract=False)
+            limited.send("POST", f"/v1/workgroups/{wg}/merge-requests", target, contract=False)
         ),
         "check: the largest batch of events": lambda: refused(
-            crew.away.send("POST", "/v1/events", events, contract=False)
+            limited.send("POST", "/v1/events", events, contract=False)
+        ),
+        # an agent with full access passes the lead (ADR-5431): the check reads its row, and the route refuses the body
+        "check: a prompt of a led task by an agent with full access": lambda: passed(
+            crew.away.send("POST", f"/v1/tasks/{task}/prompts", {}, contract=False)
         ),
     }
     bench.resets = {name: lambda: crew.hub.clock.advance(1) for name in bench.routes}
