@@ -1265,7 +1265,8 @@ def test_a_job_for_a_light_check_offered_again_is_over_once_every_light_check_pa
     ended: dict[str, Any] = {end: True}
     lost = replace(red, **ended)
     offered = step(lost, delivered(first), 26 * MINUTE)
-    assert (order_of(offered).kind, order_of(offered).reoffered, order_of(offered).delivered_at) == ("fix_checks", 1, None)
+    again = order_of(offered)
+    assert (again.kind, again.reoffered, again.delivered_at) == ("fix_checks", 1, None)
     rows = order_of(step(replace(lost, ci=machine.ROWS_OPEN, rows_open=True), offered, 27 * MINUTE))
     assert (rows.kind, rows.reason, rows.reoffered) == ("fix_checks", machine.ROWS_OPEN, 0)
     assert order_of(step(replace(lost, ci="success"), offered, 27 * MINUTE)).kind == "review_2"

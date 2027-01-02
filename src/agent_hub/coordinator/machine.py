@@ -2067,7 +2067,9 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     return _head(facts, state, now, make_id)
 
 
-def _undelivered(facts: Facts, state: State, now: datetime, *, was_hidden: bool) -> State:
+def _undelivered(  # noqa: PLR0911 - one answer per reason, in the order of the list below
+    facts: Facts, state: State, now: datetime, *, was_hidden: bool
+) -> State:
     """The state with a job no session got yet, by the first reason of this list that holds:
 
     1. an outdated review job, or a question whose cause is over: the head is observed anew;
@@ -3999,11 +4001,12 @@ def _red(
         if rerun is not None:
             return rerun
     # the fix of a review's findings brings a new head, whatever the retry of this one says (`_rerun_held`): it waits
-    # for no delivered job `rerun`, lost or not; the hub's own re-run keeps its bounded wait (`State.rerun_since`)
+    # for no delivered job `rerun`, lost or not, nor for one these findings withdrew (`_undelivered`, reason 5); the
+    # hub's own re-run keeps its bounded wait (`State.rerun_since`)
     fixes = comment_id is not None or findings
     until = None if fixes else _rerun_left(facts, state, now)
     open_ = bool(set(facts.rerun) & set(_awaited(state))) and now - _rerun_began(facts, state) <= RERUN_WAIT
-    if fixes and state.order is not None and state.order.kind == RERUN:
+    if fixes and (state.rerun_since is None if state.order is None else state.order.kind == RERUN):
         open_ = False
     if open_ or until is not None:
         # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones,
