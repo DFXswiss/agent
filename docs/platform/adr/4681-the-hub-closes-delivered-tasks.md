@@ -274,10 +274,12 @@ The first of these that holds keeps the task open and is the reason of its recor
   A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
   One without `checks`, or with fewer than the hub asks for (`agent_hub.tasks.pending.CHECKS`), may call a workspace saved whose execute bits changed or whose commit no branch names, so its `git` is `files_unknown` too.
   The runner sends `checks` to a hub with `contexts.api` 5, and reports the rest again once the hub names it.
-- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal and did not look at commits.
+- The update of a runner checks each resting session that did not end and whose VM still exists once more, because the runner before may have forgotten a terminal and did not look at commits.
   It also marks the rest of each main session that the runner before ended in the middle of its turn.
   A session whose VM is stopped stays `files_unknown` until the VM runs again.
-  One that ended is not asked before that, neither after the update nor after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold as well.
+  One that ended after the update is not asked before that, also not after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold as well.
+  One that ended before the update is not asked at all unless its checkpoint was due already, also while its VM runs: it stays `files_unknown` until the VM is deleted.
+  It may have been the main orchestrator, which is never checkpointed, and once the runner deleted its orchestrator row nothing tells it apart.
   So each task that rests today is `files_unknown` until the runner of its device is updated.
   The updated runner then asks its resting sessions in its first rounds, at most 32 in each.
   A directory whose modes nobody recorded stays unknown until the next `github.checkout` or the deletion of its VM: the next switch of the VM to a new golden ends it for an ended session.

@@ -1029,9 +1029,9 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
     """`20270102005317_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
     of a commit it had made and never pushed, and answered `git` for it. A session whose VM is gone is never checked
     again, so its answer is corrected from the rows; one with a VM is checked again. A main session the runner ended in
-    the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace. One that ended and
-    whose VM does not run is not asked before the VM runs, unless its checkpoint was due already: a due request keeps
-    the VM from being replaced."""
+    the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace. One that ended is
+    not asked, now or later, unless its checkpoint was due already, also while its VM runs: it may have been the main
+    orchestrator, whose row is deleted. Red before for the running VM, also with a request `dropped` before."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -1041,6 +1041,7 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
     own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
     cut, working = uid(), uid()  # no end of their turn was recorded
     resting, running, waiting = uid(), uid(), uid()  # ended after their turn, the last one with a checkpoint due
+    former = uid()  # ended, and its request was dropped; the row that named it the orchestrator is deleted
     rests = {  # the commit, its branch, whether it was recorded as pushed, the VM: what must be known afterwards
         uid(): ((own, None, True, "deleted"), (False, "git_unsaved", False)),
         uid(): ((own, "feature", False, "deleted"), (False, "git_unsaved", False)),
@@ -1050,10 +1051,11 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
         cut: ((foreign, "main", True, "stopped"), (True, None, False)),
         working: ((foreign, "main", True, "stopped"), (True, "git", False)),
         resting: ((foreign, "main", True, "stopped"), (True, None, False)),
-        running: ((foreign, "main", True, "running"), (True, "git", True)),
+        running: ((foreign, "main", True, "running"), (True, None, False)),
+        former: ((foreign, "main", True, "running"), (True, None, False)),
         waiting: ((foreign, "main", True, "stopped"), (True, "git", True)),
     }
-    states = {cut: "failed", working: "working", resting: "stopped", running: "stopped", waiting: "stopped"}
+    states = {cut: "failed", working: "working", **dict.fromkeys((resting, running, waiting, former), "stopped")}
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
         vms = {"stopped": "vm-00000001", "deleted": "vm-00000002", "running": "vm-00000003"}
         for state, vm_id in vms.items():
@@ -1089,6 +1091,11 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
                 " VALUES (%s, 'repos/r', %s, 'o/r', %s, '', %s)",
                 (session, commit, branch, recorded),
             )
+        conn.execute(
+            "UPDATE runner.context_session SET checkpoint_state = 'dropped', workspace_state = NULL, last_at = now()"
+            " WHERE session_id = %s",
+            (former,),
+        )
     migrate(runner_dsn)
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
@@ -1096,15 +1103,15 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
             " FROM runner.context_session c JOIN runner.git_tree t ON t.session_id = c.session_id"
         ).fetchall()
         due = conn.execute("SELECT session_id::text FROM runner.context_session WHERE due_at IS NOT NULL").fetchall()
-        # what `mark_unanswered` asks once the VM runs
+        # what `mark_unanswered` would ask later
         unanswered = conn.execute(
             "SELECT session_id::text FROM runner.context_session"
-            " WHERE checkpoint_state = 'dropped' AND workspace_state IS NULL AND last_at IS NOT NULL"
+            " WHERE checkpoint_state = 'dropped' AND workspace_state IS NULL"
         ).fetchall()
     assert {row[0]: row[1:4] for row in rows} == {session: after for session, (_before, after) in rests.items()}
     assert {row[4] for row in rows} == {None}  # every one is reported again
     assert due == [(waiting,)]
-    assert {row[0] for row in unanswered} == {cut, resting}
+    assert unanswered == []
 
 
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:

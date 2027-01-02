@@ -19,21 +19,21 @@ UPDATE runner.context_session c SET workspace_state = 'git_unsaved'
       WHERE t.session_id = c.session_id ORDER BY t.dir, t.updated_at DESC, t.pushed) n WHERE NOT n.pushed);
 -- It marked no rest of a main session it ended itself in the middle of a turn, when no record of the guest followed:
 -- the session rests, and nothing is known of its workspace (`agent_runner.contexts.store.turn_cut`).
-UPDATE runner.context_session c SET turn_ended = true, workspace_state = NULL, checkpoint_state = 'dropped'
+UPDATE runner.context_session c SET turn_ended = true, workspace_state = NULL, checkpoint_state = NULL
   FROM runner.session s
   WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND NOT c.turn_ended;
--- Each resting session whose VM still has files is checked again before its next report, as after a terminal
--- (`20270101120500_terminal_attaches`), and each of the others is reported again.
+-- Each resting session that did not end and whose VM still has files is checked again before its next report, as after a
+-- terminal (`20270101120500_terminal_attaches`), and each of the others is reported again.
 UPDATE runner.context_session SET rest_reported = NULL WHERE turn_ended;
 UPDATE runner.context_session c SET terminal_open = true
   FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
   WHERE s.id = c.session_id AND c.turn_ended AND v.state <> 'deleted'
-    AND (c.due_at IS NOT NULL OR s.state NOT IN ('stopped', 'failed') OR v.state = 'running');
--- One that ended and whose VM does not run is not asked now: nothing starts a VM for it, and a due request would keep
--- the VM from being replaced (`agent_runner.contexts.store._NOT_ASKED`). Its answer is unknown until the VM runs, when
--- it is asked as one whose request was dropped (`mark_unanswered`, which needs a time), or until the VM is deleted.
-UPDATE runner.context_session c
-  SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = COALESCE(c.last_at, now())
+    AND (c.due_at IS NOT NULL OR s.state NOT IN ('stopped', 'failed'));
+-- One that ended is not asked, whether its VM runs or not, unless its checkpoint was due already. It may have been the
+-- main orchestrator, which is never checkpointed (05-runner.md section 17.6), and with the row of `runner.orchestrator`
+-- deleted nothing tells it apart any more. Its answer is unknown until its VM is deleted. Without a `checkpoint_state`
+-- of `dropped` no later round asks it either (`agent_runner.contexts.store.mark_unanswered`).
+UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = NULL
   FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
   WHERE s.id = c.session_id AND c.turn_ended AND c.due_at IS NULL
-    AND s.state IN ('stopped', 'failed') AND v.state NOT IN ('running', 'deleted');
+    AND s.state IN ('stopped', 'failed') AND v.state <> 'deleted';

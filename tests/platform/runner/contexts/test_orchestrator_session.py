@@ -20,7 +20,7 @@ from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, WG, session_id
 from ..terminal.test_requests import BODY, Flow, Wire, joined, options
 from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepared
-from .test_rest import api, attaches, reports, says, stored
+from .test_rest import api, attaches, ended, reports, says, stored
 
 
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
@@ -132,6 +132,30 @@ def test_a_terminal_on_an_orchestrator_needs_the_hold_of_the_hub(rig: Rig) -> No
         flow.context.terminal_options = options(Wire(), locate=locate, hold=hold, connect=joined(None))
         await terminal.terminal_attach(flow)  # type: ignore[arg-type]
         assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
+
+    run(rig, body)
+
+
+def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) -> None:
+    """Red before: an ended session whose request was dropped before the pairing was asked again while its VM ran, as
+    soon as the orchestrator's row was deleted."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)
+        async with env.pool.connection() as conn:
+            await store.drop_due(conn, sid, due_seq=due.due_seq, at=ck.contexts.now())
+        assert await stored(ck, sid) == ("dropped", None)
+        await make_orchestrator(env, sid, ck.contexts.now())
+        await ended(env, sid)
+        later = ck.contexts.now() + rest.AGAIN
+        async with env.pool.connection() as conn:
+            assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
+            await orchestrator_store.forget(conn, sid)
+            assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
+        assert await stored(ck, sid) == (None, None)
+        assert await due_rows(ck) == []
 
     run(rig, body)
 
