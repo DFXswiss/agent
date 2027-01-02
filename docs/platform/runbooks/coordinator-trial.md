@@ -284,7 +284,7 @@ Everything below holds for the period of a stage and in the same way for each ea
 | `hub.request` | the log runs; each request writes one line |
 | `hub.request` with `budget=over` | a request took longer than the maximum of its own endpoint |
 | `hub.statement` with a method at the start of `owner` | a statement of a request took longer than its maximum |
-| `hub.timing failed` | from here to the next start some request or statement may be unmeasured |
+| `hub.timing failed` | from here to the next start requests or statements may be unmeasured; a process writes it only once |
 
 As queries, in the same order; the fourth one counts the requests of each minute, with a step of 60 seconds:
 
@@ -299,11 +299,13 @@ sum(count_over_time({<hub stream>} |= "hub.request " [1m]))
 ```
 
 - `<hub stream>` are the labels of the hub's stream in the log store.
-- One query covers at most 24 hours; whenever the answer says `truncated` true, it is asked for again in shorter parts until none does.
+- All lines are read from the line `Started server process` of the last start before the period on, because that process can have written its one line `hub.timing failed` before the period began.
+- One query covers at most 24 hours.
+  An answer of `loki.query` that says `truncated` true, and any answer with as many lines as its limit, is asked for again in shorter parts; Grafana cuts the list at its line limit without that word.
 - The time of a line is the one the log store or `docker logs --timestamps` gives it.
   A pass, a request and a long poll write their line at their end, a stream at the start of its response, a WebSocket when it is accepted or refused.
 - Without a log store the same lines come from the container's log, which holds only a few minutes and ends with each release.
-  It is therefore followed from before the first period that is judged, and again after each start; a line that is there twice counts once, and each query is a search for the same text in the file:
+  It is therefore followed from the last start before the first period that is judged, and again after each start; a line that is there twice counts once, and each query is a search for the same text in the file:
 
   ```sh
   docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |hub\.statement |hub\.timing failed|coordinator\.sweep pass seconds=|(Started|Finished) server process' >> coordinator-trial.log
@@ -311,23 +313,25 @@ sum(count_over_time({<hub stream>} |= "hub.request " [1m]))
 
 **The recorded starts.**
 The hub also records its starts in its database, which shows a start whose line is missing.
-A platform operator reads them over the hub's read-only owner connection, with both times in UTC:
+A platform operator reads them over the hub's read-only owner connection, with the times in UTC; the first row is the last start before the period:
 
 ```sql
-SELECT at, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at >= '<start>' AND at <= '<end>' ORDER BY at;
+SELECT at, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at <= '<end>'
+  AND at >= (SELECT max(at) FROM hub.hub_start WHERE kind = 'start' AND at < '<start>') ORDER BY at;
 ```
 
 **The log is complete** when all three hold.
 The last five minutes before the present are not judged yet, because their lines may still be on the way or a start may be going on; the log up to `<end>` is therefore judged five minutes after it.
 
-1. Every minute has a line `hub.request`, except in the gap of a start.
+1. Every minute since the last start before the period has a line `hub.request`, except in the gap of a start.
 2. Every recorded start has a line `Started server process` of its own: before it, and after the recorded start before it.
-   A start is recorded some time after its line, so for an earlier period the lines are read from ten minutes before it.
    A line without a recorded start is a start too: its process ended before it could record it.
 3. While at least one task that is not closed has the mode, no pass can have run unseen for more than a minute; a pass without such a task writes no line.
-   - From one pass to the next: the time between their lines, less the `seconds` of the later one, is at most 120 seconds.
-   - To the first pass of a process, or after the first task got the mode: the same, counted from the first line `hub.request` of the process or from that moment.
-   - From the last pass of a process to its last line `hub.request`, to `<end>`, or to the moment no such task is left: at most 120 seconds; without a pass it is counted as for the first one.
+   - From one pass to the next of the same process: the time between their lines, less the `seconds` of the later one, is at most 180 seconds.
+     That is two pauses of 60 seconds and one pass between them that failed, or whose line was lost, and took at most 60 seconds.
+   - To the first pass of a process, or after the first task got the mode: at most 120 seconds in the same way, counted from the first line `hub.request` of the process or from that moment.
+   - From the last pass of a process to its end, to `<end>`, or to the moment no such task is left: at most 120 seconds; without a pass it is counted as for the first one.
+     The end of a process is its line `Finished server process`; without one it is its last line `hub.request` plus 20 seconds, because a shutdown takes no more requests but waits up to 10 seconds for a running pass and a few for the rest.
    - While the stage runs, a time that no such line has ended yet is judged at the next read.
 
 **The starts.**
@@ -372,7 +376,7 @@ max_over_time((time() - max(agent_hub_textfile_timestamp_seconds))[<range>:15s])
 **A period is not measured** when one of these holds:
 
 - The log is not complete, or nobody can read it or the recorded starts.
-- It has a line `hub.timing failed`.
+- It has a line `hub.timing failed`, in the period or between the last start before it and its beginning.
 - A gap or the samples are outside their limits.
 - A metric query of this section or of section 7.4 has an empty answer.
 
