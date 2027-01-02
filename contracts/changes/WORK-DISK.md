@@ -1,6 +1,7 @@
 # WORK-DISK – the hub weighs the disk of a central work start
 
 Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` sections 2 and 7, `contracts/changes/WORK-START.md`, ADR-1085 D3.
+Amended by [ADR-5856](ADR-5856.md) (2027-01-02): no device keeps a VM in reserve, so the hub drops `workvm_disk_pool_mib`, the state `grant_yield` is removed and `workvm_disk_reclaim_mib` counts the stopped work VMs alone.
 
 - Five optional counters of a device's `capacity` (`common.json#/$defs/capacity`), measured by the runner and judged only by the hub (rule E-76):
   - `workvm_disk_room_mib`: the disk a new work VM may still be promised now - the VM volume less the host reserve less the disks of every VM that is not deleted, at most what `WORKVM_DISK_QUOTA_GIB` leaves;

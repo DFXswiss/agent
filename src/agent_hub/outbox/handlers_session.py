@@ -16,10 +16,10 @@ runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 The steps of a start may come ahead of the queue (`agent_hub.outbox.ahead`). The one that comes second - from the queue,
 or from such a push whose answer was lost - is found among the session's transitions and changes nothing: neither the
 state nor the VM or the jobs. It is answered `replayed` (`ItemContext.taken`), or `ok` while the session is still in the
-state of the step. One thing it still brings: the VM of an open session that has none (`_fill_vm`). A VM from the pool
-belongs to no workgroup at the hub until its own `vm_state` comes with the queue, so a `vm_ready` ahead of that item
-cannot name it, and the copy behind the item can. The copy of the step the session is still in also corrects the VM of a
-start that was set up again on another one.
+state of the step. One thing it still brings: the VM of an open session that has none (`_fill_vm`). A VM the hub knows
+without a workgroup - only a runner before ADR-5856 reports one, a VM it kept in reserve - belongs to none until its own
+`vm_state` comes with the queue, so a `vm_ready` ahead of that item cannot name it, and the copy behind the item can.
+The copy of the step the session is still in also corrects the VM of a start that was set up again on another one.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by

@@ -133,15 +133,15 @@ def test_the_second_copy_of_a_step_brings_no_former_vm_back(outbox: Outbox, star
 @pytest.mark.parametrize(
     ("state", "answer"), [("vm_ready", "ok"), ("sandbox_ready", "replayed"), ("failed", "replayed")]
 )
-def test_the_second_copy_names_the_pool_vm_the_first_could_not(
+def test_the_second_copy_names_the_vm_the_first_could_not(
     outbox: Outbox, start: Start, published: MemoryPublisher, state: str, answer: str
 ) -> None:
-    """Review 1 of #5128: a VM from the pool belongs to no workgroup at the hub until its own item of the queue comes,
-    so the step ahead of that item names no VM. Its copy behind the item does, also once the session has gone on, and
-    the page hears of it; an ended session stays as it is."""
+    """Review 1 of #5128: a VM a runner before ADR-5856 kept in reserve belongs to no workgroup at the hub until its own
+    item of the queue comes, so the step ahead of that item names no VM. Its copy behind the item does, also once the
+    session has gone on, and the page hears of it; an ended session stays as it is."""
     outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
-    pool, taken = outbox.vm(1, "vm-0000e001", wg=None), outbox.vm(2, "vm-0000e001")
-    assert start.queue(pool) == [(1, "ok", None)]
+    reserve, taken = outbox.vm(1, "vm-0000e001", wg=None), outbox.vm(2, "vm-0000e001")
+    assert start.queue(reserve) == [(1, "ok", None)]
     start.ahead()
     if state != "vm_ready":
         outbox.desk.transition(start.session, state, "stalled" if state == "failed" else None, device=start.device)
@@ -161,12 +161,13 @@ OLD, NEW = "vm-0000e001", "vm-0000e002"
 def test_a_later_copy_corrects_the_vm_of_a_start_that_was_set_up_again(
     outbox: Outbox, start: Start, published: MemoryPublisher, stands: str
 ) -> None:
-    """Review 1 of #5730: the start went on on another VM of the pool. Every step came ahead of the items of both VMs,
-    so none could name its own; the copy of `vm_ready` names the old one, and that of the step the session is still in
-    the new one, which the page hears of. The same copies again bring the old one not back."""
+    """Review 1 of #5730: the start went on on another VM, both kept in reserve by a runner before ADR-5856. Every step
+    came ahead of the items of both VMs, so none could name its own; the copy of `vm_ready` names the old one, and that
+    of the step the session is still in the new one, which the page hears of. The same copies again bring the old one
+    not back."""
     outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
-    pool = [outbox.vm(seq, name, wg=None) for seq, name in enumerate((OLD, NEW), start=1)]
-    assert start.queue(*pool) == [(1, "ok", None), (2, "ok", None)]
+    reserve = [outbox.vm(seq, name, wg=None) for seq, name in enumerate((OLD, NEW), start=1)]
+    assert start.queue(*reserve) == [(1, "ok", None), (2, "ok", None)]
     taken = [outbox.vm(seq, name) for seq, name in enumerate((OLD, NEW), start=3)]
     later = ["sandbox_ready", "agent_starting", "prompt_delivering"]
     for state in later[: later.index(stands) + 1]:
