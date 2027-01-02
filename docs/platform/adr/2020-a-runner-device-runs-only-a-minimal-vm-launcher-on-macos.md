@@ -7,6 +7,7 @@ Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only
 Amended on 2026-12-23 (a decision taken in the sense of the owner's decision, which the owner may reverse): how the boot data of a start reach the VM, section "Amendment of 2026-12-23".
 Amended on 2026-12-25 by the owner: one narrow exception, the update of the platform's own runner software by the device, section "Amendment of 2026-12-25".
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): D-2020-15 (ML-22), the free figure orders devices, and no expected work VM is asked for beside a session.
+Sharpened by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (2027-01-02, rule [E-110](../KONZEPT.md#e-110)): the launcher manages Lima VMs and nothing inside them; the VM of a session is named by the hub, and the room of a VM for a session is never judged on macOS.
 
 - [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89), [E-92](../KONZEPT.md#e-92), [E-10](../KONZEPT.md#e-10)
 - Deviates from DESIGN.md: no

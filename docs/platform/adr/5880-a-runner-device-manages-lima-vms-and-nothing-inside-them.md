@@ -1,0 +1,117 @@
+# ADR-5880: A runner device manages its Lima VMs and nothing inside them
+
+Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-110](../KONZEPT.md#e-110)).
+This record draws the boundary between a runner device and its VMs and orders the steps that reach it; it builds nothing, and each step after the first is a later pull request.
+It sharpens [ADR-820](820-a-device-decides-nothing.md) (section 3, the last lock) and [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (the launcher) by naming the one subject of a device.
+It narrows decision 9 of [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) to the start of a VM.
+Each of them carries its note of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
+
+- [KONZEPT](../KONZEPT.md): [E-110](../KONZEPT.md#e-110), [E-76](../KONZEPT.md#e-76), [E-96](../KONZEPT.md#e-96), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-71](../KONZEPT.md#e-71), [E-84](../KONZEPT.md#e-84), [E-109](../KONZEPT.md#e-109)
+- Deviates from DESIGN.md: no
+- Summary: The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs for the hub and reports them.
+  Which VM a session runs in and whether a VM has room for it is decided by the hub and known inside the VM, never on the device; the device refuses only the start of a VM its hardware cannot hold.
+  The record names six ordered steps, none behind a feature switch.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+An agent session runs inside a Lima VM.
+The runner on the operating system of the device nevertheless takes part in the life of each session: it picks the VM, judges the room of that VM and may hold a session back.
+Rule E-76 already takes every decision off a device, and rule E-96 leaves only a launcher of VMs on macOS.
+Neither names the subject of a device, so a check of the device on a session could still pass as its "last lock".
+
+Read on 2027-01-02, on `develop` 170e69b4 and in the logs of production runner devices:
+
+- The runner chooses the VM of a session itself.
+  `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`) orders the candidates, passes VMs over with a reason of its own (among them `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned` and `program`) and falls back to other VMs.
+  Five places call it: the start, the start set up again, the resume, the start of a subagent and the wake by a terminal (items SE-08, SE-09, SE-35, SE-39 and SE-52 of [runner-logic-inventory.md](../runner-logic-inventory.md)).
+- The runner judges the room of a VM.
+  `judge` (`src/agent_runner/vm/room.py`) reads the guest's figures, estimates the next session, keeps a reserve and applies thresholds, and it holds room for sessions in flight in its own memory (items VM-12 and VM-13).
+- The hub sends a preference only.
+  The desired state names a VM as `vm_id_pref`; the device may take another one, and the hub learns the outcome afterwards.
+- The runner holds sessions back.
+  A resume whose VM the runner judges full waits on the device with `vm_full`, and no transition tells the hub (items SE-35 and VM-10).
+- The hub and the device calculate the start of a VM differently.
+  The hub asks for the memory of the VM; the device's check adds a host share of 208 MiB per VM (`VM_HOST_MIB`, `src/agent_runner/vm/capacity.py`) and the VMs it is creating at that moment.
+  Production devices refused starts the hub had placed on them, for memory (`need_mib=8400` for a VM of 8192 MiB) and for disk, and one refusal repeated in the log with unchanged figures.
+  Which part of these refusals the different calculation causes and which part the age of the last report was not measured.
+
+The effect is the one the inventory describes for each of these items: two devices with the same orders act differently, and the hub's picture of where sessions run and how full a VM is does not match the devices.
+
+## Decision
+
+### 1. The boundary
+
+| Subject | Who decides | Who carries out | Who reports |
+|---|---|---|---|
+| A VM exists, runs, stops, is deleted | the hub | the device | the device |
+| The size and the image of a VM | the hub | the device | the device |
+| The hardware cannot hold a VM at this moment | nobody: it is a fact | the device refuses the order | the device, with figures |
+| Which VM a session runs in | the hub | the software inside that VM | the software inside that VM |
+| Whether a VM takes one more session | the hub, from the figures of the VM | the software inside that VM | the software inside that VM |
+| A session starts, runs, ends | the hub | the software inside the VM | the software inside the VM |
+
+The software on the operating system of the device appears in the first three rows only.
+It holds no row about a session: it names no session in a choice, in a judgement, in a queue or in a refusal.
+
+### 2. What the device keeps
+
+- It carries out the orders of the hub about VMs: create with a size and an image, start, stop, delete.
+- It measures the device and each VM from outside (memory, disk, load, the state of the hypervisor) and reports the raw figures.
+- It refuses the order to create or start a VM when memory, disk or cores are short at that moment.
+  The refusal names the order, the measured figures and the figure the VM needs, and it reaches the hub at once.
+- It keeps the checks that protect the device against a dishonest hub ([ADR-820](820-a-device-decides-nothing.md) section 3); they concern orders about VMs and credentials, not the place of a session.
+
+### 3. What leaves the device
+
+- Every choice of a VM for a session, with its order of candidates, its reasons to pass a VM over and its fallbacks.
+- Every judgement of the room of a VM for a session, with its estimate, reserve and thresholds, and the room held in memory for sessions in flight.
+- Every hold of a session on the device: no session waits there for a VM, and no state `vm_full` is formed there.
+- The override of the VM the hub named.
+
+### 4. What the hub and the VM take
+
+- The hub names the VM in every order that starts or continues a session: an existing VM by its ID, or a new VM with its size and image.
+  An order without that name is refused by the device as incomplete (`decision_missing sessions.vm`), never completed.
+- The hub holds the thresholds, the estimate and the reserve that say how many sessions a VM takes.
+  It decides from the figures of the VM, which the software inside the VM reports to the hub itself ([ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-7).
+- The software inside a VM starts, runs and ends its sessions on the hub's orders.
+  When it cannot take a session the hub sent, it says so to the hub with its figures, and the hub places the session elsewhere.
+- The hub's own check before it orders a new VM counts what the device's refusal counts: the memory of the VM, the host share per VM and the VMs the device is creating.
+  The refusal is then reached only when the device changed after its last report.
+
+### 5. The steps
+
+Each step is a pull request of its own or several, and none is built behind a feature switch.
+
+1. **The rule texts.**
+   Pull request #5880: rule E-110, this record, the requirement row and the notes in the records it sharpens.
+2. **The rules documents.**
+   A pull request of its own adds the rule to `CONTRIBUTING.md` and `REVIEW.md` ([E-108](../KONZEPT.md#e-108)): a device-side check, choice or hold that names a session is a review finding.
+3. **The hub names the VM, and the device stops choosing.**
+   Package WP-01 of [runner-logic-inventory.md](../runner-logic-inventory.md): the desired state carries the VM of every session and the orders about VMs, the device carries out exactly these, and the choice in `VmManager` with its fallbacks is removed (VM-09, VM-10, VM-11).
+   The five calling places follow in the same step, so that none of them keeps overriding the hub (SE-08, SE-09, SE-35, SE-39, SE-52).
+   A place that [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) removes first, the resume of a resting session, falls away with it instead.
+4. **The room of a VM is judged at the hub.**
+   The figures of a VM reach the hub, the hub holds the thresholds and the estimate, and `judge` with its constants and the held room leave the runner (VM-12, VM-13).
+5. **One calculation for the start of a VM.**
+   The hub's check for a new VM uses the figures of the device's refusal (section 4, last point), and the refusal carries the order and the figures.
+   The hub stores each refusal and shows it with its cause.
+6. **The guard.**
+   The entries of these items leave the allow-lists of `tests/platform/test_runner_decisions.py`, and their ceilings fall by the same count.
+   A test proves for every calling place that the device takes the named VM and no other, and that an order without a VM is refused.
+
+## Consequences
+
+- Two devices with the same orders act the same: the place of a session is a row at the hub before anything starts.
+- A VM that is full is known at the hub from the figures of that VM, so the hub stops sending sessions there instead of a device turning them away.
+- A refusal of a device becomes rare and meaningful: it says that the hardware changed since the last report, and nothing else.
+- The hub carries more: it keeps the figures of every VM and the thresholds, and it must decide within the bounds of its own response times.
+- While step 3 is open, the built state keeps choosing on the device; it is listed under "Offene Abweichungen" of KONZEPT.md and is no permission.
+
+## Not decided
+
+- Whether the figures of a VM reach the hub only from the software inside the VM, or for a time also from the device's measurement from outside.
+- How long the hub waits for a refused VM before it orders the session elsewhere.
+- Whether a VM may return memory it does not use to the device while it runs; this was not examined.

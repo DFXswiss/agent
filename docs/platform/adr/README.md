@@ -38,3 +38,7 @@ Limits of a session or subagent without full access are not affected.
 Rule [E-109](../KONZEPT.md#e-109) (2027-01-02, [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md)) amends every ADR that lets an agent rest after its job, suspends or resumes a session, ties a follow-up to the VM of a resting session, or keeps something of an ended agent on a device.
 Such a passage describes the built state until the step of ADR-5806 that changes it is merged, and it is no permission for new code to let an agent rest.
 The ADRs that state the old rule themselves carry an amendment of 2027-01-02.
+
+Rule [E-110](../KONZEPT.md#e-110) (2027-01-02, [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)) amends every ADR that lets the software on the operating system of a runner device choose the VM of a session, judge the room of a VM for a session, or admit, refuse, defer or move a session.
+Such a passage describes the built state until the step of ADR-5880 that changes it is merged, and it is no permission for new code on the device to name a session in a choice, a judgement or a refusal.
+A refusal of the device to start a VM its hardware cannot hold is not affected.

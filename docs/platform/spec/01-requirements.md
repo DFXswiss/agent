@@ -1938,6 +1938,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The rule holds for every agent, a subagent and a main session alike.
   - Status: offen
   - Where: [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-110
+  - Ref: [E-110](../KONZEPT.md#e-110)
+  - Rule (short): The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them; it never chooses the VM of a session, never judges the room of a VM for a session and never admits, refuses, defers or moves a session.
+    The hub names the VM in every order, the software inside the VM manages its sessions, and a device refuses only the start of a VM its hardware cannot hold.
+  - Status: offen
+  - Where: [ADR-5880](../adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the six ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
