@@ -482,6 +482,29 @@ def test_an_entry_that_does_not_read_holds_the_head_and_is_no_red_check(
     assert after.facts["triage"] == {"red": False, "checks": "failure"}
 
 
+def test_an_entry_that_never_reads_is_told_as_a_failure_in_the_end(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """The time is the one of `hubfacts.Doubt`, apart from that of the build; an entry that reads ends it."""
+    text, over, ended = entry(), [False], list[str]()
+
+    class Timed(Read):
+        def doubted(self, head: str) -> bool:
+            assert head == f"{REPO.lower()}@{HEAD.lower()}:ignored rows"
+            return over[0]
+
+        def decided(self, head: str) -> None:
+            ended.append(head)
+
+    lost = Timed(added(text), failure="unavailable", text=text)
+    for passed in (False, True):
+        over[0] = passed
+        facts = run(monkeypatch, writer, scene, lost, built()).facts
+        assert (facts["checks"], checks.UNREAD in facts, ended) == ("failure", not passed, [])
+    run(monkeypatch, writer, scene, Timed(added(text), text=text), built())
+    assert len(ended) == 1
+
+
 def test_an_answer_that_is_not_the_named_blob_is_not_read(
     monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
 ) -> None:

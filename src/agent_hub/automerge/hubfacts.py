@@ -96,8 +96,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the next build (`UNFIT`). What the task is told of a run that stays a check, `_place` says alone, with the table of
   all causes, and for how long at most as unread, `Doubt`. The end of the build reads those tips again, and where one
   is another commit or does not read, or where the repository has another default branch now, the build is `Moved`
-  (`_still`): the head stays held until the next build, which judges the new state. The workflow runs are read for a head with a skipped
-  check run whatever the lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"),
+  (`_still`): the head stays held until the next build, which judges the new state. The workflow runs are read for a
+  head with a skipped check run whatever the lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"),
   so a held pull request needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
@@ -2037,7 +2037,7 @@ def _place(gone: Mapping[int, frozenset[str]], said: Collection[Said]) -> tuple[
 
 async def _base_workflows(read: Any, repo: str, tip: str) -> Said:
     """The paths of the workflow files the base has at `tip`, the commit its branch points to. `OPEN` for a listing that
-    does not read (`_missed`), a first `404` among them (`AppRead._defines`); `NEVER` for one the commit fixes and that
+    does not read (`_unread_at`), a first `404` among them (`AppRead._defines`); `NEVER` for one the commit fixes and that
     proves no file deleted: a `404` GitHub said twice (it does not tell a base without workflows from a failure of the
     access), one that is empty, may be cut (`LISTING_MAX`) or is out of form: each entry names one file of its own by
     its bare name, in form (`_is_path`), and by the path of exactly that name, as GitHub does, since any other name
@@ -2049,15 +2049,15 @@ async def _base_workflows(read: Any, repo: str, tip: str) -> Said:
         listing = await read.get(path, query)
     except GitHubAppError as error:
         _swallow(error)
-        return NEVER if error.code == "not_found" else _missed(read, error, path, _query(query))
+        return NEVER if error.code == "not_found" else _unread_at(read, error, path, _query(query))
     if not isinstance(listing, list) or not 0 < len(listing) < LISTING_MAX:
         return NEVER
     found: set[str] = set()
     for entry in map(_obj, listing):
-        name, path = entry.get("name"), entry.get("path")
-        if not _is_path(name) or "/" in name or path != f"{WORKFLOWS_DIR}{name}" or path in found:
+        name, file = entry.get("name"), entry.get("path")
+        if not _is_path(name) or "/" in name or file != f"{WORKFLOWS_DIR}{name}" or file in found:
             return NEVER
-        found.add(path)
+        found.add(file)
     return frozenset(found)
 
 
@@ -2101,7 +2101,7 @@ def _standing(read: Any, path: str, query: tuple[tuple[str, str], ...] = ()) -> 
     return NEVER if lasted is None or lasted(path, query) else OPEN
 
 
-def _missed(read: Any, error: GitHubAppError, path: str, query: tuple[tuple[str, str], ...]) -> str:
+def _unread_at(read: Any, error: GitHubAppError, path: str, query: tuple[tuple[str, str], ...]) -> str:
     """What the failed read of the file or directory `path` at a commit says of the skipped runs (`_place`): `OPEN` for
     a failure that passes by itself (`PASSING`). Any other one - a refusal, a file that is no text, an answer over the
     size limit - may be what GitHub says of this commit every time, so it counts like an answer that proves nothing
@@ -2115,13 +2115,13 @@ def _missed(read: Any, error: GitHubAppError, path: str, query: tuple[tuple[str,
 async def _configured_at(
     read: Any, repo: str, trusted: Callable[[str], Awaitable[Mapping[str, Any]]], tip: str
 ) -> Said:
-    """`_configured` of the trusted configuration at the commit `tip`; `_missed` where it does not read, `NEVER` where
-    that file is refused."""
+    """`_configured` of the trusted configuration at the commit `tip`; `_unread_at` where it does not read, `NEVER`
+    where that file is refused."""
     try:
         return _configured(await trusted(tip))
     except GitHubAppError as error:
         _swallow(error)
-        return _missed(read, error, f"/repos/{repo}/contents/{guard_config.CONFIG_PATH}", _query({"ref": tip}))
+        return _unread_at(read, error, f"/repos/{repo}/contents/{guard_config.CONFIG_PATH}", _query({"ref": tip}))
     except ValueError:
         return NEVER
 
@@ -2953,6 +2953,35 @@ def _undecided(
     return checks.doubted(both[0], verdicts=verdicts, ignored=left.ignored, unsure=left.unsure)
 
 
+def _told_ends(
+    both: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    parts: Sequence[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None], config: Mapping[str, Any],
+    lifecycle: tuple[tuple[str, ...], tuple[str, ...]], runs: list[dict[str, Any]] | None, *, base_ref: str,
+    pull: Mapping[str, Any], known: Known, left: LeftOut, verdicts: frozenset[str], owes: bool, rows: str,
+    unread: bool, doubt: Doubt,
+) -> dict[str, bool]:  # fmt: skip
+    """What the task is told of the ended checks: `checks.WORKFLOW_RED` where all lists (`both`) did read, and
+    `checks.UNREAD` while something did not (`unread`, `_undecided`) and nothing that did is red, of what may be red
+    only until its `doubt` is over. Without `both` the lists of the head or of the merge commit alone, or the check runs
+    of one without its statuses, are judged (`parts`)."""
+
+    def judged(*, doubting: bool) -> tuple[bool, dict[str, bool]]:
+        if both is None:
+            named: dict[str, Any] = {"verdicts": verdicts, "owes": owes, "doubt": doubting}
+            return any(_part_red(one, config, base_ref, pull, **named) for one in parts if one is not None), {}
+        red, ended = _ended_red(
+            both, config, lifecycle, runs, known=known, left=left, verdicts=verdicts, doubt=doubting
+        )
+        return red or rows == "failure", ended
+
+    # a failure found after this takes `checks.UNREAD` away again (`checks.add_failure`, `checks.add_proven`)
+    red, ended = judged(doubting=True)
+    if red or not (unread or _undecided(both, left, verdicts)):
+        return ended
+    may_be_red, all_ended = judged(doubting=False)
+    return all_ended if may_be_red and doubt.over() else {**ended, checks.UNREAD: True}
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, default: str, verdicts: frozenset[str], triage: bool = False,
@@ -2969,9 +2998,8 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, `checks.UNREAD` while
-    lists or workflow runs did not read and nothing that did is red (`_part_red` where one commit's lists alone read),
-    of what may be red only until its `doubt` is over, and `checks.RUNNING` while a check has no result; with `triage`
+    `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, and `checks.UNREAD`
+    (`_told_ends`, with its `doubt`), and `checks.RUNNING` while a check has no result; with `triage`
     (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -3061,26 +3089,6 @@ async def _check_facts(
             both[0],
         )
 
-    def judged_red(*, doubt: bool) -> tuple[bool, dict[str, bool]]:
-        """Whether what did read is red, also where the lists of the head or of the merge commit alone did, or the check
-        runs of one without its statuses (`known`), and `checks.WORKFLOW_RED` where all lists did (`_ended_red`)."""
-        if both is None:
-            parts = [lists for lists in (head_lists, merge_lists, (known, [])) if lists is not None]
-            return any(
-                _part_red(lists, config, base_ref, pull, verdicts=verdicts, owes=owes, doubt=doubt) for lists in parts
-            ), {}
-        red, ended = _ended_red(
-            both, config, (workflows, names), runs, known=known_runs, left=left, verdicts=verdicts, doubt=doubt
-        )
-        return red or rows == "failure", ended
-
-    # a failure found after this takes `checks.UNREAD` away again (`checks.add_failure`, `checks.add_proven`)
-    red, ended = judged_red(doubt=True)
-    unsaid = not red and (unread or _undecided(both, left, verdicts))
-    if unsaid:
-        may_be_red, all_ended = judged_red(doubt=False)
-        if may_be_red and doubt.over():
-            unsaid, ended = False, all_ended
     facts: dict[str, Any] = {
         check_details.KEY: details,
         "checks": checks_fact,
@@ -3099,16 +3107,18 @@ async def _check_facts(
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
-        **ended,
+        **_told_ends(
+            both, (head_lists, merge_lists, (known, [])), config, (workflows, names), runs, base_ref=base_ref,
+            pull=pull, known=known_runs, left=left, verdicts=verdicts, owes=owes, rows=rows, unread=unread, doubt=doubt,
+        ),
         **(
             checks.ignored_checks(left.named, left.deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
             else {}
         ),
         **({LIGHT_UNREAD: True} if unread else {}),
-        **({checks.UNREAD: True} if unsaid else {}),
         **({leftovers.KEY: sorted(heavy)} if heavy else {}),
-    }
+    }  # fmt: skip
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -3348,6 +3358,7 @@ async def _gate_holds(
         checks.add_unread(facts, doubt.over)
     idle = gate.LIGHT_IDLE in proven and facts.get(checks.UNREAD) is True
     checks.add_proven(facts, {*proven, gate.LIGHT_FAILED} if idle and doubt.over() else proven)
+    doubt.settle(facts)  # no later rule of the build doubts a check
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"
@@ -3862,7 +3873,6 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found, **({checks.GUARD_UNREAD: True} if checks.GUARD_UNREAD in proven else {}))
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven, doubt=doubt)
-    doubt.settle(facts)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
     guarded = await rules["guard"].guarded(

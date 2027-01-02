@@ -660,12 +660,19 @@ Then the hub orders the merge at once, with the head and the method in the attem
    These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
    Own check runs of the platform whose newer green status may not have read are no proof.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
+   A check that can be none of an ignored workflow counts all the same: one of another app, one whose check suite is out of form, and one whose suite belongs to another workflow by the runs of the head that did read, also by a run of another pull request.
    The same holds for a failed or cancelled check, and for a skipped one that may belong to a workflow the base deleted while a read that can still prove that is missing.
    Every answer that no later build can change at this head and base decides at once whether the base deleted the workflow, and a skipped check it does not leave out is told as a failure, whatever else did not read (`hubfacts._place`, with the table of all causes).
-   Such an answer is a pull request that changes the workflow itself, 300 files or more in the pull request or its comparison, a listing of the workflows GitHub does not find twice, and a workflow run without a check suite.
-   A comparison or a list of jobs that answers but proves nothing counts as unread for 30 seconds and then as such an answer; every build asks for it again all the same.
+   Such an answer is a pull request that changes the workflow itself, 300 files or more in the pull request or its comparison, a listing of the workflows GitHub does not find twice, a check run without an ID, and a workflow run without a check suite, an ID or an attempt.
+   A comparison, a list of jobs or of workflows, or a trusted configuration that answers but proves nothing, that GitHub refuses or that is over the size limit counts as unread for 30 seconds and then as such an answer; every build asks for it again all the same.
    This settles only whether the base deleted the workflow: while the lifecycle ignores workflows and the workflow runs did not read, a skipped check that is not required still counts as unread, also with 300 files or more.
    A required workflow whose only run on the head had no job proves no failure beside a list that did not read.
+   All of this holds for ten minutes (`hubfacts.UNREAD_LASTS_S`) from the first build that held such a failure of the head back.
+   The first build after them tells everything that may be a failure as one, whatever did not read, as before this notice existed; so no failure stays silent for good, also for a reason nobody listed.
+   The time belongs to the head and not to its merge commit, which a base that moves replaces again and again, and it ends with a build that decides on every check.
+   It is kept in the memory of the hub's process, so a restart begins it anew.
+   The gate's verdict and the migrations have no such time: they are told under reasons of their own and hide no `checks`.
+   `tests/platform/hub/automerge/test_unread_states.py` holds the table of every read and every way it fails, with what the task is told and when.
    A rule of the gate or an ignored row that did not read is told only once no check runs any more, since the gate holds the head until then anyway.
    Facts a build of an earlier release kept do not say whether a `failure` only did not read: `checks`, `guard` and `migrations` are told from the next build of the head on, which is due within eight minutes anyway (`tell_check`).
    This changes only the notice, no merge condition.

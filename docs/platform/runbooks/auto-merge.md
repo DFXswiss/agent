@@ -249,6 +249,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
   It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
   A gate verdict whose own text names a reason no check explains, such as a head two open pull requests share, is told as the red guard.
   It is told as well where a rule or the verdict of the gate, the migrations or an ignored row did not read and nothing else holds the head.
+  Where something the hub read may be a failure, it waits ten minutes for the missing answer and then tells the red check, whatever still does not read.
   The link shows `checks`, `guard` or `migrations` meanwhile, and a runner without `notice.checks_unread` is told these.
   After a deployment that changes what a build says for these notices, a red check, guard or migration status is told from the next build of the head on, within eight minutes;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
