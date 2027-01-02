@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-list.request.json",
   "title": "GET /v1/me/approval-passkeys request",
-  "description": "query parameters: limit, the most keys of the page, both kinds together, 1 to 100 (default 100); after, next_after of the page before; first, the credential ID of a key to put at the front of the first page - ignored unless it is an active usable key of the caller; a later page names the same first; agent_keys=true, the answer also names agent_keys, the approval keys of the caller's agents with full access (ADR-5312 section 4)",
+  "description": "query parameters: limit, the most keys of the page, both kinds together, 1 to 100 (default 100); after, next_after of the page before; first, the credential ID of a key to put at the front of the first page - ignored unless it is an active usable key of the caller; a later page names the same first; agent_keys=true, the answer also names agent_keys, the approval keys of the caller's agents with full access (ADR-5312 section 4); agent_acts=true, the answer also names agent_acts, what those agents made for production with their own keys (ADR-5312 section 12)",
   "type": "object",
   "properties": {
     "limit": {
@@ -17,6 +17,10 @@
       "$ref": "../common.json#/$defs/credential_id"
     },
     "agent_keys": {
+      "type": "string",
+      "const": "true"
+    },
+    "agent_acts": {
       "type": "string",
       "const": "true"
     }

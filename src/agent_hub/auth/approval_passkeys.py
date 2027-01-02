@@ -233,6 +233,14 @@ def decode_agent_keys(text: str | None) -> bool:
     return text is not None
 
 
+def decode_agent_acts(text: str | None) -> bool:
+    """Whether the query asks for what the person's agents made for production: absent or `true`; anything else is
+    `400 request_invalid` at `/agent_acts`."""
+    if text not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/agent_acts"]})
+    return text is not None
+
+
 def decode_first(text: str) -> bytes:
     """The credential ID of `first`; what is none is `400 request_invalid` at `/first`."""
     credential_id = b64url_decode(text)
@@ -258,10 +266,13 @@ def listing(
     after: Position | None = None,
     first: bytes | None = None,
     agent_keys: bool = False,
+    agent_acts: bool = False,
 ) -> dict[str, Any]:
     """`GET /v1/me/approval-passkeys` (module docstring). Each read takes one row more than the page has room for, which
     says whether a further page follows. `agent_keys` (the query `agent_keys=true`): the first page also names the
-    approval keys of the person's active agents; without it the answer has the fields a client of ADR-849 knows."""
+    approval keys of the person's active agents; `agent_acts` (the query `agent_acts=true`): the first page also names
+    what those agents made with their own keys (`approval_agent.acted`), a later page names it empty. Without them the
+    answer has the fields a client of ADR-849 knows."""
     user_id = _user(principal)
     place = after or _START[SIGN_IN]
     reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
@@ -280,6 +291,10 @@ def listing(
         of_agents = (
             approval_agent.listed(connection, user_id, production.KEYS_MOST) if agent_keys and after is None else []
         )
+        # what those agents made stands on the first page as well, in three bounded reads
+        made: dict[str, Any] | None = None
+        if agent_acts:
+            made = approval_agent.acted(connection, user_id) if after is None else approval_agent.nothing()
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
@@ -292,6 +307,7 @@ def listing(
         "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
         "sign_in_unusable": signs_in[0] - signs_in[1],
         **({"agent_keys": of_agents} if agent_keys else {}),
+        **({} if made is None else {"agent_acts": made}),
         "next_after": encode_cursor(place) if more else None,
     }
 

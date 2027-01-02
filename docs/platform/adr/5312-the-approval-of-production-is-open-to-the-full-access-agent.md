@@ -207,11 +207,34 @@ These statements come with the pull requests #4990 and #5003, and this pull requ
 For an agent whose log states no kind, every receiver of section 9 answers as it answers a log without a kind (`review_invalid` at the central executor, `agent_unproven` at a reader).
 The hub's own steps (sections 4 to 7) read the hub's own record of the agent.
 
+### 12. The person sees what their agents made
+
+The web client shows a person what their agents with full access made for production with their own keys, in the card "Made on production" of the connected agents in the settings (`web/src/ui/settings/sections/agents/Production.tsx`, `web/src/core/agents/production.ts`).
+
+- **One read.**
+  `GET /v1/me/approval-passkeys` with the queries `agent_keys=true` and `agent_acts=true` names the approval keys of the person's active agents and `agent_acts`: the deploy devices bound to them, the release approvals they gave and the deploy signatures they stored, newest first, at most 50 of a kind (`agent_hub.auth.approval_agent.acted`).
+  The hub answers only rows of the caller's own agents that are active with the generation the row names.
+  Each list is one statement with a fixed limit that starts at the person's agents and reads through the index of the agent column of its table; the route keeps the default maximum of 500 ms in the list of the response times.
+- **Attributed to the agent.**
+  Every row names the agent, and the card says that the agent acted for the person with its own key.
+  Nothing an agent made is shown as a gesture of the person.
+- **Counted by the reader.**
+  Whether the key of an agent counts is the rule of section 9: the reader's own verified log of the organization of the row proves an active agent with full access.
+  The card says per row that the key counts, that the log does not prove it, or that the log could not be read; it takes no standing from an answer of the hub.
+- **The person acts.**
+  The person takes a device over (`PUT /v1/deploy-targets/{id}/ask` with `take_over`, at the version read right before) or revokes the agent (`DELETE /v1/me/agents/{id}`), which ends everything the agent made.
+  An approval key and an approval cannot be taken over (section 3); the card offers the revocation for them.
+- **The Agent API alone.**
+  The card reads and writes through the routes named here and the logs the client already holds.
+- **No answer is never a refusal.**
+  A hub that is not reachable, `429` and `5xx` are shown as not reachable, with a retry; only `403` is shown as a lack of rights.
+
 ## What stays open
 
-- **The web view of what an agent made.**
-  The view of the devices, keys and approvals of the person's agents, with the take-over of a device, is open work that follows this pull request in a pull request of its own, together with the fields of the hub it reads.
-  The routes it builds on are `GET /v1/me/approval-passkeys?agent_keys=true` and `PUT /v1/deploy-targets/{id}/ask` with `take_over`.
+- **Results of their own for a refusal and for a hub that is not reachable.**
+  The central executor ends with the one result `review_unreachable` when the hub refuses and when the hub is not reachable.
+  In either case nothing is written.
+  The two get results of their own in a later change.
 
 ## Rejected
 

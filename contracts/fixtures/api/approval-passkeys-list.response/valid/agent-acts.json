@@ -1,0 +1,46 @@
+{
+  "rp_id": "agent.dfx.swiss",
+  "approval_passkeys": [],
+  "sign_in_passkeys": [],
+  "sign_in_unusable": 0,
+  "agent_acts": {
+    "devices": [
+      {
+        "agent_id": "0193d5c4-8f00-7000-8000-0000000000c1",
+        "target_id": "0193d5c4-8f00-7000-8000-0000000000d1",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "created_at": "2027-01-01T12:00:00.000Z",
+        "version": 1
+      }
+    ],
+    "devices_more": false,
+    "approvals": [
+      {
+        "agent_id": "0193d5c4-8f00-7000-8000-0000000000c1",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "number": 42,
+        "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "at": "2027-01-01T12:05:00.000Z",
+        "state": "ordered"
+      }
+    ],
+    "approvals_more": false,
+    "signatures": [
+      {
+        "agent_id": "0193d5c4-8f00-7000-8000-0000000000c1",
+        "target_id": "0193d5c4-8f00-7000-8000-0000000000d1",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "at": "2027-01-01T12:04:00.000Z",
+        "seq": 3
+      }
+    ],
+    "signatures_more": true
+  },
+  "next_after": null
+}

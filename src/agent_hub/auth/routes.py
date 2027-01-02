@@ -43,13 +43,22 @@ async def approval_passkeys_list(
     after: str | None = None,
     first: str | None = None,
     agent_keys: str | None = None,
+    agent_acts: str | None = None,
 ) -> dict[str, Any]:
     size = parse_count(limit, approval_passkeys.PAGE_MAX, 1, approval_passkeys.PAGE_MAX)
     start = None if after is None else approval_passkeys.decode_cursor(after)
     front = None if first is None else approval_passkeys.decode_first(first)
     asked = approval_passkeys.decode_agent_keys(agent_keys)
+    acts = approval_passkeys.decode_agent_acts(agent_acts)
     return await asyncio.to_thread(
-        approval_passkeys.listing, context, principal, limit=size, after=start, first=front, agent_keys=asked
+        approval_passkeys.listing,
+        context,
+        principal,
+        limit=size,
+        after=start,
+        first=front,
+        agent_keys=asked,
+        agent_acts=acts,
     )
 
 
