@@ -4,8 +4,10 @@
 // the event and no timer reads anything. A hidden page reads nothing; it reads once when it is shown again.
 //
 // `now` moves exactly when the next result ends, by a timer that makes no request, so a result turns grey on time also
-// while no read succeeds.
+// while no read succeeds. A failed read keeps what was read before, except the one the hub refused for want of a sign-in
+// or the right: who may no longer read the sources sees none of them.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { HubError } from '../../../core/net/signedFetch';
 import { actionErrorCode } from '../../../core/org/batch';
 import { nextEnd, type OpsSource, readOpsSources } from '../../../core/platform/ops-sources';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -25,6 +27,10 @@ interface Read {
   readonly sources: readonly OpsSource[] | null;
   readonly error: string | null;
 }
+
+/** The hub refused the read for want of a sign-in or of the right. */
+const accessLost = (failure: unknown): boolean =>
+  failure instanceof HubError && (failure.status === 401 || failure.status === 403);
 
 export function useOpsSources(enabled: boolean): OpsSourcesRead {
   const { app } = useAppEnv();
@@ -49,7 +55,9 @@ export function useOpsSources(enabled: boolean): OpsSourcesRead {
         setRead({ sources: all.filter((source) => !source.retired), error: null });
       },
       (failure: unknown) => {
-        if (current) setRead((before) => ({ sources: before.sources, error: actionErrorCode(failure) }));
+        if (!current) return;
+        const lost = accessLost(failure);
+        setRead((before) => ({ sources: lost ? null : before.sources, error: actionErrorCode(failure) }));
       },
     );
     return () => {
