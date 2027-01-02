@@ -473,6 +473,31 @@ def test_the_comparison_finds_the_wait_of_a_resting_task_no_hub_derived(situatio
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_the_comparison_counts_and_logs_a_held_session_only_once_its_meaning_is_written(
+    situation: Situation, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The comparison runs while another transaction still holds the session whose meaning is all that is outdated: it
+    changes nothing of the task, so it neither counts nor logs it. The comparison after that transaction does both."""
+    task, _session, child = _helped(situation)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        with situation.hub.pool.connection() as holder, holder.transaction():
+            situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+            holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+            _derive(situation, task)
+            assert _state(situation, task) == ("idle", None)
+            assert operation_jobs.settle_lagging(context) == 0
+            assert situation.desk.rows(meaning, child) == [("work",)]
+        assert operation_jobs.LAGGING_METRIC not in caplog.text
+        assert operation_jobs.settle_lagging(context) == 1
+        assert situation.desk.rows(meaning, child) == [("rest",)]
+        assert operation_jobs.settle_lagging(context) == 0
+    lines = [line for line in caplog.messages if operation_jobs.LAGGING_METRIC in line]
+    assert len(lines) == 1
+    assert f"tasks={task}:" in lines[0]
+
+
 def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situation: Situation) -> None:
     """Another transaction holds the session's row while its task is derived: the task is committed as resting, and the
     outdated meaning itself brings the task back to the comparison until it is written."""
