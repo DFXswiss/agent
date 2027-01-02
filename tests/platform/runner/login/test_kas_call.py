@@ -24,7 +24,7 @@ SECRETS = (PASSWORD, TOKEN, NEW_PASSWORD, "KASCANARY-listed-password")
 CONTRACTS = Contracts.load()
 
 
-def valid(name: str, body: object) -> bool:
+def valid(name: str, body: Any) -> bool:
     return not list(CONTRACTS.validator(f"requests/kas.call.{name}.json").iter_errors(body))
 
 
