@@ -1,0 +1,4 @@
+{
+  "summary": "A session created from a context archive sees its session directory under the ID of the session the archive's cwd names, so the restore rewrites no byte of the transcript; the checkpoint of such a session names that work directory as its cwd (ADR-072 amendment of 2027-01-02, ADR-5806 step 5); no field changes.",
+  "parts": []
+}

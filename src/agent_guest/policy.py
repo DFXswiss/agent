@@ -40,6 +40,11 @@ segment below the workspace: ``.claude`` and ``.git`` anywhere (also as the last
 
 The functions run in the control process (root): the API process (user ``platform``) cannot look into the session
 directories (0700), so it could not see a symlink there.
+
+A restored session's program names its session directory by another text than the directory has on disk
+(``agent_guest.shown``, ADR-072 amendment of 2027-01-02). ``Policy(..., shown=<the workspace as the program names it>)``
+maps such a path, and such a target of a symlink, to the directory on disk before anything is resolved, so every rule
+above judges the place the program's path means inside its unit. Without ``shown`` nothing is mapped.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from agent_guest import questions
+from agent_guest.shown import on_disk
 
 HARNESS_DIR = "/run/agent-guest/harness"
 STOP_ERRORS = frozenset(
@@ -297,7 +303,8 @@ def _hard_linked(path: str, lstat: Lstat) -> bool:
 
 class Policy:
     """The rules for one session: its workspace, its harness file and whether it may write files (resolver injectable
-    for tests)."""
+    for tests). ``shown``: the workspace as the session's program names it, when that is another text than
+    ``workspace`` (module docstring)."""
 
     def __init__(
         self,
@@ -307,15 +314,27 @@ class Policy:
         readlink: Callable[[str], str] = os.readlink,
         *,
         writes: bool = True,
+        shown: str | None = None,
     ) -> None:
         self.workspace = workspace
         self.harness = harness
         self.writes = writes
         self._lstat = lstat
         self._readlink = readlink
+        # the session directories: the one on disk and the one the program names (the same without `shown`)
+        self._disk = workspace.rpartition("/")[0]
+        self._seen = self._disk if shown is None else shown.rpartition("/")[0]
+
+    def _on_disk(self, path: str) -> str:
+        """``path`` of the program as the control process finds it (``shown.on_disk``)."""
+        return on_disk(path, self._seen, self._disk)
+
+    def _link(self, path: str) -> str:
+        """The target of the link ``path``, one below the shown session directory as the place it means on disk."""
+        return self._on_disk(self._readlink(path))
 
     def _resolve(self, path: str) -> str:
-        return resolve(path, self._lstat, self._readlink)
+        return resolve(path, self._lstat, self._link)
 
     def evaluate(
         self, tool_name: str, tool_input: Mapping[str, object], *, main: bool = False, web_search: bool = False
@@ -346,7 +365,7 @@ class Policy:
         for value in values:
             if not isinstance(value, str) or not value or "\x00" in value or value.startswith("~") or padded(value):
                 raise Unresolvable("path")
-            joined = value if value.startswith("/") else f"{self.workspace}/{value}"
+            joined = self._on_disk(value) if value.startswith("/") else f"{self.workspace}/{value}"
             physical = self._resolve(joined)
             candidates = (lexical(joined), physical, self._resolve(lexical(joined)))
             first = first or physical

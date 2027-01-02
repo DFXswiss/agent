@@ -7,7 +7,9 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
 
 1. ``context.json`` - canonical JSON ``{v: 1, agent_kind, agent_version, claude_session_id, session_id, task_id, cwd,
    created_at, transcript_files, workspace: "none", workspace_files, workspace_bytes, unsaved?}``; ``cwd`` is the
-   session's work directory, ``transcript_files`` the exported transcript paths relative to the session's Claude
+   session's work directory as its program names it (``shown.work``: for a restored session the one its conversation
+   was written with, which is another session's text), ``transcript_files`` the exported transcript paths relative
+   to the session's Claude
    directory ``home/.claude`` (sorted), ``workspace_files`` and ``workspace_bytes`` what the workspace holds (counts
    only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, unread, paths}`` against the
    ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
@@ -85,19 +87,26 @@ below ``work/`` with a relative target inside it) into a fresh directory first a
 ``projects/<key of cwd>/<id>/``, ``todos/<id>*`` and, in an archive of an older guest, ``file-history/<id>/``; review
 no. 19). Transcript lines are not parsed one by one (review no. 13): the runner verified the archive (AEAD, digest,
 signed manifest) and Claude Code tolerates damaged lines of its own transcripts. Then the heavy part of the restore is
-done here, not in the ``POST /v1/sessions`` that follows (review no. 9): in the contents of every transcript file the
-old session directory ``/srv/sessions/<old id>/`` and the old cwd key are replaced byte for byte by those of the staged
-session ID, and so is the key in every file name (``projects/<cwd key>/`` itself included) - nothing else of the
-transcript changes, entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts) -, and
-the record keys of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive
+done here, not in the ``POST /v1/sessions`` that follows (review no. 9). The conversation keeps its paths (ADR-072
+amendment of 2027-01-02, ``agent_guest.shown``): a new sandbox is shown to its program under the session directory the
+archive's ``cwd`` names, so an archive whose ``cwd`` is ``<sessions root>/<uuid>/work`` is staged without a byte of its
+transcript replaced, and that session ID is recorded in the staging (``shown.ROOT_FILE``) for the restore to move in.
+Only where that cannot be - a sandbox that already exists keeps the directory it is shown under, and a ``cwd`` of
+another form names no session directory of this guest - the paths are rewritten once, as every archive was before:
+in the contents of every transcript file the old session directory ``/srv/sessions/<old id>/`` and the old cwd key
+are replaced byte for byte by those of the directory the program will name (``_target_base``), and so is the key in
+every file name (``projects/<cwd key>/`` itself included) - nothing else of the
+transcript changes, entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts). The
+record keys of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive
 leaves an earlier staging of the session as it was; an accepted one replaces it. Stagings older than
 ``STAGE_TTL_SECONDS`` are removed at every stage and by the session cleanup (``prune``).
 
 ``restore(staged, base, chown)`` (``sessions.SessionManager`` while it creates or resumes the sandbox, before
 ``sandbox_ready``, so the workspace scanner takes the restored tree as its baseline) only renames: the transcript
 files into ``home/.claude`` (an existing file or directory of the same name - a suspended session restored under its
-own ID, A->B->A, review no. 14 - is replaced), the staged workspace replaces ``work``, the baseline file goes to the
-session directory; then everything below ``home/.claude`` and ``work`` is handed to the session user (``chown``
+own ID, A->B->A, review no. 14 - is replaced), the staged workspace replaces ``work``, the baseline file and the
+record of the shown session directory go to the session directory (root's, never handed over); then everything
+below ``home/.claude`` and ``work`` is handed to the session user (``chown``
 without following links). The session user owns ``home`` and everything below it, so every directory there is opened
 relative to its parent without following a link (``files.walk``) and every create, rename and ``chown`` names an
 entry of such an open directory; a link where the restore needs a directory fails it before anything is created or
@@ -144,7 +153,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import IO, Any, cast
 
-from agent_guest import files, fscrypt, transcript
+from agent_guest import files, fscrypt, shown, transcript
 from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.journal import canonical
@@ -778,7 +787,8 @@ def waits_for_input(session: Session, quiet_seconds: float, wall: Callable[[], f
     except OSError:
         return False
     try:
-        fd = _open_conversation(base, cwd_key(session.workspace), session.claude_session_id, session.uid)
+        slug = cwd_key(shown.work(session.workspace))
+        fd = _open_conversation(base, slug, session.claude_session_id, session.uid)
     finally:
         os.close(base)
     if fd is None:
@@ -1222,7 +1232,9 @@ def export_context(
     try:
         if claude_session_id is None:
             raise FilesError("state_conflict")
-        slug = cwd_key(session.workspace)
+        # the work directory as the program names it: the conversation lies under its key, and the archive names it
+        seen = shown.work(session.workspace)
+        slug = cwd_key(seen)
         base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
         codex = agent_kind == CODEX_KIND
         try:
@@ -1259,7 +1271,7 @@ def export_context(
             "claude_session_id": claude_session_id,
             "session_id": session.id,
             "task_id": task_id,
-            "cwd": session.workspace,
+            "cwd": seen,
             "created_at": created_at,
             "transcript_files": sorted(item["path"] for item in part.files),
             # no trees (the causes in the module docstring, 05-runner.md section 3.6): nothing was counted;
@@ -1455,8 +1467,36 @@ def _check_tree(tree: str) -> dict[str, Any]:
     return context
 
 
+def _target_base(sessions_root: str, session_id: str, context: dict[str, Any]) -> str:
+    """The session directory as the program of the session ``session_id`` will name it once the archive of ``context``
+    is restored (``agent_guest.shown``): a sandbox that exists keeps the text it is shown under; a new one takes the
+    text the archive's conversation was written with when that names a session directory of this guest
+    (``shown.root_of``), and its own otherwise."""
+    base = f"{sessions_root}/{session_id}"
+    if os.path.isdir(base):
+        return shown.base(base)
+    root = shown.root_of(str(context["cwd"]), sessions_root)
+    return base if root is None else f"{sessions_root}/{root}"
+
+
+def staged_base(found: Staged, base: str) -> str:
+    """The sandbox ``base`` as the staged conversation names it: beside it under the root the staging recorded, and
+    ``base`` itself for a staging without a record (one a guest before that record staged, whose paths it rewrote to
+    the session's own)."""
+    root = shown.read_root(found.path)
+    return base if root is None else f"{os.path.dirname(base)}/{root}"
+
+
+def keeps_path(found: Staged, base: str) -> bool:
+    """Whether the staged conversation names the existing sandbox ``base`` as that sandbox is shown to its program; a
+    staging written for another text is not restored into it (``sessions.SessionManager``)."""
+    return staged_base(found, base) == shown.base(base)
+
+
 def _rewrite(tree: str, context: dict[str, Any], base: str) -> None:
-    """The path rewrite and the transcript baseline of the module docstring, inside the staging ``tree``."""
+    """The path rewrite and the transcript baseline of the module docstring, inside the staging ``tree``; ``base`` is
+    the session directory the restored program will name (``_target_base``), recorded in the staging. An archive whose
+    conversation already names ``base`` is left byte for byte as it is."""
     old_cwd = str(context["cwd"])
     old_key, new_key = cwd_key(old_cwd), cwd_key(f"{base}/work")
     pairs = [
@@ -1477,6 +1517,7 @@ def _rewrite(tree: str, context: dict[str, Any], base: str) -> None:
             if name.endswith(".jsonl") and os.path.isfile(f"{project}/{name}")
         )
     transcript.write_baseline(tree, transcript.baseline_keys(conversations))
+    shown.write_root(tree, os.path.basename(base))
 
 
 def stage(
@@ -1499,7 +1540,7 @@ def stage(
         finally:
             os.close(tree)
         context = _check_tree(temporary)
-        _rewrite(temporary, context, f"{sessions_root}/{session_id}")
+        _rewrite(temporary, context, _target_base(sessions_root, session_id, context))
         target = f"{root}/{session_id}"
         shutil.rmtree(target, ignore_errors=True)
         os.rename(temporary, target)
@@ -1665,7 +1706,8 @@ def _claude_into(found: Staged, base: str, home: int, trash: str) -> None:
         # every target is checked before the first directory is made and the first entry moves: a refused
         # one leaves the sandbox as it was
         tops = sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else []
-        inners = [["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top] for top in tops]
+        key = cwd_key(f"{staged_base(found, base)}/{WORK}")
+        inners = [["projects", key] if top == "projects" else [top] for top in tops]
         for inner in inners:
             _check(claude, inner)
         for inner in inners:
@@ -1699,7 +1741,8 @@ def _rollout_into(found: Staged, state: int, trash: str) -> bool:
 
 
 def _work_into(found: Staged, root: int, trash: str) -> None:
-    """The staged workspace replaces ``work`` and the baseline file goes to the session directory."""
+    """The staged workspace replaces ``work``, and the baseline file and the record of the root the conversation's
+    paths name (``shown.ROOT_FILE``; a staging of a guest before that record has none) go to the session directory."""
     staged_work = f"{found.path}/{WORK}"
     if os.path.isdir(staged_work):
         _move_into(staged_work, root, WORK, trash)
@@ -1709,6 +1752,8 @@ def _work_into(found: Staged, root: int, trash: str) -> None:
         finally:
             os.close(work)
     _move_into(f"{found.path}/{transcript.BASELINE_FILE}", root, transcript.BASELINE_FILE, trash)
+    if os.path.isfile(f"{found.path}/{shown.ROOT_FILE}"):
+        _move_into(f"{found.path}/{shown.ROOT_FILE}", root, shown.ROOT_FILE, trash)
 
 
 def restore(found: Staged, base: str, chown: Chown) -> None:
