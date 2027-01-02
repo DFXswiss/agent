@@ -19,7 +19,7 @@ from agent_doubles.ci.github import CiGitHub, Installation
 from agent_runner.ci import install
 from agent_runner.ci.definition import DefinitionError, stamped
 from agent_runner.ci.definition import parse as parse_definition
-from agent_runner.ci.github import REPLACED, AppGitHub, GitHubUnavailable, iso, run_phase
+from agent_runner.ci.github import AWAITED, REPLACED, AppGitHub, GitHubUnavailable, iso, run_phase
 from agent_runner.ci.repos import ConfigError, parse
 from agent_runner.github import merge
 
@@ -214,9 +214,14 @@ def test_the_remembered_runs_are_bounded_and_an_unfinished_one_is_never_forgotte
     app = _app(double, [NOW])
     app.runs.kept = 2
     repository = replace(config().repositories[0], reports="check_runs")
-    for name, state in (("agent/a", "pending"), ("agent/b", "success"), ("agent/c", "pending"), ("agent/d", "pending")):
+    for name, state in (("agent/a", "pending"), ("agent/b", "success"), ("agent/c", "pending")):
         asyncio.run(app.status(repository, SHA, state=state, context=name, description="queued"))
-    assert [key[2] for key in app.runs.places] == ["agent/a", "agent/c", "agent/d"]
+    with pytest.raises(GitHubUnavailable, match=AWAITED):  # two unfinished ones leave no room
+        asyncio.run(app.status(repository, SHA, state="pending", context="agent/d", description="queued"))
+    assert [key[2] for key in app.runs.places] == ["agent/a", "agent/c"]
+    asyncio.run(app.status(repository, SHA, state="success", context="agent/a", description="passed"))
+    asyncio.run(app.status(repository, SHA, state="pending", context="agent/d", description="queued"))
+    assert [key[2] for key in app.runs.places] == ["agent/c", "agent/d"]
 
 
 def test_the_reports_mode_is_read_and_refused_out_of_form() -> None:

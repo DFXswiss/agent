@@ -1107,6 +1107,11 @@ agent-platform test log <run_id> --session <session_id> --output run.log        
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
 agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser open --url https://example.com         # a sandbox browser you operate yourself: no prompt, no model
+agent-platform browser click --session <session_id> --target e12   # every other step: below, "A browser you operate yourself"
+agent-platform browser run --session <session_id> < steps.json     # several steps in one call
+agent-platform browser handover --session <session_id>        # a check for humans: your user does it, then you go on
+agent-platform browser close --session <session_id>           # at the end
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
@@ -1305,8 +1310,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
 - `idle` with a stop by the model provider as `state_reason` means that the provider refused the turn and no continuation is due: the task waits for a person.
-- `idle` with `agent_reason` `wake_pending` is the one exception: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
-- `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `idle` with `agent_reason` `wake_pending` is one of two exceptions: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
+- `idle` with `agent_reason` `repair_place` (`agent_state` `waits`) means that the task repairs an ignored row and never had an agent yet: the platform starts it once one of the few places for such repairs is free (ADR-5456).
+- `agent_reason` `wake_unknown` says the same as `wake_pending` while the device of the agent is not reachable: whether the agent works is unknown.
 - `agent_reason` `confirmation` (`agent_state` `question`) says that a mail or a Telegram message of the task waits until the person in `waits_for` confirms it (`agent-platform vault held`, `vault decide`); undecided after 15 minutes it is not sent.
 - `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
@@ -1338,7 +1344,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `pulls_unfinished` true beside another `agent_reason` says the same of a failed task, whose reason stays that of its failure; the field is absent otherwise.
 - `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while the task is `working`, `pending` or `unknown`, so also while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
-- It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
+- It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`), and while the task waits for a free place to be started (`repair_place`).
 - Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
 - Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
 
@@ -1457,7 +1463,8 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --since <tim
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
 It is a setting of each workgroup, off by default (owner order of 2026-12-28).
 On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
-Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
+Off: the hub switches no working mode on by itself, and it switches every `coordinator` it switched on itself off again; the sessions of those tasks are told that they lead their pull requests themselves, but for a pull request the hub still leads for another task in the mode.
+A task then has `coordinator` only where a person chose it; `task mode off --task <task_id> --mode coordinator` ends it for one task, and the hub never switches it on there again.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 `wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
@@ -1912,6 +1919,62 @@ its picture fields); `--limit N` keeps the newest N. `browser frames --output DI
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**A browser you operate yourself** (ADR-5285).
+`browser open` starts a sandbox with a browser and answers its `session_id`; no prompt is sent and no model works in it.
+Every command names that session, and answers the page after it: `page_url`, `title`, `snapshot` with a ref per element, and `closes_at`.
+Each step starts the idle time again (600 s, or `--idle` 60 to 3600), so the browser stays open while you work.
+`browser open --session <session_id>` opens the browser of a session that exists.
+
+One command per step:
+
+```sh
+agent-platform browser navigate --session <session_id> --url https://example.com   # or --history back|forward|reload
+agent-platform browser snapshot --session <session_id>                         # the page as it is now
+agent-platform browser click --session <session_id> --at 640 400               # a point, when no element fits
+agent-platform browser hover --session <session_id> --target e12
+agent-platform browser type --session <session_id> --target "#user" --text ada [--submit]
+agent-platform browser type --session <session_id> --target e12 --item <item_id>
+agent-platform browser select --session <session_id> --target e12 --value CH
+agent-platform browser press --session <session_id> --key Enter
+agent-platform browser scroll --session <session_id> --dy 600                  # or --target: into view
+agent-platform browser wait --session <session_id> --text Welcome              # or --gone, --url, --ms
+agent-platform browser screenshot --session <session_id> --output page.png [--full-page]
+agent-platform browser tabs --session <session_id> --action list               # new, select or close with --index, --url
+agent-platform browser upload --session <session_id> --target e12 --file report.pdf
+agent-platform browser download --session <session_id> --target e12 --output report.pdf
+agent-platform browser evaluate --session <session_id> --expression document.title
+agent-platform browser dialog --session <session_id> --action accept           # how the next dialogs are answered
+```
+
+Give the steps of a form in one call:
+
+```sh
+agent-platform browser run --session <session_id> --file cv.pdf --output shots <<'EOF'
+[{"do": "type", "target": "#user", "text": "ada"},
+ {"do": "type", "target": "#password", "item": "<item_id>"},
+ {"do": "type", "target": "#confirm", "item": "<item_id>"},
+ {"do": "upload", "target": "#cv", "files": ["cv.pdf"]},
+ {"do": "screenshot", "output": "form.png"},
+ {"do": "click", "target": "text=Register"}]
+EOF
+```
+
+The names are those of the commands; all steps are checked first, and the first that fails ends the run with `step` and `steps`.
+A step names a file by its plain name: `--file` says which files it may read and `--output` the directory it writes to.
+
+A password never passes through you: `vault add --kind login --name <name> --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
+`--field username` types another field of the item.
+A field that takes fewer characters than the value has is left empty and the step fails: make the item with a shorter `--length`.
+A browser takes either `evaluate` or vault items, whichever comes first; for the other one run `browser close` and `browser open`.
+
+When the page shows a check for humans, the answer has `human_check` and `human_note`.
+Never try to solve one: run `browser handover --session <session_id>`.
+The browser opens on your user's screen; tell them what to do there and to close the viewer when they are done.
+The command then returns with the page as it is, and you go on in the same browser.
+It ends after 15 minutes at the latest; run it again when your user needs longer.
+
+A failure is `browser_failed` with a `reason` and its `next` step.
 
 **The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
 else `hub_refused` `task_todos_off` and nothing is sent).
@@ -2397,6 +2460,7 @@ section "Agent vault" on the page Connections)
 ```sh
 agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
+agent-platform vault add --kind login --name shop --generate --username me@example.com --url https://example.com   # makes the password, prints only item_id
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id> --merge  # only these fields; the rest stays
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
@@ -2965,6 +3029,8 @@ agent-platform release keys                                      # your approval
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
+agent-platform release reviews --pull <n>                        # the release review and the security review of the release pull request: state, can_start, the workgroups a start goes to; --repo <owner>/<name>, --org <org_id>
+agent-platform release review-start --pull <n> --type release_review   # start that review (or security_review) as a task with the fixed order; --wg <wg_id>, --head <sha>
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read

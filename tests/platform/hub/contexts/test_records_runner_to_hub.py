@@ -116,12 +116,15 @@ class Runner:
         return operation
 
     def registers(self) -> None:
-        """One round of the registrations of who took part."""
+        """One round of the registrations of who took part, with the two events of the runner's environment
+        (`agent_runner.contexts.env.ContextEnv`) that start the next rounds."""
         env: Any = SimpleNamespace(
             sessions=SimpleNamespace(transaction=self.transaction, storage_key=b""),
             hub=DeviceHub(self.ops),
             now=self.ops.hub.clock,
             line=self.lines.append,
+            wake=asyncio.Event(),
+            involved=asyncio.Event(),
         )
         asyncio.run(involvement.round(env))
 

@@ -20,6 +20,7 @@ from agent_hub.dfx_app.pending import PENDING, SERVES, pending_of
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.http import maximum
 from agent_hub.measuring import publish, rules, store, text, writer
+from agent_hub.measuring.rows import carry
 from agent_hub.pulls import lists
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
@@ -666,6 +667,54 @@ def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
     assert not publish.sound(ignored, verdict, milliseconds, None, begun)
     other = store.Change(TIME, "y", change.was, change.becomes)
     assert not publish.sound(other, verdict, milliseconds, None, begun)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+@pytest.mark.parametrize(
+    ("was", "becomes", "verdict", "milliseconds", "own", "held", "enters"),
+    [
+        # a verdict alone
+        ((OLD, "10.0"), (AT, "20.0"), "fail", None, ",10,", ",500,", False),
+        ((OLD, "10.0"), (AT, "630.0"), "pass", None, ",900,It waits.", ",500,", False),
+        ((OLD, "10.0"), (AT, "630.0"), "fail", None, ",10,", ",500,", True),
+        ((OLD, "10.0"), (AT, "20.0"), "pass", None, ",900,It waits.", ",500,", True),
+        # the duration the VM reported
+        ((OLD, "10.0"), (AT, "20.0"), "fail", 20.0, ",10,", ",500,", True),
+        ((OLD, "10.0"), (AT, "630.0"), "pass", 630.0, ",900,It waits.", ",500,", True),
+        # a value of production
+        (("0", "0"), (REAL, "20.0"), "pass", 5.0, ",10,", ",500,", False),
+        (("0", "0"), (REAL, "653.4"), "pass", 5.0, ",500,", ",900,It waits.", False),
+        (("0", "0"), (REAL, "953.4"), "pass", 5.0, ",900,It waits.", ",500,", True),
+    ],
+)
+def test_a_sound_line_enters_while_its_row_says_the_same_below_the_maximum_of_develop(
+    *,
+    was: tuple[str, str],
+    becomes: tuple[str, str],
+    verdict: str,
+    milliseconds: float | None,
+    own: str,
+    held: str,
+    enters: bool,
+    end: str,
+) -> None:
+    """`own` is the maximum of the VM's line and `held` that of develop's."""
+    change = store.Change(TIME, "x", took("x", *was) + own, took("x", *becomes) + own)
+    assert publish.sound(change, verdict, milliseconds, None, NOW + timedelta(hours=1))
+    line = publish.marked(change, milliseconds)
+    before, after = (end.join([MAXIMA, took("x", *run) + held, ""]) for run in (was, becomes))
+    carried = carry(before, [line], entries=True)
+    assert (carried.text, carried.refused) == ((after, ()) if enters else (before, (line,)))
+
+
+def test_a_result_without_a_duration_the_maximum_of_develop_changes_is_not_finished(scene: Scene) -> None:
+    was, becomes = took("GET /a", OLD, "10.0") + ",10,", took("GET /a", AT, "20.0") + ",10,"
+    held = f"{MAXIMA}\n{took('GET /a', OLD, '10.0')},500,\n"
+    scene.github.develop({**files(red="pass"), TIMES: held})
+    scene.run(result("red", "fail", "pass"), (store.Report(TIME, "GET /a", "a line", "fail"), was, becomes))
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == held
+    assert {"**Not finished: 1**", "| `GET /a` |"} <= set(scene.body())
 
 
 def test_a_row_that_came_back_takes_its_value_whatever_run_its_line_still_holds(scene: Scene) -> None:

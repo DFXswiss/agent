@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 Connection = psycopg.Connection[Any]
 TASKS = 1200
 COUNTED = 990
-"""The tasks of the pull request the hub counts; the other one, with all of `TASKS`, has more than it counts."""
+"""The tasks of one pull request; the other one, with all of `TASKS`, has more than the hub merges of several."""
 ROWS_PER_TASK = 40
 OTHER_ROWS = 150_000
 SESSIONS_PER_TASK = 60

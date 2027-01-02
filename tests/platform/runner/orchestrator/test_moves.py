@@ -365,6 +365,13 @@ async def _ended(k: Kit, sid: str, state: str = "stopped", *, ago: float = 60.0)
     )
 
 
+async def _marked(k: Kit) -> set[str]:
+    """The sessions that are or were the main orchestrator for good (`store.mark`)."""
+    async with k.env.sessions.transaction() as conn:
+        cur = await conn.execute("SELECT session_id::text FROM runner.orchestrator_session")
+        return {row[0] for row in await cur.fetchall()}
+
+
 async def _forgotten(k: Kit) -> list[str]:
     from agent_runner.orchestrator import work  # noqa: PLC0415
 
@@ -429,9 +436,11 @@ def test_a_takeover_survives_a_new_session_that_does_not_run_yet_and_a_failing_g
         assert await moves.restore_ordered(k.env, new, pairing) == "not_running"
         assert len(k.outbox.of(moves.ITEM)) == before  # nothing reported
         assert await moves.saved_state(k.env, old) is not None  # the parked row and its state stay
+        assert await _marked(k) == {old}
         await _move(k, new, OTHER_VM, "working")
         k.guest.fail["import"] = GuestUnreachable("orchestrator")
         assert await moves.restore_ordered(k.env, new, pairing) == "restore_failed"
+        assert await _marked(k) == {old, new}  # the guest may have taken the state: no checkpoint of it from here on
         assert _claims(k)[-1] == ("missing", True, "restore_failed")
         assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
         assert await moves.saved_state(k.env, old) is not None

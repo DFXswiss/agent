@@ -5,6 +5,7 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is n
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
 Changed 2026-12-12 by the owner's decision "the hub stores no pictures" ([amendment below](#amendment-2026-12-12-the-hub-stores-no-pictures)):
 the action record of §4 is text only - no picture after an action -, and §7 and the consequences change with it.
+Amended by [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md) (2027-01-01): a person's agent opens and operates a browser itself, with the same helper, checks and records.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a);
 §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture.
 Until then this decision holds as written.

@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["person_id", "uuid"],
+    ["org_id", "uuid"],
+    ["closed_wg", "uuid"]
+  ],
+  "indexes": ["(person_id) WHERE (org_id IS NULL)"],
+  "writer": ["SELECT", "DELETE"],
+  "notes": {
+    "writer": [
+      "only the owner's trigger function inserts a mark, and the job attention.organizations removes it with its count",
+      "(KONZEPT E-101, migration 20270102011540_attention_org_total)"
+    ]
+  }
+}

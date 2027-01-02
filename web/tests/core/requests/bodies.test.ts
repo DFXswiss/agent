@@ -383,13 +383,14 @@ describe('telegram.link without its checks (ADR-706)', () => {
   });
 });
 
-describe('process.profile and terminal.attach (ADR-544)', () => {
+describe('process.profile, terminal.attach (ADR-544) and browser.operate (ADR-5285)', () => {
   it('are never sent by the browser, which reads only their failure', () => {
-    for (const kind of ['process.profile', 'terminal.attach'] as const) {
+    for (const kind of ['process.profile', 'terminal.attach', 'browser.operate'] as const) {
       expect(isRequestKind(kind)).toBe(true);
       expect(validRequestBody(kind, { session: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(false);
       expect(checkResponseBody(kind, { step: 'terminal', key: 'x', host_key: 'y' })).toBeNull();
     }
     expect(checkResponseBody('terminal.attach', { step: 'failed', code: 'no_terminal' })).not.toBeNull();
+    expect(checkResponseBody('browser.operate', { step: 'failed', code: 'no_session' })).not.toBeNull();
   });
 });

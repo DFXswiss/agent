@@ -9,9 +9,14 @@
 // task waits for the release, and a line below the select says so), "not with your settings for DFX access", "not
 // with your setting “Model access”", "no access" or "not offered" (not selectable: no access the person's settings
 // let a task use can serve it; the hub's `state`, KONZEPT E-58). Below them, as a group that cannot be chosen, the models the provider withholds
-// with their reason ("only for organizations the provider verified", "retired").
+// with their reason ("only for organizations the provider verified", "retired"). The hub stores the list before it is
+// asked for (ADR-5092): while it has none for the person yet (`computedAt` null) a line below the select says that
+// the list is being prepared, and the hub's live frame `org_models` makes the view read it again once it is stored.
+// Until then the select keeps a model that is chosen, stored or preset, by its name from its ID: never the default
+// entry in its place.
 // `useOrgModels` reads the list for an organization; the answer belongs to its organization.
 import { useCallback, useEffect, useId, useState } from 'react';
+import { modelName } from '../../core/chat/claude';
 import { formatClock, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import {
@@ -24,6 +29,7 @@ import {
 } from '../../core/tasks/models';
 import { taskHandlingOn } from '../../core/work/features';
 import { useNow } from '../countdown/useNow';
+import { useLiveReload } from '../hooks/useLiveReload';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { PickerSelect } from '../lists/PickerSelect';
@@ -47,21 +53,32 @@ export type ModelsRead =
   | { readonly status: 'ready'; readonly list: OrgModels }
   | { readonly status: 'error'; readonly code: string };
 
-/** The list of `org` (read when the organization changes and with `reload`). */
+/** The list of `org`: read when the organization changes and with `reload`, and again on every live frame
+ *  `org_models` of the organization (`core/store/slices/orgModels.ts`: the hub stored the list anew, also the first
+ *  one it had none of) and after every reconnect of the live channel. No timer reads it (KONZEPT E-105). What is shown
+ *  stays until the answer of such a later read comes, and stays when that read fails: the next frame reads again. */
 export function useOrgModels(org: string): ModelsRead & { readonly reload: () => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<{ readonly org: string; readonly value: ModelsRead } | null>(null);
   const [round, setRound] = useState(0);
+  const pulse = useStore((state) => state.orgModels[org] ?? 0, app.store);
+  const again = useCallback(() => setRound((n) => n + 1), []);
+  useLiveReload(app.store, again);
   useEffect(() => {
     let live = true;
     loadOrgModels(app.tasks, org).then(
       (list) => live && setRead({ org, value: { status: 'ready', list } }),
-      (error: unknown) => live && setRead({ org, value: { status: 'error', code: requestErrorCode(error) } }),
+      (error: unknown) => {
+        if (!live) return;
+        const value = { status: 'error' as const, code: requestErrorCode(error) };
+        // a list that is shown stays when a later read of it fails
+        setRead((before) => (before?.org === org && before.value.status === 'ready' ? before : { org, value }));
+      },
     );
     return () => {
       live = false;
     };
-  }, [app, org, round]);
+  }, [app, org, round, pulse]);
   const reload = useCallback(() => {
     setRead(null);
     setRound((n) => n + 1);
@@ -117,6 +134,8 @@ export function ModelChoice({
   const fallback = useDefaultModel();
   const chosen = list.models.find((item) => item.modelId === value);
   const state = chosen === undefined ? null : modelState(chosen);
+  // while the hub has stored no list yet, the model that is chosen, stored or preset stays the shown value
+  const kept = list.computedAt === null && value !== DEFAULT_MODEL && chosen === undefined;
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm">
@@ -127,6 +146,7 @@ export function ModelChoice({
         className="min-h-11 rounded border border-gray-400 px-4"
         options={[
           { value: DEFAULT_MODEL, label: fallback.label },
+          ...(kept ? [{ value, label: modelName(value), attributes: { 'data-testid': `${testId}.kept` } }] : []),
           ...list.models.map((item) => ({
             value: item.modelId,
             label: text.option(item),
@@ -146,6 +166,11 @@ export function ModelChoice({
         onChange={onChange}
         testId={testId}
       />
+      {list.computedAt === null && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.preparing`}>
+          {t('model.task.preparing')}
+        </p>
+      )}
       {state?.kind === 'quota_used_up' && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.wait`}>
           {state.until === null

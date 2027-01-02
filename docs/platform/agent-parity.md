@@ -980,11 +980,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-browser
   - Screen: screens/session (tab Browser: the ten newest entries of the action record as text, `/o/:org/t/:task/sessions/:session/record`: every one, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
-  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
+  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live); `browser open`, `browser close`, `browser run` and one command per action operate it ([ADR-5285](adr/5285-a-persons-agent-operates-a-sandbox-browser.md))
   - State: done
 - Action: screen-take-over
   - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
-  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `vnc --join|--pass` (the screen the user opened; ADR-5429)
+  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `vnc --join|--pass` (the screen the user opened; ADR-5429), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -1294,14 +1294,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
-  - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`, of every organization `api GET /v1/me/release-reviews`)
-  - State: n/a
+  - Command: `release reviews --pull --repo --org` (the state in every organization of the user that keeps the release, or in the named one), `release review-start --pull --type --repo --org --wg --head` (the start as one task with the fixed order and the hub's values of the state read just before; the hub refuses only the agent of a session, ADR-4749)
+  - State: done
 - Action: person-acts
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
   - State: done
 - Action: pr-rules-release
-  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the own merge there of such an admin, which needs the right to merge on GitHub, is the release by that act)
   - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
@@ -1969,6 +1969,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/attention/organizations`
+  - Actions: home-overview
 - Route: `GET /v1/me/open-steps`
   - Actions: open-steps
 - Route: `GET /v1/me/release-reviews`
@@ -2270,7 +2272,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/stream`
   - Actions: session-follow, platform-browser
 - Route: `POST /v1/tasks`
-  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation, release-canary
+  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation, release-canary, release-reviews
 - Route: `PUT /v1/tasks/{task}/fields`
   - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates, boards
 - Route: `GET /v1/orgs/{org}/issue-types`
@@ -2707,6 +2709,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:ci_start_session
   - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)
   - Kind: built
+- Step: next:release_review_session
+  - Way without a person: `release review-start --pull --type` (a local agent of the user or the user's hosted orchestrator, outside a session; the agent of a task's session starts no review of a release, ADR-4749)
+  - Kind: built
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
   - Kind: person
@@ -2826,4 +2831,31 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:org_admin
   - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
+  - Kind: built
+- Step: next:browser_failed
+  - Way without a person: `browser snapshot --session`, then the command again (the browser is the sandbox's, which the agent operates itself; ADR-5285)
+  - Kind: built
+- Step: next:action_failed
+  - Way without a person: `browser snapshot --session`, then the corrected step, or `browser run --session` with the steps that are left
+  - Kind: built
+- Step: next:no_browser
+  - Way without a person: `browser open`, or `browser open --session` in the same session
+  - Kind: built
+- Step: next:step_invalid
+  - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
+  - Kind: built
+- Step: next:item_length
+  - Way without a person: `vault rotate --id --merge` with a value of 1 to 4096 characters for that field on stdin, or the step again with another field of the item
+  - Kind: built
+- Step: next:not_offered
+  - Way without a person: `session show --session`, then the command again
+  - Kind: built
+- Step: next:conversation_ended
+  - Way without a person: `browser snapshot --session`, then the step again when it did not run
+  - Kind: built
+- Step: next:session_not_started
+  - Way without a person: `quotas` (which models the account reaches), then `browser open` again
+  - Kind: built
+- Step: next:steps
+  - Way without a person: `browser run --session` with a JSON list on stdin
   - Kind: built

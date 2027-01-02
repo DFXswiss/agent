@@ -113,15 +113,24 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
-3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
-   (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
-   scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
+3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied, and of the waiting
+   prompts it withdrew or the guest refused (ADR-4783), are settled after its last item, each once and all together
+   (`ItemContext.settles` and `PushContext.owed`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock
+   those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
+   hub waits for that lock.
+   **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
+   task to another state than the transitions that left it, before a step of an operation of such a task, and before an
+   item whose handler may read the derived task, the tasks left so far are settled. So a task whose turn ended, or whose
+   working session is held, is at rest or waits before its accepted operation puts it to work again; a turn that began
+   and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
+   before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
    kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
    instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
    append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
-   kept rows are appended before every item of another kind and before a delivered ping is marked: what such an item
+   kept rows are appended before every item of another kind, before tasks are settled ahead of an item (rule 3b) and
+   before a delivered ping is marked: what such an item
    reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
    the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
    is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
@@ -178,9 +187,19 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import base, handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
+from agent_hub.outbox import base, handlers_audit, handlers_event, handlers_operation, handlers_session, runtime
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, Owed, PartsSpent, PushContext, SavepointsFirst
+from agent_hub.outbox.bodies import (
+    METRICS_WORKVMS,
+    AuditBody,
+    EventBody,
+    OperationTransitionBody,
+    RawItem,
+    RuntimeBody,
+    SessionTransitionBody,
+    UsageBody,
+    parse,
+)
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
@@ -911,6 +930,47 @@ def _leave_rows(item: ItemContext) -> None:
         item.push.batches.setdefault(write, []).extend(rows)
 
 
+def _leave_task(item: ItemContext) -> None:
+    """The task an applied session transition leaves to be derived (`ItemContext.owes`, rule 3b). A step of an operation
+    of such a task (`ItemContext.settles`) is no end of a turn: what it lets be booked needs the device's proof."""
+    owed = item.push.owed
+    if item.owes is not None:
+        task, state, turn = item.owes
+        left = owed.setdefault(task, Owed(state))
+        left.effects.append(item.effects)
+        left.turn = turn
+    for task in item.settles:
+        if task in owed:
+            owed[task].turn = None
+
+
+READS_NO_TASK = frozenset({"event", "job_memory", "metrics", "operation_transition", "runtime", "usage"})
+"""The kinds whose handlers read nothing a session's transition changes only through the derivation of its task: its
+state, its waits and its attention record (`_settles_first`). The end of an operation asks whether its task is closed,
+which the derivation of a task with a running operation never does. The step of an operation changes what its own task
+is derived from, so `_settles_first` asks for that one all the same."""
+
+
+def _settles_first(push: PushContext, item: RawItem) -> bool:
+    """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
+    session of one of them, a step of an operation of one of them, or an item whose handler may read the derived task -
+    of the audit rows every one but a session's read of the platform. A session left `working` is no exception for the
+    step: one that is held, interrupted or without an access waits all the same (`agent_hub.sessions.work`)."""
+    if not push.owed:
+        return False
+    if item.item_kind == "operation_transition":
+        return push.step_tasks.get(str(item.body.get("operation_id"))) in push.owed
+    if item.item_kind in READS_NO_TASK:
+        return False
+    if item.item_kind == "audit":
+        return not str(item.body.get("action")).startswith(handlers_audit.READ_PREFIX)
+    if item.item_kind != "session_transition":
+        return True
+    session = handlers_session.session_of(item)
+    left = None if session is None else push.owed.get(push.tasks.get(session, session))
+    return left is not None and left.state != item.body.get("state")
+
+
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
@@ -1124,14 +1184,18 @@ def _run_items(
                 if audits(entry.item):
                     push.before_report()
                     push.behind_shared_row()
-                if entry.item.item_kind != "audit":
-                    append_held(push.connection)  # rule 3c: its handler may read the chain
+                settles = _settles_first(push, entry.item)
+                if settles or entry.item.item_kind != "audit":
+                    append_held(push.connection)  # rule 3c: its handler, or what settles a task, may read the chain
+                if settles:
+                    handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
                 shared = push.shared
                 refusal = run_item(item, entry.item, parsed[seq])
                 if refusal is not None:
                     push.shared = shared  # the end of its savepoint gave back the rows it wrote
             if refusal is None:
                 _leave_rows(item)
+                _leave_task(item)
                 handled.kept.append((entry, item))
                 answer = item.status
         code = None if refusal is None else refusal.code
@@ -1162,10 +1226,21 @@ def _with_rows(push: PushContext, run: Callable[[], Handled]) -> Handled:
 
 
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
-    """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
+    """Rule 3b: the tasks the items of `kept` name (`ItemContext.settles`) and those the session transitions left since
+    the last call settled, each once; what to send of them after the commit."""
     effects = Effects()
-    tasks = {task for _entry, item in kept for task in item.settles}
-    settle_all(push.connection, sorted(tasks), push.now, Actor("device", push.device), effects)
+    owed, push.owed = push.owed, {}
+    tasks = {task for _entry, item in kept for task in item.settles} | owed.keys()
+    settle_all(
+        push.connection,
+        sorted(tasks),
+        push.now,
+        Actor("device", push.device),
+        effects,
+        touched=owed.keys(),
+        recorded=[sent for left in owed.values() for sent in left.effects],
+        turns_ended={left.turn for left in owed.values() if left.turn is not None},
+    )
     return effects
 
 
@@ -1215,6 +1290,25 @@ def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
     if spent and not quiet:
         raise PartsSpent
     return quiet
+
+
+def _prepare(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> None:
+    """Before an item takes the audit lock: the rooms of the session transitions (ADR-631 section 1), the tasks of the
+    operation steps behind one (`_settles_first`), and what the first `audit` item of the part reads for all of them
+    (`agent_hub.outbox.handlers_audit`)."""
+    handlers_session.prepare(push, [entry.item for entry in new])
+    bodies = [parsed[entry.origin_seq] for entry in new]
+    moved = False
+    stepped: set[str] = set()
+    for body in bodies:
+        if isinstance(body, SessionTransitionBody):
+            moved = True
+        elif moved and isinstance(body, OperationTransitionBody):
+            stepped.add(body.operation_id)
+    if stepped:
+        push.step_tasks = handlers_operation.tasks_of(push.connection, stepped)
+    push.audit_bodies = [body for body in bodies if isinstance(body, AuditBody)]
+    push.turned = frozenset(UUID(body.session_id) for body in bodies if isinstance(body, SessionTransitionBody))
 
 
 def _reached(items: Sequence[RawItem]) -> int:
@@ -1280,6 +1374,7 @@ def process(
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
+        settling=True,
         spent=spent,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
@@ -1310,8 +1405,7 @@ def process(
     quiet = _quiet(new, spent=spent)
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
-    # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
-    handlers_session.prepare(push, [entry.item for entry in new])
+    _prepare(push, new, parsed)
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
