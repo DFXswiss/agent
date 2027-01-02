@@ -14,13 +14,18 @@ the marks it read, in one transaction whose statements each see what is committe
 `agent_hub.release.totals`). So a count holds every change whose mark goes, and a change committed meanwhile keeps its
 own mark for the next step. `LOCK` lets one process count at a time.
 
+**No number outlives a right.** A change of a person's memberships or accesses leaves the person's mark with its commit.
+While that mark stands (`_WAITS`) the person gets no stored row and no total, whatever a count that began before the
+change stores meanwhile; rows, total and mark are read in one statement, so of one snapshot.
+
 **No timer brings a number** (CONTRIBUTING E-105):
 
 - A record that changed wakes the job after its commit, in the process that wrote it (`store.MOVED`): records are
   written often, and a commit that notifies holds the server's one lock of these commits (ADR-1191). A membership, an
   access and the deletion of a record wake it with the commit, by the trigger. A gap of the bus wakes it as well.
-- After the commit of a step each person whose numbers moved gets the live frame `attention_orgs`, and so does every
-  member of an organization in which a task was closed or opened again: that moves "Finished today" alone.
+- After the commit of a step each person whose numbers moved gets the live frame `attention_orgs`. So does every person
+  whose memberships or accesses changed, and every reader of a workgroup whose closed tasks did: that may move "Finished
+  today" alone, which no stored number shows.
 - A pass that fails or finds another process counting looks again after `AGAIN_SECONDS`. `NET_SECONDS` is only the
   safety net: marks that a pass finds with no wake are logged as a defect of the event path (`LOST`).
 
@@ -76,7 +81,7 @@ PAGE_MAX = 10
 DONE_MAX = timedelta(days=2)
 """How far back "Finished today" reaches at most: a local day began at most a day and its change of the clock ago."""
 _MEMBER: LiteralString = " AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
-_MARKS: LiteralString = "SELECT id, person_id, org_id, closed FROM hub.attention_org_due ORDER BY id LIMIT %s"
+_MARKS: LiteralString = "SELECT id, person_id, org_id, closed_wg FROM hub.attention_org_due ORDER BY id LIMIT %s"
 _ORGS: LiteralString = (
     "SELECT m.org_id FROM hub.org_member m WHERE (%(all)s OR m.principal_id = ANY(%(persons)s::uuid[]))"
     + _MEMBER
@@ -135,17 +140,25 @@ _BEHIND: LiteralString = (
     " AND (%(at)s::timestamptz IS NULL OR (o.created_at, o.id) < (%(at)s, %(id)s::uuid))"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT %(limit)s"
 )
+_WAITS: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.attention_org_due d WHERE d.org_id IS NULL"
+    " AND (d.person_id = %(person)s OR d.person_id IS NULL))"
+)
+"""The rights of the person changed and no count holds the change yet, or everybody waits for the first count."""
 _PAGE: LiteralString = (
-    "SELECT o.id, o.created_at, t.tasks FROM hub.attention_org_total t JOIN hub.org o ON o.id = t.org_id"
+    "WITH waits AS MATERIALIZED (SELECT " + _WAITS + " AS yes),"
+    " page AS (SELECT o.id, o.created_at, t.tasks FROM hub.attention_org_total t JOIN hub.org o ON o.id = t.org_id"
     " JOIN hub.org_member m ON m.org_id = t.org_id AND m.principal_id = t.person_id"
     + _MEMBER
     + " WHERE t.person_id = %(person)s AND t.of = %(of)s AND t.tasks > 0 AND t.org_id <> %(without)s"
+    " AND NOT (SELECT yes FROM waits)"
     + _BEHIND
+    + "), stored AS (SELECT (SELECT t.others FROM hub.attention_org_total t WHERE t.person_id = %(person)s"
+    " AND t.of = %(of)s AND t.org_id = %(without)s AND NOT (SELECT yes FROM waits)) AS total)"
+    " SELECT n.total, p.id, p.created_at, p.tasks FROM stored n LEFT JOIN page p ON true"
+    " ORDER BY p.created_at DESC, p.id DESC"
 )
-"""A page of the stored rows; the membership is asked again, so an organization the person left is gone at once."""
-_TOTAL: LiteralString = (
-    "SELECT others FROM hub.attention_org_total WHERE person_id = %(person)s AND of = %(of)s AND org_id = %(without)s"
-)
+"""A page of the stored rows and the stored total, of one snapshot (module docstring, "No number outlives a right")."""
 _FINISHED: LiteralString = (
     "WITH counted AS MATERIALIZED (SELECT m.org_id, c.tasks FROM hub.org_member m CROSS JOIN LATERAL ("
     "SELECT count(*) AS tasks FROM hub.task_attention t WHERE t.org_id = m.org_id AND t.category = 'done'"
@@ -154,7 +167,10 @@ _FINISHED: LiteralString = (
     " WHERE m.principal_id = %(person)s AND m.org_id <> %(without)s" + _MEMBER + " AND c.tasks > 0),"
     " page AS (SELECT o.id, o.created_at, c.tasks FROM counted c JOIN hub.org o ON o.id = c.org_id WHERE true"
     + _BEHIND
-    + ") SELECT n.total, p.id, p.created_at, p.tasks FROM (SELECT count(*) AS total FROM counted) n"
+    + ") SELECT n.total, p.id, p.created_at, p.tasks FROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM hub.org_member m"
+    " WHERE m.org_id = %(without)s AND m.principal_id = %(person)s"
+    + _MEMBER
+    + ") THEN (SELECT count(*) FROM counted) END AS total) n"
     " LEFT JOIN page p ON true ORDER BY p.created_at DESC, p.id DESC"
 )
 """The same page and its total of the tasks closed since a time (module docstring, "Finished today"), per organization
@@ -215,7 +231,7 @@ def _numbers(
 
 
 def _count(connection: Connection, orgs: list[UUID], closed: set[UUID]) -> tuple[set[UUID], set[UUID]]:
-    """Store the numbers of `orgs`; the persons whose numbers changed, and the members of those among `closed`."""
+    """Store the numbers of `orgs`; the persons whose numbers changed, and the readers of the workgroups `closed`."""
     readers = connection.execute(_READERS, (orgs,)).fetchall()
     categories = [name for name in CATEGORIES if name != DONE]
     tasks = connection.execute(_TASKS, {"orgs": orgs, "categories": categories}).fetchall()
@@ -228,7 +244,7 @@ def _count(connection: Connection, orgs: list[UUID], closed: set[UUID]) -> tuple
     if kept:
         columns = [[key[place] for key in kept] for place in range(3)]
         connection.execute(_KEEP, (*columns, [numbers[key] for key in kept]))
-    return {key[0] for key in (*gone, *kept)}, {row[1] for row in readers if row[0] in closed}
+    return {key[0] for key in (*gone, *kept)}, {row[1] for row in readers if closed.intersection(row[2])}
 
 
 def step(connection: Connection) -> Counted | None:
@@ -248,8 +264,9 @@ def step(connection: Connection) -> Counted | None:
     orgs = {org for _id, _person, org, _closed in marks if org is not None}
     if persons or everybody:
         orgs |= {row[0] for row in connection.execute(_ORGS, {"all": everybody, "persons": persons})}
-    closed = {org for _id, _person, org, ended in marks if ended}
-    counted = Counted(len(marks))
+    closed = {wg for _id, _person, _org, wg in marks if wg is not None}
+    # a right to closed tasks alone moves no stored number
+    counted = Counted(len(marks), set(persons))
     moved: set[UUID] = set()
     ordered = sorted(orgs)
     for start in range(0, len(ordered), ORGS_MAX):
@@ -334,7 +351,7 @@ def asked(
 def page(connection: Connection, person: UUID, wanted: Asked) -> dict[str, Any]:
     """The organizations of the person other than `wanted.without` that have tasks of `wanted.of`, each with their
     number, the newest organization first as in `GET /v1/me`, and how many they are (None until the job counted the one
-    that is left out)."""
+    that is left out, and where the person is no member of it). No stored number while a mark of the person waits."""
     at, last = wanted.after or (None, None)
     params: Mapping[str, Any] = {
         "person": person,
@@ -345,14 +362,9 @@ def page(connection: Connection, person: UUID, wanted: Asked) -> dict[str, Any]:
         "id": last,
         "limit": wanted.limit + 1,
     }
-    if wanted.of == DONE:
-        found = connection.execute(_FINISHED, params).fetchall()
-        total: int | None = int(found[0][0])
-        rows = [row[1:] for row in found if row[1] is not None]
-    else:
-        rows = connection.execute(_PAGE, params).fetchall()
-        stored = connection.execute(_TOTAL, params).fetchone()
-        total = None if stored is None else int(stored[0])
+    found = connection.execute(_FINISHED if wanted.of == DONE else _PAGE, params).fetchall()
+    total = None if found[0][0] is None else int(found[0][0])
+    rows = [row[1:] for row in found if row[1] is not None]
     listed, more = paging.cut(rows, wanted.limit)
     return {
         "rows": [{"org_id": str(org), "tasks": int(tasks)} for org, _at, tasks in listed],

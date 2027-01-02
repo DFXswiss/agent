@@ -11,7 +11,8 @@
 -- The triggers write only a mark into `attention_org_due`, in the transaction of the change: the organization whose
 -- tasks moved, or the person whose memberships or accesses did. A mark is only inserted, never unique and refers to
 -- nothing, so no writer waits for another one or for the job. The job counts in later statements and removes the marks
--- it read, so its count holds every change whose mark it removes.
+-- it read, so its count holds every change whose mark it removes. While a mark of a person stands, a request of that
+-- person answers no stored number: it may come from before the change of the person's rights.
 --
 -- A change of a membership, of an access or the deletion of a record is rare and wakes the job with its commit: the
 -- trigger notifies the channel `hub_job_wake` (`agent_hub.stream.bus`). The records themselves are written often, and a
@@ -40,9 +41,12 @@ CREATE TABLE hub.attention_org_due (
   id        bigint  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   person_id uuid    NULL,
   org_id    uuid    NULL,  -- neither a person nor an organization: everybody
-  closed    boolean NOT NULL DEFAULT false,  -- a task was closed or opened again, which moves "Finished today" alone
-  CHECK (person_id IS NULL OR org_id IS NULL)
+  closed_wg uuid    NULL,  -- the workgroup whose closed tasks moved: its readers' "Finished today", which no number holds
+  CHECK (person_id IS NULL OR org_id IS NULL),
+  CHECK (closed_wg IS NULL OR org_id IS NOT NULL)
 );
+-- every request asks whether a mark of its person waits
+CREATE INDEX attention_org_due_person ON hub.attention_org_due (person_id) WHERE org_id IS NULL;
 REVOKE ALL ON hub.attention_org_due FROM PUBLIC;
 GRANT SELECT, DELETE ON hub.attention_org_due TO {writer};
 
@@ -51,9 +55,9 @@ CREATE FUNCTION hub.attention_org_mark() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF TG_ARGV[0] = 'org_id' THEN
-    INSERT INTO hub.attention_org_due (org_id, closed)
-      SELECT DISTINCT r.org_id, coalesce(OLD.reason = 'closed', false) <> coalesce(NEW.reason = 'closed', false)
-        FROM (VALUES (OLD.org_id), (NEW.org_id)) AS r(org_id) WHERE r.org_id IS NOT NULL;
+    INSERT INTO hub.attention_org_due (org_id, closed_wg)
+      SELECT DISTINCT r.org_id, CASE WHEN OLD.reason = 'closed' OR NEW.reason = 'closed' THEN r.wg_id END
+        FROM (VALUES (OLD.org_id, OLD.wg_id), (NEW.org_id, NEW.wg_id)) AS r(org_id, wg_id) WHERE r.org_id IS NOT NULL;
     IF TG_OP <> 'DELETE' THEN
       RETURN NULL;
     END IF;

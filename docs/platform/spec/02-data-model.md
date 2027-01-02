@@ -654,13 +654,14 @@ Size limits from `04-crypto.md` E8.
 - Table: `attention_org_total` ([KONZEPT E-101](../KONZEPT.md#e-101), hub migration `20270102011540_attention_org_total`)
   - Columns: (`person_id`,`of`,`org_id`) PK, `of` text (a situation of `agent_hub.attention.derive.SITUATIONS`, or `open` for all open tasks), `tasks` integer (also 0), `others` integer; index (`org_id`)
   - Notes: how many tasks of a situation the person may read in an organization, and how many of the person's other organizations have some: what `GET /v1/me/attention/organizations` answers (`agent_hub.attention.organizations`).
-    The job `attention.organizations` counts the marked organizations, one process at a time, and after each count it sends the persons whose numbers moved the frame `attention_orgs`; its pass every 60 s is only the safety net.
+    The job `attention.organizations` counts the marked organizations, one process at a time, and after each count it sends the frame `attention_orgs` to the persons whose numbers or rights moved and to the readers of a workgroup whose closed tasks did; its pass every 60 s is only the safety net.
     History class `3c`, not exported.
 - Table: `attention_org_due` (same migration)
-  - Columns: `id` bigint identity PK, `person_id` uuid NULL, `org_id` uuid NULL (both NULL: everybody), `closed` boolean (a task was closed or opened again); the writer may read and delete
+  - Columns: `id` bigint identity PK, `person_id` uuid NULL, `org_id` uuid NULL (both NULL: everybody), `closed_wg` uuid NULL (the workgroup whose closed tasks moved, only with `org_id`); index (`person_id`) WHERE `org_id` IS NULL; the writer may read and delete
   - Notes: a mark per change that moves such a number, inserted in the change's own transaction by the triggers `<table>_attention_org*` of `org_member` and `wg_access` (the person) and `task_attention_org*` (the organization), enabled always, so also in a restore.
     The triggers of a membership, of an access and of a deleted record also wake the job with that commit; a written record wakes it by the signal `attention.moved` after the commit.
     The job removes the marks it read in the transaction of its count; a change that commits meanwhile keeps its own.
+    While a mark of a person or of everybody stands, the person's request answers no stored row and the total NULL, read in the statement of the rows.
 - Table: `task_attention` [P]
   - Columns: `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`pending`,`unknown`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions that work, ADR-4759), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL);
     indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt`

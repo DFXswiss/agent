@@ -3,8 +3,9 @@
     ["id", "bigint"],
     ["person_id", "uuid"],
     ["org_id", "uuid"],
-    ["closed", "boolean"]
+    ["closed_wg", "uuid"]
   ],
+  "indexes": ["(person_id) WHERE (org_id IS NULL)"],
   "writer": ["SELECT", "DELETE"],
   "notes": {
     "writer": [

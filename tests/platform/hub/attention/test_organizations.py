@@ -53,9 +53,9 @@ def numbers(actor: Actor, of: str, without: str) -> tuple[list[tuple[str, int]],
     return [(row["org_id"], row["tasks"]) for row in answer["rows"]], answer["total"]
 
 
-def marks(situation: Situation) -> set[tuple[str | None, str | None, bool]]:
-    rows = situation.desk.rows("SELECT person_id::text, org_id::text, closed FROM hub.attention_org_due")
-    return {(person, org, closed) for person, org, closed in rows}
+def marks(situation: Situation) -> set[tuple[str | None, str | None, str | None]]:
+    rows = situation.desk.rows("SELECT person_id::text, org_id::text, closed_wg::text FROM hub.attention_org_due")
+    return {(person, org, closed_wg) for person, org, closed_wg in rows}
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def test_no_number_stands_before_the_count_and_none_for_a_foreign_organization(s
     assert numbers(writer, "answer", new_id()) == ([(newer, 2)], None)
     stranger = situation.scene.world.user()
     for of in ("answer", "done"):
-        assert numbers(stranger, of, newer)[0] == []
+        assert numbers(stranger, of, newer) == ([], None)
 
 
 def _another_org(situation: Situation) -> tuple[str, str]:
@@ -183,7 +183,7 @@ def test_a_malformed_request_is_refused(situation: Situation, query: dict[str, s
     assert (response.status_code, response.json().get("detail")) == (400, {"pointers": [pointer]})
 
 
-PERSON, ORG, CLOSED = ("writer", None, False), (None, "org", False), (None, "org", True)
+PERSON, ORG, CLOSED = ("writer", None, None), (None, "org", None), (None, "org", "wg")
 QUESTION = " WHERE org_id = %(org)s AND reason = 'question'"
 
 
@@ -211,13 +211,13 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
     owner: psycopg.Connection[Any],
     *,
     statement: str,
-    expected: set[tuple[str | None, str | None, bool]],
+    expected: set[tuple[str | None, str | None, str | None]],
     wakes_with_commit: bool,
     after: tuple[list[int], int],
 ) -> None:
     desk, writer = situation.desk, situation.scene.writer
     [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
-    ids = {"writer": str(writer.id), "org": newer}
+    ids = {"writer": str(writer.id), "org": newer, "wg": str(wg)}
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as listener:
         listener.execute(f"LISTEN {JOB_CHANNEL}")
         with situation.hub.pool.connection() as connection, connection.transaction():
@@ -226,7 +226,7 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
         # other jobs have triggers on these tables too
         woken = [item.payload for item in listener.notifies(timeout=0.2) if item.payload == organizations.JOB]
     assert woken == ([organizations.JOB] if wakes_with_commit else [])
-    assert marks(situation) == {(ids.get(person or ""), ids.get(org or ""), closed) for person, org, closed in expected}
+    assert marks(situation) == {tuple(ids.get(name or "") for name in mark) for mark in expected}
     settle(situation)
     found, total = numbers(writer, "answer", desk.org)
     assert ([tasks for _org, tasks in found], total) == after
@@ -241,6 +241,48 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
 def test_an_organization_the_person_left_is_gone_at_once(situation: Situation, newer: str) -> None:
     situation.desk.execute("UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %s", newer)
     assert ask(situation.scene.writer, "answer", str(situation.desk.org))["rows"] == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %(wg)s",
+        "UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %(org)s",
+    ],
+)
+def test_no_stored_number_is_answered_from_a_change_of_rights_until_its_count(
+    situation: Situation, newer: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Before the count that follows, and after one that began before the change and stored its numbers after it."""
+    desk, writer = situation.desk, situation.scene.writer
+    [(wg,)] = desk.rows("SELECT default_wg FROM hub.org WHERE id = %s", newer)
+    restore = "UPDATE hub.wg_access SET revoked_seq = NULL", "UPDATE hub.org_member SET removed_seq = NULL"
+    counted = organizations._numbers
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+        other.execute(change, {"wg": wg, "org": newer})
+        assert numbers(writer, "answer", desk.org) == ([], None)
+        settle(situation)
+        assert numbers(writer, "answer", desk.org) == ([], 0)
+        for statement in restore:
+            other.execute(statement)
+        settle(situation)
+        assert numbers(writer, "answer", desk.org) == ([(newer, 2)], 1)
+
+        def late(*read: Any) -> Any:
+            """The rights change after the count read them and before it stores its numbers."""
+            other.execute(change, {"wg": wg, "org": newer})
+            return counted(*read)
+
+        task = situation.insert_task(wg, writer.id, org=newer)
+        situation.insert_record(task, wg, writer.id, ("needs_decision", "question"), situation.hub.clock(), org=newer)
+        with monkeypatch.context() as during:
+            during.setattr(organizations, "_numbers", late)
+            settle(situation)
+        stored = "SELECT tasks FROM hub.attention_org_total WHERE person_id = %s AND org_id = %s AND of = 'answer'"
+        assert desk.rows(stored, writer.id, newer) == [(3,)]
+        assert numbers(writer, "answer", desk.org) == ([], None)
+        settle(situation)
+        assert numbers(writer, "answer", desk.org) == ([], 0)
 
 
 def test_a_stored_record_wakes_the_job_after_its_commit(situation: Situation) -> None:
@@ -270,13 +312,39 @@ def test_the_persons_whose_numbers_moved_are_told_with_the_count(
     situation.desk.execute(record, "done", "closed", newer, "working")
     settle(situation)
     assert heard.persons() == {writer}
-    # "Finished today" moves for every member of the organization, also where no stored number does
+    # "Finished today" moves for every reader of the workgroup, also where no stored number does
     situation.desk.execute("DELETE FROM hub.attention_org_total WHERE org_id = %s", newer)
     situation.desk.execute(record, "done", "closed", situation.desk.org, "session_failed")
     settle(situation)
     assert {writer, reader} <= heard.persons()
     settle(situation)
     assert (heard.persons(), marks(situation)) == (set(), set())
+
+
+def test_closed_tasks_are_told_to_the_readers_of_their_workgroup_and_to_whom_gains_or_loses_it(
+    situation: Situation, newer: str, heard: Heard
+) -> None:
+    desk, writer, reader, wg = situation.desk, situation.scene.writer, situation.scene.reader, new_id()
+    desk.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 1)", wg, desk.org)
+    access = "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 1)"
+    desk.execute(access, wg, writer.id)
+    settle(situation)
+    assert heard.persons() == {str(writer.id)}
+    member = "SELECT count(*) FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL"
+    assert desk.rows(member, desk.org, reader.id) == [(1,)]
+    kind = ("done", "closed")
+    situation.insert_record(situation.insert_task(wg, writer.id), wg, writer.id, kind, situation.hub.clock())
+    settle(situation)
+    assert (heard.persons(), numbers(reader, "done", newer)[0]) == ({str(writer.id)}, [])
+    # a right to this workgroup moves "Finished today" and no stored number
+    desk.execute(access, wg, reader.id)
+    kept = desk.rows(KEPT)
+    settle(situation)
+    assert (heard.persons(), numbers(reader, "done", newer)[0]) == ({str(reader.id)}, [(str(desk.org), 1)])
+    desk.execute("UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s", wg, reader.id)
+    settle(situation)
+    assert (heard.persons(), numbers(reader, "done", newer)[0]) == ({str(reader.id)}, [])
+    assert desk.rows(KEPT) == kept
 
 
 async def _until(condition: Callable[[], object]) -> None:
@@ -412,6 +480,6 @@ def test_the_migration_marks_everybody_and_the_first_pass_counts(
     text = files("agent_hub.db").joinpath("migrations", f"{STEM}.sql").read_text(encoding="utf-8")
     with owner.transaction():
         owner.execute(text.replace("{writer}", f'"{role}"'))
-    assert (marks(situation), numbers(writer, "answer", desk.org)) == ({(None, None, False)}, ([], None))
+    assert (marks(situation), numbers(writer, "answer", desk.org)) == ({(None, None, None)}, ([], None))
     settle(situation)
     assert (desk.rows(KEPT), numbers(writer, "answer", desk.org)) == (kept, ([(newer, 2)], 1))
