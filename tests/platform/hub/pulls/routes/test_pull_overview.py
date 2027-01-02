@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1548,6 +1549,20 @@ def test_a_late_pass_leaves_the_rows_a_newer_pass_noted_and_notes_with_its_last_
     assert len(desk.fleet.rows(NOTED, seed.org)) == 2
 
 
+def unnoted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> tuple[list[UUID], list[Any]]:
+    """`pageless` as before the first sweep: no earlier note - the first sweep after a deployment, or the
+    organization's first pass - and no row counted, with steps of one row each. The open pull requests and the rows of
+    `nextstore.OPEN`."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    seed.run(
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    return pulls, rows
+
+
 @pytest.mark.parametrize("settlement_first", [True, False], ids=["settlement first", "preparation first"])
 def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_last_step(
     desk: Desk,
@@ -1565,14 +1580,8 @@ def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_las
     steps go on. In both orders the last step notes the repositories with every row prepared and settles the
     organization in the same transaction, flipping no row, and its frame brings every count; the job's next run then
     changes nothing."""
-    _app, _docs, pulls, rows = pageless(desk, seed)
+    pulls, rows = unnoted(desk, seed, monkeypatch)
     hub, org = desk.hub.app.state.hub, org_id_of(desk)
-    seed.run(  # no earlier note: the first sweep after a deployment, or the organization's first pass
-        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
-        {"org": seed.org},
-    )
-    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
-    monkeypatch.setattr(pulls_shown, "WRITE", 1)
     flips: list[bool] = []
     flip, written, worked_out = pulls_shown._flip, nextstore._written, pulls_shown.worked_out
 
@@ -1590,8 +1599,9 @@ def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_las
             put(desk, ["example-org/app", "example-org/docs"], counted=False)
             told.append(len(frames(published)))
             if settlement_first:
+                woken = len(saved)
                 assert nextstore.settle_saved(hub) == 0
-                assert (nextstore.SAVED.take(), saved[-1]) == ([org], (nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS))
+                assert (nextstore.SAVED.take(), len(saved)) == ([], woken)  # left to the preparation, no wake again
                 assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]  # no prepared row flipped back
                 assert len(frames(published)) == told[-1]
         return found
@@ -1624,6 +1634,110 @@ def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_las
     assert nextstore.SAVED.take() == []
 
 
+JOB_LOOP = "saved settings"
+"""The name of the thread that runs `coordinator.saved_settings` back to back in the test below."""
+
+
+def held_by_the_job_in_a_sweep(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Patch `shown.preparing` and `shown.held` so that every lock of the figures the thread `JOB_LOOP` asks for while
+    a preparation holds the organization is noted; the list of their `wait_ms`."""
+    sweeping: list[bool] = []
+    taken: list[int] = []
+    preparing, held = pulls_shown.preparing, pulls_shown.held
+
+    @contextmanager
+    def marked(connection: Any, org_id: UUID) -> Iterator[None]:
+        with preparing(connection, org_id):
+            sweeping.append(True)
+            try:
+                yield
+            finally:
+                sweeping.clear()
+
+    @contextmanager
+    def watched(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
+        if sweeping and threading.current_thread().name == JOB_LOOP:
+            taken.append(wait_ms)
+        with held(connection, orgs, wait_ms=wait_ms):
+            yield
+
+    monkeypatch.setattr(pulls_shown, "preparing", marked)
+    monkeypatch.setattr(pulls_shown, "held", watched)
+    return taken
+
+
+def test_the_saved_settings_job_running_during_the_first_sweep_takes_no_lock_a_step_needs(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5545 at 39a112e: with the job the first save woke running again and again while the pass prepares
+    the rows - each run as a wake would start it - no run asks for the lock of the organization's figures, so no step
+    of the preparation, which only tries that lock, loses it to a run and ends early. The sweep ends, notes and
+    settles, and the page reads every count."""
+    del saved
+    pulls, rows = unnoted(desk, seed, monkeypatch)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    taken = held_by_the_job_in_a_sweep(monkeypatch)
+    runs: list[int] = []
+    stop = threading.Event()
+    written = nextstore._written
+    failed: list[BaseException] = []
+
+    def job() -> None:
+        try:
+            while not stop.is_set():
+                nextstore.SAVED.put([org])
+                runs.append(nextstore.settle_saved(hub))
+                time.sleep(0.002)
+        except BaseException as error:  # told to the test below, never lost in the thread
+            failed.append(error)
+
+    loop = threading.Thread(target=job, name=JOB_LOOP, daemon=True)
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        first = threading.current_thread().name != JOB_LOOP and not loop.is_alive() and not stop.is_set()
+        if first and desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]:  # after the first step that flipped one
+            put(desk, ["example-org/app", "example-org/docs"], counted=False)
+            loop.start()
+            time.sleep(0.05)  # several runs of the job before the next step
+        return found
+
+    monkeypatch.setattr(nextstore, "_written", writing)
+    try:
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    finally:
+        stop.set()
+        loop.join(timeout=30)
+    assert failed == []
+    assert runs  # the job ran during the sweep
+    assert taken == []
+    fresh = "SELECT count(*) FROM hub.core_repo_worked WHERE org_id = %s AND worked_at > '2001-01-01'"
+    assert desk.fleet.rows(fresh, seed.org) == [(2,)]  # noted by its last step
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 3}, {"repo": "example-org/docs", "open": 1}],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+def test_a_save_during_the_pages_of_a_pass_wakes_the_job_at_the_end_of_the_preparation(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5545 at 39a112e: a first save after the pass listed the organization without a page and before its
+    preparation began finds no preparation: that notes the repositories and settles nothing, and it wakes the job, so
+    the counts do not wait for the next pass."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    nextstore.SAVED.take()  # the save's own run went before the pass's note
+    saved.clear()
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert (nextstore.SAVED.take(), saved) == ([org], [WAKE])
+    nextstore.SAVED.put([org])
+    assert nextstore.settle_saved(hub) == 1
+    assert plain(get(desk, counts_path(desk)))["total"] == 4
+
+
 def test_no_settlement_runs_while_a_hub_prepares_the_rows(desk: Desk, seed: Seed) -> None:
     """Review 2 of #5545 at 6c2198b: while a hub holds the preparation of an organization's rows (`shown.preparing`),
     every settlement of it is `Contended` and changes nothing; that hub's own last step settles (`prepared`)."""
@@ -1635,6 +1749,15 @@ def test_no_settlement_runs_while_a_hub_prepares_the_rows(desk: Desk, seed: Seed
         with pytest.raises(Contended):
             nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=()), again=False)
         assert desk.fleet.rows(stored, seed.org) == [(0,)]
+        assert nextstore._preparing(hub, org)
+        nextstore.SAVED.put([org])
+        asked: list[Any] = []
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pulls_shown, "held", lambda *args, **kwargs: asked.append(args))
+            assert nextstore.settle_saved(hub) == 0  # left out before the lock of its figures is asked for
+            assert nextstore._settled(hub, org, ()) is False
+            assert nextstore.settle_between(hub, [org]) == ([org], [])
+        assert (asked, nextstore.SAVED.take()) == ([], [])
         nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=(), prepared=True))
         assert desk.fleet.rows(stored, seed.org) == [(1,)]
 

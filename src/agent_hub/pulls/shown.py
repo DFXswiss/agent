@@ -435,8 +435,8 @@ CURRENT_REPOS: LiteralString = (
     " jsonb_array_elements(c.repos) AS e(value) WHERE c.org_id = ANY(%s) AND e.value ->> 'id' IS NOT NULL"
 )
 """The repositories of the organizations, each with whether every open pull request of it counts. An organization with
-none has no row, or the row of its first save only (`first`), which names no repository the hub reads: its rows keep
-their flag (`store`)."""
+none has no row, the row of its first save only (`first`), or a settled row whose entries all name no repository the
+hub reads: its rows keep their flag (`store`), which `settle` set to not counted in the last case."""
 
 
 def _flags(source: Source) -> LiteralString:
@@ -779,8 +779,9 @@ while a hub prepares them (`preparing`). Advisory locks of a transaction and of 
 other between two sessions, so no preparation starts before that transaction ended either."""
 
 
-def _free(connection: Connection, org_id: UUID) -> bool:
-    """Whether no hub prepares the rows of the organization now (`UNPREPARED`)."""
+def unprepared(connection: Connection, org_id: UUID) -> bool:
+    """Whether no hub prepares the rows of the organization now (`UNPREPARED`); where none does, none starts before the
+    caller's transaction ended."""
     row = connection.execute(UNPREPARED, (org_id,)).fetchone()
     return row is not None and bool(row[0])
 
@@ -1160,7 +1161,7 @@ def settle(
     setting (`_with_created`), and only a repository of the setting without a current count is `uncounted`."""
     from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
 
-    if not prepared and not _free(connection, org_id):
+    if not prepared and not unprepared(connection, org_id):
         raise Contended(str(org_id))
     present = setting(connection, org_id, now)
     asked_for, own = len(present), created.repositories(connection, org_id)

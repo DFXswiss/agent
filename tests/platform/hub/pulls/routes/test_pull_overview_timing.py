@@ -616,8 +616,8 @@ def saved_in_the_sweep(
                 response = admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
                 assert response.status_code == 200, response.text
                 if settlement_first:
-                    assert nextstore.settle_saved(hub) == 0  # held by the preparation: noted again
-                    assert nextstore.SAVED.take() == [org]
+                    assert nextstore.settle_saved(hub) == 0  # left to the preparation, asking for no lock
+                    assert nextstore.SAVED.take() == []
             finally:
                 saving.clear()
         return found
