@@ -739,8 +739,9 @@ Steps (each idempotent):
   A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
   during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
-  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
-  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  `agent_hub.events.notify.HINTED_KINDS`) and not for `operation.params` and `operation.result`, which whoever needs
+  one fetches by its operation (`FETCHED_KINDS` there), so it asks for every pull it waits for itself: a wraps run that
+  stored a key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
   (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
   had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
   remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
@@ -5705,6 +5706,10 @@ That report covers only the item that names the prompt, since another one may ha
 others again.
 For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`), for a notice of an
 open pull request the order and the marks of the refused rows kept the same way.
+Registrations of one prompt may name different jobs or rows, and the answer to each may be lost: the runner keeps what
+each one named with its attempt (`notice_attempts`), and the acceptance names the one the guest took, so exactly that
+one's are reported, also after a restart of the daemon.
+With a guest that names no attempt only what all of them named is reported.
 A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal

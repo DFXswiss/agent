@@ -1309,7 +1309,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (without the option for a repository the hub does not keep, as `merge target` and `merge request`), `pr approve`, `pr close`, `pr reopen`, `workflow-run rerun --own-account`, `workflow-run start --own-account` (an agent with full access signs the act itself; any other one leaves it to the person's passkey, ADR-4749 C1)
   - State: done
 - Action: pr-rules-release
-  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Screen: none yet (an admin of the organization the repository belongs to, or of the repository on GitHub, releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the own merge there of such an admin, which needs the right to merge on GitHub, is the release by that act)
   - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
