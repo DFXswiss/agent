@@ -505,10 +505,10 @@ READS = 300
 def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, marked: str) -> Writes:
     """On top of `marked`, before the test's call as marked fixture setup: pull requests with a link under each of
     `EPOCHS` keys, all held by one session that did not create it and marked with the oldest, and `READS` reads; each
-    such session's row has its task link with GitHub's ID. `early`: another session brought its base in (the first half
-    of the calls) or adopted it, and the hub has no row of the calling one; `take`: the same with the row that says the
-    calling session created it; `own`: the calling session adopted it itself, by the operation it registers again as
-    its creation."""
+    such session's row has its task link, an adoption's with GitHub's ID. `early`: another session brought its base in
+    (the first half of the calls) or adopted it, and the hub has no row of the calling one; `take`: the same with the
+    row that says the calling session created it; `own`: the calling session adopted it itself, by the operation it
+    registers again as its creation."""
     ops = Ops(checkpoints.outbox, fleet)
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     found = Writes(ops, {case: [Call(*ops.session(), next(NUMBERS)) for _ in range(CALLS)] for case in OPENINGS})
@@ -558,7 +558,7 @@ def openings(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, m
         desk.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
             " source, at, pull_id) SELECT i.id, r.org_id, r.id, 1, i.task_id, i.session_id, i.id, i.role, 'operation',"
-            " i.at, 7001 FROM hub.pr_involvement i, hub.core_repo r"
+            " i.at, CASE WHEN i.role = 'adopted' THEN 7001 END FROM hub.pr_involvement i, hub.core_repo r"
             " WHERE i.id = ANY(%s::uuid[]) AND r.full_name = 'invented-org/openings'",
             [call.operation for calls in found.cases.values() for call in calls],
         )
