@@ -1651,13 +1651,13 @@ def _still_ended(connection: Connection, wg: UUID, ends: Mapping[Key, str]) -> d
     every link of the pull request, its names and its watch rows, in that order and each in key order without waiting
     (`pulls.linked`, "Locks"). A pull request of which a row is held by someone else, or that has a link more since, is
     left to the next pass."""
-    members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    members = [key for links in _groups(connection, wg, list(ends), BATCH).values() for key in links]
     params = _params(wg, members)
     free, named, watched = (
         {(row[0], row[1]) for row in connection.execute(_LOCK.format(table=table), params, prepare=False).fetchall()}
         for table in ("pr_link", "pr_link_pull", "pr_link_watch")
     )
-    now_members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    now_members = [key for links in _groups(connection, wg, list(ends), BATCH).values() for key in links]
     found: dict[Key, str] = {}
     for links in _facts(connection, wg, now_members):
         if any(
