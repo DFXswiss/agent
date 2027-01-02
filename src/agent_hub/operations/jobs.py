@@ -279,16 +279,11 @@ session on a retired device that is not stored as ended, which a skipped write l
 (`RETIRED_SQL`). The literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
-NO_JIT = "SET LOCAL jit = off"
-"""A page is read without JIT compilation: with hundreds of retired devices the planner's estimate of `RETIRED_SQL`
-passes the server's JIT threshold, and compiling takes longer than the read (as `agent_hub.orchestration.passes`)."""
 
 
 def _active(connection: Any, after: UUID | None) -> list[UUID]:
-    """The page of `ACTIVE_SQL` after the task `after`, in a transaction of its own (`NO_JIT`)."""
-    with connection.transaction():
-        connection.execute(NO_JIT)
-        return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
+    """The page of `ACTIVE_SQL` after the task `after`."""
+    return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
 
 
 def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
