@@ -1104,7 +1104,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     the marks group the links of one pull request, whatever their state, and the open list and its figures count each open pull request once by the rule of 03-api.md (`POST /v1/workgroups/{wg}/pr-links/same`);
     partial index `pr_link_same` (`wg_id`, `same_epoch`, `same_tag`) WHERE `same_tag` IS NOT NULL (hub migration `20261222135500_pr_link_same`);
     index `pr_link_root` (`wg_id`, `same_epoch` or else `epoch`, `same_tag` or else `tag`), built concurrently (hub migration `20261224232700_pr_link_root`: the links of one pull request by one key, for the open list and its figures)
-  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1).
+  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1) and the creator's registration takes over an adoption's (ADR-608).
     `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`).
     With `pr_link_watch` and `pr_link_notice` (ADR-608, only its tag, an HMAC conflict key and a sealed notice), `pr_involvement` (ADR-650), `pr_link_auto_merge` (ADR-695), `milestone_pr` (ADR-1049), the `pr_fix*` tables (ADR-1088) and `pr_link_pull` (ADR-1316 D-2, repository and number in the clear) the tables the "no pull-request table" guard of ADR-014 allows (`test_no_pull_request_table`)
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
@@ -3016,13 +3016,14 @@ The backup exports none of them: a restored hub projects its audit again.
     Such a newer run stands apart, is a display of the hub's App, or has another name since the reader asked.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
     Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier knew it already (`known_at`): GitHub still named the older one after that, so both have a place.
+    Nor does it where it did not pass and a still newer one of a known workflow supersedes it, since then no failure would be left to count.
     The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
     Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
     A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.
     It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first; both migration `20270101163500_core_check_counted_at`).
     A run that stands apart gets `known_at` never, and `counted_at` only where the answer names another run of its name beside it: of the runs one answer named so, none supersedes another once the end of the run proves it.
     A run of that name the answer leaves out gets no `counted_at` there: it may only count because the run apart has its place, and then that one is its re-run.
-    A delivery about the same run and its end from the mirror keep both marks, also in the row it moves to when its App is proven, but not under another name; another run that takes the row loses them.
+    A delivery about the same run and its end from the mirror keep both marks, also in the row it moves to when its App is proven, but not under another name nor in a row apart; another run that takes the row loses them.
     `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
     And a run without a known workflow that no read has known, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.

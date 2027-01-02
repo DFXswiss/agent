@@ -180,7 +180,16 @@ from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import base, handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
+from agent_hub.outbox.bodies import (
+    METRICS_WORKVMS,
+    AuditBody,
+    EventBody,
+    RawItem,
+    RuntimeBody,
+    SessionTransitionBody,
+    UsageBody,
+    parse,
+)
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
@@ -1217,6 +1226,15 @@ def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
     return quiet
 
 
+def _prepare(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> None:
+    """Before an item takes the audit lock: the rooms of the session transitions (ADR-631 section 1), and what the first
+    `audit` item of the part reads for all of them (`agent_hub.outbox.handlers_audit`)."""
+    handlers_session.prepare(push, [entry.item for entry in new])
+    bodies = [parsed[entry.origin_seq] for entry in new]
+    push.audit_bodies = [body for body in bodies if isinstance(body, AuditBody)]
+    push.turned = frozenset(UUID(body.session_id) for body in bodies if isinstance(body, SessionTransitionBody))
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -1310,8 +1328,7 @@ def process(
     quiet = _quiet(new, spent=spent)
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
-    # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
-    handlers_session.prepare(push, [entry.item for entry in new])
+    _prepare(push, new, parsed)
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the

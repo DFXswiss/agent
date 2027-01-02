@@ -617,7 +617,17 @@ def _outrun(
 ) -> set[int]:
     """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
     supersedes whose row was `written` after GitHub was asked at `now` (`_replaces`, by the stored rows `held`). Each
-    pair of the two is decided for itself."""
+    pair of the two is decided for itself. A newer run that did not pass and has no known workflow, and that a still
+    newer one of a known workflow supersedes, hides none: it does not count itself, so a failure would show nowhere,
+    although one of the two belongs to another workflow than the newest."""
+    hidden = {
+        row[6]
+        for row in written
+        if not row[2]
+        and row[5] not in derive.SUCCESS
+        and any(other[6] > row[6] and other[2] and other[3] == row[3] for other in written)
+    }
+    written = [row for row in written if row[6] not in hidden]
     return {
         run
         for run, (workflow, name) in keys.items()

@@ -804,7 +804,8 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             stay = (named or stay)[:1]
             gone = [item for item in held if item[0] not in stay]
             if gone:
-                marks = connection.execute(MARKS, ([row_id for row_id, _, _ in gone], check.name)).fetchone()
+                left = [] if check.apart else [row_id for row_id, _, _ in gone]
+                marks = connection.execute(MARKS, (left, check.name)).fetchone()
                 _release(connection, repo, check, gone, now, back=check.apart)
                 moved = True
         if stay:
@@ -819,9 +820,9 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now, marks=marks) or moved
 
 
-MARKS = "SELECT max(counted_at), min(known_at) FROM hub.core_check WHERE id = ANY(%s) AND name = %s"
+MARKS = "SELECT max(counted_at), min(known_at) FROM hub.core_check WHERE id = ANY(%s::uuid[]) AND name = %s"
 """The marks of the reads that counted and knew a run (`agent_hub.pulls.store._marks`), from the rows it leaves under
-its name: they say nothing of its place under another one."""
+its name: they say nothing of its place under another one, nor of that of a run that stands apart now."""
 
 
 def _store(

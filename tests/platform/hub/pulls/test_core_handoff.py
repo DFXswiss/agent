@@ -1775,14 +1775,14 @@ def test_a_run_one_answer_named_apart_beside_another_of_its_name_hides_no_failur
 
 @pytest.mark.parametrize(("workflow", "by"), [("", "mirror"), ("", "delivery"), ("CI", "delivery")])
 @pytest.mark.parametrize("again", [True, False], ids=["a later read names 41 alone", "no later read"])
-@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull"), ("branch", "branch")])
+@pytest.mark.parametrize("reads", [("pull", "branch"), ("branch", "pull"), ("branch", "branch")])
 def test_a_re_run_named_apart_beside_an_unrelated_run_replaces_the_one_the_answer_left_out(
-    writer: Connection, first: str, last: str, workflow: str, again: bool, by: str
+    writer: Connection, reads: tuple[str, str], workflow: str, again: bool, by: str
 ) -> None:
     """Review 1 of #5233 at 9c099acd: the answer of the read that asked at 9 names the re-run 41, apart, and 38 of
     `Nightly`; the failed 39 has no place beside 41 and counted only as long as that stood apart. Once the pass of 41
     was proven, 39 stood red beside it in the read that asked at 3 and is written last."""
-    repo = branch_too(writer)
+    (first, last), repo = reads, branch_too(writer)
     suite = None if workflow else 500
     if suite:
         stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
@@ -1801,6 +1801,34 @@ def test_a_re_run_named_apart_beside_an_unrelated_run_replaces_the_one_the_answe
         writer.execute("UPDATE hub.gh_check_run SET suite_id = %s", (suite,))
     read_head(writer, repo, last, named=(), now=FIXED_NOW + timedelta(seconds=3))
     assert stored_ci(writer, last)[0] == "success"  # type: ignore[index]
+
+
+@pytest.mark.parametrize("conclusion", ["failure", None])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_run_that_a_newer_one_supersedes_hides_no_failure_the_answer_names(
+    writer: Connection, kind: str, conclusion: str | None
+) -> None:
+    """An own comparison of #5233 with develop: after the read asked, 40 came without a known workflow and the pass 41
+    of `Nightly`. 40 hid the failed 39 of `CI` and 41 hid 40, so the head was green; 40 belongs to one of the two, and
+    `CI` has no pass either way."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("Nightly", "Vendor", "success", 501), kind="check_suite")
+    deliver(writer, 2, 40, conclusion, VENDOR, at=1100, later=6)
+    deliver(writer, 3, 41, "success", VENDOR, at=1200, later=7, suite=501)
+    read_head(writer, repo, kind, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+def test_a_run_that_loses_its_proof_loses_its_marks(writer: Connection) -> None:
+    """An own comparison of #5233 with develop: a read knew 41 before its delivery stood it apart. The mark said of
+    every older run of the name that it has a place beside 41, also once 41 was proven as its passed re-run."""
+    repo = branch_too(writer)
+    asked = FIXED_NOW + timedelta(seconds=3)
+    running = graphql.Check("check_run", "build", "CI", "in_progress", None, 41, None, None)
+    read_head(writer, repo, "pull", named=(running,), now=asked)
+    assert marks(writer, 41) == [(asked, asked)]
+    deliver(writer, 2, 41, None, TORN, at=1100, later=4)
+    assert marks(writer, 41) == [(None, None)]
 
 
 @pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
