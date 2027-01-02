@@ -1778,9 +1778,11 @@ class LinkStates:
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
-    def _forget(self) -> None:
-        """Forget the obligations when something changed that names no link (`UNNAMED`), before the reads of the pass: a
-        pass that fails has forgotten them too, and a change after this is the next pass's."""
+    def _begin(self) -> None:
+        """The run got the lock. When something changed that names no link (`UNNAMED`), the obligations are forgotten
+        before the reads of the pass: a pass that fails has forgotten them too, and a change after this is the next
+        pass's."""
+        self._missed = 0
         if UNNAMED.is_set():
             UNNAMED.clear()
             self._owed.clear()
@@ -1795,11 +1797,10 @@ class LinkStates:
                 _log_lost({}, None)  # what an earlier pass found does not wait for the lock
                 self._again()
                 return 0
-            self._missed = 0
+            self._begin()
             UNANNOUNCED.begin(context.clock)
             # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
             tell, moved = TELL.take(), _moved()
-            self._forget()
             decided: dict[UUID, int] = {}
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
