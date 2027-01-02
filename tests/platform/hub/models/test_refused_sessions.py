@@ -27,6 +27,7 @@ from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    FABLE,
     LATER,
     T0,
     _candidates,
@@ -43,7 +44,7 @@ from tests.platform.hub.models.test_access import (
 from tests.platform.hub.models.test_deferral import _placed
 from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
 from tests.platform.hub.usage.support import window
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 HOURS = 4 * 3600
 """The wait a provider names for a used-up five-hour window."""
@@ -414,6 +415,60 @@ def test_a_first_placement_after_an_order_without_an_access_blocks_a_dead_token(
     assert _effects(keys, session) == ["blocked"]
     assert _put(keys, session, 2) == (only, [2], False)
     assert ("blocked", None, None) in _held(keys, only)
+
+
+def _model(keys: Keys, session: str) -> str:
+    """The model the hub decides the session's access for."""
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, session, _now(keys), keys.hub.config.platform_root_key)
+    assert facts is not None
+    assert facts.model is not None
+    return facts.model
+
+
+@each_kind()
+@pytest.mark.parametrize("dated", [59, 0, -700, 60], ids=["second-59", "first-order", "long-before", "past-the-grace"])
+@pytest.mark.parametrize(
+    ("status", "effect"),
+    [("401", "blocked"), ("403", "blocked"), ("model_not_in_plan", "refused_model"), ("429", "grace")],
+)
+def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, effect: str, dated: int, subscription_kind: str
+) -> None:
+    """A subagent on its only subscription is told at once to wait for 240 s, waits without an access and resumes there.
+    Its next refusal is dated `dated` s after its first order, so 181 s or more before the order it names. It ran on
+    no other access, so a dead credential is blocked and a refused model kept, and the hub decides again for it at
+    once. Red before: the read stopped at the first order because that was 240 s older than the third, and took it for
+    a session that may have moved, so these refusals were graced and nobody was decided again. A `429` of a first
+    placement is graced before and after."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
+    if subscription_kind == KINDS[0]:
+        _settings(keys, "subscription", FABLE)
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    _wait(keys, 1000)  # the record was written long before every refusal: no renewal race
+    child = _running_child(keys)
+    began = _now(keys)
+    assert _observe(keys, child, "429", retry_after=240) == ("ok", None)
+    assert _on(keys, child) == [None]
+    _wait(keys, 240)
+    occasions.review(keys.hub)
+    assert _stored(keys, child) == [("subscription", only, True), (None, None, False), ("subscription", only, True)]
+    assert _now(keys) - began > timedelta(seconds=240)
+    body = {"session_id": child, "seq": 3, "status": status, "at": format_time(began + timedelta(seconds=dated))}
+    if status == "model_not_in_plan":
+        body["model"] = _model(keys, child)
+    assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    if status == "429":
+        past = dated >= limits.GRACE.total_seconds()
+        assert sorted(_effects(keys, child)) == (["deferred", "grace"] if past else ["grace", "grace"])
+        assert [row[0] for row in _held(keys, only)] == (["deferred"] if past else [])
+        return
+    assert sorted(_effects(keys, child)) == sorted(["grace", effect])
+    assert [row[0] for row in _held(keys, only)] == [effect]
+    # the decision the push left was made: the child waits again and has no access
+    assert _current(keys, child)[0] == 4
+    assert _on(keys, child) == [None]
 
 
 # --- the reading that ends a provider's wait ---
