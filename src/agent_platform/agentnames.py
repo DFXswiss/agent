@@ -98,13 +98,31 @@ class Named:
     agents: dict[str, AgentName]
 
 
-def read_names(account: Account, org: str, wg: str, task: str | None = None) -> Named:
-    """The titles and names of the workgroup's tasks (of `task` alone when given) from one read of their events."""
-    query = {"kinds": NAME_KINDS, **({"task": task} if task is not None else {})}
+def name_events(account: Account, wg: str, task: str | None = None) -> list[Any]:
+    """The stored title and name events of the workgroup's tasks (of `task` alone when given)."""
+    return scope_events(account, wg, {"kinds": NAME_KINDS, **({"task": task} if task is not None else {})})
+
+
+def without_names(items: list[Any]) -> list[Any]:
+    """The items of `name_events` but the names: the titles, and what claims to be neither."""
+
+    def named(item: object) -> bool:
+        event = item.get("event") if isinstance(item, dict) else None
+        header = event.get("header") if isinstance(event, dict) else None
+        return isinstance(header, dict) and header.get("kind") == AGENT_NAME
+
+    return [item for item in items if not named(item)]
+
+
+def read_names(
+    account: Account, org: str, wg: str, task: str | None = None, *, items: list[Any] | None = None
+) -> Named:
+    """The titles and names of the workgroup's tasks (of `task` alone when given) from one read of their events, or
+    from `items`, the `name_events` the caller read already."""
     ring = account.keys(org)
     titles: dict[str, tuple[int, str]] = {}
     newest: dict[str, tuple[int, AgentName | None]] = {}
-    for item in scope_events(account, wg, query):
+    for item in name_events(account, wg, task) if items is None else items:
         seq = item.get("scope_seq") if isinstance(item, dict) else None
         if not isinstance(seq, int):
             continue

@@ -568,6 +568,13 @@ Keys and pairing that live only on this computer: Contradicts [E-50](../KONZEPT.
 Files with other modes, owners or symlinks are refused (`state_damaged`).
 On `key_revoked` the tool
 deletes both files.
+`kept/` (`0700`, its files `0600`, `agent_platform.kept`) keeps what the hub answered to the commands `task show`, `task list` and `pr list|show|who|responsible`: the membership logs, the platform log, the sealed wraps and `GET /v1/config`.
+No opened key is ever in it, a file counts only for the agent and the hub it was read for, and the directory goes with the state.
+A kept membership log is the whole log while its head is the `log_head` the same command read from `GET /v1/me`; with another head the tool asks only for the entries after the kept ones.
+The platform log, the wraps and the configuration count for 60 s; the platform log is then asked for its new entries only.
+So a platform device that was decertified, or a feature switch that changed, shows in these commands at most 60 s later.
+Every use verifies a kept log from its first entry and every kept wrap by its signature (§8.3); what does not verify is dropped and read from the hub again, and wraps that lack the current key of a scope the user reads are read again at once.
+Every other command reads all of this from the hub, and a command stops using kept answers with its first write.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback.
