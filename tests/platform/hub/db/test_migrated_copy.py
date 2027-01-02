@@ -7,6 +7,7 @@ does not carry over fails here."""
 from __future__ import annotations
 
 import re
+import secrets
 from typing import Any
 
 import psycopg
@@ -111,6 +112,30 @@ def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch) -
             pytest.fail("the copy was made over a broken connection")
     assert len(broken) == 1
     assert owned() == before
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["connection kept", "connection lost"])
+def test_a_copy_that_meets_the_name_of_a_living_one_leaves_it(monkeypatch: pytest.MonkeyPatch, lost: bool) -> None:
+    """CREATE DATABASE refuses a name that is taken: the living database stays, also when the connection breaks with
+    the refusal."""
+    execute = psycopg.Connection.execute
+
+    def loses(self: psycopg.Connection[Any], *args: Any, **options: Any) -> Any:
+        try:
+            return execute(self, *args, **options)
+        except psycopg.errors.DuplicateDatabase:
+            self.close()
+            raise
+
+    with template_copy() as living:
+        before = fingerprint(living)
+        with monkeypatch.context() as patched:
+            patched.setattr(secrets, "token_hex", lambda _size: living.name.removeprefix("t_hub_"))
+            if lost:
+                patched.setattr(psycopg.Connection, "execute", loses)
+            with pytest.raises(psycopg.errors.DuplicateDatabase), template_copy():
+                pytest.fail("two copies got one name")
+        assert fingerprint(living) == before
 
 
 def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) -> None:

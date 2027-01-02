@@ -39,19 +39,20 @@ from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
-from agent_hub.openpulls.wakes import BEFORE_REVIEW2, HELD
+from agent_hub.openpulls.wakes import BEFORE_REVIEW2, HELD, ordered_session
 from agent_hub.records import kinds
 
 KIND = "pull"
 AUDIT = "pr.unattended"
 _DELIVER = (
-    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s, refused = %s"
-    " FROM hub.task t, hub.core_pull p"
+    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s, refused = %s,"
+    f" session_id = {ordered_session('o')}, retired_session = NULL FROM hub.task t, hub.core_pull p"
     " WHERE o.id = %s AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id AND p.number = o.number"
     " RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
 )
 """Mark the order delivered once with the refused rows its text named, and answer what its audit row names (the task's
-place and the hub's row of the pull request)."""
+place and the hub's row of the pull request). An order retired meanwhile gets its session back: it counts from now on
+(`agent_hub.openpulls.store`, "Retired")."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
@@ -85,9 +86,10 @@ Read from the device's sessions, so the orders of sessions that ended long ago, 
 never read (the index `core_pull_order_open` by session)."""
 _HANDED = (
     "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
-    " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s AND o.session_id = %s AND o.kind IN ('notice', 'start')"
-    " AND s.device_id = %s AND t.state <> 'closed' AND s.id = (SELECT n.id FROM hub.session n"
-    " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
+    f" JOIN hub.session s ON s.id = {ordered_session('o')} WHERE o.id = %s AND {ordered_session('o')} = %s"
+    " AND o.kind IN ('notice', 'start') AND s.device_id = %s AND t.state <> 'closed'"
+    " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
 )
 """The order of an outcome: of the session it was handed to, run on the reporting device and still its open task's
 newest main session - in any state, since the session starts its turn with the prompt before the device reports, and

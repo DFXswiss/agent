@@ -127,6 +127,27 @@ def test_the_repository_follows_its_webhook(desk: Desk, seed: CoveredSeed) -> No
     assert len(every_row(desk)[0]) == 2
 
 
+@pytest.mark.parametrize("stale", [{"read_failure": "unavailable"}, {"reconciled_at": "old"}])
+def test_a_repository_without_a_current_count_still_counts_what_the_platform_created(
+    desk: Desk, seed: CoveredSeed, *, stale: dict[str, Any]
+) -> None:
+    """Review 2 of #5076: a covered repository the hub once read completely and whose read is no longer current is one
+    of the repositories without a current count (`uncounted`, named by `show=uncounted`). Its pull requests are not all
+    out of the figures: the ones the platform created count by themselves, the others wait for the next read. So the
+    page may not say that no pull request of such a repository is in a figure (`pulls.one.uncounted`)."""
+    old = seed.now - timedelta(days=1)
+    kept = seed.covered(FREE, **{key: old if value == "old" else value for key, value in stale.items()})
+    seed.covered_pull(kept, 1, platform=True)
+    seed.covered_pull(kept, 2)
+    count(desk)
+    found = get(desk, counts_path(desk))
+    assert (found["repos"], found["total"], found["uncounted"]) == ([{"repo": FREE, "open": None}], 1, 1)
+    only = get(desk, counts_path(desk) + "?show=uncounted")
+    assert (only["repos"], only["uncounted_named"]) == ([{"repo": FREE, "open": None}], True)
+    rows, total = every_row(desk)
+    assert (names(rows), total) == ([(FREE, 1)], 1)
+
+
 def test_the_numbers_beside_the_totals_do_not_wait_for_such_a_repository(desk: Desk, seed: CoveredSeed) -> None:
     """The hub never lists it, so it is no repository whose first reading is still to come."""
     seed.covered_pull(seed.covered(FREE, only_created=True, **UNREAD), 1, platform=True, read_at=None)
