@@ -557,10 +557,10 @@ def test_a_flagged_request_is_entered_over_the_maximum_of_its_own_row_at_every_m
     tmp_path: Path, maximum: str, ms: str, entered: str
 ) -> None:
     """The hub names the maximum with ten digits and the duration with one decimal: the entered duration is over the
-    maximum the row itself says, so the log counts the request as over it and the row keeps its time."""
+    maximum the row itself says, so the log counts the request as over it and a row that was over it keeps its time."""
     fixed = f"{maximum},It waits."
     path = tmp_path / "response-times.csv"
-    path.write_text(FULL + f"GET /v1/me,860.9,{AT},{UNTIL},{fixed}\n", encoding="utf-8")
+    path.write_text(FULL + f"GET /v1/me,{entered},{AT},{UNTIL},{fixed}\n", encoding="utf-8")
     said = f"{ms} max_ms={float(maximum):.10g}"  # as `agent_hub.http.timing` writes both
     good = line("2026-12-24T09:59:59Z", "GET", "/v1/me", said)
     flagged = line("2026-12-24T10:00:00Z", "GET", "/v1/me", said, budget="over")
