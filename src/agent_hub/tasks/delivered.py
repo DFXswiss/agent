@@ -125,10 +125,6 @@ _CANDIDATES = (
 """The tasks a pass looks at (module docstring). The inner query is planned by itself (`OFFSET 0`), so it reads the
 tasks that are not closed by one of their partial indexes and never walks every task there was in the order of the
 IDs; what it asks of a task it looks up by the task (`CHANGED`)."""
-NO_JIT = "SET LOCAL jit = off"
-"""Run before `_CANDIDATES`, for the caller's transaction: the planner estimates every lookup for every open task, but
-most run for few or none, so at a few thousand open tasks the server compiled the statement's 238 functions on every
-pass: 736 of 770 ms at 3,000 open tasks, and the search itself took 28 ms."""
 _OPEN_PULL = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
     " AND p.number = ct.number WHERE ct.task_id = %(task)s AND p.state = 'open'"
@@ -181,9 +177,7 @@ class Held:
 
 def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> dict[UUID, bool]:
     """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`), each with whether a time
-    or a row of it changed: False for one only the hourly look names (`SLOT`). The caller holds a transaction
-    (`NO_JIT`)."""
-    connection.execute(NO_JIT)
+    or a row of it changed: False for one only the hourly look names (`SLOT`)."""
     times = {"now": now, "quiet": now - QUIET, "since": now - QUIET - RECENT, **due(now)}
     params = {"after": after, "limit": limit, **times}
     return {cast(UUID, row[0]): bool(row[1]) for row in connection.execute(_CANDIDATES, params).fetchall()}

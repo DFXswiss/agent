@@ -21,7 +21,6 @@ from agent_hub.attention import store as attention
 from agent_hub.attention.derive import HUB_NOTHING
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import transaction
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
@@ -475,14 +474,6 @@ def test_unchanged_tasks_cost_a_pass_one_statement(
     asked.clear()
     assert sweep() == 0
     assert len(asked) == 1
-
-
-def test_the_search_runs_without_compilation(ops: Ops) -> None:
-    """Compiling took most of its time at a few thousand open tasks (`delivered.NO_JIT`)."""
-    with transaction(ops.hub.pool) as connection:
-        connection.execute("SET LOCAL jit = on")
-        todos.candidates(connection, 10, ops.hub.clock())
-        assert connection.execute("SHOW jit").fetchone() == ("off",)
 
 
 def test_a_wake_costs_a_few_statements_and_an_unchanged_state_only_reads(

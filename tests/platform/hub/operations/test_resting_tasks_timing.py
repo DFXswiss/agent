@@ -5,8 +5,9 @@ are measured in every single run at a volume: both of `contexts.pulls_done` (`co
 
 Each asks its lookups by the task of every open task. Most run for few tasks or none, but the planner estimates them for
 all, so at this volume the estimates of `delivered.candidates` and `todos.candidates` pass the server's thresholds for
-JIT compilation, and compiling took longer than the search. These two turn it off for their transaction
-(`delivered.NO_JIT`); each measured call is a transaction of its own, as in the jobs.
+JIT compilation, and compiling took longer than the search: 736 of 770 ms of the first one. The connections of the hub's
+pool run without it (`agent_hub.db.pool.OPTIONS`), and the calls are measured on such a connection (`hub_pool`), each in
+a transaction of its own, as in the jobs.
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `OPEN` resting tasks and `CLOSED` closed
 ones, each with a main session of two turns, `CHILDREN` subagents, `OPERATIONS` ended operations and an attention
