@@ -1091,7 +1091,7 @@ def _allow(account: Account, args: Any, context: Context) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="minutes")
         fields = {"action": "allow", "task": args.task, "category": args.category, "minutes": args.minutes}
         return hostorder.send(account, fields, _now())
-    return hostgate.permit(account.home, args.task, args.category, args.minutes, _now(), account.agent_id)
+    return hostgate.permit(account.home, args.task, args.category, args.minutes, _now(), agent=account.agent_id)
 
 
 def _revoke(account: Account, args: Any, context: Context) -> dict[str, Any]:

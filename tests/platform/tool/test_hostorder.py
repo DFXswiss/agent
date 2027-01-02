@@ -105,7 +105,7 @@ def received(laptop: Any, *orders: Any, now: datetime = NOW) -> frozenset[str] |
 def test_the_orchestrator_switches_the_confirmation_off_for_480_minutes_at_most(scene: SimpleNamespace) -> None:
     laptop, orchestrator = scene.laptop, scene.orchestrator
     trusted = received(laptop, order(orchestrator, action="confirm", state="off"))
-    assert trusted == {laptop.agent_id, orchestrator.agent_id}
+    assert trusted == frozenset({laptop.agent_id, orchestrator.agent_id})
     settings = hostgate.load(laptop.home)
     assert settings.confirm is True  # the person's own setting is not touched
     assert settings.agent_confirm == {
@@ -161,12 +161,12 @@ def test_the_revocation_resets_exactly_the_entries_of_that_agent(scene: SimpleNa
         order(orchestrator, action="allow", task=TASK, category="shell", minutes=60),
         order(second, action="allow", task=other, category="files", minutes=60),
     )
-    hostgate.permit(laptop.home, other, "browser", 60, NOW, laptop.agent_id)
+    hostgate.permit(laptop.home, other, "browser", 60, NOW, agent=laptop.agent_id)
     assert len(hostgate.load(laptop.home).permissions or []) == 3
     # the person revokes the orchestrator: the hub no longer lists it as active
     laptop.listed = [laptop.row, {**orchestrator.row, "state": "revoked"}, second.row]
     trusted = received(laptop)
-    assert trusted == {laptop.agent_id, second.agent_id}
+    assert trusted == frozenset({laptop.agent_id, second.agent_id})
     settings = hostgate.load(laptop.home)
     assert settings.agent_confirm is None
     assert sorted((item["agent"], item["category"]) for item in settings.permissions or []) == sorted(
@@ -178,7 +178,7 @@ def test_the_revocation_resets_exactly_the_entries_of_that_agent(scene: SimpleNa
 def test_nobody_else_sets_the_gate(scene: SimpleNamespace) -> None:
     """A session's agent, another person's agent, a revoked agent, an altered, an ended and a repeated order."""
     laptop, orchestrator = scene.laptop, scene.orchestrator
-    off = {"action": "confirm", "state": "off"}
+    off: dict[str, Any] = {"action": "confirm", "state": "off"}
     laptop.listed = [laptop.row, orchestrator.row, scene.session.row, scene.stranger.row]
     altered = order(orchestrator, action="allow", task=TASK, category="shell", minutes=5)
     altered["order"]["minutes"] = 480
@@ -188,7 +188,8 @@ def test_nobody_else_sets_the_gate(scene: SimpleNamespace) -> None:
     resigned["order"]["agent"] = orchestrator.agent_id  # another key under the orchestrator's name
     late = order(orchestrator, NOW - hostorder.LIFE - hostorder.SKEW - timedelta(seconds=1), **off)
     early = order(orchestrator, NOW + hostorder.SKEW + timedelta(seconds=1), **off)
-    refused = [order(scene.session, **off), order(scene.stranger, **off), altered, for_another, resigned, late, early]
+    refused: list[Any] = [order(scene.session, **off), order(scene.stranger, **off), altered, for_another, resigned]
+    refused += [late, early]
     refused += [{"order": None}, "text", {**order(orchestrator, **off), "sig": "x"}]
     received(laptop, *refused)
     assert hostgate.load(laptop.home).to_json() == {"confirm": True, "permissions": []}
@@ -237,7 +238,7 @@ def test_a_hub_that_cannot_be_asked_resets_nothing_and_counts_no_agents_entry(sc
     before = hostgate.load(laptop.home).to_json()
     laptop.unreachable = True
     trusted = received(laptop)
-    assert trusted == {laptop.agent_id}
+    assert trusted == frozenset({laptop.agent_id})
     assert hostgate.load(laptop.home).to_json() == before  # nobody was refused and nothing was reset
     assert hostgate.asks(hostgate.load(laptop.home), NOW, trusted) is True
     laptop.unreachable = False
@@ -247,8 +248,8 @@ def test_a_hub_that_cannot_be_asked_resets_nothing_and_counts_no_agents_entry(sc
 def test_a_gate_without_an_agents_entry_asks_nobody(scene: SimpleNamespace) -> None:
     laptop = scene.laptop
     assert received(laptop) is None
-    hostgate.permit(laptop.home, TASK, "shell", 5, NOW, laptop.agent_id)
-    assert received(laptop) == {laptop.agent_id}
+    hostgate.permit(laptop.home, TASK, "shell", 5, NOW, agent=laptop.agent_id)
+    assert received(laptop) == frozenset({laptop.agent_id})
     assert laptop.calls == []
 
 

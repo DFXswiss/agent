@@ -277,7 +277,7 @@ def _parsed(text: object) -> datetime | None:
 
 
 def permit(
-    home: Home, task: str, category: str, minutes: int, now: datetime, agent: str | None = None
+    home: Home, task: str, category: str, minutes: int, now: datetime, *, agent: str | None = None
 ) -> dict[str, str]:
     """A standing permission for the task's operations of `category` until `minutes` from now (it replaces one of the
     same task and category). `agent` names the agent that set it."""

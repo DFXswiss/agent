@@ -36,6 +36,7 @@ from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.keys import RAW_KEY_BYTES
 
 ACT = "host_gate"
 LIFE = timedelta(minutes=15)
@@ -82,7 +83,7 @@ def agents(account: Account) -> dict[str, bytes]:
     verifies the person's certificate that names the agent, its keys and full access. The hub can take an agent out of
     this list; it cannot put one in."""
     try:
-        user_sig = b64u_decode(account.user_pub["sig"], agent_crypto.RAW_KEY_BYTES)
+        user_sig = b64u_decode(account.user_pub["sig"], RAW_KEY_BYTES)
     except (CryptoError, KeyError, TypeError):
         return {}
     listed = account.call("GET", "/v1/me/agents").get("agents")
@@ -100,7 +101,7 @@ def agents(account: Account) -> dict[str, bytes]:
                 gen=row.get("gen"),
             )
             if access == agent_crypto.ACCESS_FULL:
-                found[row["agent_id"]] = b64u_decode(row["pub"]["sig"], agent_crypto.RAW_KEY_BYTES)
+                found[row["agent_id"]] = b64u_decode(row["pub"]["sig"], RAW_KEY_BYTES)
         except (CryptoError, KeyError, TypeError):
             continue
     return found
@@ -135,7 +136,7 @@ def apply(account: Account, order: Mapping[str, Any], now: datetime) -> bool:
     if action == "confirm" and order.get("state") in {"on", "off"}:
         hostgate.agent_confirm(home, agent, order["state"] == "off", minutes, now)
     elif action == "allow" and is_uuid7(task) and category in hostgate.CATEGORIES.values():
-        hostgate.permit(home, str(task), str(category), minutes, now, agent)
+        hostgate.permit(home, str(task), str(category), minutes, now, agent=agent)
     elif action == "revoke" and (task is None or is_uuid7(task)):
         hostgate.revoke(home, None if task is None else str(task))
     else:
