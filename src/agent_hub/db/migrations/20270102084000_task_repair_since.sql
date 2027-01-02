@@ -7,11 +7,13 @@
 -- as the person a task is assigned to, takes its place for a time, and the wait goes on behind it. A refresh of the
 -- record reads the column and works nothing out, so its cost does not grow with the assignments of a task.
 --
--- `task_attention_repair` holds the waiting tasks alone, for that job. The column is new and NULL in every row, so the
--- index is empty when it is built.
+-- `task_attention_repair` holds the waiting tasks alone, for that job: those with a stored beginning, and those whose
+-- record says the wait without one. The previous hub code writes such records, before this migration and as long as it
+-- runs beside the new one. A refresh keeps their `since` as the beginning, and the first pass of the job stores it, so
+-- nothing is filled in here: that would miss every record written later.
 --
--- Additive: no row is rewritten, and the previous hub code names its columns and runs on this schema. A wait that code
--- wrote into the record is taken over by the first pass.
+-- Additive: no row is rewritten, the index reads the table once, one row per task, and the previous hub code names its
+-- columns and runs on this schema.
 --
 -- Both statements lock `task_attention` alone, which 20270101060005_task_attention_lock_order took together with the
 -- other tables of this release. The index on `entry_repair` is built outside that transaction
@@ -19,4 +21,5 @@
 
 ALTER TABLE hub.task_attention ADD COLUMN repair_since timestamptz NULL;
 
-CREATE INDEX task_attention_repair ON hub.task_attention (task_id) WHERE repair_since IS NOT NULL;
+CREATE INDEX task_attention_repair ON hub.task_attention (task_id)
+  WHERE repair_since IS NOT NULL OR reason = 'repair_place';

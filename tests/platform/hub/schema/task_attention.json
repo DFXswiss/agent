@@ -33,7 +33,7 @@
     "(org_id, category, reason, task_id) INCLUDE (wg_id)",
     "(cause_since, task_id) WHERE (cause_since IS NOT NULL)",
     "(task_id) WHERE (reason <> 'closed'::text)",
-    "(task_id) WHERE (repair_since IS NOT NULL)"
+    "(task_id) WHERE ((repair_since IS NOT NULL) OR (reason = 'repair_place'::text))"
   ],
   "closed": [
     ["category", ["needs_decision", "blocked", "working", "pending", "unknown", "done"]],

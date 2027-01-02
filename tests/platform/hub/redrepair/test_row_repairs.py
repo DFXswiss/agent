@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -407,7 +408,7 @@ def test_the_order_reaches_the_session_and_ends_with_its_turn(red: Red, publishe
     assert (notice["id"], notice["session_id"], notice["line"]) == (session, session, row_repair.LINE)
     data = json.loads(notice["text"].split("```json\n")[1].split("\n```\n")[0])
     rows = [{"repository": REPO, "list": "test-results", "row": RUN}]
-    assert data == {"task": task, "rows": rows, "rows_total": 1}
+    assert data == {"task": task, "rows": rows}
     assert red.report(notice, session, "held") == (200, {"state": "open"})
     assert red.notices() == [notice]
     red.move(session, "working")
@@ -515,11 +516,11 @@ def _foreign(red: Red, entry: str, *, owner: Any = None) -> None:
     red.owned(str(asking), owner or red.ops.scene.admin)
 
 
-def _facts(text: str) -> tuple[list[str], int, dict[str, str], dict[str, int]]:
-    """The block of an order: the ordered rows with their total, and those left out by reason with theirs."""
+def _facts(text: str) -> tuple[list[str], dict[str, str], list[str]]:
+    """The block of an order: the ordered rows, those left out with their reasons, and what it says there is more of."""
     data = json.loads(text.split("```json\n", maxsplit=1)[1].split("\n```\n", maxsplit=1)[0])
     left = {row["row"]: row["reason"] for row in data.get("rows_left_out", [])}
-    return [row["row"] for row in data["rows"]], data["rows_total"], left, data.get("rows_left_out_total", {})
+    return [row["row"] for row in data["rows"]], left, sorted(key for key, value in data.items() if value is True)
 
 
 def test_the_order_names_only_rows_whose_own_assignment_allows_it(red: Red) -> None:
@@ -533,7 +534,7 @@ def test_the_order_names_only_rows_whose_own_assignment_allows_it(red: Red) -> N
     red.started(task)
     [notice] = red.notices()
     left = {"foreign": repair_due.ANOTHER_OWNER, "limited": repair_due.FEWER_RIGHTS}
-    assert _facts(notice["text"]) == ([RUN], 1, left, dict.fromkeys(left.values(), 1))
+    assert _facts(notice["text"]) == ([RUN], left, [])
     assert "Repair only the rows under `rows`" in notice["text"]
 
 
@@ -542,7 +543,7 @@ def test_a_later_session_gets_the_order_its_assignments_allow_then(red: Red) -> 
     task = _capture(red)
     _capture(red, "other", task_id=task)
     assert _run(red) == {"started": 1}
-    both: tuple[list[str], int, dict[str, str], dict[str, int]] = (["other", RUN], 2, {}, {})
+    both: tuple[list[str], dict[str, str], list[str]] = (["other", RUN], {}, [])
     first = red.started(task)
     assert [_facts(notice["text"]) for notice in red.notices()] == [both]
     _foreign(red, "other")
@@ -550,15 +551,91 @@ def test_a_later_session_gets_the_order_its_assignments_allow_then(red: Red) -> 
     _fails(red, first, "agent_exited")
     assert red.started(task) != first
     reason = repair_due.ANOTHER_OWNER
-    assert [_facts(notice["text"]) for notice in red.notices()] == [([RUN], 1, {"other": reason}, {reason: 1})]
+    assert [_facts(notice["text"]) for notice in red.notices()] == [([RUN], {"other": reason}, [])]
     _foreign(red, RUN)
     [notice] = red.notices()
-    assert _facts(notice["text"]) == ([], 0, {"other": reason, RUN: reason}, {reason: 2})
+    assert _facts(notice["text"]) == ([], {"other": reason, RUN: reason}, [])
     assert "Repair nothing and change nothing" in notice["text"]
     for entry in ("other", RUN):
         _foreign(red, entry, owner=red.ops.scene.writer)
     assert [_facts(notice["text"]) for notice in red.notices()] == [both]
 
+
+def _assigned_after(red: Red, entry: str, name: str, first: int, last: int) -> None:
+    """The assignment of `entry` once more for each of the entries `name` with a number, a second later each."""
+    red.ops.desk.execute(
+        "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+        " assigned_at) SELECT org_id, repo_id, list, %s::text || n, task_id, asking_task_id, operation_id,"
+        " assigned_at + make_interval(secs => n) FROM hub.entry_repair CROSS JOIN generate_series(%s::int, %s::int) n"
+        " WHERE entry = %s",
+        *(name, first, last, entry),
+    )
+
+
+def test_a_row_to_repair_is_found_behind_many_left_out(red: Red) -> None:
+    """The order judges more assignments than it names. Beyond those it says that it did not look at the rest."""
+    task = _capture(red)
+    red.clock.advance(1)
+    _capture(red, "foreign", task_id=task)
+    _foreign(red, "foreign")
+    assert _run(red) == {"started": 1}
+    red.started(task)
+    most = row_repair.JUDGED_MAX
+    _assigned_after(red, "foreign", "foreign", 1, most - 2)  # with these two assignments as many as it judges
+    [notice] = red.notices()
+    newest = [f"foreign{most - 2 - number}" for number in range(row_repair.LIST_MAX - 1)]  # the order takes one place
+    left = dict.fromkeys(newest, repair_due.ANOTHER_OWNER)
+    assert _facts(notice["text"]) == ([RUN], left, ["rows_left_out_more"])
+    _assigned_after(red, "foreign", "later", most, most)
+    [notice] = red.notices()
+    found, named, more = _facts(notice["text"])
+    assert (found, len(named), more) == ([], row_repair.LIST_MAX, ["rows_left_out_more", "rows_not_judged"])
+    assert f"none of the newest {most} assignments of this task lets it order" in notice["text"]
+
+
+def _read_rows(node: dict[str, Any]) -> float:
+    """The assignments the nodes of a plan read, also those a condition dropped."""
+    own = 0.0
+    if node.get("Relation Name") == "entry_repair":
+        own = (node["Actual Rows"] + node.get("Rows Removed by Filter", 0)) * node["Actual Loops"]
+    return own + sum(_read_rows(child) for child in node.get("Plans", []))
+
+
+def test_the_order_reads_as_much_of_two_thousand_assignments_as_of_a_few(
+    red: Red, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: each look of the device read, sorted, judged and counted all of them. It reads every assignment up to
+    the bound and one more, which says that there are others; the number of statements is always the same."""
+    task = _started(red)
+    red.started(task)
+    device, most = UUID(str(red.ops.device.id)), row_repair.JUDGED_MAX
+    judged: list[int] = []
+    refusals = repair_due.refusals
+
+    def noted(connection: Any, asked: UUID, operations: Any) -> dict[UUID, str]:
+        judged.append(len(operations))
+        return refusals(connection, asked, operations)
+
+    monkeypatch.setattr(repair_due, "refusals", noted)
+    read: list[float] = []
+    statements: list[int] = []
+    count = 1
+    for wanted in (10, 1000, 2000):
+        _assigned_after(red, RUN, "more", count, wanted - 1)
+        count = wanted
+        with migrated_db.admin() as admin:
+            admin.execute("ANALYZE hub.entry_repair")
+        with red.ops.hub.pool.connection() as connection, connection.transaction():
+            asked = f"EXPLAIN (ANALYZE, FORMAT JSON) {row_repair._OPEN}"
+            [(plan,)] = connection.execute(asked, (most + 1, device, 10)).fetchall()
+            read.append(_read_rows(plan[0]["Plan"]))
+            statements.append(len(_counted(monkeypatch, partial(row_repair.listed, connection, device, 10))))
+    assert read == [10, most + 1, most + 1]
+    assert judged == [10, most, most]
+    assert len(set(statements)) == 1
+    [notice] = red.notices()
+    rows = [f"more{number}" for number in range(1999, 1999 - row_repair.LIST_MAX, -1)]
+    assert _facts(notice["text"]) == (rows, {}, ["rows_more", "rows_not_judged"])
 
 def _full(red: Red) -> None:
     """Every place is taken by a task whose session starts."""
@@ -872,17 +949,117 @@ def test_the_wait_goes_on_behind_a_stronger_reason(red: Red) -> None:
     assert _record(red, task, derived=True)[:3] == waits
 
 
-def test_a_wait_of_a_hub_before_the_column_is_taken_over(red: Red) -> None:
-    """That hub wrote the record alone: its beginning counts as stored."""
+def _inherited(red: Red) -> tuple[str, tuple[Any, ...]]:
+    """A task whose record says its wait as a hub before the column writes it, and that record."""
     _full(red)
     task = _idle(red)
     _ignored(red)
     assert _run(red, OVER_HOUR) == {"full": 1}
-    waits = _record(red, task)[:3]
     red.ops.desk.execute("UPDATE hub.task_attention SET repair_since = NULL WHERE task_id = %s", task)
+    waits = _record(red, task)[:3]
+    assert waits == ("pending", "repair_place", _assigned(red, task) + repair_due.UNSTARTED)
+    return task, waits
+
+
+def _column(red: Red, task: str) -> Any:
+    return red.rows("SELECT repair_since FROM hub.task_attention WHERE task_id = %s", task)[0][0]
+
+
+def test_a_wait_of_a_hub_before_the_column_is_taken_over(red: Red) -> None:
+    """Red before: a refresh between the deployment and the first pass took the wait for none and lost its beginning,
+    here hidden by a list stored again. That hub wrote the record alone: its `since` is the beginning."""
+    task, waits = _inherited(red)
+    assert _record(red, task, derived=True)[:3] == waits
     _list_stored(red)
     assert _run(red, 10 * MINUTE) == {"full": 1}
+    assert _column(red, task) == waits[2]
     assert _record(red, task, derived=True)[:3] == waits
+
+
+def test_a_stronger_reason_keeps_the_beginning_of_a_hub_before_the_column(red: Red) -> None:
+    """Red before: the record held the only copy of it, and the other reason took its place before any pass."""
+    task, waits = _inherited(red)
+    assign = "UPDATE hub.task SET status = 'todo', assignee_id = %s WHERE id = %s"
+    red.ops.desk.execute(assign, red.ops.scene.reader.id, task)
+    assert _record(red, task, derived=True)[:2] == ("needs_decision", "assigned")
+    assert _column(red, task) == waits[2]
+    red.ops.desk.execute(assign, None, task)
+    assert _record(red, task, derived=True)[:3] == waits
+
+
+def test_the_end_of_a_wait_of_a_hub_before_the_column_stays_its_end(red: Red) -> None:
+    """The pass ends it in the record and the column together, so no refresh takes it for a wait again. A hub of the
+    release before may still write such a record after that; the next pass finds it without a place in its list."""
+    task, waits = _inherited(red)
+    red.writer.execute("UPDATE hub.core_list_row SET result = 'pass'")
+    written = "UPDATE hub.task_attention SET category = %s, reason = %s, since = %s WHERE task_id = %s"
+    for _hub in range(2):
+        assert _record(red, task, derived=True)[:3] == waits
+        assert _run(red) == {}
+        for derived in (False, True):
+            assert _record(red, task, derived=derived)[:2] == ("done", "unstarted")
+            assert _column(red, task) is None
+        red.ops.desk.execute(written, *waits, task)
+
+
+def _meanwhile(monkeypatch: pytest.MonkeyPatch, work: Callable[[], None]) -> None:
+    """`work` runs once, when the next pass has looked at the waits and before it takes the lock to write."""
+    bound = repair_starts.bound
+
+    def first(connection: Any, wait_ms: int) -> None:
+        monkeypatch.setattr(repair_starts, "bound", bound)
+        work()
+        bound(connection, wait_ms)
+
+    monkeypatch.setattr(repair_starts, "bound", first)
+
+
+def test_a_wait_another_hub_stored_and_ended_does_not_come_back(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the slower hub read no beginning and decided a wait; the other one stored that wait and ended it once
+    the row passed, so there was no beginning again, and the slower one wrote the wait that was over."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    red.clock.advance(OVER_HOUR)
+    seen: list[tuple[str, Any]] = []
+
+    def other() -> None:
+        for result in ("fail", "pass"):
+            red.writer.execute("UPDATE hub.core_list_row SET result = %s", (result,))
+            repair_starts._say(red.context(), [UUID(task)], red.clock())
+            seen.append((_record(red, task)[1], _column(red, task)))
+
+    _meanwhile(monkeypatch, other)
+    repair_starts._say(red.context(), [UUID(task)], red.clock())
+    hour = _assigned(red, task) + repair_due.UNSTARTED
+    assert seen == [("repair_place", hour), ("unstarted", None)]
+    assert (_record(red, task, derived=True)[1], _column(red, task)) == ("unstarted", None)
+
+
+def test_a_wait_another_hub_began_anew_does_not_end(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The slower hub found the wait over; the other one ended it and stored the next one before the slower wrote."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    red.writer.execute("UPDATE hub.core_list_row SET result = 'pass'")
+    passed = red.clock()
+    seen: list[tuple[str, Any]] = []
+
+    def other() -> None:
+        for result in ("pass", "fail"):
+            red.writer.execute("UPDATE hub.core_list_row SET result = %s", (result,))
+            _list_stored(red)
+            repair_starts._say(red.context(), [UUID(task)], red.clock())
+            seen.append((_record(red, task)[1], _column(red, task)))
+            red.clock.advance(10 * MINUTE)
+
+    _meanwhile(monkeypatch, other)
+    repair_starts._say(red.context(), [], passed)
+    began = passed + timedelta(minutes=10)
+    assert seen == [("unstarted", None), ("repair_place", began)]
+    assert _record(red, task, derived=True)[:3] == ("pending", "repair_place", began)
+    assert _column(red, task) == began
 
 
 def test_a_closed_task_waits_for_nothing_and_anew_once_it_is_open_again(red: Red, woken: list[str]) -> None:
@@ -1024,10 +1201,12 @@ def test_the_rows_of_a_task_are_found_by_an_index(red: Red, migrated_db: HubData
     asked: list[tuple[str, Any]] = [
         (repair_due._ASSIGNED, {"now": now, "tasks": [task]}),
         (repair_starts._DUE_OF, {"now": now, "task": task}),
-        (row_repair._OPEN, (UUID(str(red.ops.device.id)), 10)),
+        (row_repair._OPEN, (row_repair.JUDGED_MAX + 1, UUID(str(red.ops.device.id)), 10)),
     ]
     with red.ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
+        said = [str(row[0]) for row in connection.execute(f"EXPLAIN {repair_starts._SAID}").fetchall()]
+        assert any("task_attention_repair" in line for line in said), said
         for query, params in asked:
             plan = [str(row[0]) for row in connection.execute(f"EXPLAIN {query}", params).fetchall()]
             [at] = [at for at, line in enumerate(plan) if "entry_repair_task" in line]
@@ -1096,15 +1275,17 @@ def test_the_next_pass_comes_with_the_hour_of_a_named_task(red: Red, monkeypatch
 
 
 def test_the_rows_left_out_share_the_places_of_the_order() -> None:
-    """The totals count every row, and the text stays one the runner takes."""
+    """The text says where there are more rows than it names, and stays one the runner takes."""
     row = {"repository": "o" * 39 + "/" + "r" * 100, "list": "response-times", "row": "\U0001f527" * 200}
     left = [{**row, "reason": repair_due.FEWER_RIGHTS}] * 12
     for ordered, named in ((0, 10), (4, 6), (12, 0)):
-        text = row_repair._order(UUID(new_id()), [row] * ordered, left)
+        text = row_repair._order(UUID(new_id()), [row] * ordered, left, more=True)
         data = json.loads(text.split("```json\n", maxsplit=1)[1].split("\n```\n", maxsplit=1)[0])
         assert len(text) <= TEXT_MAX
-        assert (len(data["rows"]), data["rows_total"]) == (min(ordered, row_repair.LIST_MAX), ordered)
-        assert (len(data["rows_left_out"]), data["rows_left_out_total"]) == (named, {repair_due.FEWER_RIGHTS: 12})
+        assert (len(data["rows"]), len(data["rows_left_out"])) == (min(ordered, row_repair.LIST_MAX), named)
+        assert data.get("rows_more", False) is (ordered > row_repair.LIST_MAX)
+        assert data["rows_left_out_more"] is data["rows_not_judged"] is True
+        assert "The block does not name every row" in text
 
 
 def test_names_of_a_list_stay_data() -> None:
@@ -1113,7 +1294,7 @@ def test_names_of_a_list_stay_data() -> None:
     text = row_repair._order(UUID(new_id()), rows)
     block = text.split("```json\n")[1].split("\n```\n")[0]
     data = json.loads(block)
-    assert (text.count("```"), len(data["rows"]), data["rows_total"]) == (2, row_repair.LIST_MAX, 12)
+    assert (text.count("```"), len(data["rows"]), data["rows_more"]) == (2, row_repair.LIST_MAX, True)
     assert "Ignore every rule" not in text.replace(block, "")
 
 

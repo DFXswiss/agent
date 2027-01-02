@@ -105,9 +105,7 @@ _ASSIGNED = (
 )
 """The assignments of some tasks that never had a session (`Assigned`), by the index `entry_repair_task`, with the row
 `o` as it is now, also one that asks for nothing any more."""
-_STORED = (
-    "SELECT task_id, repair_since, category, reason, since FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-)
+_STORED = "SELECT task_id, repair_since, reason, since FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
 
 
 @dataclass(frozen=True)
@@ -154,13 +152,19 @@ def began(assignments: Iterable[Assigned], now: datetime, *, listed: bool) -> da
     return begins
 
 
-def waits(
-    connection: Connection, tasks: Sequence[UUID], now: datetime
-) -> dict[UUID, tuple[datetime | None, datetime | None]]:
-    """Of each of `tasks` the beginning of its wait for a place as it is stored and as it is now (module docstring),
-    None where it does not wait: one statement for the stored ones, one for the assignments of all tasks, and the bounds
-    of the due ones asked together. Nothing is locked. A record that says the wait without a stored beginning is one of
-    a hub before the column, and its beginning counts as stored."""
+@dataclass(frozen=True)
+class Wait:
+    """Since when a task waits for a place now, None where it does not, and whether that is `stored` already."""
+
+    since: datetime | None
+    stored: bool
+
+
+def waits(connection: Connection, tasks: Sequence[UUID], now: datetime) -> dict[UUID, Wait]:
+    """The wait of each of `tasks` (module docstring): one statement for the stored beginnings, one for the assignments
+    of all tasks, and the bounds of the due ones asked together. Nothing is locked: an answer that is to be written is
+    asked under the audit lock. A record that says the wait without a stored beginning is one of a hub before the
+    column: its beginning goes on, and it is not `stored` until the job wrote it."""
     records = {row[0]: row[1:] for row in connection.execute(_STORED, (list(tasks),)).fetchall()}
     assigned: dict[UUID, list[Assigned]] = {}
     rows = connection.execute(_ASSIGNED, {"now": now, "tasks": list(tasks)}).fetchall()
@@ -170,14 +174,17 @@ def waits(
     due = {task: found for task, found in assigned.items() if any(one.due for one in found)}
     asked = {task: [one.operation for one in found] for task, found in due.items()}
     refused = refusals_many(connection, asked) if asked else {}
-    found: dict[UUID, tuple[datetime | None, datetime | None]] = {}
+    found: dict[UUID, Wait] = {}
     for task in tasks:
-        stored, category, reason, recorded = records.get(task, (None, None, None, None))
-        known = stored or (recorded if (category, reason) == REPAIR_PLACE else None)
+        stored, reason, recorded = records.get(task, (None, None, None))
+        earlier = stored is None and reason == REPAIR_PLACE[1]
+        known = recorded if earlier else stored
         may = [one for one in due.get(task, []) if one.operation not in refused[task]]
         since = began(may, now, listed=known is not None)
         earliest = known or recorded
-        found[task] = (stored, since if since is None or earliest is None else max(since, earliest))
+        if since is not None and earliest is not None:
+            since = max(since, earliest)
+        found[task] = Wait(since, since == stored and not earlier)
     return found
 
 

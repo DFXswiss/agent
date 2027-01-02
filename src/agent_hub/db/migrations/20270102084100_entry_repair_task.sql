@@ -7,6 +7,10 @@
 -- (`agent_hub.tasks.repair_due`). No index began with `task_id`, so each of them read every assignment. The table holds
 -- at most one row per entry of the lists of the core repositories, and none is ever deleted (KONZEPT E-66).
 --
+-- The order reads only the newest assignments of its task, a fixed number, so the index holds them in that order: the
+-- request stops there and sorts nothing (KONZEPT E-87). The key of the row follows, since one operation may assign
+-- several rows at the same time.
+--
 -- `CREATE INDEX CONCURRENTLY` takes SHARE UPDATE EXCLUSIVE on hub.entry_repair for the two reads of that small table, a
 -- lock that holds up neither its readers nor its writers. It waits for the transactions that began before it, each at
 -- most the lock timeout of the run. It cannot run in a transaction block: `agent-hub migrate` runs this file after the
@@ -17,4 +21,4 @@
 -- no row (KONZEPT E-66).
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.entry_repair_task;
-CREATE INDEX CONCURRENTLY entry_repair_task ON hub.entry_repair (task_id);
+CREATE INDEX CONCURRENTLY entry_repair_task ON hub.entry_repair (task_id, assigned_at DESC, repo_id, list, entry);

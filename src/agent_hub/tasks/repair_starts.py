@@ -49,6 +49,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import REPAIR_PLACE
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import watch
 from agent_hub.db.pool import transaction
 from agent_hub.handling import task as handling
@@ -94,8 +96,9 @@ _DUE = _due_sql("r.task_id IS NOT NULL")
 """All of them, out of every assignment of a task."""
 _DUE_OF = _due_sql("r.task_id = %(task)s")
 """One task, for the check under its lock, by the index `entry_repair_task`."""
-_SAID = "SELECT task_id FROM hub.task_attention WHERE repair_since IS NOT NULL"
-"""The tasks with a stored wait for a place, by the partial index `task_attention_repair`."""
+_SAID = f"SELECT task_id FROM hub.task_attention WHERE repair_since IS NOT NULL OR reason = '{REPAIR_PLACE[1]}'"
+"""The tasks with a stored wait for a place, or with one that a hub before the column wrote into the record alone, by
+the partial index `task_attention_repair`, whose condition this is."""
 _RESTS = "s.state IN ('idle', 'suspended', 'stopping', 'stopped', 'failed')"
 _AT_WORK = (
     "SELECT count(DISTINCT s.task_id) FROM hub.session s WHERE s.org_id = %(org)s AND s.depth = 0"
@@ -213,7 +216,8 @@ def _say(context: Any, waiting: Sequence[UUID], now: datetime) -> None:
     """Store since when each task that got no place waits for one, and end each stored wait that is over: the task
     started, its row left the list or passed, or the hub may not start it any more (`repair_due.waits`, KONZEPT E-106).
     The records follow in the same transaction. Each pass looks at all of them, so the event that ends a wait also ends
-    its record. Everything is read and decided without a lock; only what changes is written under the audit lock."""
+    its record. The look takes no lock and decides nothing: another hub may have written since. What it would change is
+    decided again under the audit lock, by the time and the rows of that moment, and that answer is written."""
     with transaction(context.pool) as connection:
         said = {task_id for (task_id,) in connection.execute(_SAID).fetchall()}
     looked = sorted(said.union(waiting))
@@ -222,13 +226,17 @@ def _say(context: Any, waiting: Sequence[UUID], now: datetime) -> None:
         try:
             with transaction(context.pool) as connection:
                 found = repair_due.waits(connection, part, now)
-                begun = {task: (stored, since) for task, (stored, since) in found.items() if stored != since}
+                changed = [task for task, wait in found.items() if not wait.stored]
                 # a hub of the release before may have written the record of a wait that goes on
-                others = attention_store.moved(connection, [task for task in found if task not in begun], now)
-            if begun or others:
+                others = attention_store.moved(connection, [task for task in found if task not in changed], now)
+            if changed or others:
                 with transaction(context.pool) as connection:
                     bound(connection, HOLDING_MS)
-                    attention_store.repair_waits(connection, begun, others, now, effects)
+                    wait_audit_lock(connection)
+                    at = context.clock()
+                    decided = repair_due.waits(connection, changed, at) if changed else {}
+                    begun = {task: wait.since for task, wait in decided.items()}
+                    attention_store.repair_waits(connection, begun, others, at, effects)
         except REFUSED:
             wake(JOB, after=BUSY_AGAIN_S)
             return

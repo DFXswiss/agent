@@ -47,11 +47,15 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    The start of a named task is due from the hour or from the stored list that ignores its row, whichever came later, that of a captured one from its capture.
    The record names the beginning of the newest unbroken stretch in which at least one row that the task may repair waited (`agent_hub.tasks.repair_due.began`).
 
-   The job alone decides whether a task waits and since when (`agent_hub.tasks.repair_due.waits`), with the condition it starts a task by, in its pass and outside the audit lock.
-   It stores the beginning in `hub.task_attention.repair_since` and writes only what changed.
+   The job alone decides whether a task waits and since when (`agent_hub.tasks.repair_due.waits`), with the condition it starts a task by, in its pass.
+   It looks at the waits without a lock and decides nothing by that look, because another hub may store or end a wait meanwhile.
+   Where the look finds a change, it takes the audit lock first, decides for these tasks alone again by the rows and the time of that moment, and writes that answer to `hub.task_attention.repair_since`, at most twenty tasks to a transaction.
+   So of two passes the later one always decides by what the earlier one wrote; a list stored after the decision wakes the job again.
    Every refresh of the record, also in a request, reads that column with the row it reads anyway, and works nothing out: its cost does not grow with the assignments of the task ([E-87](../KONZEPT.md#e-87)).
    It shows the wait while the task is idle, has no main session and no prompt, and nothing stronger names it, so a start or a prompt ends it at once; the close of the task empties the column.
    A stronger reason, such as the person the task is assigned to, takes the place of the wait in the record; the column keeps the beginning, and the wait shows again after it.
+   A hub of the release before writes the wait into the record alone, also beside the new one: a record that says the wait without a stored beginning goes on with its own `since`, in every refresh, until the next pass stores or ends it.
+   The job writes an end to the column and the record in one transaction and names it to the refresh, so a wait that ended never looks like such a record.
 
    The current rows and the stored beginning decide, never older versions of the rows.
    While a wait is stored, only exact times begin a new one: every row expired or ended before the next hour or capture began, also when no pass ran in that gap.
@@ -73,13 +77,17 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    A task may have rows that several sessions assigned, and point 2 holds for each assignment by itself: the order names the rows whose assignment lets the hub start the task.
    Every other row stands beside them as left out, with its reason, and is not counted as ordered; where none is left to order, the text asks for no repair, only for an answer that names them.
    The assignments are judged each time the order is listed, so a later session gets what holds then.
+   That request reads and judges the newest 100 assignments of the task at most, and the text names at most ten rows ([E-87](../KONZEPT.md#e-87)).
+   It counts nothing and only says where there are more: more ordered rows, more rows left out, or assignments nobody judged.
+   A row the task may repair behind 100 newer assignments that are left out is therefore not ordered, and the text says that only the newest were judged.
    It is listed while the newest main session of the task waits for its first input, and the turn that session starts with it ends it.
    A later session the platform starts for the same task gets it again, once; a prompt of a person in the task ends it for good.
    A device reports the order of a session of its own that is the newest main session of the task; every other ID gets the answer of an ID nobody has, and so do the orders of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md).
 5. **Nothing new is stored for the start and the order.**
    The session, its transitions and the prompts of the task say everything about them.
    Only the beginning of a wait is stored, in one nullable column with a partial index (migration `20270102084000_task_repair_since`, amendment of 2027-01-02): nothing else keeps it while a stronger reason stands in the record.
-   The index `entry_repair_task` finds the rows of one task (migration `20270102084100_entry_repair_task`).
+   That index also holds the records that say a wait without a stored beginning, so the job finds them.
+   The index `entry_repair_task` finds the rows of one task, the newest assignment first (migration `20270102084100_entry_repair_task`).
    It is built concurrently, after the transaction of the other migrations: a registration writes `task_attention` before and after `entry_repair`, so no transaction holds both for a migration.
    The step `20270101060005_task_attention_lock_order` takes `task_attention` together with the other tables this release changes, because a running hub reads them in the same transactions.
    It takes every mode the next steps ask for without waiting, `task_attention` also in the weaker one: while a writer waits, PostgreSQL 16 refuses such a request even to the holder of a stronger lock.
@@ -90,7 +98,7 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 
 - Each such task costs the turns of a model of its owner, at once instead of when somebody finds it.
 - The pass runs every five minutes, at the next time that changes what a row asks for, and after each event that point 1 names and each rest of a task it started.
-  Beside its starts it asks three statements, and a fixed number for each twenty tasks that wait.
+  Beside its starts it asks three statements, and a fixed number for each twenty tasks that wait, some of them again under the audit lock where a wait changes.
 - A wait that begins shows with the next pass, which its event wakes, not within the request that made the task due.
 - The hub reaches a task through `hub.entry_repair` only.
   One that stands in the line of an ignore without an assignment of `task.capture` is in none of its tables, so it is not started; the texts ask for the assignment first.
