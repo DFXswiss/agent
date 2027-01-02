@@ -261,8 +261,8 @@ async def clean_session(ck: Any, n: int = 1) -> str:
     """A session at rest whose guest finds every file as the commit has it, contents and modes."""
     sid: str = await ck.pk.add_session(n, state="idle")
     await guest_changes(ck, guest_features.NO_WORKSPACE.name, guest_features.TREE_MODES.name)
-    head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=CLEAN)).encode()
-    ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+    head = context_json(session_id=sid, workspace="none", workspace_files=31, unsaved=CLEAN)
+    ck.guest.archives[sid] = tar_bytes([("context.json", json.dumps(head).encode()), *_transcript()])
     return sid
 
 

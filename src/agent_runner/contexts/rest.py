@@ -17,7 +17,9 @@ audit `session.rest {workspace, terminal, attaches, checks}` once per rest and a
 - `terminal`: whether a terminal is attached. `terminal.requests` stores each one before it is granted
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is
-  due, because the person may have changed files, and the report after it says so;
+  due, because the person may have changed files, and the report after it says so. A session that ended and whose VM
+  does not run is `unknown` instead and is asked once the VM runs (`store.unasked`): a due checkpoint would keep that
+  VM from being replaced;
 - `attaches`: how many terminals the session had until this report (the row's `terminal_attaches`). The hub got
   the number of each one before it was paired, and holds the task open until a report names it;
 - `checks`: what this runner compares before it says `git` (`CHECKS`). The hub believes no `git` without it, since an
@@ -155,14 +157,15 @@ async def _report(env: ContextEnv, session_id: str, hub: Takes) -> int:
         if row.terminal and row.session_id not in live:
             # the terminal is gone: what the person did there is in no checkpoint yet
             await store.forget_rest(conn, row.session_id)
-            await store.mark_due(
-                conn,
-                session_id=row.session_id,
-                task_id=row.task_id,
-                org_id=row.org_id,
-                wg_id=row.wg_id,
-                at=env.now(),
-            )
+            if not await store.unasked(conn, row.session_id, at=env.now()):
+                await store.mark_due(
+                    conn,
+                    session_id=row.session_id,
+                    task_id=row.task_id,
+                    org_id=row.org_id,
+                    wg_id=row.wg_id,
+                    at=env.now(),
+                )
             env.wake.set()
             return 0
         detail: dict[str, object] = {"workspace": row.workspace, "terminal": row.terminal}

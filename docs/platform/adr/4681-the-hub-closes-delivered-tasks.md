@@ -267,6 +267,7 @@ The first of these that holds keeps the task open and is the reason of its recor
 - The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal and did not look at commits.
   It also marks the rest of each main session that the runner before ended in the middle of its turn.
   A session whose VM is stopped stays `files_unknown` until the VM runs again.
+  One that ended is not asked before that, neither after the update nor after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold as well.
   So each task that rests today is `files_unknown` until the runner of its device is updated.
   The updated runner then asks its resting sessions in its first rounds, at most 32 in each.
   A directory whose modes nobody recorded stays unknown until the next `github.checkout` or the deletion of its VM: the next switch of the VM to a new golden ends it for an ended session.

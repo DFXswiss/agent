@@ -475,6 +475,36 @@ def test_an_ended_session_without_an_answer_is_asked_again_only_while_its_vm_run
     run(rig, body)
 
 
+@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
+def test_a_terminal_gone_from_an_ended_session_asks_only_a_vm_that_runs(rig: Rig, vm_state: str, asked: bool) -> None:
+    """Red before for the stopped VM: the request stayed due, so the VM was never replaced, and nothing was reported."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with granted(ck, sid):
+            pass
+        await ended(env, sid)
+        vm = await ck.pk.vm()
+        await vm_runs(env, vm.id, vm_state)
+        assert await rest.round(ck.contexts) == 0  # the terminal is seen to be gone
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+        if asked:
+            return
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        assert await rest.round(ck.contexts) == 0
+        assert await objects_due(ck, vm.id) == []
+        await vm_runs(env, vm.id, "running")
+        assert await rest.round(ck.contexts) == 0
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid]
+
+    run(rig, body)
+
+
 async def unreachable(ck: CKit) -> None:
     """The VM's guest does not answer any more: the runner fails its sessions itself, with no record of the guest."""
     await SessionService(ck.pk.kit.session_env, handlers=HANDLERS).vm_unreachable(await ck.pk.vm())

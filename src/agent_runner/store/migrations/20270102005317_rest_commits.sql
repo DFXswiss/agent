@@ -27,4 +27,13 @@ UPDATE runner.context_session c SET turn_ended = true, workspace_state = NULL, c
 UPDATE runner.context_session SET rest_reported = NULL WHERE turn_ended;
 UPDATE runner.context_session c SET terminal_open = true
   FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
-  WHERE s.id = c.session_id AND c.turn_ended AND v.state <> 'deleted';
+  WHERE s.id = c.session_id AND c.turn_ended AND v.state <> 'deleted'
+    AND (c.due_at IS NOT NULL OR s.state NOT IN ('stopped', 'failed') OR v.state = 'running');
+-- One that ended and whose VM does not run is not asked now: nothing starts a VM for it, and a due request would keep
+-- the VM from being replaced (`agent_runner.contexts.store._NOT_ASKED`). Its answer is unknown until the VM runs, when
+-- it is asked as one whose request was dropped (`mark_unanswered`, which needs a time), or until the VM is deleted.
+UPDATE runner.context_session c
+  SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = COALESCE(c.last_at, now())
+  FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id
+  WHERE s.id = c.session_id AND c.turn_ended AND c.due_at IS NULL
+    AND s.state IN ('stopped', 'failed') AND v.state NOT IN ('running', 'deleted');

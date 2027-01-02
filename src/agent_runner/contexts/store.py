@@ -2,7 +2,7 @@
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
   `current`, `taken`, `postpone`, `postponed`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`,
-  `turn_cut`, `ask_again`, `working_since`: the periodic interval counts from the start of a turn,
+  `turn_cut`, `unasked`, `ask_again`, `working_since`: the periodic interval counts from the start of a turn,
   `checkpoint_holds`: whether the newest checkpoint is complete, `saved_since`: whether it is complete and newer than
   a time, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with
   (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
@@ -261,6 +261,18 @@ _NOT_ASKED = (
 from being replaced (`vm_retire.pending`)."""
 
 
+async def unasked(conn: AsyncConnection[Any], session_id: str, *, at: datetime) -> bool:
+    """A terminal on the resting session is gone (`forget_rest`): whether the session is not asked about its workspace
+    now (`_NOT_ASKED`). It then counts as one whose request was dropped without an answer, so it is reported as unknown
+    and asked when its VM runs again (`mark_unanswered`). A request that is due already stays."""
+    cur = await conn.execute(
+        "UPDATE runner.context_session c SET checkpoint_state = 'dropped', last_at = %s"
+        f" WHERE c.session_id = %s AND c.due_at IS NULL AND {_NOT_ASKED}",
+        (at, session_id),
+    )
+    return cur.rowcount > 0
+
+
 async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> int:
     """A commit of these sessions was pushed (`gittree.record_push_of_task`). Of those at rest become due again the ones
     whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
@@ -271,7 +283,7 @@ async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: d
     if not session_ids:
         return 0
     resting = f"c.session_id = ANY(%s::uuid[]) AND c.turn_ended AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}"
-    unasked = await conn.execute(
+    later = await conn.execute(
         "UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = %s"
         f" WHERE {resting} AND c.due_at IS NULL AND c.workspace_state = '{UNSAVED}' AND {_NOT_ASKED}",
         (at, session_ids),
@@ -282,7 +294,7 @@ async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: d
         f" AND (c.workspace_state = '{UNSAVED}' OR c.due_at IS NOT NULL)",
         (at, session_ids),
     )
-    return unasked.rowcount + asked.rowcount
+    return later.rowcount + asked.rowcount
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:

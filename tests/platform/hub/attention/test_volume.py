@@ -121,14 +121,11 @@ _EARLIER = """
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, vm_id, depth, state, created_at, ended_at,
   checked_turn_seq, rest_seq, rest_workspace, rest_terminal, rest_attaches, rest_checks, rest_at)
 SELECT {V7}, m.task_id, m.org_id, m.wg_id, m.owner_id, %(vm)s, 0, 'stopped', m.created_at - e * interval '1 minute',
-  m.created_at - e * interval '1 minute' + {STEP}, 2, 2,
-  CASE WHEN k.found = 'files_unsaved' AND e = %(earlier)s THEN 'git_unsaved' ELSE 'git' END, false, 0, 1, m.created_at
+  m.created_at - e * interval '1 minute' + {STEP}, 2, 2, 'git', false, 0, 1, m.created_at
 FROM hub.session m CROSS JOIN generate_series(1, %(earlier)s) e
-LEFT JOIN unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found) ON k.task_id = m.task_id
 WHERE m.org_id = %(org)s AND m.wg_id = ANY(%(wgs)s::uuid[]) AND m.depth = 0
 """.replace("{V7}", V7).replace("{STEP}", STEP)
-"""The main sessions each task had before its newest one, on a VM that still has their files (ADR-4681 section 8). Of a
-task that holds unsaved files the oldest one does, so every session of it is read before the word is found."""
+"""The main sessions each task had before its newest one, on a VM that still has their files (ADR-4681 section 8)."""
 _EARLIER_TURNS = """
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT s.id, n, CASE n WHEN 1 THEN 'working' ELSE 'idle' END, s.created_at + n * interval '10 milliseconds',
@@ -136,6 +133,14 @@ SELECT s.id, n, CASE n WHEN 1 THEN 'working' ELSE 'idle' END, s.created_at + n *
 FROM hub.session s CROSS JOIN generate_series(1, 2) n
 WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.vm_id = %(vm)s
 """
+_EARLIER_UNSAVED = """
+UPDATE hub.session s SET rest_workspace = 'git_unsaved'
+FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found)
+WHERE s.task_id = k.task_id AND k.found = 'files_unsaved' AND s.depth = 0
+  AND s.created_at = (SELECT min(o.created_at) FROM hub.session o WHERE o.task_id = s.task_id AND o.depth = 0)
+"""
+"""Of a task that holds unsaved files the oldest main session does, so every session of it is read before the word is
+found. After the turns: the trigger of `tests/platform/hub/resting_sessions.py` reports every rest they add as clean."""
 
 Estate = tuple[list[str], set[str], dict[str, str]]
 """The workgroups, their tasks and what the hub finds of each rested idle task (`RESTED`)."""
@@ -157,7 +162,7 @@ def _rested(connection: Any, values: dict[str, Any], device: str) -> dict[str, s
     connection.execute(_EARLY_STOPS, {**judged, "ids": [str(uuid7()) for _ in found]})
     # last: every statement above is about the newest main session alone
     before = {**values, **judged, "vm": "vm-0000000a", "earlier": EARLIER}
-    for statement in (_VM, _EARLIER, _EARLIER_TURNS):
+    for statement in (_VM, _EARLIER, _EARLIER_TURNS, _EARLIER_UNSAVED):
         connection.execute(statement, before)
     return found
 
