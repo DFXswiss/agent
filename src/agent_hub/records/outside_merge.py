@@ -1154,10 +1154,10 @@ def _found(finished: Finished, done: outside_follow.Settled) -> list[UUID]:
 
 def _lost(now: float, wake: float | None) -> None:
     """Log each row a timed pass found behind (`WATCH.late`), once it can be judged. `wake`: when the first wake came
-    since the pass before this one began, None without one until `now`. One that came at once (`WAKE_SECONDS`) may be of the change
-    of the row, or of another one (`IN_DOUBT`), however long that pass went on; a later one is of another change, and
-    the event of the row was lost (`LOST`). So no wake hides a lost event. While the wake may still be on its way, a
-    pass that only looks again for another row (`_retry`) judges nothing."""
+    since the pass before this one began, None without one until `now`. One that came at once (`WAKE_SECONDS`) may be
+    of the change of the row, or of another one (`IN_DOUBT`), however long that pass went on; a later one is of
+    another change, and the event of the row was lost (`LOST`). So no wake hides a lost event. While the wake may still
+    be on its way, a pass that only looks again for another row (`_retry`) judges nothing."""
     until = now if wake is None else wake
     waiting = []
     for row, found in WATCH.late:
