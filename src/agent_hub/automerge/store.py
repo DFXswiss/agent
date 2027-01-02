@@ -88,18 +88,21 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   skipped or neutral (`workflow_red`, which `red_checks` does not count). While the lists of checks or the workflow
   runs did not read and nothing that did is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told
   as the reason `UNREAD` instead, which says that nobody knows whether a check is red: once per head for both, never
-  after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. The
-  same reason is told where a gate rule, the gate's verdict, the migrations or an ignored row did not read and nothing
-  else holds the head (`guard_unread`, `migrations_unread`), never after the reason it stands for. What still does not
-  read `UNREAD_LASTS_S` after that notice is told in its own name, once: the time is kept with the notice (`told_key`,
-  `Told`), so only a new head begins another (`_notice`). Facts a build of an
-  earlier release kept do not say which of the two a `failure` is: `checks`, `guard` and `migrations` are told only
-  from the next build on (`tell_judged`). A verdict of the gate that names a reason of its own stays `guard` also
-  beside what did not read (the fact `guard_refused`). The link goes on showing `checks`, `guard` or `migrations`. An
-  outcome names the head of its attempt, a waiting reason the head of the report's facts. The device hands the notice to
-  the link's live session; the hub never sees its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told
-  only to a device that announced `hold.files`; until then it is not marked told. A device that did not announce
-  `notice.checks_unread` is told the reason the link shows for `UNREAD`, under the key of `UNREAD`.
+  after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. A
+  verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`).
+  Another thing is a reason that is withheld (`_withheld`): `checks`, `guard` or `migrations` is `failure` for something
+  that may prove harmless - a check that may be of an ignored or a deleted workflow (`checks_withheld`), or a gate rule,
+  the gate's verdict, the migrations or an ignored row that did not read (`guard_unread`, `migrations_unread`). It is
+  told as `UNREAD` too, but this may be a failure for good: from the first report `WITHHELD_S` after the first one that
+  held something of the head back (`State.withheld`, which only a new head begins anew) the reason is told in its own
+  name, by the same memory of the last reason told (`was_told`), whether `UNREAD` was told or not. Facts a build of an
+  earlier release kept do not say whether a failure is withheld, so it is held back in silence until the next build or
+  that time (`tell_judged`).
+  The link goes on showing `checks`, `guard` or `migrations`. An outcome names the head of its attempt, a waiting reason
+  the head of the report's facts. The device hands the notice to the link's live session; the hub never sees its text. A
+  closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then
+  it is not marked told. A device that did not announce `notice.checks_unread` is told the reason the link shows for
+  `UNREAD`: under the key of `UNREAD` where checks did not read, under its own where it is withheld.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
   out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
@@ -369,16 +372,17 @@ FILE_HOLDS = frozenset({"rules_mixed", "rules_release", "files_unread"})
 """The reasons of `TOLD` only a runner that announced `hold.files` has a text for (ADR-4767,
 `agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words`)."""
 UNREAD = checks.UNREAD
-"""The reason of the notice alone for `checks`, the gate's verdict or the migrations while they did not read (`_blind`,
-module docstring, "Told"): never stored, shown or audited, and never a reason of `conditions.first_missing`. Only a
-runner that announced `notice.checks_unread` has a text for it (`agent_hub.device.features.CHECKS_UNREAD`); an older one
-is told the reason it stands for (`Decision.unread`)."""
-UNREAD_LASTS_S = 600
-"""How long the task is told nothing more of what does not read, from the notice `UNREAD` of a head on (`_notice`): two
-ordinary rebuilds of the facts, so one outage of GitHub of a few minutes tells nobody of a red check."""
+"""The reason of the notice alone for `checks` or the gate's verdict while the fact of that name holds (`_blind`), and
+for one of them or the migrations while it is withheld (`_withheld`; module docstring, "Told"): never stored, shown or
+audited, and never a reason of `conditions.first_missing`. Only a runner that announced `notice.checks_unread` has a
+text for it (`agent_hub.device.features.CHECKS_UNREAD`); an older one is told the reason it stands for
+(`Decision.unread`)."""
+WITHHELD_S = 600
+"""How long a head holds a reason back that is withheld (`_withheld`, `State.withheld`): two ordinary rebuilds of the
+facts, so one outage of GitHub of a few minutes tells nobody of a red check."""
 UNREAD_MARK = f"_{UNREAD}"
-"""The end of a `told_key` of another reason after one of `UNREAD_SPENT` while no time is known: an earlier release kept
-none, and none begins after `checks` or `guard` before something does not read (`Told`)."""
+"""The end of a `told_key` whose reason is none of `UNREAD_SPENT` while `UNREAD` may no longer be told for the head
+(`told_key_of`): the key names the last reason alone, so another reason in between would forget it."""
 UNREAD_SPENT = frozenset({UNREAD, "checks", "guard"})
 """The reasons after which `UNREAD` is not told for the same head any more."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
@@ -445,9 +449,9 @@ class State:
     readied: str | None = None
     """The head key the hub ordered the device to mark ready for review (module docstring, "Ready")."""
     told_key: str | None = None
-    """The head key and waiting reason the task was last told of, with the time of `UNREAD` (`Told`; module docstring,
-    "Told"): kept apart from `reason`, because whether a reason is told depends on facts that change while the reason
-    stays."""
+    """The head key and waiting reason the task was last told of (`told_key_of`; module docstring, "Told"), with
+    `UNREAD_MARK` where `UNREAD` is no longer told for the head: kept apart from `reason`, because whether a reason is
+    told depends on facts that change while the reason stays."""
     ordered: UUID | None = None
     """The attempt the hub last ordered for the link (`_facts`): it stays when the state lets the attempt go, so a
     `merged` outcome of it that comes later is still taken and audited (`_merged`) without a read of the audit."""
@@ -477,6 +481,9 @@ class State:
     next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`).
     `BASE_MARK` with the ID of an attempt marks that the hub's own merge of the base ended it (`_outcome`), so the link
     shows `outdated` and no refusal again after another reason in between (`_ended_as`)."""
+    withheld: str | None = None
+    """The head key, a space and the Unix time of the first report that held a reason of that head back (`_held_back`,
+    module docstring, "Told"). It says nothing of another head, and a hub before the column leaves it as it is."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -499,63 +506,26 @@ class State:
             self.handed,
             self.untold,
             self.noted,
+            self.withheld,
         )
 
 
-@dataclass(frozen=True)
-class Told:
-    """What the task was told of one head (`State.told_key`): the last reason and, once something did not read, when
-    `UNREAD_LASTS_S` began. In the key they stand behind the head key and a space: the reason, `__`, the time as eight
-    hexadecimal digits and a digit each for `known` and `doubted`. Only a new head begins without them."""
-
-    reason: str = ""
-    since: int | None = None
-    """When the task was told `UNREAD` (Unix time), or when a report first held a reason back where that was not told
-    or an earlier release told it without a time."""
-    spent: bool = False
-    """`UNREAD` is not told for the head any more."""
-    known: int = 0
-    """The reasons (`_bit`) told since `reason` although they did not read: the task knows them like `reason`."""
-    doubted: int = 0
-    """All reasons of the head told although they did not read: each once, so a reason in between brings none back."""
-
-    def key(self, head_key: str | None) -> str:
-        if self.since is not None:
-            return f"{head_key} {self.reason}__{self.since:08x}{self.known}{self.doubted}"
-        return f"{head_key} {self.reason}{UNREAD_MARK if self.spent and self.reason not in UNREAD_SPENT else ''}"
+def told_key_of(head_key: str | None, reason: str, before: str | None = None) -> str:
+    """The `told_key` of a waiting reason of a head: the head key, a space and the reason, with `UNREAD_MARK` behind one
+    that is none of `UNREAD_SPENT` where the key `before` already holds `UNREAD` back for this head."""
+    marked = reason not in UNREAD_SPENT and was_told(before, head_key, UNREAD)
+    return f"{head_key} {reason}{UNREAD_MARK if marked else ''}"
 
 
-def _bit(reason: str) -> int:
-    """The reasons that may not have read (`_blind`) as the bits of one digit of `Told.key`; 0 for every other one."""
-    return {"checks": 1, "guard": 2, "migrations": 4}.get(reason, 0)
-
-
-def told_of(told_key: str | None, head_key: str | None) -> Told:
-    """What `told_key` says of the head: nothing where it names another one."""
+def was_told(told_key: str | None, head_key: str | None, reason: str) -> bool:
+    """Whether `reason` is not told for the head any more, by the key of the last notice: that one told it, or for
+    `UNREAD` one of `UNREAD_SPENT` was told for the head before."""
     head, _space, last = (told_key or "").partition(" ")
     if not last or head != head_key:
-        return Told()
-    reason, _, time = last.partition("__")
-    if time:
-        return Told(reason, int(time[:8], 16), spent=True, known=int(time[8]), doubted=int(time[9]))
-    return Told(reason.removesuffix(UNREAD_MARK), spent=reason in UNREAD_SPENT or reason.endswith(UNREAD_MARK))
-
-
-def _notice(told: Told, named: str, now: datetime, *, blind: bool) -> tuple[str | None, Told]:
-    """What a report tells of the reason `named` after what was `told` of the head, None for nothing, and what the task
-    was told then. Once per head and reason. One that did not read (`blind`) is told as `UNREAD`, once, and in its own
-    name by the first report `UNREAD_LASTS_S` later, whatever came in between."""
-    if named == told.reason or _bit(named) & told.known:
-        return None, told
-    if not blind:
-        return named, Told(named, told.since, told.spent or named in UNREAD_SPENT, doubted=told.doubted)
-    at = int(now.timestamp())
-    if not told.spent:
-        return UNREAD, Told(UNREAD, at, spent=True)
-    since = at if told.since is None else told.since
-    if _bit(named) & told.doubted or at < since + UNREAD_LASTS_S:
-        return None, replace(told, since=since)
-    return named, replace(told, since=since, known=told.known | _bit(named), doubted=told.doubted | _bit(named))
+        return False
+    if reason == UNREAD:
+        return last in UNREAD_SPENT or last.endswith(UNREAD_MARK)
+    return last.removesuffix(UNREAD_MARK) == reason
 
 
 @dataclass(frozen=True)
@@ -681,7 +651,7 @@ _LINKS = (
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed,"
-    " a.untold, a.noted, "
+    " a.untold, a.noted, a.withheld, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
     + PULL_OFF.format(link="l")
@@ -735,7 +705,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, untold, noted,
+     method, readied, told_key, ordered, head_sha, detail, why, handed, untold, noted, withheld,
      merge_order, pull_off, moved) = row  # fmt: skip
     own = INHERIT if setting is None else cast(str, setting)
     return Link(
@@ -778,6 +748,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             handed,
             untold,
             noted,
+            withheld,
         ),
         handed=attempt is not None and handed == attempt,
     )
@@ -975,11 +946,11 @@ class Decision:
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
     facts")."""
-    told: Told = Told()
-    """What the task was told of the head once `waiting` is delivered (`_mark_told`)."""
     unread: str | None = None
     """The reason `waiting` stands for while it is `UNREAD` (`checks`, `guard` or `migrations`), which an older runner
     is told."""
+    withheld: bool = False
+    """`waiting` is `UNREAD` for a reason that is withheld (`_withheld`), not for checks that did not read."""
     missing: str | None = None
     """The first missing condition of the decision, on which everything after it is decided (`_ready_failed`): the shown
     reason of a held draft (`State.reason`) names its hold instead of `draft`. None where the two are the same."""
@@ -992,7 +963,7 @@ Drafted = Callable[[Facts, State | None], str]
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
+        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted, withheld"
         " FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -1084,6 +1055,7 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
             ordered=state.ordered,
             untold=state.untold,
             noted=[_base_mark(outcome.id)] if outcome.base_taken else None,
+            withheld=state.withheld,
         )
         return False
     if outcome.outcome == "refused" or outcome.code == UNCLEAR:
@@ -1294,14 +1266,14 @@ def _facts(
                 decision.events.append((WAITING_EVENT, None, shown, None))
         decision.state = replace(state, state=WAITING, reason=shown, class_reason=why)
         named = _to_tell(missing, beside, facts, link.conditions, now)
-        if named is not None:
+        told = UNREAD if _blind(named, facts) else named
+        if told is not None and _withheld(told, facts) and not was_told(state.told_key, facts.head_key, told):
+            told = _held_back(decision, told, facts, now)
+        if told is not None and not was_told(state.told_key, facts.head_key, told):
             # told once per head and reason, whenever the facts make the reason one to tell - also when the reason
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
-            before_told = told_of(state.told_key, facts.head_key)
-            decision.waiting, decision.told = _notice(before_told, named, now, blind=_blind(named, facts))
-            decision.unread = named if decision.waiting == UNREAD else None
-            if decision.waiting is None and decision.told != before_told:  # held back: the time begins with this report
-                decision.state = replace(decision.state, told_key=decision.told.key(facts.head_key))
+            decision.waiting = told
+            decision.unread = named if told == UNREAD else None
         return
     if _refused_on(state, facts):
         # wait for new facts, and say so - also after a report in between that was unread or missed a condition (its
@@ -1336,18 +1308,45 @@ def _gated(reason: str | None, facts: Facts) -> bool:
 
 
 def _blind(reason: str | None, facts: Facts) -> bool:
-    """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs, a gate rule or an ignored row
-    did not read and nothing that did is a failure, so nobody knows whether a check is red; or `reason` is the verdict
-    of the gate or the migrations, and that did not read itself (`guard_unread`, `migrations_unread`). A verdict of the
-    gate that is red for a reason of its own (a head several pull requests share) stays `guard` (`guard_refused`);
-    where nobody knows why it is red, it is told as `guard` once everything reads."""
-    if reason == "migrations":
-        return facts.migrations_unread is True
-    if reason == "guard" and facts.guard_unread is True:
-        return True
+    """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs did not read and nothing that did
+    is a failure, so nobody knows whether a check is red. A verdict of the gate that is red for a reason of its own (a
+    head several pull requests share) stays `guard` (`guard_refused`); where nobody knows why it is red, it is told as
+    `guard` once everything reads."""
     if reason == "guard" and facts.guard_refused is True:
         return False
     return _gated(reason, facts) and facts.checks_unread is True
+
+
+def _withheld(reason: str, facts: Facts) -> bool:
+    """Whether `reason` may prove harmless, so the task hears of it in its own name only once the time of the head has
+    passed (`_held_back`): it is `checks`, or the verdict of the gate that follows the checks, and what makes them red
+    may be none of the head (`checks_withheld`), or it is the verdict or the migrations, and that did not read itself.
+    Of facts whose build says nothing of this (`tell_judged`) all three may. Asked after `_blind`: where the checks did
+    not read, the task is told that alone and no time runs."""
+    if reason not in ("checks", "guard", "migrations"):
+        return False
+    if facts.tell_judged is not True:
+        return True
+    if reason == "migrations":
+        return facts.migrations_unread is True
+    if reason == "guard" and (facts.guard_unread is True or facts.guard_refused is True):
+        return facts.guard_unread is True
+    return _gated(reason, facts) and facts.checks_withheld is True
+
+
+def _held_back(decision: Decision, reason: str, facts: Facts, now: datetime) -> str | None:
+    """What the task is to be told of a `reason` that is withheld (`_withheld`): `UNREAD`, nothing where no build judged
+    it, and the reason itself once the time of the head is over. That time begins with the first report of the head that
+    comes here, delivered or not, and only another head begins one anew (`State.withheld`)."""
+    state = cast(State, decision.state)
+    head, _space, since = (state.withheld or "").partition(" ")
+    if head != facts.head_key:
+        since = str(int(now.timestamp()))
+        decision.state = replace(state, withheld=f"{facts.head_key} {since}")
+    if now.timestamp() >= int(since) + WITHHELD_S:
+        return reason
+    decision.withheld = True
+    return UNREAD if facts.tell_judged is True else None
 
 
 def _only_running(reason: str | None, facts: Facts) -> bool:
@@ -1365,18 +1364,17 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     check): until the check ends, the gate holds the head, which makes `checks` and its own verdict (`guard` of the
     source `approval`) `failure`. Nothing here bounds that wait: a check that never ends keeps the task untold, and the
     link shows the reason. A head whose checks or workflow runs did not read (`checks_unread`) is no such wait: nobody
-    knows what ended there, so it is told (as `UNREAD`, `_blind`). A gate, its verdict, migrations or an ignored row
-    that did not read is told the same way, but for the first two not while a check still runs: the gate holds the head
-    for that anyway. A state that is only waited for is never told: `checks`, `guard` and `migrations` only when they
-    are `failure`, and only from facts whose build named what did not read (`tell_judged`): those of an earlier release
-    are told, and marked told, once the next build judged them."""
+    knows what ended there, so it is told (as `UNREAD`, `_blind`). That fact covers no other read: a gate, its verdict,
+    migrations or an ignored row that did not read is told like a failure, held back first (`_withheld`), and facts of
+    a build before the fact are judged without it. A state that is only waited for is never told: `checks`, `guard` and
+    `migrations` only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
     if found.red_checks is False and (found.light_missing is True or _only_running(reason, found)):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
-    return reason not in states or (states[reason] == "failure" and found.tell_judged is True)
+    return reason not in states or states[reason] == "failure"
 
 
 def _to_tell(missing: str, beside: str | None, facts: Facts, given: Conditions, now: datetime) -> str | None:
@@ -1426,19 +1424,20 @@ def _write(
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return None if before is None else before.updated_at
-    *values, detail, why, handed, untold, noted = after.values()
+    *values, detail, why, handed, untold, noted, withheld = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, class_reason,"
-        " handed, untold, noted, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s, %s, %s, %s)"
+        " handed, untold, noted, withheld, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
         " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
         " reason_detail = EXCLUDED.reason_detail, class_reason = EXCLUDED.class_reason,"
-        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, noted = EXCLUDED.noted, updated_at = EXCLUDED.updated_at",
+        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, noted = EXCLUDED.noted, withheld = EXCLUDED.withheld,"
+        " updated_at = EXCLUDED.updated_at",
         (
             *key,
             *values,
@@ -1447,6 +1446,7 @@ def _write(
             handed,
             None if untold is None else Jsonb(untold),
             noted,
+            withheld,
             now,
         ),
     )
@@ -1696,7 +1696,7 @@ def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]
 
 _STATE_COLUMNS = (
     "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
-    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted, withheld"
 )
 """The columns of `State`, in its order (`_locked`, `_locked_many`)."""
 _LOCKED_MANY = (
@@ -2573,11 +2573,14 @@ def _mark_told(decision: Decision, tell: dict[str, Any] | None, *, delivers: boo
     """Mark a waiting tell as told (`State.told_key`), so the same head and reason is told only once; a reason without
     facts is told once per change of the reason instead (`_facts`). Only a report whose device opens the link hands the
     tell to the session (`delivers`): a report of `unopened` and the hub's own pass mark nothing told, so the notice
-    comes with the next report that delivers it (Review 2 of #4109, finding A). The mark (`Decision.told`) names
-    `UNREAD` also where an older runner was told the reason behind it (`Decision.unread`). Whether the state changed."""
+    comes with the next report that delivers it (Review 2 of #4109, finding A). The mark names `UNREAD` also where an
+    older runner was told the reason behind it (`Decision.unread`), but for a withheld one (`Decision.withheld`), which
+    that runner heard in its own name. Whether the state changed."""
     if not delivers or tell is None or tell["event"] != WAITING_EVENT or tell["reason"] in READ_REASONS:
         return False
-    decision.state = replace(cast(State, decision.state), told_key=decision.told.key(tell["head_key"]))
+    state = cast(State, decision.state)
+    reason = tell["reason"] if decision.unread is None or decision.withheld else UNREAD
+    decision.state = replace(state, told_key=told_key_of(tell["head_key"], reason, state.told_key))
     return True
 
 
@@ -3142,6 +3145,7 @@ def set_link(
             told_key=current.told_key,
             ordered=current.ordered,
             untold=current.untold,
+            withheld=current.withheld,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)

@@ -403,56 +403,71 @@ UNREAD = "checks_unread"
 """The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
 workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
 task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
-it once every list is judged, a gate rule or an ignored row that did not read sets it where nothing else makes `checks`
-`failure` (`add_unread`), and each failure found later takes it away (`add_failure`). A verdict of the gate and
-migrations that did not read have facts of their own (`GUARD_UNREAD`, `hubfacts.MIGRATIONS_UNREAD`)."""
+it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
+reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it (`WITHHELD`)."""
+WITHHELD = "checks_withheld"
+"""The kept fact, only ever `True` and never beside `UNREAD`, of a build in which `checks` is `failure` for something
+that may be none of the head: a failed check whose workflow may be an ignored one, a skipped check whose workflow the
+base may have deleted (`hubfacts._place`), a gate rule or an ignored row that did not read (`withhold`). Nothing else it
+read is a failure. The task is told `UNREAD` in place of `checks`, and `checks` itself once the time of the head has
+passed (`agent_hub.automerge.store.WITHHELD_S`): unlike `UNREAD`, this may be a failure for good. Each failure found
+later takes it away (`add_failure`). A verdict of the gate and migrations that did not read are withheld the same way
+and have facts of their own (`GUARD_UNREAD`, `hubfacts.MIGRATIONS_UNREAD`)."""
 GUARD_UNREAD = "guard_unread"
 """The kept fact, only ever `True`, of a build that could not read the gate's verdict (`rules.policy.guard_of`): `guard`
-is `failure` all the same, which holds the merge, and the task is told `UNREAD` in its place. Also the word of it in
+is `failure` all the same, which holds the merge, and the task is told of it as of `WITHHELD`. Also the word of it in
 `proven`."""
 GATE_UNREAD, LIGHT_UNREAD = "gate_unread", "light_rule_unread"
 """What `rules.gate.gate_passes` and `light_passes` add to `proven` where GitHub did not answer: they hold the head, but
 not for anything they found."""
+LIGHT_IDLE = "light_rule_idle"
+"""What `light_passes` adds to `proven` beside `rules.gate.LIGHT_FAILED` where only runs without a job failed
+(`without_job`): they checked nothing."""
 
 
 def add_failure(facts: dict[str, Any]) -> None:
     """Write a real failure found after the lists of checks were judged into `facts`: `checks` and `red_checks`, and no
-    `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
+    `UNREAD` or `WITHHELD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
     facts["checks"], facts["red_checks"] = "failure", True
-    facts.pop(UNREAD, None)
-    facts.pop(REFUSED, None)
+    for name in (UNREAD, WITHHELD, REFUSED):
+        facts.pop(name, None)
 
 
 REFUSED = "guard_refused"
-"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason what did not
-read cannot change: one of its own (`rules.policy.refuses_itself`), or any one where every list of checks read
-(`add_unread`). The task is told `guard`, not `UNREAD`."""
+"""The kept fact, only ever `True` and only beside `UNREAD` or `WITHHELD`, that the gate's verdict is red for a reason
+what did not read cannot change: one of its own (`rules.policy.refuses_itself`), or any one where every list of checks
+read (`withhold`). The task is told `guard`, not `UNREAD`."""
 
 
-def add_unread(facts: dict[str, Any]) -> None:
+def withhold(facts: dict[str, Any]) -> None:
     """Write that a gate rule or an ignored row did not read into `facts` (the hub's own, no copy), before the caller
-    makes `checks` `failure` for it. `UNREAD` only where nothing else does: not beside another failure, and not while a
-    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. A red
-    verdict of the gate that did read stays what the task is told (`REFUSED`)."""
-    if facts["checks"] == "failure" or facts.get(RUNNING) is True:
+    makes `checks` `failure` for it: `WITHHELD`, unless something else makes it one already. A red verdict of the gate
+    that did read stays what the task is told (`REFUSED`)."""
+    if facts["checks"] == "failure":
         return
-    facts[UNREAD] = True
+    facts[WITHHELD] = True
     if facts.get("guard") == "failure" and facts.get(GUARD_UNREAD) is not True:
         facts[REFUSED] = True
 
 
 def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:
     """Write what the rules of the gate proved (`proven`: `rules.policy.REFUSED`, `rules.gate.LIGHT_FAILED`) into the
-    `facts` of a head with `UNREAD`, for what its task is told alone: a light check that failed makes the head
-    `WORKFLOW_RED` and no longer `UNREAD`, a refusal of the gate's own is `REFUSED`. Without `UNREAD` every list read
-    and says the same itself (the hub's own, no copy)."""
-    if facts.get(UNREAD) is not True:
+    `facts` of a head with `UNREAD` or `WITHHELD`, for what its task is told alone: a light check that failed makes
+    the head `WORKFLOW_RED` and takes both away, a refusal of the gate's own is `REFUSED`. A light workflow that failed
+    without a job (`rules.gate.LIGHT_IDLE`) turns `UNREAD` into `WITHHELD`. Without the two every list read and says the
+    same itself (the hub's own, no copy)."""
+    if facts.get(UNREAD) is not True and facts.get(WITHHELD) is not True:
         return
     if "guard" in proven:
         facts[REFUSED] = True
     if "checks" in proven:
-        facts[WORKFLOW_RED] = True
-        del facts[UNREAD]
+        idle = LIGHT_IDLE in proven
+        if facts.pop(UNREAD, None) is True:
+            facts[WORKFLOW_RED] = True
+            if idle:
+                facts[WITHHELD] = True
+        elif not idle:
+            del facts[WITHHELD]
 
 
 def workflow_red(
@@ -464,20 +479,20 @@ def workflow_red(
     verdicts: frozenset[str],
     ignored: frozenset[int] | None,
     unsure: frozenset[int] = frozenset(),
-    settled: Collection[int] = (),
+    settled: Collection[int] | None = None,
 ) -> dict[str, bool]:
     """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
     a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
     `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
     (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
-    None), so only those count then that can be none of them (`counting`, with `settled`), the documented skips left out
-    as ever. Nor does a skipped run count that may be one of a workflow the base deleted (`unsure`, `doubted`)."""
+    None), so only those of a required check count then. What is a failure for certain (`WITHHELD`) is asked with
+    `settled` and `unsure`: then those count too that can be of no ignored workflow (`counting`, with `settled`), and no
+    skipped run does that may be one of a workflow the base deleted (`unsure`, `doubted`)."""
     rest = [run for run in runs if run["name"] not in verdicts]
-    counted = [
-        run
-        for run in (counting(rest, names, ignored=None, settled=settled) if ignored is None else rest)
-        if not documented_skip(run, ignored or frozenset()) and not _doubted(run, unsure)
-    ]
+    known = rest
+    if ignored is None:
+        known = [] if settled is None else counting(rest, names, ignored=None, settled=settled)
+    counted = [run for run in known if not documented_skip(run, ignored or frozenset()) and not _doubted(run, unsure)]
     states = (
         workflows_state(workflows, workflow_runs or []),
         required_state(names, rest, []),

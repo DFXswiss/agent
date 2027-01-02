@@ -266,7 +266,7 @@ def test_a_repository_whose_lifecycle_names_no_workflow_is_not_held(app: Rules, 
     read = head(GONE)
     fails(lambda: f"/repos/{built.REPO}/actions/runs", "unavailable", 502)(read)
     facts = built.build(read).facts
-    assert (facts["checks"], facts[checks.WORKFLOW_RED], facts[checks.UNREAD]) == ("failure", False, True)
+    assert (facts["checks"], facts[checks.WORKFLOW_RED], facts[checks.WITHHELD]) == ("failure", True, True)
     assert read.of_base() == []
 
 
@@ -379,9 +379,9 @@ PASSES = {
 
 
 def known(facts: dict[str, Any], *, red: bool) -> None:
-    """The skipped run holds the head; it is told as red (`red`) or as a check nobody knows (`checks.UNREAD`)."""
-    assert (facts["checks"], facts["red_checks"]) == ("failure", False)
-    assert (facts[checks.WORKFLOW_RED], checks.UNREAD in facts) == (red, not red)
+    """The skipped run holds the head; it is told as red (`red`) or withheld (`checks.WITHHELD`)."""
+    assert (facts["checks"], facts["red_checks"], facts[checks.WORKFLOW_RED]) == ("failure", False, True)
+    assert (checks.WITHHELD in facts, checks.UNREAD in facts) == (not red, False)
 
 
 @pytest.mark.parametrize("name", STAYS)
@@ -439,7 +439,7 @@ def test_a_definite_answer_of_the_default_branch_decides_beside_an_unread_listin
 @pytest.mark.parametrize("kind", ["404", "it proves nothing"])
 def test_an_answer_that_goes_on_proving_nothing_stays_unread_until_a_proof(app: Rules, name: str, kind: str) -> None:
     """However long it does: every build asks again, so a proof still releases the head, and the notice alone ends the
-    doubt (`store.UNREAD_LASTS_S`)."""
+    doubt (`store.WITHHELD_S`)."""
     read, kept = head(GONE), KeptAnswers()
     path = compare_at() if name == "comparison" else jobs_at(1100)
     whole = read.answers[path]
@@ -452,6 +452,26 @@ def test_an_answer_that_goes_on_proving_nothing_stays_unread_until_a_proof(app: 
         assert hubfacts.UNFIT in faults
     read.answers[path] = whole
     assert one_pass(read, kept, NOW + timedelta(hours=3))[0]["checks"] == "success"
+
+
+@pytest.mark.parametrize("beside", ["reads", "is refused too", "proves nothing"])
+def test_a_listing_github_refuses_orders_no_early_build(app: Rules, beside: str) -> None:
+    """A refusal passes by no later read, so each build of the head waits for its usual time (`hubfacts.PASSING`, the
+    builds again at the waits of `told.AGAIN_S`). Red before (Review 2 of #5589): it was noted as `UNFIT`. What is asked
+    beside it is noted neither: `develop` asks nothing more then."""
+    read, kept = head(GONE), KeptAnswers()
+    fails(listing_at, "forbidden", 403)(read)
+    if beside == "is refused too":
+        fails(compare_at, "forbidden", 403)(read)
+    elif beside == "proves nothing":
+        read.answers[compare_at()] = {"files": [FILES[0]]}
+    for minutes in (0, 5, 10):
+        facts, faults = one_pass(read, kept, NOW + timedelta(minutes=minutes))
+        known(facts, red=False)
+        assert faults == ["forbidden"]
+        assert hubfacts.PASSING.isdisjoint(faults)
+    fails(listing_at, "unavailable", 502)(read)  # one that passes by itself is asked again soon, as ever
+    assert not hubfacts.PASSING.isdisjoint(one_pass(read, kept, NOW + timedelta(minutes=15))[1])
 
 
 @pytest.mark.parametrize("more", [0, 1])
@@ -505,7 +525,7 @@ def test_a_list_that_lacks_an_entry_leaves_nothing_out(app: Rules, at: str, more
     read = hubfacts.AppRead(cast(Any, paged), lambda: NOW)
     facts = asyncio.run(hubfacts.build(read, built.REPO, NUMBER, protected=(), now=NOW)).facts
     assert facts["checks"] == ("failure" if more else "success")
-    assert (facts[checks.WORKFLOW_RED], checks.UNREAD in facts) == (False, bool(more))
+    assert (facts[checks.WORKFLOW_RED], checks.WITHHELD in facts) == (bool(more), bool(more))
     assert bool(paged.read.of_base()) is not bool(more)
 
 
@@ -788,7 +808,7 @@ def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> N
         try:
             if name == guard_config.CONFIG_PATH:
                 trusted = partial(guard_config.trusted, read, "o/r")
-                return asyncio.run(hubfacts._configured_at(read, "o/r", trusted, TIP)), faults
+                return asyncio.run(hubfacts._configured_at(trusted, TIP)), faults
             return asyncio.run(hubfacts._base_workflows(read, "o/r", TIP)), faults
         finally:
             hubfacts.FAULTS.reset(token)

@@ -648,6 +648,8 @@ def test_the_shown_reason_changes_no_decision() -> None:
             # the tell's alone as well
             blind = replace(facts, checks_unread=True, guard_unread=True, migrations_unread=True)
             assert (_decisions(blind, given), draft_reason(blind, given, NOW)) == (_decisions(facts, given), shown)
+            blind = replace(facts, checks_withheld=True, tell_judged=False)
+            assert (_decisions(blind, given), draft_reason(blind, given, NOW)) == (_decisions(facts, given), shown)
             unread = replace(facts, rows_unread=True)
             assert _decisions(facts, given) == _decisions(unread, given)
             unread_shown = draft_reason(unread, given, NOW)

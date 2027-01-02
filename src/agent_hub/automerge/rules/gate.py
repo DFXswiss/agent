@@ -44,6 +44,7 @@ from agent_hub.automerge.rules import guard_config
 from agent_hub.automerge.rules.checks import (
     GATE_UNREAD,
     HUB_STATUSES,
+    LIGHT_IDLE,
     LIGHT_UNREAD,
     checks_state,
     github_id,
@@ -446,8 +447,9 @@ async def light_passes(
     check the judgement implements (`database_notice.stands_for`), the rule asks neither for it nor for its checks,
     since the hub's judgement stands in for them; a run of it that exists, or another or renamed job of it, decides as
     before. `proven` gets `LIGHT_FAILED` where a light check of the head failed (`light_failed`), which false alone does
-    not say: it is the same for one that runs, is missing or did not read, and for a workflow whose run had no job
-    (`checks.without_job`); `LIGHT_UNREAD` where GitHub did not answer. Both are for the notice to the task alone."""
+    not say: it is the same for one that runs, is missing or did not read; `LIGHT_IDLE` beside it where only runs
+    without a job failed (`checks.without_job`), and `LIGHT_UNREAD` where GitHub did not answer. All are for the notice
+    to the task alone."""
     from agent_hub.automerge.rules import database_notice, light  # noqa: PLC0415 - `light` imports `Status` here
 
     try:
@@ -475,11 +477,11 @@ async def light_passes(
                 return True
         runs = app_runs_of(await head_runs(read, repo, head)) if found.checks else ()
         bad = light.judge(found, workflows, runs)
-        if proven is not None:
+        if proven is not None and bad["failure"]:
+            proven.add(LIGHT_FAILED)
             # a run without a job checked nothing: it holds the head until a start brings a result and proves no failure
-            worked = [run for run in workflows if not without_job(run)]
-            if light.judge(found, worked, runs)["failure"]:
-                proven.add(LIGHT_FAILED)
+            if not light.judge(found, [run for run in workflows if not without_job(run)], runs)["failure"]:
+                proven.add(LIGHT_IDLE)
         return light.code_of(bad) is None
     except GitHubAppError as error:
         if is_holding(error):

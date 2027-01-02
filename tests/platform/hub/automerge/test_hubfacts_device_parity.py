@@ -327,6 +327,7 @@ def same(found: World) -> None:
         checks.RUNNING,
         checks.WORKFLOW_RED,
         checks.UNREAD,
+        checks.WITHHELD,
         checks.REFUSED,
         checks.GUARD_UNREAD,
         checks.LIFECYCLE_OPEN,

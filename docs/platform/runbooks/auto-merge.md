@@ -246,10 +246,10 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
 - the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method;
 - `checks_unread` in place of a red check or the gate's red verdict while the hub could not read all checks or workflow runs of the head and nothing it did read is a failure: it does not know whether a check is red, reads again by itself, and the session looks at the checks.
-  It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
+  It is told at most once per head, however long that lasts, and never after a red check or guard was told for it; a failure found later is still told.
   A gate verdict whose own text names a reason no check explains, such as a head two open pull requests share, is told as the red guard.
-  It is told as well where a rule or the verdict of the gate, the migrations or an ignored row did not read and nothing else holds the head.
-  What still does not read ten minutes after that notice is told once as the red check, guard or migration status; the time is stored with the notice, and only a new head begins another.
+  It is told as well in place of a red check, guard or migration status that may prove harmless, also while another check is red: a failed check that may be one of an ignored workflow, a skipped one whose workflow the base may have deleted, and a rule or the verdict of the gate, the migrations or an ignored row that did not read.
+  Such a red check, guard or migration status is told in its own name by the first report ten minutes after the first one that held one back; `withheld` of `hub.auto_merge_state` keeps that time with its head, and only a new head begins another.
   The link shows `checks`, `guard` or `migrations` meanwhile, and a runner without `notice.checks_unread` is told these.
   After a deployment that changes what a build says for these notices, a red check, guard or migration status is told from the next build of the head on, within eight minutes;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where

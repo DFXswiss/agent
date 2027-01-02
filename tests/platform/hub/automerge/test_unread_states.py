@@ -6,13 +6,14 @@ From the second report on the answer of the row stands there for good. `ROWS` na
 
 - `at once`: at the second report. No later read can show that the check is none of the head.
 - `settles`: once the answer stood for `hubfacts.DEFINITION_SETTLES_S`: GitHub said twice that there is none.
-- `bound`: by the first report `store.UNREAD_LASTS_S` after `checks_unread`, and not before. The facts stay unread.
+- `bound`: by the first report `store.WITHHELD_S` after the second one, and not before: the check is withheld.
+- `outage`: never. Nothing that read is red by `develop`'s judgement, so this is the outage of the first report.
 - `left out`: never. The check is none of the head, which is no longer held.
 - `left out later`: the same once the answer settled.
 
-Before a skipped check could be unread (`develop` at fd690037) the hub told `checks` at the second report of every row
-but those that are left out and those of a neutral or skipped check that may be one of an ignored workflow. So each row
-ends with the same notice, at the latest after the bound, and no row lets a held head pass.
+`develop` (at 38894dfb) tells `checks` at the second report of every row but those of an outage, which it leaves at
+`checks_unread` as well, and those that are left out. So each row ends with the notice `develop` tells, at the latest
+after the bound, and no row lets a held head pass.
 
 The skipped check is the one job of a workflow the base deleted, the failed one is of a workflow nothing ignores.
 
@@ -33,7 +34,8 @@ Tip of a branch     bound     bound     bound     bound      bound      bound   
 
 Check runs, statuses and workflow runs are read for the head and for the merge commit, and each of the two has its rows.
 So have the tip and the list of workflows of the base and of a default branch that is not the base.
-A failed check whose workflow is known to be no ignored one is told at once whatever else did not read."""
+A failed check whose workflow is known to be no ignored one is told at once whatever else did not read. A neutral or
+skipped check that is not required is an outage while the workflow runs do not read and the lifecycle ignores some."""
 
 from __future__ import annotations
 
@@ -58,9 +60,17 @@ from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge.support import hub_key
 from tests.platform.hub.automerge.test_conditions import PASSING
-from tests.platform.hub.automerge.test_decision import NEW_HEAD, OTHER_FACTS, THIRD_HEAD, a_link, facts
+from tests.platform.hub.automerge.test_decision import (
+    NEW_HEAD,
+    OTHER_FACTS,
+    THIRD_HEAD,
+    a_link,
+    facts,
+    full,
+    setting,
+)
 from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, STATUSES
-from tests.platform.hub.automerge.test_hubdecide import finished
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass
 from tests.platform.hub.automerge.test_hubdecide_again import handed, reported
 from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NOW, NUMBER, REPO, Rules, pull, rules, run_
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD as BUILT
@@ -86,9 +96,11 @@ from tests.platform.hub.automerge.test_own_base_merge import (
     moved,
     one_file,
     tells_held,
+    unknown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import item
 
 __all__ = ["rules"]
 
@@ -327,15 +339,15 @@ ROWS: dict[str, Row] = {
         "at once", {HEAD_RUNS: LOST, LIGHT: found({**MALFORMED, "conclusion": "cancelled"})}, IGNORING
     ),
     "workflow runs of the head: a neutral check of another app": (
-        "at once", {HEAD_RUNS: LOST, LIGHT: found({**NEUTRAL, "app": ELSEWHERE})}, IGNORING
+        "outage", {HEAD_RUNS: LOST, LIGHT: found({**NEUTRAL, "app": ELSEWHERE})}, IGNORING
     ),
     "workflow runs of the head: a skipped check of another app": (
-        "at once", {HEAD_RUNS: LOST, LIGHT: found({**SKIP, "app": ELSEWHERE})}, IGNORING
+        "outage", {HEAD_RUNS: LOST, LIGHT: found({**SKIP, "app": ELSEWHERE})}, IGNORING
     ),
     "workflow runs of the head: a neutral check of an unknown suite": (
-        "bound", {HEAD_RUNS: LOST, LIGHT: found(NEUTRAL)}, IGNORING
+        "outage", {HEAD_RUNS: LOST, LIGHT: found(NEUTRAL)}, IGNORING
     ),
-    "workflow runs of the head: a skipped check of an unknown suite": ("bound", {HEAD_RUNS: LOST}, IGNORING),
+    "workflow runs of the head: a skipped check of an unknown suite": ("outage", {HEAD_RUNS: LOST}, IGNORING),
     **named("workflow runs of the merge commit", failing(MERGE_RUNS, NO_LIST, flows())),
     "workflow runs of the merge commit: one is missing": ("bound", {MERGE_RUNS: Short(flows())}, REQUIRED_ONLY),
     "workflow runs of the merge commit: a skipped job of a required workflow": (
@@ -345,7 +357,7 @@ ROWS: dict[str, Row] = {
         "at once", {MERGE_RUNS: LOST, HEAD_RUNS: flows(OTHER), LIGHT: found(FAILED)}, IGNORING
     ),
     "workflow runs of the merge commit: a neutral check of another pull request": (
-        "at once", {MERGE_RUNS: LOST, HEAD_RUNS: flows(OTHER), LIGHT: found(NEUTRAL)}, IGNORING
+        "outage", {MERGE_RUNS: LOST, HEAD_RUNS: flows(OTHER), LIGHT: found(NEUTRAL)}, IGNORING
     ),
     "workflow runs: no ID": ("at once", {RUNS: flows(id=None)}, REQUIRED_ONLY),
     "workflow runs: no ID, no listing": ("at once", {RUNS: flows(id="9"), TREE: LOST}, REQUIRED_ONLY),
@@ -419,24 +431,27 @@ def beside_main() -> Any:
     return read
 
 
-TIMES = (0, 60, 60 + hubfacts.DEFINITION_SETTLES_S, store.UNREAD_LASTS_S - 2, store.UNREAD_LASTS_S, 660)
+BEGAN = 60
+TIMES = (0, BEGAN, BEGAN + hubfacts.DEFINITION_SETTLES_S, *(BEGAN + store.WITHHELD_S + more for more in (-2, 0, 60)))
 """When the reports of a row come, in seconds, each followed by another one a second later: the first two, one after an
-answer settled, the last before the bound, the one at it and one after it."""
-TURN = {"at once": 1, "settles": 2, "bound": 4, "left out": 1, "left out later": 2}
-"""The report of `TIMES` that ends a row, counted from 0."""
+answer settled, the last before the bound, the one at it and one after it. The outage of the first begins no time."""
+TURN = {"at once": 1, "settles": 2, "bound": 4, "outage": None, "left out": 1, "left out later": 2}
+"""The report of `TIMES` that ends a row, counted from 0; None where none does."""
 
 
 def follow(checkpoints: Checkpoints, hub: Hub, row: Mapping[Any, Any], end: str) -> None:
     """The reports of one row, from GitHub's answers to the session."""
     kept, turn, held, link = KeptAnswers(), TURN[end], judged().answers[LIGHT], Link(checkpoints)
-    hub.row = {**row, LIGHT: LOST}
-    for number, after in enumerate(TIMES[: turn + 2]):
+    hub.row = {LIGHT: LOST}
+    for number, after in enumerate(TIMES if turn is None else TIMES[: turn + 2]):
         seen, _ = built_at(hub, kept, after)
         if number == turn and end.startswith("left out"):
-            assert (seen["checks"], checks.UNREAD in seen) == ("success", False)
+            assert (seen["checks"], unknown(seen)) == ("success", None)
             return
         assert seen["checks"] == "failure", number  # nothing held may merge
-        assert (checks.UNREAD in seen) is (end == "bound" or number < turn), number
+        held_back = end == "bound" or turn is None or number < turn
+        why = checks.UNREAD if number == 0 or end == "outage" else checks.WITHHELD if held_back else None
+        assert unknown(seen) == why, number
         tell = checks.UNREAD if number == 0 else "checks" if number == turn else None
         assert link.told(after, seen) == tell, number
         hub.row = {LIGHT: held, **row}
@@ -483,14 +498,15 @@ def test_a_light_workflow_without_a_job_is_told_after_the_bound(
 
 def test_many_files_are_told_at_once_beside_a_read_that_never_works(real: Rules) -> None:
     real.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
-    assert checks.UNREAD not in built_at(Hub(judged(files=MANY), {RUNS: LOST}), KeptAnswers(), 0)[0]
+    assert unknown(built_at(Hub(judged(files=MANY), {RUNS: LOST}), KeptAnswers(), 0)[0]) is None
 
 
 # --------------------------------------------------------------------- sequences of reports over the stored state
 
 BOUND = (0, 300, 598, 600, 660)
 ENDS = [checks.UNREAD, None, None, "checks", None]
-"""What the reports at `BOUND` tell of a head that never reads: nothing renews the time but another head."""
+"""What the reports at `BOUND` tell of a head whose red check stays withheld: nothing renews the time but another
+head."""
 CUT = {**STATUS, "total_count": 101}
 """More statuses than the one page a build reads, so they never read."""
 
@@ -592,11 +608,12 @@ def test_a_base_that_moves_again_and_again_renews_no_time(checkpoints: Checkpoin
     assert tells == ENDS
 
 
-def test_another_reason_in_between_renews_no_time_and_brings_nothing_back(checkpoints: Checkpoints) -> None:
-    link, unread, asks = Link(checkpoints), TURNS["unread"], {"changes_requested": True}
-    turns = [(0, unread), (300, asks), (598, unread), (600, unread), (660, asks), (700, unread)]
+def test_another_reason_in_between_renews_no_time(checkpoints: Checkpoints) -> None:
+    """Once the time is over the two take turns as on `develop`, which knows the last reason told alone."""
+    link, held, asks = Link(checkpoints), TURNS["withheld"], {"changes_requested": True}
+    turns = [(0, held), (300, asks), (598, held), (600, held), (660, asks), (700, held), (760, held)]
     tells = [link.turn(after, **found) for after, found in turns]
-    assert tells == [checks.UNREAD, "changes_requested", None, "checks", None, None]
+    assert tells == [checks.UNREAD, "changes_requested", None, "checks", "changes_requested", "checks", None]
 
 
 @pytest.mark.parametrize(
@@ -613,108 +630,247 @@ def test_the_time_of_a_notice_an_earlier_release_told_begins_with_the_next_repor
 ) -> None:
     """Its row names no time. Red before (#5589): a head that did not read was told nothing more for as long."""
     link = Link(checkpoints)
-    link.turn(0, **TURNS["unread"])
-    key = f"{hub_key(NEW_HEAD)} {last}"
-    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET told_key = %s WHERE tag = %s", key, TAG)
+    link.turn(0, **TURNS["withheld"])
+    previous_hub(checkpoints, last, forgets=True)
     began = 9000
-    assert [link.turn(began + after, **TURNS["unread"]) for after in (0, 598, 600, 700)] == tells
+    assert [link.turn(began + after, **TURNS["withheld"]) for after in (0, 598, 600, 700)] == tells
+
+
+def previous_hub(checkpoints: Checkpoints, last: str, *, forgets: bool = False) -> None:
+    """The row as the previous hub leaves it that told `last`: it writes `told_key` in its form and no `withheld`, which
+    is null where that hub made the row (`forgets`)."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.auto_merge_state SET told_key = %s, withheld = CASE WHEN %s THEN NULL ELSE withheld END"
+        " WHERE tag = %s", f"{hub_key(NEW_HEAD)} {last}", forgets, TAG,
+    )  # fmt: skip
+
+
+def kept_key(checkpoints: Checkpoints) -> str:
+    [(key,)] = checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    return str(key).removeprefix(f"{hub_key(NEW_HEAD)} ")
 
 
 def test_only_a_new_head_begins_another_time(checkpoints: Checkpoints) -> None:
-    link, unread = Link(checkpoints), TURNS["unread"]
-    assert [link.turn(after, **unread) for after in (0, 500)] == [checks.UNREAD, None]
-    tells = [link.turn(550 + after, head_key=THIRD_HEAD, **unread) for after in BOUND]
+    link, held = Link(checkpoints), TURNS["withheld"]
+    assert [link.turn(after, **held) for after in (0, 500)] == [checks.UNREAD, None]
+    tells = [link.turn(550 + after, head_key=THIRD_HEAD, **held) for after in BOUND]
     assert tells == ENDS
 
 
-# ------------------------------------------------------------- every short sequence against the rule `develop` had
+def test_a_failure_that_reads_after_a_long_outage_is_told_at_once(checkpoints: Checkpoints, real: Rules) -> None:
+    """Both lists of checks answer 502 at 0 and at 600 s, and the first failed check reads at 700 s. Red before
+    (Review 2 of #5589): the outage was told as `checks` at 600 s, and the failure then counted as told."""
+    hub, kept, link = Hub(judged(), {LIGHT: LOST, MERGED: LOST}), KeptAnswers(), Link(checkpoints)
+    tells = [link.told(after, built_at(hub, kept, after)[0]) for after in (0, 300, 600)]
+    hub.row = {LIGHT: found(FAILED), RUNS: flows(OTHER)}
+    tells += [link.told(after, built_at(hub, kept, after)[0]) for after in (700, 1300)]
+    assert tells == [checks.UNREAD, None, None, "checks", None]
+
+
+def test_an_outage_is_told_once_however_long_it_lasts(checkpoints: Checkpoints) -> None:
+    link = Link(checkpoints)
+    tells = [link.turn(after, **TURNS[turn]) for turn in ("unread", "unread guard") for after in (*BOUND, 9000)]
+    assert tells == [checks.UNREAD] + [None] * 11
+
+
+def test_an_outage_before_a_withheld_check_takes_nothing_from_its_time(checkpoints: Checkpoints) -> None:
+    link, turns = Link(checkpoints), [(0, "unread"), (500, "withheld"), (1098, "withheld"), (1100, "withheld")]
+    assert [link.turn(after, **TURNS[turn]) for after, turn in turns] == [checks.UNREAD, None, None, "checks"]
+
+
+def test_the_previous_hub_reads_every_notice_this_one_stores(checkpoints: Checkpoints) -> None:
+    """A rollback, and a way back. Red before (Review 2 of #5589): the key held a time the previous hub did not know, so
+    it told `checks_unread` of the same facts again, and each change of the version did."""
+    link, key = Link(checkpoints), f"{checks.UNREAD}"
+    assert link.turn(0, **TURNS["unread"]) == checks.UNREAD
+    assert kept_key(checkpoints) == key  # what that hub wrote itself, so it is as silent as after its own notice
+    previous_hub(checkpoints, key)
+    assert link.turn(900, **TURNS["unread"]) is None
+    assert link.turn(1000, **TURNS["withheld"]) is None
+    assert kept_key(checkpoints) == key
+    previous_hub(checkpoints, "checks")  # that hub knows nothing of what is withheld and tells it
+    assert [link.turn(after, **TURNS["withheld"]) for after in (1100, 1700, 2300)] == [None] * 3
+    assert link.turn(2400, **TURNS["red"]) is None
+    assert kept_key(checkpoints) == "checks"
+
+
+def test_a_notice_nobody_delivers_starts_the_time_and_is_told_by_the_first_report_that_does(
+    checkpoints: Checkpoints,
+) -> None:
+    """The report of a device that could not open the link tells nobody, and the hub's own pass leaves no row."""
+    link = Link(checkpoints)
+    announce(checkpoints, CHECKS_UNREAD)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **TURNS["withheld"]))
+    full(checkpoints, item("checking", reason="unopened", auto_merge={"attempt": None}))
+    [(key, since)] = checkpoints.outbox.desk.rows("SELECT told_key, withheld FROM hub.auto_merge_state")
+    assert (key, str(since).partition(" ")[0]) == (None, hub_key(NEW_HEAD))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    tells = [link.turn(after, **TURNS["withheld"]) for after in (300, 598, 601, 700)]
+    assert tells == [checks.UNREAD, None, "checks", None]
+
+
+def test_a_setting_of_a_person_renews_no_time(checkpoints: Checkpoints) -> None:
+    link, held = Link(checkpoints), TURNS["withheld"]
+    assert link.turn(0, **held) == checks.UNREAD
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET state = 'stopped', reason = 'stopped'")
+    assert setting(checkpoints, "on")[0] == 200
+    assert [link.turn(after, **held) for after in (300, 601)] == [None, "checks"]
+
+
+# -------------------------------------------------------------- every short sequence against what `develop` tells
 
 
 @dataclass(frozen=True)
 class Shape:
-    """The facts of a head, the reason `develop` tells of them, and whether that did not read."""
+    """The facts of a head, the reason `develop` tells of them by its own name, and what becomes of that: an outage is
+    told as `checks_unread` there as well, `withheld` is what this hub alone holds back."""
 
     facts: Mapping[str, Any]
     reason: str | None
-    blind: bool = False
+    outage: bool = False
+    withheld: bool = False
 
 
 SHAPES = {
     "green": Shape({"guard": "pending"}, None),
     "running": Shape({**HELD["checks"], checks.RUNNING: True}, None),
-    "unread checks": Shape({**HELD["checks"], checks.UNREAD: True}, "checks", blind=True),
+    "outage": Shape({**HELD["checks"], checks.UNREAD: True}, "checks", outage=True),
+    "outage, guard": Shape({**HELD["guard"], checks.UNREAD: True}, "guard", outage=True),
+    "withheld checks": Shape({**HELD["checks"], "red_checks": True, checks.WITHHELD: True}, "checks", withheld=True),
     "red checks": Shape({**HELD["checks"], "red_checks": True}, "checks"),
-    "unread guard": Shape({**RED_GUARD, checks.GUARD_UNREAD: True}, "guard", blind=True),
+    "unread verdict": Shape({**RED_GUARD, checks.GUARD_UNREAD: True}, "guard", withheld=True),
     "red guard": Shape(RED_GUARD, "guard"),
-    "unread migrations": Shape({"migrations": "failure", hubfacts.MIGRATIONS_UNREAD: True}, "migrations", blind=True),
+    "unread migrations": Shape(
+        {"migrations": "failure", hubfacts.MIGRATIONS_UNREAD: True}, "migrations", withheld=True
+    ),
     "red migrations": Shape({"migrations": "failure"}, "migrations"),
     "changes requested": Shape({"changes_requested": True}, "changes_requested"),
+    "an earlier build": Shape({**HELD["checks"], "red_checks": True, "tell_judged": False}, "checks", withheld=True),
 }
 LINK = a_link(None)
 
 
-def walk(steps: Iterable[tuple[int, str]]) -> Iterator[tuple[int, Shape, str | None]]:
-    """The reports of one head, each `steps` seconds after the one before: when, what it found and what it told."""
-    state, after = None, 0
-    for gap, name in steps:
-        after += gap
-        decision, shape = store.Decision(state, []), SHAPES[name]
-        found = replace(PASSING, tell_judged=True, workflow_red=False, **shape.facts)
-        store._facts(decision, LINK, found, NOW + timedelta(seconds=after))
-        tell = store._tell(decision, (None, None))
-        store._mark_told(decision, tell, delivers=True)
-        assert decision.ordered is None  # no notice lets a held head pass
-        state = decision.state
-        yield after, shape, None if tell is None else tell["reason"]
+@dataclass(frozen=True)
+class Step:
+    """One report: `gap` seconds after the one before, what the build found (`SHAPES`), and how it reaches the task:
+    `delivered` at all, to a runner that words `checks_unread` or an `older` one, decided by the `previous` hub, of a
+    `new` head."""
+
+    gap: int
+    name: str
+    delivered: bool = True
+    older: bool = False
+    previous: bool = False
+    new: bool = False
 
 
-def broken(steps: Iterable[tuple[int, str]]) -> str | None:
-    """What of the rule one sequence breaks: a reason that read is told at once; one that did not at the latest by the
-    first report `UNREAD_LASTS_S` after the head first had one; and no head is told more than one notice more than
-    `develop` tells, which names a reason whenever it is another than the last one."""
-    heard, last, begun = set[str](), None, None
-    told_here = told_before = 0
-    for after, shape, tell in walk(steps):
-        if shape.reason not in (None, last):
-            last, told_before = shape.reason, told_before + 1
-        if begun is None and shape.blind and shape.reason not in heard:
-            begun = after  # the first `checks_unread`, or the first silence after a red check or verdict was told
-        if tell is not None:
-            told_here += 1
-            heard.add(tell)
-            if tell not in (shape.reason, checks.UNREAD) or (tell == checks.UNREAD and not shape.blind):
-                return f"{tell} told at {after}"
-        due = not shape.blind or (begun is not None and after >= begun + store.UNREAD_LASTS_S)
-        if shape.reason is not None and due and shape.reason not in heard:
+def told_by_develop(key: str | None, head: str, step: Step) -> tuple[str | None, str | None]:
+    """What `develop` tells of a report whose row holds `key`, and the key it leaves: the last reason told for the head
+    is told no more, and `checks_unread` not after itself, `checks` or `guard`, which the key keeps behind another
+    reason. A runner without words for `checks_unread` hears the reason under that key."""
+    shape = SHAPES[step.name]
+    reason = checks.UNREAD if shape.outage else shape.reason
+    of, _, last = (key or "").partition(" ")
+    last = last if of == head else ""
+    spent = last in (checks.UNREAD, "checks", "guard") or last.endswith(f"_{checks.UNREAD}")
+    if reason is None or (spent if reason == checks.UNREAD else last.removesuffix(f"_{checks.UNREAD}") == reason):
+        return None, key
+    if not step.delivered:
+        return None, key
+    mark = f"_{checks.UNREAD}" if spent and reason not in (checks.UNREAD, "checks", "guard") else ""
+    return shape.reason if step.older else reason, f"{head} {reason}{mark}"
+
+
+def told_here(state: store.State | None, head: str, step: Step, after: int) -> tuple[str | None, store.State]:
+    """What this hub tells of the report and the row it leaves, as `store.decide` goes through its parts."""
+    decision, shape = store.Decision(state, []), SHAPES[step.name]
+    facts_found = {"tell_judged": True, "workflow_red": False, "head_key": head, **shape.facts}
+    store._facts(decision, LINK, replace(PASSING, **facts_found), NOW + timedelta(seconds=after))
+    assert decision.ordered is None  # no notice lets a held head pass
+    tell = store._tell(decision, (None, None))
+    if tell is not None and step.older and tell["reason"] == checks.UNREAD:
+        tell = store._behind(decision, tell)
+    marked = store._mark_told(decision, tell, delivers=step.delivered)
+    return None if tell is None or not marked else str(tell["reason"]), cast(store.State, decision.state)
+
+
+@dataclass
+class Heard:
+    """What one head's task heard on `develop` and here, and since when this hub owes it a reason."""
+
+    there: int = 0
+    here: int = 0
+    last: str | None = None
+    owed: dict[str, int] = field(default_factory=dict)
+
+
+def broken(steps: Iterable[Step]) -> str | None:
+    """What of the rule one sequence breaks. Each reason `develop` tells is told here at the latest by the first report
+    `WITHHELD_S` later that finds it; a head hears at most one notice more; only what is withheld may differ at all; and
+    a row the previous hub wrote, or reads, changes none of this."""
+    alone: str | None = None
+    state: store.State | None = None
+    heads = itertools.count()
+    head, after, heard, held = NEW_HEAD, 0, Heard(), False
+    for step in steps:
+        after, shape = after + step.gap, SHAPES[step.name]
+        if step.new:
+            head, heard, held = f"{next(heads):042d}A", Heard(), False
+        there, alone = told_by_develop(alone, head, step)
+        if step.previous and state is not None:
+            tell, key = told_by_develop(state.told_key, head, step)
+            state = replace(state, head_key=head, told_key=key)
+        else:
+            tell, state = told_here(state, head, step, after)
+        held = held or (shape.withheld and step.delivered)
+        heard.there, heard.here = heard.there + (there is not None), heard.here + (tell is not None)
+        heard.last = tell or heard.last
+        if tell not in (None, shape.reason) and not (tell == checks.UNREAD and (shape.outage or shape.withheld)):
+            return f"{tell} told at {after}"
+        if not held and tell != there:
+            return f"{tell} told at {after}, not {there}"
+        if there is not None and not shape.outage:
+            heard.owed.setdefault(str(shape.reason), after)
+        if heard.last is not None:
+            heard.owed.pop(heard.last, None)
+        begun = heard.owed.get(shape.reason or "")
+        due = begun is not None and (not shape.withheld or after >= begun + store.WITHHELD_S)
+        if due and step.delivered and not shape.outage:
             return f"{shape.reason} untold at {after}"
-        if told_here > told_before + 1:
-            return f"{told_here} notices at {after}, not {told_before}"
+        if heard.here > heard.there + 1:
+            return f"{heard.here} notices at {after}, not {heard.there}"
     return None
 
 
 def test_every_sequence_hears_what_develop_tells_and_at_most_one_notice_more() -> None:
-    """All sequences of three reports at two distances, all of four at one, and many longer ones. Red before (Review 2
-    of #5589)."""
-    short = itertools.product(itertools.product((60, 600), SHAPES), repeat=3)
-    four = (tuple((300, name) for name in names) for names in itertools.product(SHAPES, repeat=4))
+    """All sequences of three reports at two distances, all of four at one, and many longer ones in which reports are
+    not delivered, go to an older runner, come from the previous hub or find a new head. Red before (Review 2 of
+    #5589)."""
+    short = itertools.product([Step(gap, name) for gap in (60, 600) for name in SHAPES], repeat=3)
+    four = itertools.product([Step(300, name) for name in SHAPES], repeat=4)
     chosen, names = random.Random(5589), tuple(SHAPES)
+
+    def seldom(part: float) -> bool:
+        return chosen.random() < part
+
+    def one(name: str, *, older: bool) -> Step:
+        gap = chosen.choice((1, 60, 299, 300, 600, 700))
+        return Step(gap, name, delivered=not seldom(0.15), older=older, previous=seldom(0.15), new=seldom(0.05))
+
     long = (
-        tuple((chosen.choice((1, 60, 299, 300, 600, 700)), chosen.choice(names)) for _ in range(14))
-        for _ in range(3000)
+        tuple(one(chosen.choice(names), older=older) for _ in range(14)) for older in (seldom(0.2) for _ in range(6000))
     )
     found = ((steps, broken(steps)) for steps in itertools.chain(short, four, long))
     wrong = [(steps, why) for steps, why in found if why is not None]
     assert (len(wrong), wrong[:3]) == (0, [])
 
 
-def test_a_stored_notice_keeps_the_form_the_schema_asks() -> None:
-    """The longest reason and the highest time fit `hub.auto_merge_state.told_key`, and the key says what it was made
-    of."""
+def test_the_notice_of_every_reason_keeps_the_form_the_schema_asks() -> None:
+    """Also behind `checks`, where it carries the mark that no `checks_unread` follows."""
     for reason in (*store.TOLD, checks.UNREAD):
-        for one in (store.Told(reason, 2**32 - 1, spent=True, known=7, doubted=7),
-                    store.Told(reason, spent=reason in store.UNREAD_SPENT),
-                    store.Told(reason, spent=True)):  # fmt: skip
-            key = one.key(NEW_HEAD)
+        for before in (None, f"{NEW_HEAD} checks"):
+            key = store.told_key_of(NEW_HEAD, reason, before)
             assert len(key) <= 80
-            assert store.told_of(key, NEW_HEAD) == one
-            assert store.told_of(key, THIRD_HEAD) == store.Told()
+            assert store.was_told(key, NEW_HEAD, reason)
+            assert not store.was_told(key, THIRD_HEAD, reason)
