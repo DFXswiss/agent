@@ -14,7 +14,8 @@ the platform runs: each merged head has `REPORTS` statuses of their aggregate an
 repository itself was saved often since, and only some saves say whether it was a coordinated one. The facts of the
 first pull request were built a last time 30 days after its merge, so the history of all others until then is passed.
 One task has an older pull request with the number of one in the period, whose heads are as many as one statement
-reads."""
+reads. One more task, no part of the question, has two pull requests whose reads reach their bound (`_seed_wide`): the
+time and the size of those reads are printed by themselves."""
 
 from __future__ import annotations
 
@@ -59,6 +60,10 @@ BUILDS = 50_000
 of the repository."""
 REPORTS = 20
 """Statuses of the aggregate at each merged head, and as many check runs of another App with its name."""
+WIDE = figurestore.ROWS + 1
+"""The rows that make a read reach its bound (`_seed_wide`)."""
+WIDE_ID, LATER_ID = 50_000_000, 60_000_000
+"""Where the IDs of these rows begin: below those of the checks that ran again after a merge (`_seed_pull`)."""
 OWNER = "invented-org"
 SEEDED = (
     *("core_check", "core_pull", "core_pull_change", "core_pull_task", "core_review", "core_merge_rule", "row_history"),
@@ -109,6 +114,21 @@ class Statements:
         with self.lock:
             count = sum(seconds > maximum.DEFAULT_SECONDS for seconds in self.slowest.values())
         return self.ranked()[:count]
+
+
+def _sizes(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[int, int]]:
+    """The largest answer of each bounded read from now on: its rows, and the characters of their values as text."""
+    found: dict[str, tuple[int, int]] = {}
+    original = figurestore._Reads.rows
+
+    def rows(self: figurestore._Reads, sql: str, *params: Any) -> list[tuple[Any, ...]]:
+        answer = original(self, sql, *params)
+        size = len(answer), sum(len(str(value)) for row in answer for value in row)
+        found[sql] = max(size, found.get(sql, size))
+        return answer
+
+    monkeypatch.setattr(figurestore._Reads, "rows", rows)
+    return found
 
 
 def _sha(number: int, head: int) -> str:
@@ -240,7 +260,8 @@ def _seed_merge(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, 
     )
 
 
-def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str]:
+def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> tuple[list[str], str]:
+    """The tasks of the question, and the one whose reads reach their bound."""
     repo = str(uuid7())
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds, private)"
@@ -280,7 +301,55 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str
             created = since + timedelta(days=20 * pull, hours=place)
             _seed_pull(ops, owner, repo, task, (1 + place * PULLS + pull, created))
     _seed_older(ops, owner, tasks[0], since - timedelta(days=1))
-    return tasks
+    return tasks, _seed_wide(ops, owner, repo, since + timedelta(days=1))
+
+
+def _seed_wide(ops: Ops, owner: psycopg.Connection[Any], repo: str, created: datetime) -> str:
+    """A task with two pull requests whose reads reach their bound. The merged head of the first one has `WIDE` checks
+    of which no row names a workflow, so the mirror is asked for each of them, every one in a check suite of its own.
+    The checks of the second one, which ran again after the merge, have `WIDE` more runs in the mirror from after it,
+    and as many later statuses of the same names, of which none stood at the merge."""
+    task, number, merged = _on(ops)[0], TASKS * PULLS + 1, created + timedelta(hours=HEADS + 1)
+    for one in (number, number + 1):
+        _seed_pull(ops, owner, repo, task, (one, created))
+    head, later = _sha(number, HEADS), _sha(number + 1, HEADS)
+    ended, suite = merged - timedelta(minutes=20), (number + 1) * 100 + HEADS
+    owner.execute("DELETE FROM hub.core_check WHERE repo_id = %s AND head_sha = %s", (repo, head))
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, started_at, completed_at, read_at) SELECT gen_random_uuid(), %s, %s, %s, 'check_run', '',"
+        " 'wide ' || n, 'completed', 'success', %s::bigint + n, %s, %s, now() FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, head, WIDE_ID, ended - timedelta(minutes=5), ended, WIDE),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, workflow_name,"
+        " check_suite_id, status, conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source,"
+        " owner, event) SELECT %s::bigint + n, %s, %s, 1, '.github/workflows/wide.yml', 'wide', %s::bigint + n,"
+        " 'completed', 'success', '{}', %s, sha256('x'), 1, %s, %s, 'delivery', %s, 'push'"
+        " FROM generate_series(1, %s) n",
+        (WIDE_ID, GITHUB, head, WIDE_ID, ended, ended, ended, OWNER, WIDE),
+    )
+    runs = (
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, status, conclusion, fact_digest,"
+        " seq, as_of, written_at, source, owner) SELECT %s::bigint + n, %s, %s, {}, {}, 'completed', 'success',"
+        " sha256('x'), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n"
+    )
+    after = merged + timedelta(minutes=1)
+    owner.execute(
+        runs.format("'wide ' || n", f"{WIDE_ID} + n"),
+        (WIDE_ID, GITHUB, head, ended, ended, OWNER, WIDE),
+    )
+    owner.execute(
+        runs.format(f"'check ' || (1 + mod(n, {CHECKS}))", str(suite)),
+        (LATER_ID, GITHUB, later, after, after, OWNER, WIDE),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at, source,"
+        " seq, owner) SELECT %s::bigint + n, %s, %s, 'check ' || (1 + mod(n, %s)), 'success', 'dev-one', %s, %s,"
+        " 'delivery', 1, %s FROM generate_series(1, %s) n",
+        (LATER_ID, GITHUB, later, CHECKS, after, after, OWNER, WIDE),
+    )
+    return task
 
 
 def _seed_older(ops: Ops, owner: psycopg.Connection[Any], task: str, created: datetime) -> None:
@@ -387,7 +456,7 @@ def test_the_largest_question_stays_within_its_bounds(
 ) -> None:
     until = _now(ops).replace(microsecond=0) - timedelta(hours=1)
     since = until - figurestore.PERIOD
-    tasks = _seed(ops, owner, since)
+    tasks, wide = _seed(ops, owner, since)
     monkeypatch.setattr(selfmerge, "_BOUND", [True])  # the setting acts only while the hub merges by itself
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     monkeypatch.setattr(light, "RUNS", {REPO: ("ci",)})
@@ -419,7 +488,18 @@ def test_the_largest_question_stays_within_its_bounds(
     with monkeypatch.context() as platform:
         platform.setattr(light, "PLATFORM", {REPO: ("checks",)})
         again = figurestore.read_task(ops.hub.pool, period, UUID(tasks[0]))
+    with monkeypatch.context() as bound:
+        sizes, alone = _sizes(bound), Statements(bound)
+        cut = figurestore.read_task(ops.hub.pool, period, UUID(wide))
     monkeypatch.setattr(figurestore, "transaction", transaction)
+    # both reads reached their bound, and no later status was read
+    assert [pull.cut for pull in cut.pulls] == [True, True]
+    assert sizes[figurestore._CHECKS][0] == sizes[figurestore._EARLIER_RUNS][0] == figurestore.ROWS
+    assert sizes[figurestore._EARLIER_STATUSES] == (0, 0)
+    for name in ("_CHECKS", "_EARLIER_RUNS"):
+        sql = getattr(figurestore, name)
+        seconds, (count, characters) = alone.slowest[timing.shape_of(sql)], sizes[sql]
+        print(f"\n{name} at its bound: {seconds * 1000:.1f} ms, {count} rows, {characters / 1024:.0f} KiB as text")
     # the facts of the merge prove the aggregate, so each of its merges is judged as well
     assert figures.compute([again], until, {})["all"]["figures"]["permitted"]["count"] == PULLS
     assert [len(older.heads) for task in found for older in task.outside] == [OLDER_HEADS + 1]  # every one was read

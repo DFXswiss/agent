@@ -71,6 +71,24 @@ def test_compare_puts_the_mode_beside_no_mode(tool: Tool, hub: HubFake, account:
     }
 
 
+def test_a_figure_that_cannot_be_judged_is_shown_as_unknown(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub computes the answer first. A merge nobody can judge leaves its figure without a number: the command names
+    the reason and how many merges that are, for all tasks and on the side they are of, and never a 0."""
+    wg = default_wg(hub, account)
+    unknown = {**figure(None, "not_stored"), "left_out": 1}
+    sides = {name: {"tasks": 1, "pulls": 1, "figures": {"skipped": unknown}} for name in ("all", "mode")}
+    judged = {"tasks": 1, "pulls": 1, "figures": {"skipped": figure(0)}}
+    figures = {**ANSWER, **sides, "no_mode": judged}
+    asked = {"asked_at": STATED["until"], "computed_at": None, "figures": None}
+    answers = [{"state": "computing", **asked}, {"state": "computed", **asked, "figures": figures}]
+    hub.hooks[("POST", path(wg))] = lambda _body, _request: (200, answers.pop(0))
+    code, shown = ask(tool, wg, "--task", uuid7(), "--until", UNTIL, "--compare")
+    assert (code, answers) == (0, [])
+    assert shown["all"]["figures"]["skipped"] == unknown
+    assert (unknown["count"], unknown["not_measured"]) == (None, "not_stored")
+    assert shown["compare"] == {"skipped": {"mode": unknown, "no_mode": figure(0)}}
+
+
 @pytest.mark.parametrize("state", ["computing", "failed"])
 def test_without_figures_the_state_is_shown(tool: Tool, hub: HubFake, account: User, state: str) -> None:
     wg = default_wg(hub, account)

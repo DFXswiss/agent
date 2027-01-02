@@ -362,24 +362,47 @@ class _Meaning:
         """Per creation the highest number until then."""
         self.ordered: int | None = None
         """The number the last job without one was for."""
+        self.waiting: dict[int, str] = {}
+        """The numbers with a job no session got yet, the newest job last, each with the step its pull request is in."""
+
+    def _given(self, step: Step, highest: int) -> int:
+        """The number a delivery without one is for: of the jobs that wait the last one ordered without a number comes
+        first, since the task's own pull request is named by none, then the newest one ordered with its number, whose
+        pull request became the task's own since. One whose step the delivery names goes before every other one. Where
+        none waits, it is of the last job without a number."""
+        own = [highest if self.ordered is None else self.ordered]
+        waiting = [number for number in (*own, *reversed(self.waiting)) if number in self.waiting]
+        return next((number for number in waiting if self.waiting[number] == step.step), (waiting or own)[0])
+
+    def _follow(self, step: Step, number: int) -> None:
+        """Keep which jobs wait (`waiting`) after the row, which is about `number`; the end of a pull request ends its
+        job."""
+        if step.job is not None and step.reason is None:
+            self.waiting.pop(number, None)  # the newest job stands last
+            self.waiting[number] = step.step
+        elif step.delivery or step.step == CLOSED:
+            self.waiting.pop(number, None)
+        elif number in self.waiting:
+            self.waiting[number] = step.step
 
     def of(self, step: Step) -> list[Key]:
         """The number the row names, else the one of the head it names, else the task's own pull request at that time:
         the one with the highest number, as the driver takes it (`store.facts`; it names the number of every other
         one). A delivery names no head, and the driver leaves out a pull request that another task leads
-        (`store.SOLE`), so the highest number need not be its own: it is of the last job ordered without a number. Of
-        several repositories with that number the head tells which; one that is of none whose heads are known is of a
-        pull request outside the period. More than one is left where nothing tells them apart, also where several had
-        that head. The rows are asked for in the order of their time."""
+        (`store.SOLE`), so the highest number need not be its own: it is of a job that waits (`_given`). Of several
+        repositories with that number the head tells which; one that is of none whose heads are known is of a pull
+        request outside the period. More than one is left where nothing tells them apart, also where several had that
+        head. The rows are asked for in the order of their time."""
         named = [key for key in self.heads.get(step.head or "", ()) if key[1] <= step.at]
         place = bisect_right(self.created, step.at)
         number = step.number
         if number is None:
             number = max(named)[0] if named else self.highest[place - 1] if place else 0
-            if step.delivery and self.ordered is not None:
-                number = self.ordered
+            if step.delivery:
+                number = self._given(step, number)
             elif step.job is not None:
                 self.ordered = number
+        self._follow(step, number)
         meant = [key for key in self.numbers.get(number, ()) if key[1] <= step.at]
         if len(meant) > 1 and step.head:
             of_head = [key for key in meant if key in named] or [key for key in meant if key in self.outside]

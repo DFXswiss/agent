@@ -29,6 +29,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.dfx_app import display
 from agent_hub.pulls import leftovers
 from agent_hub.pulls.derive import apart
+from agent_hub.pulls.sync import TICK
 
 from . import light
 
@@ -124,6 +125,16 @@ def owner_of(app: tuple[int | None, str | None], workflow: str, number: int) -> 
     return ACTIONS if app[1] == checks.ACTIONS_SLUG else APP
 
 
+def _open_again(row: Row, last: datetime) -> bool:
+    """Whether the unfinished `row` proves that the run was opened again after its end at `last`: it began later, or it
+    is the hub's own row with the time the hub gives such a run alone (`pulls.sync.TICK`; GitHub names whole seconds).
+    Any other later time may be that of the check suite, which stands in for a start GitHub did not name: a suite may
+    change, or its clock be ahead, without the run being opened again, whichever of the two the hub read last."""
+    if row.started is not None and row.started > last:
+        return True
+    return row.since is not None and row.at.microsecond == TICK.microseconds
+
+
 @dataclass(frozen=True)
 class _Run:
     """One check run with what both sources of the hub say of it."""
@@ -169,16 +180,18 @@ class _Run:
     ) -> list[_State | None]:
         """`stood`, its end at `last`, where no row says anything newer of the run. A row that does is of a run opened
         again under the same ID (`pulls.store._newest`), or ended once more: the run was unfinished at the merge where
-        the hub knew it unfinished by then, or where it began again until then. One of the controller (`own`) may have
-        been opened later than the start it names. It stood as before where it began again only after the merge, and
-        without such a start nothing says when it was opened."""
+        the hub knew by then that it was open again (`_open_again`), or where it began again until then. A row the hub
+        knew by then that does not prove it may be an older state with a later time, so both are possible. One of the
+        controller (`own`) may have been opened later than the start it names. It stood as before where it began again
+        only after the merge, and without such a start nothing says when it was opened."""
         later = [one for one in self.seen if one.at > last]
         if not later:
             return stood
         begun = [one.started for one in later if one.started is not None and one.started > last]
         pending = _State(None, min(begun, default=None), None)
-        if any(one.conclusion is None and one.received <= merged for one in later):
-            return [pending]
+        known = [one for one in later if one.conclusion is None and one.received <= merged]
+        if known:
+            return [pending] if any(_open_again(one, last) for one in known) else [*stood, pending]
         if begun and min(begun) > merged:
             return stood
         return [pending] if begun and not own else [*stood, pending]
