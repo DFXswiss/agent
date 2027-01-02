@@ -13,6 +13,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import dataclasses
+import itertools
 import json
 import os
 import re
@@ -77,7 +78,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, resting_sessions, statement_budget, subscription_addresses
+from tests.platform.hub import hub_start, io_figures, resting_sessions, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -88,11 +89,11 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move", "log.capacity"]
+CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "log.agent_access", "capacity.move", "log.capacity"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
-(ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
-them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and verifies a certification with
-three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
+(ADR-082 section 9.1 as amended), agents added `alongside` (ADR-432) and their kind of access (ADR-4880), so an
+organization with devices accepts them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and
+verifies a certification with three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
 CURRENT_RUNNER_VERSION = max(runner_version.MINIMUM, policy.GATE_WORK_MINIMUM)
 """The runner version a device of the tests runs unless a test says otherwise: one that meets the minimum of the hub
 (KONZEPT E-89) and gets gate work (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22); a test of either rule
@@ -589,17 +590,26 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
         admin.execute(script)  # one round trip, one transaction
 
 
+_COPY_NUMBERS = itertools.count(1)
+"""The numbers of this process's copies (`template_copy`), each given once."""
+
+
 @contextmanager
 def template_copy() -> Iterator[HubDatabase]:
     """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
     objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
-    which cost as much as the copy itself). Dropped at the end, also when making it failed, over a connection of its
-    own; the roles stay for the next test of the process, so a test that changes a role puts it back."""
+    which cost as much as the copy itself). Its name is the template's, which is there once on the server and belongs to
+    this process, with a number given once. Dropped at the end over a connection of its own, also when making it failed
+    or the server's answer was lost, but only when the name was seen free before: else the database is another's. The
+    roles stay for the next test of the process, so a test that changes a role puts it back."""
     template = migrated_template(admin_params(), shared=True)
-    database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
+    database = dataclasses.replace(template.database, name=f"{template.name}_{next(_COPY_NUMBERS)}")
     name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
+    ours = False
     try:
         with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+            there = admin.execute("SELECT 1 FROM pg_catalog.pg_database WHERE datname = %s", (database.name,))
+            ours = there.fetchone() is None
             admin.execute(
                 sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
             )
@@ -610,8 +620,9 @@ def template_copy() -> Iterator[HubDatabase]:
             )
         yield database
     finally:
-        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-            drop_database(admin, database.name, ())
+        if ours:
+            with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+                drop_database(admin, database.name, ())
 
 
 def forget_access_decisions() -> None:
@@ -1224,16 +1235,24 @@ def start_hub(
     # running hub is without an owner
     with timing.attributed("models.names"), transaction(pool) as connection:
         names.fill(connection, config.model_catalog.labels())
+    with timing.attributed("subscriptions.fill_usage_hours"), transaction(pool) as connection:
+        hub_start.no_hours_left(connection, clock())
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
-    app = create_app(config, pool=pool, clock=clock, **options)
+    with hub_start.once_per_process():
+        app = create_app(config, pool=pool, clock=clock, **options)
     # the process switch `hub_self_merge` is off in every test hub: the suites state the rules of a link one by one, the
     # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
     selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
-        with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
+        with (
+            hub_start.once_per_process() as started,
+            TestClient(app, base_url=config.public.origin) as base,
+            inline_decisions(app.state.hub),
+        ):
+            started()
             base.event_hooks = {
                 "request": [check_contract_request],
                 "response": [check_contract_response, placed_after_the_answer],

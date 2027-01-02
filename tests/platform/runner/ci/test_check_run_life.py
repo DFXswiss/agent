@@ -1314,11 +1314,163 @@ def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Pat
 
 
 def test_a_full_book_keeps_a_place_that_owes_a_check_run() -> None:
-    book = Book(kept=1)
-    book.place((REPO, SHA, UNIT)).owed = True
+    book = Book(kept=2, places={(REPO, SHA, UNIT): Place(owed=True)})
     book.place((REPO, SHA, LINT))
     book.place((REPO, SHA, ALL))
     assert list(book.places) == [(REPO, SHA, UNIT), (REPO, SHA, ALL)]
+
+
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path, reports: str) -> None:
+    """Three names take turns in a book of two, GitHub refused the first two, and the hub is silent, also over a
+    restart: GitHub gets one creation for each of the two and none for the third, which has no room. Red on the old
+    state: each name drove the refusal of another one out, whose next report was then sent again unasked."""
+    scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
+    scene.record.down = True
+    held = AWAITED if reports == "check_runs" else None
+    for restart in (False, True):
+        if restart:
+            scene.start(reports)
+        scene.app.runs.kept = 2
+        for _ in range(3):
+            scene.time += 10
+            for name in (UNIT, LINT, ALL):
+                _reports(scene, "success", "passed", held, name=name)
+        assert scene.created() == 2
+        assert {name for _repo, _sha, name in scene.app.runs.places} == {UNIT, LINT}
+        assert scene.logs.count("ci.check_runs_full places=2") == 1
+    scene.record.down = False
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.time += 10
+    for name in (UNIT, LINT, ALL):
+        _reports(scene, "success", "passed", name=name)
+    assert scene.runs(ALL) == [("success", "passed")]  # an answered name made room
+    assert scene.created() == (3 if reports == "check_runs" else 5)
+    assert len(scene.app.runs.places) == 2
+
+
+def test_a_full_book_takes_up_the_runs_of_the_record_one_after_the_other(tmp_path: Path) -> None:
+    """The file is lost and the book has room for one of the two runs the hub names: the commit is done only once both
+    are ended. Red on the old state: the book grew beyond its bound."""
+    scene = Scene(tmp_path)
+    for name in (UNIT, LINT):
+        _reports(scene, "pending", "queued", name=name)
+    scene.book.unlink()
+    scene.start()
+    scene.app.runs.kept = 2
+    _reports(scene, "pending", "queued", name=ALL)
+    scene.time += SETTLED_S
+    _tidied(scene)
+    assert (len(scene.app.runs.places), scene.app.runs.standing) == (2, {})
+    for _ in range(4):
+        _tidied(scene)
+        assert len(scene.app.runs.places) == 2
+    assert scene.unfinished() == [(SHA, ALL, "queued")]
+    assert len(scene.app.runs.standing) == 1
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_full_book_reads_a_commit_on_after_its_last_place_is_gone(tmp_path: Path, *, restart: bool) -> None:
+    """The file is lost, the book has room for one name, and the head's result is its only place: the first run the
+    record names takes that room. Red on the old state: once it was ended no place asked for the commit's record any
+    more, and the other run stayed unfinished for good."""
+    scene = Scene(tmp_path)
+    for name in (UNIT, LINT):
+        _reports(scene, "pending", "queued", name=name)
+    scene.book.unlink()
+    scene.start()
+    scene.app.runs.kept = 1
+    _reports(scene, "success", "2 of 2 passed", name=ALL)
+    scene.time += SETTLED_S
+    _tidied(scene)
+    assert (len(scene.app.runs.places), (REPO, SHA, ALL) in scene.app.runs.places) == (1, False)
+    if restart:
+        scene.start()
+        scene.app.runs.kept = 1
+        scene.time += SETTLED_S
+    for _ in range(4):
+        _tidied(scene)
+        assert len(scene.app.runs.places) <= 1
+    assert scene.unfinished() == []
+    assert [scene.runs(name) for name in (UNIT, LINT)] == [[("cancelled", REPLACED)]] * 2
+    assert scene.runs(ALL) == [("success", "2 of 2 passed")]
+    assert (set(scene.app.runs.standing), scene.app.runs.unread) == ({(REPO, SHA)}, set())
+
+
+def test_a_commit_is_read_although_its_place_was_gone_before_the_first_poll(tmp_path: Path) -> None:
+    """A report on another head took the only room at once. Red on the old state: no poll ever read the first commit."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.book.unlink()
+    scene.start()
+    scene.app.runs.kept = 1
+    _reports(scene, "success", "1 of 1 passed", name=ALL)
+    asyncio.run(scene.app.status(repository, NEW, state="success", context=ALL, description="1 of 1 passed"))
+    assert {sha for _repo, sha, _name in scene.app.runs.places} == {NEW}
+    scene.time += SETTLED_S
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA, NEW}))
+    assert scene.unfinished() == []
+    assert (set(scene.app.runs.standing), scene.app.runs.unread) == ({(REPO, SHA), (REPO, NEW)}, set())
+    asked = len(scene.record.asked)
+    _tidied(scene)
+    assert len(scene.record.asked) == asked  # both are done
+
+
+def test_the_commits_to_be_read_are_those_that_are_followed(tmp_path: Path) -> None:
+    other = ("another/repository", SHA)
+    book = Book(unread={(REPO, SHA), (REPO, NEW), other})
+    book.forget(REPO, {NEW})
+    assert book.unread == {(REPO, NEW), other}
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    assert scene.app.runs.unread == {(REPO, SHA)}
+    scene.start("both")  # every report is a status now, and none is read
+    assert scene.app.runs.unread == {(REPO, SHA)}
+    _tidied(scene)
+    assert (scene.app.runs.unread, scene.record.asked) == (set(), [])
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_a_stop_right_after_a_refusal_leaves_the_question_for_the_hub(tmp_path: Path, *, written: bool) -> None:
+    """The controller stops before or after its first write of the file that follows GitHub's `403`: the next start
+    finds the creation or the refusal, and sends nothing before the hub answers. Red on the old state where it was
+    written: the file named neither, so the creation was sent again unasked."""
+    scene = Scene(tmp_path)
+    book = scene.app.runs
+    save = book.save
+
+    def stops() -> bool:
+        if scene.created() == 0:
+            return save()
+        if written:
+            save()
+        raise SystemExit
+
+    book.save = stops  # type: ignore[method-assign]
+    scene.double.faults["check_runs"] = [(403, {})]
+    with pytest.raises(SystemExit):
+        _reports(scene, "pending", "queued")
+    scene.start()
+    [place] = scene.app.runs.places.values()
+    assert (place.asked is None, place.refused) == ((True, "queued") if written else (False, None))
+    scene.record.down = True
+    for _ in range(3):
+        scene.time += 10
+        _reports(scene, "pending", "queued", AWAITED)
+    assert scene.created() == 1
+    scene.record.down = False
+    scene.time += 10
+    if written:
+        _reports(scene, "pending", "queued")
+        assert (scene.created(), scene.statuses(UNIT)) == (1, ["pending"])
+        return
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "queued")
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("queued", "queued")])
 
 
 def test_a_refused_end_is_not_repeated_before_the_hub_answers(tmp_path: Path) -> None:
@@ -1668,6 +1820,7 @@ def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
     asked = Creation(IDENT, NOW, 2, 3, word, unproven=True, report="in_progress")
     book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], asked, Creation(IDENT, NOW - 5))
     book.standing[(REPO, SHA)] = {UNIT: word}
+    book.unread = {(REPO, NEW)}
     book.save()
     return book
 
@@ -1676,7 +1829,7 @@ def test_the_book_reads_back_what_it_wrote(tmp_path: Path) -> None:
     logs: list[str] = []
     written = _book(tmp_path, logs.append)
     read = Book.at(tmp_path / FILE, logs.append)
-    assert (read.places, read.standing) == (written.places, written.standing)
+    assert (read.places, read.standing, read.unread) == (written.places, written.standing, {(REPO, NEW)})
     assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o600
     assert Book.at(tmp_path / "none.json", logs.append).places == {}
     assert logs == []
@@ -1735,10 +1888,12 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     data = json.loads((tmp_path / FILE).read_text(encoding="utf-8"))
     data["places"] += [{**data["places"][0], "at": [REPO, NEW, UNIT], **change}, 5]
     data["standing"] += [5, [REPO, 1, {}], [REPO, NEW, {UNIT: ["pending"]}]]
+    data["unread"] += [5, [REPO], [REPO, 1]]
     (tmp_path / FILE).write_text(json.dumps(data), encoding="utf-8")
     book = Book.at(tmp_path / FILE, print)
     assert list(book.places) == [(REPO, SHA, UNIT)]
     assert book.standing[(REPO, NEW)] == {}
+    assert book.unread == {(REPO, NEW)}
 
 
 def test_a_book_that_cannot_be_written_says_so(tmp_path: Path) -> None:

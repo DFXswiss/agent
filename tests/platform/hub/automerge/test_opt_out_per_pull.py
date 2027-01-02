@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import store
+from agent_hub.contexts import linkstates
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
@@ -299,16 +300,62 @@ def test_an_off_of_a_watched_link_holds_no_other_pull_request(checkpoints: Check
         assert setting_of(checkpoints, key) == "off"
 
 
-def named(checkpoints: Checkpoints, key: tuple[str, int, str]) -> None:
-    """The link `key` is named as the scene's core pull request."""
+def named(checkpoints: Checkpoints, key: tuple[str, int, str], number: int = NUMBER) -> None:
+    """The link `key` is named as the core pull request `number` of the scene's repository."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
         " SELECT %s, %s, %s, org_id, full_name, %s, 'device', now() FROM hub.core_repo WHERE id = %s",
         *key,
-        NUMBER,
+        number,
         _mapped(checkpoints, TAG),
     )
+
+
+def test_a_link_with_many_newer_rows_stays_the_pull_request_its_setting_keeps(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5367: `NEWEST_ROWS` newer involvement rows without a task link push the link's task link out of what
+    its newest rows say, and a name says another pull request. Its setting row still keeps the first, so a person's
+    `inherit` takes back the `off` of that one's other link and leaves the `off` of the one it is only named as."""
+    task = covered(checkpoints)
+    own, wg = other_link(checkpoints, task, epoch=2, value="off"), str(checkpoints.outbox.desk.wg)
+    foreign = other_link(checkpoints, task, epoch=3, value="off", mapped=False)
+    named(checkpoints, foreign, NUMBER + 1)
+    for _ in range(merge_requests.NEWEST_ROWS):
+        asked(checkpoints, (wg, 1, TAG), task)
+    named(checkpoints, (wg, 1, TAG), NUMBER + 1)
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert (setting_of(checkpoints, own), setting_of(checkpoints, foreign)) == ("inherit", "off")
+
+
+def test_the_stored_state_of_such_a_link_is_that_of_the_pull_request_its_setting_keeps(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #5367: the facts of the stored state left the kept pull request out, so the link showed the `off` of
+    one pull request and the state of the one it is named as. Without the kept one nothing ties the link, and the name
+    says which one it is."""
+    task, wg = covered(checkpoints), str(checkpoints.outbox.desk.wg)
+    assert setting(checkpoints, "off")[0] == 200
+    for _ in range(merge_requests.NEWEST_ROWS):
+        asked(checkpoints, (wg, 1, TAG), task)
+    named(checkpoints, (wg, 1, TAG), NUMBER + 1)
+
+    def fact() -> tuple[bool, int | None]:
+        params = {"wg": wg, "epochs": [1], "tags": [TAG]}
+        with checkpoints.outbox.hub.pool.connection() as connection:
+            [row] = connection.execute(linkstates._facts_sql(), params).fetchall()
+        found = linkstates._fact(row)
+        return found.tied, found.number
+
+    assert checkpoints.outbox.desk.rows(
+        "SELECT number FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = 1 AND tag = %s", wg, TAG
+    ) == [(NUMBER,)]
+    assert fact() == (True, NUMBER)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link_auto_merge SET repo_id = NULL, number = NULL WHERE epoch = 1 AND tag = %s", TAG
+    )
+    assert fact() == (False, NUMBER + 1)
 
 
 def test_an_off_of_a_link_known_by_its_name_alone_holds_a_listed_pull_request(checkpoints: Checkpoints) -> None:

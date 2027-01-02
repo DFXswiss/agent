@@ -73,6 +73,10 @@ FAILURE_CODES = frozenset(
         "forbidden",
         "no_screen",
         "no_terminal",
+        "screen_gone",
+        "screen_unreachable",
+        "screen_not_started",
+        "no_session",
     }
 )
 NOT_STORED, NOT_USABLE = "login_not_stored", "login_not_usable"
@@ -153,6 +157,9 @@ TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broke
 TERMINAL_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,1023}")
 """A path of a file in the session's sandbox (`terminal.attach` `files.paths`): typed into the pane as it is, so no
 space, quote or control character."""
+OPERATE_KIND = "browser.operate"
+OPERATE_REASONS = frozenset({"closed", "idle", "unpaired", "timeout", "broken", "unreachable"})
+"""Why a conversation with a session's browser ended (`browser.operate` `done.reason`, ADR-5285)."""
 MAX_TERMINAL_FILES = 10
 """At most this many files per follow-up (`agent_runner.crypto.attachment.MAX_ATTACHMENTS`)."""
 
@@ -289,6 +296,14 @@ def _terminal(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
 
 
+def _operate(body: dict[str, Any]) -> bool:
+    """A response to `browser.operate` (ADR-5285): the key of the conversation's tunnel, or why it ended. The steps and
+    their answers go through the tunnel, never through the hub's store."""
+    if body.get("step") == "operate":
+        return _keys(body, {"step", "key"}) and _match(body.get("key"), VNC_KEY_RE)
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in OPERATE_REASONS
+
+
 def _mac_restore(body: dict[str, Any]) -> bool:
     """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
     problem = body.get("problem")
@@ -353,6 +368,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
     TERMINAL_KIND: _terminal,
+    OPERATE_KIND: _operate,
     LINK_KIND: _telegram_link,
 }
 
@@ -620,7 +636,15 @@ def read(account: Account, prepared: dict[str, Any]) -> dict[str, Any]:
     responses = [_open(account, prepared, item) for item in rows_of(view, "responses")]
     responses.sort(key=lambda item: int(item["seq"]))
     found = {"state": view["state"], "expires_at": view.get("expires_at"), "responses": responses}
-    return {**found, "picture": picture(account, prepared, view.get("picture"))}
+    return {**found, "picture": picture(account, prepared, view.get("picture")), "waits": waits(view.get("waits"))}
+
+
+def waits(item: object) -> dict[str, Any] | None:
+    """Since when an automatic login waits for memory on its device and its place in the queue, as the hub stored them
+    (`agent_hub.requests.places`); None when it does not wait (also an older hub)."""
+    if not isinstance(item, dict) or not isinstance(item.get("since"), str) or type(item.get("place")) is not int:
+        return None
+    return {"place": item["place"], "since": item["since"]}
 
 
 def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[str, Any] | None:
@@ -691,7 +715,8 @@ def latest(view: dict[str, Any]) -> dict[str, Any] | None:
 
 def progress(view: dict[str, Any]) -> dict[str, Any]:
     """The flow's state: the newest verified response decides; a hub state that ended the request without a final
-    answer is `failed` with `timeout` (expired) or `request_failed`."""
+    answer is `failed` with `timeout` (expired) or `request_failed`. Without an answer yet it is `waiting`, or `queued`
+    with its `place` and `since` while the login waits for memory on its device (`waits`)."""
     body = latest(view)
     if body is not None and body["step"] in ("done", "failed"):
         return body
@@ -699,7 +724,10 @@ def progress(view: dict[str, Any]) -> dict[str, Any]:
         return {"step": "failed", "code": "timeout"}
     if view["state"] == "failed":
         return {"step": "failed", "code": REQUEST_FAILED}
-    return body if body is not None else {"step": "waiting"}
+    if body is not None:
+        return body
+    queued = view.get("waits")
+    return {"step": "waiting"} if queued is None else {"step": "queued", **queued}
 
 
 def check_wait(seconds: int) -> None:

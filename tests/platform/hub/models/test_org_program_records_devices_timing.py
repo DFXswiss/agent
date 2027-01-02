@@ -15,7 +15,7 @@ from agent_hub.agents import review2_fallback
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_org_program_records_timing import _report, alone, assigned_devices, free
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
@@ -61,6 +61,8 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_the_
         response = keys.bill.scene.reader.browser.get(path)
         assert response.status_code == 200, response.text
 
+    # the row the job `models.lists` keeps, which the request reads (ADR-5092)
+    assert stored_models(keys.hub, keys.bill.scene.reader, desk.org).status_code == 200
     figures = {
         "takes_further (60,000 assignments, no device)": _slowest(ask),
         "POST /v1/device/operations subagent.request (no device opens the records)": _slowest(register),

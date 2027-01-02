@@ -95,6 +95,8 @@ NOT_PROJECTED = frozenset(
     {
         "alert_input",
         "alert_state",
+        "attention_org_due",
+        "attention_org_total",
         "audit_count_closed",
         "audit_count_cursor",
         "audit_count_open",
@@ -110,9 +112,13 @@ NOT_PROJECTED = frozenset(
         "operation_count",
         "operation_count_delta",
         "ops_item",
+        "org_model_list",
+        "org_model_list_alive",
         "pr_link_figure",
         "pr_link_state",
         "pr_link_task_total",
+        "pr_part_total",
+        "pr_task_part",
         "release_total",
         "release_total_due",
         "session_figure",
@@ -160,10 +166,18 @@ the job `contexts.link_states` works them out again all the time, their ages wit
 the figures have no foreign key to it: a cascade would delete them here and wait for the job. The job deletes the
 figures of a workgroup that is gone.
 Nor is `model_name`: the job `models.names` writes it from the configuration (migration `20261229060700_model_name`).
+Nor is `org_model_list`: the job `models.lists` computes the model list of each organization and member again all the
+time with the hub clock (migration `20270101113202_org_model_list`), and each of its passes writes the mark that it
+lives, `org_model_list_alive` (migration `20270102023127_org_model_list_alive`).
 Nor are the totals of the device lists `list_total` and their marks `list_total_due`: a rebuild leaves marks through the
 triggers as every writer does, and the job `workgroups.list_totals` counts (migration `20261229204500_list_totals`).
 Nor are those of the releases `release_total` and their marks `release_total_due`, for the same reason (the job
 `release.totals`, migration `20270101203000_release_total`).
+Nor are the numbers of the organizations `attention_org_total` and their marks `attention_org_due`, for the same reason
+(the job `attention.organizations`, migration `20270102011540_attention_org_total`).
+Nor are the tasks that took part in a pull request `pr_task_part` and their number `pr_part_total`: the triggers of
+`pr_involvement` and `pr_link` keep them as their owner (migration `20270102011538_pr_task_part`), and no rebuilder
+writes the two.
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.

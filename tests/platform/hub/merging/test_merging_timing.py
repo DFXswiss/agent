@@ -674,10 +674,18 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
-        # whether the reader's row names a later head than the request's (`executor._head_moved`)
+        # the claim of a request, here the first one of a request nothing changed (`executor._running`, `_UNTOUCHED`),
+        # rolled back each call
+        "executor._CLAIMED": (executor._CLAIMED, (now, MEASURED_REQUEST, now, now, MEASURED_REQUEST)),
+        # whether the reader's row names a later head than the request's (`executor._head_moved`), and the time of a
+        # write, kept right before its send (`executor._proof`), rolled back each call
         "executor._LATER_HEAD": (
             executor._LATER_HEAD,
-            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "c" * 40, "since": now - timedelta(days=9)},
+            {"id": MEASURED_REQUEST, "later": timedelta(seconds=executor.LATER_SECONDS)},
+        ),
+        "executor._WRITTEN": (
+            f"{executor._WRITTEN} RETURNING id",
+            (now, RUNNING_REQUEST, RUNNING_REQUEST),
         ),
         # once per pass while a request waits: whether one still waits for the hub's facts (`executor._settle_overdue`)
         "executor._ANY_WAITING": (executor._ANY_WAITING, None),

@@ -10,7 +10,8 @@
 // and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the
 // owner sees why the chosen model is not offered now; everyone else sees the model read-only, as its label and value.
 // A change applies to the task's next session (a session keeps its model, ADR-791); the card says it behind the (i)
-// beside the select, not as a sentence under it. A list that cannot be read is said with "Reload"; a refused change in the words of the error
+// beside the select, not as a sentence under it. A list that cannot be read is said with "Reload", also one the hub had
+// not stored yet whose later read failed (below the select, `ModelChoice`); a refused change in the words of the error
 // catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
 // (ADR-1027: the model changes only inside the family; the hub refuses anything else), and for a task without a pinned
 // combination - it runs the first program - only the models of the first program's families.
@@ -27,7 +28,14 @@ import {
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
 import { Info, InfoField } from '../../calm/Info';
-import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useModelText, useOrgModels } from '../../composer/ModelChoice';
+import {
+  DEFAULT_MODEL,
+  ModelChoice,
+  modelsFailed,
+  useDefaultModel,
+  useModelText,
+  useOrgModels,
+} from '../../composer/ModelChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useReason } from '../../settings/sections/github/reason';
@@ -110,6 +118,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
             value={chosen ?? DEFAULT_MODEL}
             onChange={(value) => void save(value)}
             disabled={busy}
+            failed={modelsFailed(models)}
             testId="task.model.select"
           />
         </InfoField>

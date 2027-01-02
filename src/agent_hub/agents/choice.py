@@ -59,12 +59,15 @@ session.
 - **Choices that wait** (`assigned.WAITING`): a task the hub chose a program for keeps the key of the access that won
   (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the task counts
   there by that key; from its first order on its sessions count by their orders, so it never counts twice. A captured
-  task without a session waits for nobody and does not count. The choices of tasks that start now are made one after
-  the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations see each other. A subagent only
-  reads them: its registration holds the audit lock, which a creation takes after this one. The choice made again after
-  a start without an access (`agent_hub.sessions.rechoice`) only reads them for the same reason: it is made under its
-  task's lock, which holds the audit lock and so makes those choices one after the other. It misses only a creation
-  that chose and did not store its task yet, so at worst equal accesses get their tasks unevenly.
+  task without a session waits for nobody and does not count. The choice of a task that starts now holds the locks of
+  the access decision until its task is stored (`_in_turn`, `access.lock_placements`): the audit lock, then the access
+  lock. So simultaneous creations see each other, and so do a creation and a placement: whichever comes second counts
+  what the first one assigned. The choice for a subagent, the one made again after a start without an access
+  (`agent_hub.sessions.rechoice`) and the one for a task the hub creates to repair a red branch
+  (`agent_hub.redrepair.orders`) are made under the audit lock their callers hold, so they and the creations come one
+  after the other. They take no access lock: their callers take the placement lock later, which comes before it
+  (`agent_hub.scheduler.occupancy`, "Lock order"). What they miss is a placement of a waiting session, made without the
+  audit lock, that did not commit yet.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
 - **A tie favours no program**: it goes by the rest of the order (`access.order_key`), which ends with the ID of the
   record and names no program; of two own API keys with equal sessions the smaller ID wins.
@@ -89,7 +92,7 @@ session.
   program's family is run by that program, every other model by the first one. The person's default model in the
   settings is a preference within the first program and decides no program.
 
-The choice only reads (`candidate_rows` with `store` false): `POST /v1/tasks` asks before it takes the audit lock. Every
+The choice only reads (`candidate_rows` with `store` false); `POST /v1/tasks` asks once it holds the audit lock. Every
 read covers all subscriptions in one statement, and the first ones, which depend on nothing, are sent together
 (`_ahead`); without an own access and a login of the second program nothing is left to choose (ADR-1191).
 """
@@ -166,10 +169,6 @@ OWN_LIVE = (
 )
 """The live sessions of an owner on each own access, by the key of its limits (`limits.LIMIT_KEY`), read for the own API
 keys alone (`_api_key`): the sessions of a subscription are counted by `agent_hub.models.assigned`."""
-CHOICE_LOCK = 742180114
-"""The advisory lock a creation that starts its task holds from its choice to its commit (module docstring). It is taken
-before every lock of `append_events` and before the audit lock, and by nobody who holds one of them."""
-
 DEVICES = (
     "SELECT d.id::text, ARRAY(SELECT f FROM unnest(d.features) f WHERE f = ANY(%(features)s::text[])),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
@@ -211,8 +210,8 @@ class Asked:
     only: str | None = None
     """The one program whose accesses take part, None for both: a next attempt keeps its program (`again`)."""
     starts: bool = False
-    """The task starts with its creation, so its choice is made under `CHOICE_LOCK`; never for a caller that holds the
-    audit lock (module docstring)."""
+    """The task starts with its creation, so its choice holds the locks of the access decision (`_in_turn`); only for a
+    caller that took the locks of its events before and takes no placement lock later (module docstring)."""
     ended: bool = False
     """An organization that would serve the hosted orchestrator holds a subscription of the second program its owner
     logged out of (`hosted_choice.combination`): as one among the logins here (`Choice.ended`)."""
@@ -683,9 +682,10 @@ def _api_key(connection: Connection, asked: Asked, keys: Mapping[str, UUID]) -> 
 
 
 def _in_turn(connection: Connection, asked: Asked) -> None:
-    """The choice of a task that starts now waits for those before it and sees their tasks (`CHOICE_LOCK`)."""
+    """The choice of a task that starts now waits for the choices and placements before it and counts what they
+    assigned; those after it wait for its task (`access.lock_placements`, module docstring)."""
     if asked.starts:
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (CHOICE_LOCK,))
+        access.lock_placements(connection)
 
 
 def _models(connection: Connection, asked: Asked, facts: Facts) -> dict[str, str | None]:

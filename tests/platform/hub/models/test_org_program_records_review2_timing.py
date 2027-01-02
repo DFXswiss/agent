@@ -17,7 +17,7 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.http import timing
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_org_program_records_timing import _own_used_up, _report, free
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
@@ -78,6 +78,8 @@ def test_the_requests_of_a_review_2_over_201_program_records_answer_within_the_m
     )
     assert children == [(free,)] * TRIES
     figures["GET /v1/device/state (201 records)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
+    # the row the job `models.lists` keeps, which the request reads (ADR-5092)
+    assert stored_models(keys.hub, keys.bill.scene.reader, desk.org).status_code == 200
     figures["GET /v1/orgs/{org}/models (201 records)"] = _slowest(lambda: read(f"/v1/orgs/{desk.org}/models"))
     listed: list[Any] = []
     figures["GET /v1/me/subscriptions (201 records)"] = _slowest(lambda: listed.append(read("/v1/me/subscriptions")))

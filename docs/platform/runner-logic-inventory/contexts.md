@@ -438,12 +438,14 @@
 - risk: low
 
 ### CT-26  Self-repair of the outbox numbering (items declared lost, hub position adopted)
-- where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
+- where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421), `RECEIPT_S` (195), `_answered_asked` (611-612), `_unproven` (631-636), `_young` (638-641; these four at b725ce36); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
 - names: `agent_runner.sync.push:Pusher._gap`, `agent_runner.sync.push:Pusher._realign`, `agent_runner.sync.push:Pusher._conflict`, `agent_runner.sync.push:Pusher._conflict_reason`, `agent_runner.sync.push:LOSS_LIMIT`, `agent_runner.sync.push:Pusher.conflict_repairable`, `agent_runner.sync.push:Pusher.probe`, `agent_runner.sync.outbox:realign`, `agent_runner.sync.outbox:adopt_after_loss`,
-  `agent_runner.sync.outbox:LOST_ALERT`, `agent_runner.sync.outbox:CONFLICT_ALERT`
+  `agent_runner.sync.outbox:LOST_ALERT`, `agent_runner.sync.outbox:CONFLICT_ALERT`, `agent_runner.sync.push:RECEIPT_S`
 - kind: fallback, threshold, local-state
 - decides: after `origin_seq_gap` or `origin_seq_conflict` whether the device renumbers its items and gives pruned ones up as lost, whether a conflict is a "lost tail" after a power cut (only before the first answered push of the process, at most 500 items ahead) or real.
-- inputs: hub refusals, the hub's `last_origin_seq` (it is asked to confirm), the local outbox, in-memory flags of this process.
+  Also, for a combined `runtime` item whose receipt the hub deleted before it said which item it holds: that the conflict is repaired the same way only when the item was written less than 1800 s ago (`RECEIPT_S`, half of the hour the hub keeps a receipt) and stops the push for good otherwise, and that only an item that young is asked for with its first measurement.
+  The guard's list had named that age a transport time limit; it is a threshold the device chose, and no request waits for it.
+- inputs: hub refusals, the hub's `last_origin_seq` (it is asked to confirm), the local outbox and the time an item was written, the device's clock, in-memory flags of this process.
 - hub knows today: its own position (the input) and afterwards one audit `runner.alert`.
 - two devices differ: versions with other limits repair where another stops for good (CT-27); events are given up by a rule the hub does not hold.
 - verdict: moves
@@ -572,7 +574,7 @@
 
 ### CT-36  Holding back and dropping metric samples
 - where: `src/agent_runner/metrics/outbox.py` `OutboxSink.offer` (195)
-- names: `agent_runner.metrics.outbox:MAX_AGE_S`, `agent_runner.metrics.outbox:BACKLOG_LIMIT`, `agent_runner.metrics.outbox:MOVE_SAMPLES`, `agent_runner.metrics.outbox:MOVE_ROWS`, `agent_runner.metrics.outbox:MAX_SAMPLES`, `agent_runner.metrics.outbox:OutboxSink.offer`
+- names: `agent_runner.metrics.outbox:MAX_AGE_S`, `agent_runner.metrics.outbox:BACKLOG_LIMIT`, `agent_runner.metrics.outbox:MOVE_SAMPLES`, `agent_runner.metrics.outbox:HELD_SAMPLES`, `agent_runner.metrics.outbox:MOVE_ROWS`, `agent_runner.metrics.outbox:MAX_SAMPLES`, `agent_runner.metrics.outbox:OutboxSink.offer`
 - kind: admit, threshold, schedule
 - decides: that samples wait while the WebSocket is closed or the outbox backlog is 1000 or more (other items go first), and that samples older than 48 h are deleted.
 - inputs: connection state, outbox backlog, sample age.

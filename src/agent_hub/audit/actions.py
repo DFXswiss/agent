@@ -46,6 +46,7 @@ AUDIT_ACTIONS = frozenset(
         "log.support_grant",
         "log.support_revoke",
         "log.trust",
+        "log.agent_access",
         "support.people",
         "support.write",
         "support.name",
@@ -313,6 +314,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "read.me.release_reviews",
+        "read.me.attention.organizations",
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -355,6 +357,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.orchestrator",
         "agent.identity",
         "agent.pairing",
+        "agent.proof",
         "agent.register",
         "agent.revoke",
         "agent.takeover",
@@ -629,6 +632,8 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.browser",
         "vnc.connect",
         "vnc.close",
+        "browser_operate.connect",
+        "browser_operate.close",
         "terminal.connect",
         "terminal.close",
         "run_stream.connect",

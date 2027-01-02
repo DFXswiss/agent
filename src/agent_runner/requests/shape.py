@@ -72,6 +72,10 @@ CODES = frozenset(
         "forbidden",
         "no_screen",
         "no_terminal",
+        "screen_gone",
+        "screen_unreachable",
+        "screen_not_started",
+        "no_session",
     }
 )
 """`code` of `failed` (`contracts/requests/objects.json#/$defs/failure_code`)."""

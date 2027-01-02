@@ -8,7 +8,9 @@ Red on the old state: no such exemption; `review1` held the head until a review 
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -17,8 +19,14 @@ import pytest
 from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions, dispatch_wanted, ready_wanted, without_review
 from agent_hub.pulls import lists, result_rows
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.automerge import test_hubfacts_backend as world
 from tests.platform.hub.automerge.test_conditions import NONE, NOW, broken, missing
+from tests.platform.hub.automerge.test_hubfacts_build import NUMBER
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, HEAD
+
+rules, controller = world.rules, world.controller
+"""The stand-ins of the rule modules and of the CI controller's account for the real build (`test_hubfacts_backend`)."""
 
 REPO = "DFXswiss/agent"
 LIST = "docs/platform/test-results.csv"
@@ -27,6 +35,33 @@ ENTRY = "docs/platform/test-results/01a2ce43-unit.csv"
 
 def _files(*names: str) -> list[dict[str, Any]]:
     return [{"filename": name, "status": "modified"} for name in names]
+
+
+ROOT = Path(__file__).resolve().parents[4]
+MERGED = re.compile(r"is merged (into `develop` directly|once)|Ready and the merge need no review")
+"""The sentences of the rule texts that say when a pull request of result rows alone is merged."""
+
+
+@pytest.mark.parametrize("path", ["CONTRIBUTING.md", "REVIEW.md", "docs/a38.md"])
+def test_the_rule_texts_keep_the_check_of_the_rows_for_a_merge_of_result_rows_alone(path: str) -> None:
+    """Only the reviews are waived: each sentence that says when such a pull request is merged names the check
+    `heavy test rows`, in itself or in the two lines after it, since that check is no light check and can be red while
+    the light checks are green.
+
+    Red on the old state: "merged once its light checks pass", which reads as a merge past a red row."""
+    lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
+    said = [at for at, line in enumerate(lines) if "result rows" in line and MERGED.search(line)]
+    assert said, path
+    for at in said:
+        assert "`heavy test rows`" in "\n".join(lines[at : at + 3]), (path, at + 1)
+
+
+def test_the_kept_fact_counts_only_for_the_base_it_was_built_for() -> None:
+    """The statement asks the base of the facts as well as their head (`result_rows.KEPT`); the scenes of the light
+    checks show what it decides (tests/platform/hub/cicontrol/test_controller.py).
+
+    Red on the old state: the head alone, so a pull request moved to another base kept the fact."""
+    assert "f.base_ref = p.base" in result_rows.KEPT
 
 
 def test_the_rule_names_the_list_of_test_runs_the_hub_keeps() -> None:
@@ -77,6 +112,63 @@ def test_anything_else_is_not_result_rows_alone(files: list[dict[str, Any]] | No
 def test_a_repository_without_the_rule_is_never_exempt() -> None:
     assert result_rows.alone(_files("docs/test-results.csv"), "DFXswiss/app") is False
     assert result_rows.alone(_files(LIST), "DFXswiss/app") is False
+
+
+def _built(repo: str, files: list[dict[str, Any]] | None, counted: int | None = None) -> dict[str, Any]:
+    """The facts the real build (`hubfacts.build`) keeps of a finished head of `repo` whose changed files GitHub lists
+    as `files` (None: the list does not read) and counts as `counted` (default: as many as it lists)."""
+    read = world.finished(repo, files=[])
+    path = f"/repos/{repo}/pulls/{NUMBER}"
+    read.answers[f"{path}/files"] = GitHubAppError("unavailable", 502) if files is None else files
+    read.answers[path]["changed_files"] = len(files or ()) if counted is None else counted
+    return world.build(read, repo, noticing=())
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        _files(LIST),
+        _files(LIST, ENTRY),
+        [{"filename": ENTRY, "status": "renamed", "previous_filename": "docs/platform/test-results/old.csv"}],
+    ],
+    ids=["the list", "the list and an entry", "an entry renamed within the folder"],
+)
+def test_the_build_keeps_the_fact_for_a_file_list_of_result_rows_alone(
+    rules: world.JudgedRules, files: list[dict[str, Any]]
+) -> None:
+    """`hubfacts.build` with a file list of DFXswiss/agent: the kept facts carry `rows_only` exactly `True`, and the
+    facts every decision reads of them say so (`hubfacts.facts_of`).
+
+    Red without the line of the build that keeps the fact: nothing else in the build names it."""
+    built = _built(REPO, files)
+    assert built[result_rows.KEY] is True
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, built, True, ()), Conditions())
+    assert found.rows_only is True
+
+
+@pytest.mark.parametrize(
+    ("repo", "files", "counted"),
+    [
+        (REPO, _files(LIST, "src/agent_hub/app.py"), None),
+        (REPO, _files("src/agent_hub/app.py"), None),
+        (REPO, _files("docs/platform/measurements/response-times.csv"), None),
+        (REPO, [{"filename": ENTRY, "status": "renamed", "previous_filename": "src/a.py"}], None),
+        (REPO, [], 0),  # no change at all
+        (REPO, _files(LIST), 2),  # GitHub counts more files than it lists: the list is cut
+        (REPO, None, 1),  # the list does not read
+        ("DFXswiss/other", _files(LIST), None),  # a repository without the rule
+    ],
+    ids=["rows and code", "code", "the other list", "renamed from code", "no file", "cut", "unread", "no rule"],
+)
+def test_the_build_leaves_the_fact_out_for_every_other_pull_request(
+    rules: world.JudgedRules, repo: str, files: list[dict[str, Any]] | None, counted: int | None
+) -> None:
+    """The fact is written only while it holds, so the facts and the facts key of every other head stay as they were:
+    the key is absent, not false, and the facts every decision reads say `rows_only` false."""
+    built = _built(repo, files, counted)
+    assert result_rows.KEY not in built
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, built, True, ()), Conditions())
+    assert found.rows_only is False
 
 
 @pytest.mark.parametrize("review1", ["missing", None, "clean"])

@@ -72,6 +72,28 @@ def test_a_start_behind_a_large_backlog_is_confirmed_at_once(harness: Harness) -
     run(body)
 
 
+def test_a_start_behind_an_open_range_is_confirmed_at_once(harness: Harness) -> None:
+    """The range is settled one item at a time and may stay open for long; the start does not wait for it, and the range
+    stays as it is."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 3)
+            pusher = env.sync.pusher
+            await pusher.push_once()
+            async with asyncio.timeout(8):
+                assert await pusher.confirmations.outcome(sid) == CONFIRMED
+            assert sent_ahead(env) == [[(4, "vm_assigning"), (5, "vm_ready")]]
+            assert (env.hub.last, await outbox_position(env)) == (1, 1)
+            async with env.pool.connection() as conn:
+                assert await outbox.unproven(conn) == 3
+
+    run(body)
+
+
 async def outbox_position(env: Env) -> int | None:
     async with env.pool.connection() as conn:
         return await outbox.pushed_origin_seq(conn)
@@ -209,6 +231,64 @@ def test_the_order_within_a_session_is_kept(harness: Harness) -> None:
             assert await found(other) == []  # a transition of the session between the steps
             await env.enqueue("session_transition", step(sid, "failed", 3, reason="stalled"))
             assert await found(sid) == []  # the start ended here meanwhile
+
+    run(body)
+
+
+def test_steps_the_hub_has_acknowledged_are_not_sent_ahead(harness: Harness) -> None:
+    """The position is known and nothing of the start lies behind it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            env.hub.stores = None
+            await env.sync.pusher.drain()
+            requests = len(env.hub.requests)
+            await env.sync.pusher.start_ahead(sid)
+            assert len(env.hub.requests) == requests
+            assert "start_ahead" not in env.log()
+
+    run(body)
+
+
+@pytest.mark.parametrize("fault", ["missing", "number", "status", "reseal", "no list", "no object"])
+def test_a_signed_answer_that_does_not_fit_the_steps_confirms_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """The signature holds and the results do not name each step once: the start waits for the queue."""
+
+    def broken(results: list[dict[str, Any]]) -> Any:
+        first, second = results
+        return {
+            "missing": [second],
+            "number": [first, {**second, "origin_seq": second["origin_seq"] + 1}],
+            "status": [first, {**second, "status": "done"}],
+            "reseal": [first, {**second, "status": "reseal"}],
+            "no list": {"results": results},
+            "no object": [first, "ok"],
+        }[fault]
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            answer = env.hub.ahead
+
+            def ahead(items: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+                status, found = answer(items)
+                return status, {**found, "results": broken(found["results"])}
+
+            monkeypatch.setattr(env.hub, "ahead", ahead)
+            waiting = asyncio.ensure_future(env.sync.pusher.confirmations.outcome(sid))
+            async with asyncio.timeout(8):
+                while "start_ahead_failed" not in env.log():
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+            assert not waiting.done()
+            assert f"start_ahead_failed session_id={sid} error=HubTransportError" in env.log()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
 
     run(body)
 

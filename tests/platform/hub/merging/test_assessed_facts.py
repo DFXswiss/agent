@@ -229,6 +229,25 @@ def test_a_claim_taken_over_before_the_send_is_left_alone(checkpoints: Checkpoin
     assert state(checkpoints, ident) == ("running", None, 0, None)
 
 
+def test_a_lost_claim_alone_stops_the_send(checkpoints: Checkpoints) -> None:
+    """Follow-up of #5562: everything the write rests on still holds, only another claim runs the request now. The
+    check right before the send stops it, and neither the new claim nor the time of its last write changes."""
+    engine, ident = scened(checkpoints)
+    desk = checkpoints.outbox.desk
+    columns = "state, claim_id, lease_until, written_at, updated_at"
+    taken: list[Any] = []
+
+    def lost() -> None:
+        running(checkpoints, ident, timedelta(hours=1))
+        desk.execute("UPDATE hub.merge_request SET written_at = NULL WHERE id = %s", ident)
+        taken.extend(desk.rows(f"SELECT {columns} FROM hub.merge_request WHERE id = %s", ident))
+
+    writer = Sending(during=lost)
+    run(checkpoints, engine, writer)
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert desk.rows(f"SELECT {columns} FROM hub.merge_request WHERE id = %s", ident) == taken
+
+
 def test_facts_of_another_tip_than_the_hub_keeps_wait_until_both_agree(checkpoints: Checkpoints) -> None:
     """A lost or a late delivery: the reader's read of the branch knows the new tip and the facts still name the one
     before. The request is assessed once, then only looked at, and merges as soon as a build names the kept tip."""

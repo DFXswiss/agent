@@ -139,7 +139,7 @@ class LiveTestsReport(BaseModel):
         ]
 
     def result(self) -> Result:
-        if self.exit_code == EXIT_NOTHING_CHECKED or (self.exit_code == 0 and self.passed + self.failed == 0):
+        if self.exit_code == EXIT_NOTHING_CHECKED or self.passed + self.failed == 0:
             state, colour = NOT_CHECKED, GREY
         elif self.exit_code == 0 and self.failed == 0:
             state, colour = PASSED, GREEN

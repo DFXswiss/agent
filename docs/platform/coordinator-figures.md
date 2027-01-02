@@ -35,7 +35,7 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   A hand-over is the one exception: the hub leads an open pull request in one task at a time, so a task whose every row about it came after the last one of another task took it over from that one.
   The rows `start` and `closed` do not count for this, because a task writes them without leading the pull request: a task that stays open after the hand-over goes on with `start`.
   The same job ordered once more by the new task is then `repeated` when no session had got it, when its delivery was at least 15 minutes ago, or when it has another cause; before that it is `doubled`, as within one task.
-  It is `doubled` as well when a clean review of that run and head that counts was there already.
+  It is `doubled` as well when the newest review of that run and head until then was clean and counts; a clean one that a later one with defects superseded does not.
   That the hub started a session for the new task does not make it `repeated`, because another session had the job before.
   The first row of the new task follows a job the other task left behind.
   What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
@@ -65,10 +65,12 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `waits`: the times longer than 10 minutes between two events of a pull request, from publishing to its end.
   Without a Review 1 a pull request has no publishing: its waits begin at its creation.
   Events are heads, reviews and their starts, checks, starts of checks and the rows of the coordinator.
+  A check is an event also where it decides nothing of the merge, and so is its run from before the merge that a later one replaced.
   With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late`, `light_late` and `step_failed` name none.
   `step_failed` says that the hub's own decision failed three times in a row; the class of the error stands in `error` of its audit row `task.mode_driver`.
   No row says when such a failure ended, so such times count until the next row of the coordinator that names a job or a reason.
   Without the mode every such time counts, because nothing names a reason.
+  When the mode ends, whoever ends it, a row of each of its pull requests ends their job and reason, so a standstill afterwards counts too.
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
@@ -86,17 +88,56 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
-  The hub keeps no time a check run of an earlier attempt began: one last seen after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
+  The hub keeps no time a check run of an earlier attempt began: one that ended after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
+  Where every run before it was red too, the check was red or unfinished either way; a run of another App proves that only when it ended before the merge, because an App may end its run a second time.
   A run replaces only one of its own workflow: while the hub does not know the workflow of one of two runs of a name, and the verdict depends on it, it is unknown how that check stood.
+  The same holds while each light workflow without a green run may be the one of a green run whose workflow the hub does not know; each such run stands for one workflow alone.
+  Only a run of its workflow passes a light check, never a job of another workflow or a commit status that carries its name.
+  The workflow is known by its file, because two workflows can have one name: where the hub knows only jobs of a workflow with that name and no run of the file, it is unknown whether the light check passed.
+  A check run never replaces a commit status of the same name, and a commit status never replaces a check run.
+  What a workflow, an App or a check is called never makes it another of these: a workflow named like the aggregate or like a light workflow passes for neither.
+  A run GitHub links only to other pull requests is none of this one, neither as a light check nor as the run that judges the rows of the heavy runs.
+  The checks the platform's CI controller reports, `agent/ci`, `agent/<check>` and, in every repository, `agent/migrations`, are judged by the same functions that judge a head now, over the entries as they stood at the merge.
+  Where the entries the hub still has leave more than one answer to how one of them stood, each is judged: what all of them say counts, and where they differ it is unknown.
+  Where the platform runs the light checks itself, only their aggregate `agent/ci` counts as a light check, and only from the CI controller.
+  A commit status `agent/ci` of another account neither passes nor fails the head; a check run `agent/ci` of another App never passes for the aggregate, but is a check of the head like any other, so a red one fails it.
+  The App of a check run is read by its ID and its name; where the two contradict each other, the run is no aggregate and stands as a check of its own.
+  An account name no account of GitHub can have names nobody, so whose such a status is stays unknown.
+  That a green aggregate was of the definition of the base stands only in the hub's facts of the head, so without facts that stood at the merge and say so it is not proven; a red or missing one needs no such proof.
+  Of two entries of one check run the later one counts, and a commit status of the hub and of the mirror is the same one where time and state are equal, because their IDs may differ.
+  Of the same second, a status of each may be the newer one, so both orders are judged.
+  A run the hub knew as unfinished before the merge was unfinished at it.
+  So was a run that had ended and was opened again under its ID before the merge; while nothing says when it was opened again, both ways are judged.
+  One the hub learned of later, that began before the merge and ended after it, may not have been there yet, because the controller may create a run later than the start it names.
+  When a run was read or its check suite last changed is no start of it: one without a known start may have begun at any time.
+  A run of the controller that a clearly newer green status of its own left behind is no check of the head, as in the live decision.
+  A commit status of a heavy check, and a check run of it by the controller, is no check of the head either: the facts of the merge name the heavy checks of the base, and without them a red one leaves the merge not judged.
+  Where the setting of the repository asked for the verdict of a run on the rows of the heavy runs, the commit status `heavy test rows` decides nothing: the verdict in the facts of the merge does, and without one there it is unknown.
+  A green one passes; a red one, or one that says that a run is still open, held the merge and is a failed check.
+  Each counts only when it covers the newest run: after a later such status or a later run of the workflow that judges the rows, until the merge, it is unknown as well.
+  A branch `develop`, `staging` or `main` of the repository itself owes no such verdict, so there the status decides; a head of a fork always owes it.
+  The facts count as those of the merge by when they were replaced; the very first facts of a pull request leave no such time, so they count when their build began before the merge.
+  A review the visual baseline carry kept for the merged head counts when the facts at the merge name it; a later visual review with another result changes nothing.
+  Where the hub holds no such facts and an approved visual review may have carried a missing review, the merge is not judged.
   Where the hub keeps no longer how a check stood then, the merge is not judged: `skipped` and `permitted` are `not_stored` and `left_out` says how many merges that are.
+  What is unknown hides nothing that is known: a merge with a red, unfinished or missing check counts as skipped when it failed however the unknown check stood.
+  One merge that is not judged leaves the two counts of its group `not_stored`; `items` still names every merge known to be skipped or permitted.
   A merge that lacked a review without a rule's permission counts as skipped whatever its checks were.
   A clean Review 2 of another model than the hub counts lacks too, when the hub's own record at the merge showed no clean Review 2 of the head.
+  Such a review hides an earlier clean one and a review carried over to the head, as in the hub's own count; only a Review 2 the visual baseline carry kept still counts beside it, and never beside one with defects.
   Without that record, or without a known model, the rule of that time is not known and the review counts; the model of a Review 1 is not judged.
   A release has rules of its own and is left out.
 - `permitted`: merges that lacked only what a rule allows, which is no error:
-  - Review 2, where the setting of the repository let it follow the merge at that time; a Review 2 with defects before the merge is never permitted;
-  - both reviews, where a measuring run wrote exactly the merged commit; a review of it with defects is never permitted.
+  - Review 2, where the setting of the repository, or an admin's release of the pull request or of its task, let it follow the merge at that time; a Review 2 with defects before the merge is never permitted;
+  - both reviews, where a measuring run wrote exactly the merged commit; a review of it with defects is never permitted;
+  - both reviews, where the whole change is result rows and the check `heavy test rows` was green; a change that touches any other file needs both, and a review of it with defects is never permitted.
   No rule permits a merge without checks.
+  A release taken back before the merge permits nothing, and one taken back after it changes nothing.
+  The setting and a release permit a merge only when the repository was listed and coordinated at the merge; one the hub listed first, or again, only after it was not.
+  They act only while the hub merges by itself (`hub_self_merge`), and no row keeps the course of that switch: while it is off, a merge they alone would permit is not judged; while it is on, the figures take it as on at the merge as well.
+  A release or a link of a task that names no ID of GitHub does not prove which pull request it is of: a merge it alone would permit is not judged.
+  In a repository with that rule for result rows, a merge that lacked a review is not judged when the hub holds no facts of exactly the merged head from before the merge.
+  The same holds while those facts name result rows alone without a green check `heavy test rows`; where that check was red at the merge, it counts as skipped.
   The hub keeps that setting since 2026-12-27: an earlier merge without a Review 2 counts as skipped.
   A setting for the pull requests of admins alone (`pulls` is `admins`) is judged by today's roles: who became or ceased to be an admin after the merge is judged by the role of now.
 - `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.

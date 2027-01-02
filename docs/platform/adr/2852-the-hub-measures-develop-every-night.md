@@ -22,6 +22,8 @@ Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): th
 Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
 Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a repository can name a command that says after a red test run whether the VM itself still works, and a failure of the VM is no red result (point 6).
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
+Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a line that no reported duration covers is judged by the maximum it is written with, and the header of a list is no row (point 8).
+Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a value without a reported duration enters a line with another maximum only while the row still says the same, and the header of a list is no row (point 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -97,6 +99,10 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
    When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
+   A duration the VM reported is then judged by the maximum of develop's line.
+   That maximum also decides whether a line enters that no reported duration covers: an endpoint whose VM reported a verdict alone is within or over it as the verdict says, and a value of production a row takes back (point 18) is over it; else the row is not finished.
+   Such a line also enters only while the row is good or not good as in the VM's own line; else the line stays out and the row is named as not finished.
+   The header of a list is no row and never the line of one, also not for a test run named like its first column.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
    Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
@@ -132,6 +138,8 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     That is one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while its VMs are on two.
     The share stays open to a renewal as to every run, so a second device can still take a VM of it by that rule.
     A CI check keeps its turn before it, because a pull request waits for its checks, and the run of the night and one by hand keep their place behind the test runs.
+    Only a VM of that share is placed beside a waiting check, for a renewal as for every run: without it the run of the night would go before an urgent renewal there.
+    The hub asks once more under the placement lock whether a VM is still urgent, and leaves one that is not to the next pass (amendment of 2027-01-01, [#5422](https://github.com/DFXswiss/agent/pull/5422)).
     It lifts nothing else: the free share for people, every bound, the device that stays for the CI, the low load for endpoints and the room of the device hold for it, and nothing that runs is ended for it.
     A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
     That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
@@ -164,7 +172,7 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
     When GitHub reports the open pull request in conflict, because somebody renewed one of its rows on develop, the hub writes its commit anew on the newest develop, where develop's row stays (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): else nobody could merge it before the next night.
-    It does so for 72 hours after the run, at most every ten minutes, and only while its own commit is the head, never onto a commit of somebody else.
+    It does so for 72 hours after the run, at most every ten minutes within one running process of the hub, and only while its own commit is the head, never onto a commit of somebody else.
     It keeps the ID of that commit before the branch moves too, and with it the head that commit follows: when a pass breaks off in between, that head is still the branch's, and a later pass moves the branch to the kept commit.
     So the conflict, the head and whose commit it is come from the hub's own rows, which the central synchronizer fills, and the hub asks GitHub for no commit for it (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     What it still reads there for a new commit is what the write needs at that moment: the two heads, the open pull request and the lists.
@@ -175,9 +183,11 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
     It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
     Between the look and the request to GitHub a short moment remains: the older text of a pass overtaken in it can arrive after the newest one, but such a pass cannot take the branch back, because GitHub moves that only forward.
-    So an older text is replaced again (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more ten minutes after GitHub took it, when no older request can still be under way.
-    Ten minutes is the time only while the hub runs, GitHub takes that second send and the hub's own commit is still the head of the pull request (corrected on 2026-12-31, [#4828](https://github.com/DFXswiss/agent/pull/4828)).
-    A send that fails is tried again at most every ten minutes, for 72 hours after the run; after that, or while a commit of somebody else is the head, an older text stays until the hub writes the text of a later commit.
+    So an older text is replaced again (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more when no older request can still be under way.
+    That second send is due ten minutes after GitHub took the text; it is made by a later pass of the job `measuring.publish`, so not at that very moment, and only while the hub's own commit is still the head of the pull request (corrected on 2027-01-02, [#5483](https://github.com/DFXswiss/agent/pull/5483)).
+    A send that fails is tried again by a later pass, for 72 hours after the run.
+    One running process of the hub waits ten minutes between two attempts for the same run; it keeps the time of the last one in memory alone (`publish.ASKED`), so after a restart, or in another process, the next attempt may come sooner.
+    After the 72 hours, or while a commit of somebody else is the head, an older text stays until the hub writes the text of a later commit.
     A time that an earlier version of the hub left beside the text of a newer commit, as after a rollback, neither holds that text back nor replaces its second send (amendment of 2027-01-01, [#4828](https://github.com/DFXswiss/agent/pull/4828)).
     It does so whether an older text arrived or not, because it keeps no texts of pull requests to compare and reads none at GitHub for it (E-93), and because an overtaken pass that ended could not tell.
     It sends the same two writes as for a refresh that broke off, within the same limits; what a person changed in the text in these minutes is written over.
@@ -420,7 +430,9 @@ A row can still turn develop red by its age:
 - An urgent renewal is next among the measuring VMs, but the hub keeps no device free for it.
   A waiting test run is tried every 3 seconds and needs no free share, the renewal every 5 seconds and beside it, so on a full fleet a test run can still take room that comes free first.
   What the rule takes from the test runs is at most one device per repository that renews, and there never more than the bounds allow.
+  On that device its VMs follow one another without the 60 seconds, so a test run that needs the whole device can wait there as long as the renewal has VMs to place: at most 20 hours after the start of the run for those that measure and 24 hours for the one that enters, and then until the last of them has ended.
   It costs no further statement per pass: the one that reads the waiting VMs also reads the rows of the renewals under way.
+  Each placement of an urgent VM asks that once more for this VM.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).

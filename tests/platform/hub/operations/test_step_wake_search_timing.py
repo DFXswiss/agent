@@ -339,6 +339,21 @@ def test_the_lookup_of_the_wake_a_read_proves_at_volume(hub_pool: Pool, seeded: 
             read = partial(steps.read_open, connection, session, steps.OPERATION, ref)
             assert len(read()) == expected
             figure(MISSED_WORK, _slowest(read), f"the wake a read proves, {name}")
+        # the reads of one push together, as its first read behind the audit lock asks for them
+        reads = [(session, steps.OPERATION, ref) for ref in (str(step), *(str(_v7()) for _ in range(15)))]
+        sessions, kinds, refs = (list(column) for column in zip(*reads, strict=True))
+        values = {"sessions": sessions, "kinds": kinds, "refs": refs, "late": steps.LATE}
+        plan = _plan(connection, steps.OPEN_READS_SQL, values)
+        assert not [scan for scan in SCANNED if scan in plan], plan
+        together = partial(steps.reads_open, connection, reads)
+        assert {ref: len(found) for (_session, _kind, ref), found in together().items() if found} == {str(step): 1}
+        figure(MISSED_WORK, _slowest(together), "the wakes the reads of a push prove")
+        connection.execute("SET plan_cache_mode = force_generic_plan")
+        try:
+            generic = partial(connection.execute, steps.OPEN_READS_SQL, values, prepare=True)
+            figure(MISSED_WORK, _slowest(lambda: generic().fetchall()), "the wakes the reads of a push prove, generic")
+        finally:
+            connection.execute("RESET plan_cache_mode")
 
 
 def _inputs(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, store.Read]:

@@ -45,6 +45,7 @@ from agent_hub.redrepair.case import (
     RERUN,
     SHARED,
     WAITING,
+    WATCHED,
     Attempt,
     Case,
     Connection,
@@ -73,14 +74,14 @@ DUE: LiteralString = (
     " JOIN hub.core_repo r ON r.id = b.repo_id LEFT JOIN hub.core_branch_repair p ON p.cause_id = c.id"
     " WHERE c.id IN (SELECT o.id FROM hub.core_branch_red_cause o WHERE o.ended_at IS NULL"
     " UNION ALL SELECT q.cause_id FROM hub.core_branch_repair q WHERE q.ended_at IS NULL)"
-    " AND (c.ended_at IS NOT NULL OR (b.unlisted_at IS NULL AND r.unlisted_at IS NULL AND r.coordinated))"
-    " ORDER BY c.ended_at IS NULL, b.name <> 'develop', c.since, c.id LIMIT 500"
+    f" AND (c.ended_at IS NOT NULL OR ({WATCHED})) ORDER BY c.ended_at IS NULL, b.name <> 'develop', c.since, c.id"
 )
 """The causes to decide on with their repository and whether the change of the cause is not taken over yet: of the
-listed branches of the repositories whose owner an admin may name (`settings.put`), and every ended one. A branch that
-leaves the list gets no order any more; the judge ends its causes with its next sweep
-(`redbranch.store.close_unlisted`), and their repairs end with them. The ended ones come first and `develop` before the
-other branches, so a branch that shares a repair finds it as it is now."""
+listed branches of the repositories whose owner an admin may name (`settings.put`), and every ended one. There is no
+limit, because those behind it would never get a decision while the first ones stay open; a listed branch has at most
+one open cause per kind. A branch that leaves the list gets no order any more; the judge ends its causes with its next
+sweep (`redbranch.store.close_unlisted`), and their repairs end with them. The ended ones come first and `develop`
+before the other branches, so a branch that shares a repair finds it as it is now."""
 LOCK: LiteralString = "SELECT pg_try_advisory_xact_lock(hashtextextended('core_branch_repair:' || %s::text, 4983))"
 _OTHERS: LiteralString = (
     "SELECT p.id, p.state, p.reason, c.entries, c.checks FROM hub.core_branch_repair p"
@@ -130,12 +131,13 @@ _ORDER: LiteralString = (
 
 @dataclass(frozen=True)
 class Step:
-    """What a pass did with a cause: the state it wrote, `left` or `busy`, the device to tell of a notice, and the
-    organization whose page shows it."""
+    """What a pass did with a cause: the state it wrote, `left` or `busy`, the device to tell of a notice, the
+    organization whose page shows it, and the task whose session the repair now names as waiting for its start."""
 
     kind: str
     device: UUID | None = None
     org: UUID | None = None
+    waits: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +240,8 @@ def _decided(turn: _Turn) -> Step:
     held, now = turn.held, turn.now
     if turn.case.ended_at is not None:
         return _over(turn)
+    if not turn.case.watched:  # it left the list, or the hub stopped to coordinate, after the pass read what is due
+        return Step(LEFT)
     if held is None or held.state in (WAITING, RERUN, MEASURING, SHARED):
         return _begin(turn)
     if held.state == PAUSED and held.next_at is not None and held.next_at <= now:
@@ -246,8 +250,9 @@ def _decided(turn: _Turn) -> Step:
 
 
 def _over(turn: _Turn) -> Step:
-    """The cause ended: so does its repair, and the task that got its newest order is told once while it is open. A task
-    the hub created for an order that reached nobody is closed."""
+    """The cause ended: so does its repair, and the task that got its newest order is told once while it is open; when
+    the report of that order comes later, with the report (`agent_hub.notices.repair`). A task the hub created for an
+    order that reached nobody is closed."""
     held = turn.held
     if held is None or held.state == ENDED:
         return Step(LEFT)
@@ -305,10 +310,13 @@ def _shared(turn: _Turn) -> UUID | None:
 
 
 def _repaired(turn: _Turn, held: Repair) -> bool:
-    """Whether the cause of another branch than `develop` only waits for the next release: the repair it shared is over,
-    the one of a third branch only while `develop` is green, or it waited for it already at this head."""
+    """Whether the cause of another branch than `develop` only waits for the next release: at the head the hub saw last,
+    it waited for it already, or the repair it shared is over, the one of a third branch only while `develop` is
+    green. A new head that is still red is a release that did not help."""
+    if held.head_sha != turn.case.head_sha:
+        return False
     if held.reason == WAITS_FOR_RELEASE:
-        return held.head_sha == turn.case.head_sha
+        return True
     if held.shares_id is None:
         return False
     over, branch = cast(tuple[bool, str], turn.connection.execute(_PARENT, (held.shares_id,)).fetchone())
@@ -408,7 +416,8 @@ def _wait_named(turn: _Turn, held: Repair, order: Attempt) -> Step:
     waits = orders.starting(turn.connection, order, turn.now)
     if waits == (held.reason == orders.WAITS_FOR_START):
         return Step(LEFT)
-    return _state(turn, ORDERED, orders.WAITS_FOR_START if waits else turn.case.reason, since=held.since)
+    step = _state(turn, ORDERED, orders.WAITS_FOR_START if waits else turn.case.reason, since=held.since)
+    return replace(step, waits=order.task_id) if waits else step
 
 
 def _develop_green(turn: _Turn) -> bool:

@@ -11,21 +11,25 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
+import httpx
 import pytest
 
 from agent_hub import signals
 from agent_hub.alerts import inputs, rules
 from agent_hub.alerts import jobs as alert_jobs
 from agent_hub.alerts.evaluate import STALE_SECONDS
+from agent_hub.alerts.inputs import labels_key
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import format_time
 from agent_hub.health import backup, subscriptions
@@ -37,7 +41,7 @@ from agent_hub.jobs import wake
 from agent_hub.jobs import wakes as wakes_of
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
-from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, sources, store
 from agent_hub.ops import alerts as alert_lines
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.alerts import COLOURS
@@ -59,7 +63,16 @@ from tests.platform.hub.monitoring.test_device_pause import close
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.ops.support import colours, item, person, read, told, write, writers_held
 from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
-from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
+from tests.platform.hub.opssources.test_ops_sources import (
+    Network,
+    add,
+    backup_body,
+    healthy,
+    host,
+    live,
+    log_access,
+    send,
+)
 from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
 from tests.platform.hub.orgs.support import Actor
 
@@ -412,6 +425,36 @@ def test_a_state_that_comes_back_after_nothing_was_known_is_no_silent_one(
     assert lost(caplog) == ["backup"]
 
 
+def test_a_backup_read_so_slowly_that_the_one_before_ended_comes_back_at_once(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pass shows meanwhile that nothing is known. The read finds the state of before, wakes the collection, and the
+    page is green again without a lost event in the log."""
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    context, good = context_of(hub, backup_status_dir=tmp_path), BackupState("ok", (), hub.clock(), None, None)
+    wakes: list[int] = []
+
+    def collected() -> str:
+        jobs.collect_items(context)
+        wakes.append(wakes_of(COLLECT_JOB))
+        return colours(hub)["backup"]
+
+    def slow(_directory: Path, clock: Callable[[], datetime]) -> tuple[datetime, BackupState]:
+        began = clock()
+        hub.clock.advance(backup.CACHE_SECONDS)
+        assert collected() == GREY
+        return clock(), replace(good, read_from=began)
+
+    backup.STATES.put(tmp_path, (hub.clock(), good))
+    assert collected() == GREEN
+    hub.clock.advance(1)
+    monkeypatch.setattr(backup, "compute", slow)
+    assert health_jobs.refresh_backup_state(context) is True
+    assert wakes_of(COLLECT_JOB) == wakes[-1] + 1
+    assert [collected(), collected()] == [GREEN, GREEN]
+    assert lost(caplog) == []
+
+
 @pytest.mark.parametrize("ahead", [-0.5, 0.5])
 def test_a_database_clock_half_a_second_off_hides_and_loses_nothing(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, ahead: float
@@ -488,6 +531,292 @@ def test_time_and_samples_are_no_lost_event(
         "unknown",
         "outdated",
     ]
+    assert lost(caplog) == []
+
+
+class Line(NamedTuple):
+    """One line of the page: how what it reads becomes good or bad without an event, and the pass that stores it."""
+
+    says: Callable[[bool], object]
+    job: str
+    run: Callable[[Any], object]
+    seconds: float
+    """How long what was said holds."""
+    states: list[dict[str, str]]
+    """What the page shows when it is good, when it is bad and when that has ended: the keys of its lines with their
+    states."""
+    unknown: Callable[[], object] | None = None
+    """How it says that nothing is known; None where that comes with the end of what was said."""
+
+
+def environment(watch: Watch, network: Network) -> Line:
+    """The line of an environment the hub probes; its state is that of its backup."""
+    source = add(admin(watch))
+
+    def answered(status: int, word: str) -> None:
+        said = backup_body(word)
+        body = {"error": "backup_unhealthy", "detail": said} if status == 503 else said
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/backup"):
+                return httpx.Response(status, json=body)
+            return healthy(request)
+
+        network(answer)
+        assert probe_pass(watch)
+        for body in (host(watch), log_access(watch)):
+            assert send(watch, source["token"], body).status_code == 200
+
+    states = [{f"hub_env:{source['id']}": word} for word in ("ok", "failed", "outdated")]
+    return Line(
+        lambda good: answered(200, "ok") if good else answered(503, "failed"),
+        SOURCES_JOB,
+        jobs.store_sources,
+        180,
+        states,
+        unknown=lambda: answered(502, "ok"),
+    )
+
+
+def line_of(writer: str, watch: Watch, monkeypatch: pytest.MonkeyPatch, network: Network) -> Line:
+    """The line of `writer`, the one place that knows how its state comes about."""
+    last = watch.now() - timedelta(hours=1)
+    if writer == "device":
+
+        def device(good: bool) -> None:
+            if not good:
+                watch.desk.offline(watch.own)
+
+        states = [{f"device:{watch.own.id}": word} for word in ("restricted", "offline", "unknown")]
+        return Line(device, COLLECT_JOB, jobs.collect_items, store.FRESH_SECONDS, states)
+    if writer == "backup":
+        monkeypatch.setattr(backup, "STATES", backup.StateStore())
+
+        def backed_up(good: bool) -> None:
+            read_now = BackupState("ok" if good else "failed", (), last, None, None)
+            backup.STATES.put(Path("backup"), (watch.now(), read_now))
+
+        states = [{"backup": word} for word in ("ok", "failed", "unknown")]
+        return Line(backed_up, COLLECT_JOB, jobs.collect_items, backup.CACHE_SECONDS, states)
+    if writer == "subscriptions":
+        monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+
+        def counted(good: bool) -> None:
+            waiting = () if good else (Waiting("unreadable", "manual", None),)
+            found = SubscriptionState("ok" if good else "waiting", watch.now(), waiting)
+            subscriptions.STATES.put(watch.mine.id, found)
+
+        states = [{"subscriptions": word} for word in ("ok", "waiting", "unknown")]
+        return Line(counted, COLLECT_JOB, jobs.collect_items, subscriptions.CACHE_SECONDS, states)
+    monkeypatch.setattr("agent_hub.opssources.store.wake", lambda _name: False)
+    if writer == "probed sources":
+        return environment(watch, network)
+    if writer == "live tests":
+        source = add(admin(watch), "live-a", "live_tests")
+
+        def reported(good: bool) -> None:
+            assert send(watch, source["token"], live(watch, 0 if good else 1)).status_code == 200
+
+        states = [{f"live_tests:{source['id']}": word} for word in ("passed", "failed", "outdated")]
+        return Line(reported, SOURCES_JOB, jobs.store_sources, 26 * 3600, states)
+
+    def evaluated(good: bool) -> None:
+        judged(watch)
+        if not good:
+            state(watch, VOLUME, {}, "firing", 0)
+
+    digest = sha256(labels_key(()).encode()).hexdigest()[:16]
+    states = [{"alerts": "ok"}, {f"alert:{VOLUME}:{digest}": "firing"}, {"alerts": "unknown"}]
+    return Line(evaluated, ALERTS_JOB, jobs.store_alerts, STALE_SECONDS, states)
+
+
+WRITERS: dict[str, tuple[str, ...]] = {
+    "device": ("device",),
+    "backup": ("backup",),
+    "subscriptions": ("subscriptions",),
+    "probed sources": ("hub_env",),
+    "live tests": ("live_tests",),
+    "alerts": ("alert", "alerts"),
+}
+"""The writers of the page with an event, each with the kinds of its lines; the two kinds of a source apart."""
+FOUND = {
+    "another-state": ("good pass bad pass pass", "bad", True),
+    "another-state-and-an-event": ("good pass bad pass event pass", "bad", False),
+    "known-again-after-unknown": ("good pass unknown event pass good pass pass", "good", True),
+    "as-it-was-after-its-end": ("good pass end good pass pass", "good", False),
+    "measured-again": ("good pass later good pass pass", "good", False),
+    "time-alone": ("good pass end pass pass", "ended", False),
+}
+"""The rows of 08-monitoring.md section 8.5 that are about every writer: what happens, what the page shows then, and
+whether the change is logged."""
+NEVER = {
+    ("known-again-after-unknown", "device"): "a device nobody hears is offline, never unknown",
+    ("time-alone", "device"): "a device nobody hears is offline, never unknown",
+    ("known-again-after-unknown", "live tests"): "a run passed, failed or is outdated; none of its reports is unknown",
+}
+"""The cells that cannot be, and why; the rows about one writer alone have their own tests below."""
+CELLS = [(found, writer) for found in FOUND for writer in WRITERS if (found, writer) not in NEVER]
+
+
+def test_every_cell_of_the_table_is_tested_or_cannot_be() -> None:
+    assert NEVER.keys() <= {(found, writer) for found in FOUND for writer in WRITERS}
+    owned = collect.KINDS | sources.KINDS | alert_lines.KINDS
+    without_an_event = {"hub", "database", "volume"}
+    assert owned - without_an_event == {kind for kinds in WRITERS.values() for kind in kinds}
+
+
+@pytest.mark.parametrize("cell", CELLS, ids="-".join)
+def test_what_a_timed_pass_finds_is_logged_by_the_table(
+    watch: Watch,
+    network: Network,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    cell: tuple[str, str],
+) -> None:
+    found, writer = cell
+    line = line_of(writer, watch, monkeypatch, network)
+    good, bad, ended = line.states
+    settings: dict[str, dict[str, Any]] = {
+        "backup": {"backup_status_dir": Path("backup")},
+        "subscriptions": {"health_subscription_org": watch.mine.id},
+    }
+    context = context_of(watch.hub, **settings.get(writer, {}))
+
+    def a_pass() -> None:
+        watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+        line.run(context)
+
+    def end() -> None:
+        watch.hub.clock.advance(line.seconds)
+
+    steps: dict[str, Callable[[], object]] = {
+        "good": lambda: line.says(True),
+        "bad": lambda: line.says(False),
+        "end": end,
+        "unknown": line.unknown or end,
+        "later": lambda: watch.hub.clock.advance(15),
+        "event": lambda: wake(line.job),
+        "pass": a_pass,
+    }
+    story, shown, is_logged = FOUND[found]
+    for step in story.split():
+        assert lost(caplog) == []
+        steps[step]()
+    states = {"good": good, "bad": bad, "ended": ended}
+    others = {f"device:{row[0]}" for row in watch.desk.rows("SELECT id FROM hub.device")} - good.keys()
+    listed = [row for row in read(watch.hub)["items"] if row["kind"] in WRITERS[writer] and row["key"] not in others]
+    lines_now = {row["key"]: row["state"] for row in listed}
+    assert lines_now == states[shown]
+    before = ended if "unknown" in story else good
+    changed = {key for key in before | good | states[shown] if before.get(key) != states[shown].get(key)}
+    assert sorted(lost(caplog)) == (sorted(changed) if is_logged else [])
+
+
+def test_a_device_offline_by_the_clock_alone_is_logged(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
+    """Its connection has not ended, so nothing was announced: the table names it, though no event was lost."""
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+    heard = "UPDATE hub.device_presence SET last_heartbeat_at = %s"
+    watch.desk.execute(heard, watch.now())
+    jobs.collect_items(context)
+    watch.hub.clock.advance(context.config.device_online_seconds + 1)
+    watch.desk.execute(f"{heard} WHERE device_id <> %s", watch.now(), watch.own.id)
+    jobs.collect_items(context)
+    assert lost(caplog) == []
+    assert colours(watch.hub)[key] == RED
+    watch.desk.execute(heard, watch.now())
+    jobs.collect_items(context)
+    assert lost(caplog) == [key]
+    assert colours(watch.hub)[key] == YELLOW
+    jobs.collect_items(context)
+    assert lost(caplog) == [key]
+
+
+def test_a_result_that_does_not_decide_the_line_of_its_source_is_judged_too(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The full host decides the line before and after: the lost event of the log access shows in the log alone. When
+    the host has ended the log access decides, and no result says anything new."""
+    monkeypatch.setattr("agent_hub.opssources.store.wake", lambda _name: False)
+    context, env = context_of(watch.hub), add(admin(watch))
+    key = f"hub_env:{env['id']}"
+
+    def line() -> tuple[str, str]:
+        jobs.store_sources(context)
+        (found,) = read(watch.hub)["items"]
+        return found["state"], found["value"]["result"]
+
+    for body in (host(watch, disk_used_bytes=100), log_access(watch)):
+        assert send(watch, env["token"], body).status_code == 200
+    before = line()
+    assert before[1] == "host"
+    watch.hub.clock.advance(1)
+    assert send(watch, env["token"], log_access(watch, ok=False)).status_code == 200
+    assert line() == before
+    assert lost(caplog) == []
+    assert line() == before
+    assert lost(caplog) == [key]
+    watch.hub.clock.advance(180)
+    for _ in range(3):
+        assert line() == ("failed", "log_access")
+    assert lost(caplog) == []
+
+
+def test_an_unknown_a_probe_reports_without_an_event_is_logged(
+    watch: Watch, network: Network, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Time brings `unknown` to every other line; of a source it is a result, and its lost event is a defect."""
+    line = line_of("probed sources", watch, monkeypatch, network)
+    context, (key,) = context_of(watch.hub), line.states[0]
+    assert line.unknown is not None
+    steps: list[tuple[Callable[[], object], str, list[str]]] = [
+        (lambda: line.says(True), "ok", []),
+        (line.unknown, "unknown", []),  # its event could still be on the way
+        (lambda: None, "unknown", [key]),
+        (lambda: None, "unknown", []),
+    ]
+    for says, shown, logged in steps:
+        says()
+        jobs.store_sources(context)
+        assert {found["key"]: found["state"] for found in read(watch.hub)["items"]} == {key: shown}
+        assert lost(caplog) == logged
+
+
+def test_the_same_result_of_a_source_after_its_end_is_no_other_one(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pass stored the end in between. What was last reported is remembered, so another result is still seen."""
+    monkeypatch.setattr("agent_hub.opssources.store.wake", lambda _name: False)
+    context, tests = context_of(watch.hub), add(admin(watch), "live-a", "live_tests")
+    key = f"live_tests:{tests['id']}"
+    for exit_code, word, logged in ((0, "passed", []), (0, "passed", []), (1, "failed", [key]), (1, "failed", [])):
+        assert send(watch, tests["token"], live(watch, exit_code)).status_code == 200
+        for seconds, shown in ((0, word), (1, word), (26 * 3600, "outdated"), (1, "outdated")):
+            watch.hub.clock.advance(seconds)
+            jobs.store_sources(context)
+            assert [line["state"] for line in read(watch.hub)["items"]] == [shown]
+        assert lost(caplog) == logged
+
+
+def test_a_source_that_came_or_left_or_has_another_name_without_an_event_is_logged(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("agent_hub.opssources.store.wake", lambda _name: False)
+    context, operator = context_of(watch.hub), admin(watch)
+    jobs.store_sources(context)
+    tests = add(operator, "live-a", "live_tests")
+    key = f"live_tests:{tests['id']}"
+    jobs.store_sources(context)
+    jobs.store_sources(context)
+    assert lost(caplog) == [key]
+    watch.desk.execute("UPDATE hub.ops_source SET name = 'live-b' WHERE id = %s", tests["id"])
+    jobs.store_sources(context)
+    jobs.store_sources(context)
+    assert lost(caplog) == [key]
+    assert operator.browser.post(f"{SOURCES_PATH}/{tests['id']}/retire", json={}).status_code == 200
+    jobs.store_sources(context)
+    jobs.store_sources(context)
+    assert lost(caplog) == [key]
+    jobs.store_sources(context)
     assert lost(caplog) == []
 
 
@@ -869,14 +1198,45 @@ def test_an_alert_is_shown_at_once_when_postgresql_has_another_time(
         assert found.get(None, ("none",))[0] != "unknown"
 
 
-def test_an_evaluation_dated_after_the_clock_is_no_old_one(watch: Watch) -> None:
-    """Its age only says whether it is too old: it counts as made now, however far ahead its clock is."""
+LATER = (
+    "UPDATE hub.alert_state SET evaluated_at = evaluated_at + d, stale_at = stale_at + d"
+    " FROM make_interval(secs => %s) AS d WHERE rule = %s"
+)
+
+
+def test_an_evaluation_dated_in_the_future_is_no_all_clear(watch: Watch) -> None:
+    """The clock was set back after one rule was evaluated: nobody knows how old that evaluation is, and the others do
+    not speak for it. The line keeps its time, and the next evaluation is good again."""
+    context = context_of(watch.hub)
     judged(watch)
-    later = "UPDATE hub.alert_state SET evaluated_at = evaluated_at + d, stale_at = stale_at + d"
-    watch.desk.execute(later + " FROM make_interval(hours => 1) AS d WHERE rule = %s", GROWTH)
-    jobs.store_alerts(context_of(watch.hub))
+    watch.desk.execute(LATER, 3600, GROWTH)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    judged(watch)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    watch.desk.execute(LATER, 0.5, GROWTH)  # no more than two clocks differ
+    jobs.store_alerts(context)
     assert alerts(watch) == [("alerts", None, "ok", GREEN)]
     assert read(watch.hub)["items"][0]["measured_at"] == format_time(watch.now())
+
+
+def test_after_the_clock_was_set_back_alerts_are_the_last_known_until_the_next_evaluation(watch: Watch) -> None:
+    context = context_of(watch.hub)
+    judged(watch)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    evaluated = format_time(watch.now())
+    watch.hub.clock.advance(-3600)
+    grey = ("alert", VOLUME, "firing", GREY)
+    assert alerts(watch) == [grey]  # before any pass
+    jobs.store_alerts(context)
+    assert alerts(watch) == [grey, ("alerts", None, "unknown", GREY)]
+    assert {line["measured_at"] for line in read(watch.hub)["items"]} == {evaluated}
+    judged(watch)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
 
 
 def test_every_evaluation_wakes_their_job(
@@ -1022,10 +1382,13 @@ def test_an_enrolment_and_an_operators_change_wake_it(watch: Watch, woken: list[
 def test_a_new_state_of_the_backup_wakes_it(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, woken: list[tuple[str, float]]
 ) -> None:
+    """Also the first read of a file that cannot be read: the page said until then that nobody had read it."""
     monkeypatch.setattr(backup, "STATES", backup.StateStore())
     context = context_of(hub, backup_status_dir=tmp_path)
     last = hub.clock() - timedelta(hours=1)
     for status, success, wakes in (
+        ("unknown", None, NOW),
+        ("unknown", None, []),
         ("ok", last, NOW),
         ("ok", last, []),
         ("ok", hub.clock(), NOW),  # a newer good backup
@@ -1034,6 +1397,19 @@ def test_a_new_state_of_the_backup_wakes_it(
         woken.clear()
         state = BackupState(status, (), success, None, None)
         monkeypatch.setattr(backup, "compute", lambda _directory, clock, found=state: (clock(), found))
+        assert health_jobs.refresh_backup_state(context) is True
+        assert woken == wakes
+
+
+def test_the_same_state_of_the_backup_wakes_it_when_the_read_before_ended_meanwhile(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, woken: list[tuple[str, float]]
+) -> None:
+    """A slow read: the page shows by then that nothing is known, and the state it knew before is news."""
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    context, good = context_of(hub, backup_status_dir=tmp_path), BackupState("ok", (), hub.clock(), None, None)
+    for seconds, wakes in ((0, NOW), (backup.CACHE_SECONDS - 1, []), (backup.CACHE_SECONDS, NOW)):
+        woken.clear()
+        monkeypatch.setattr(backup, "compute", lambda _path, _clock, slow=seconds: (hub.clock.advance(slow), good))
         assert health_jobs.refresh_backup_state(context) is True
         assert woken == wakes
 

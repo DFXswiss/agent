@@ -38,6 +38,7 @@ from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
+from agent_hub.support import people
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
@@ -145,6 +146,9 @@ class Estate:
         scene.draft.add("support_grant", scene.admin, wg=scene.wg, access="read")
         scene.draft.append(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 1, [person]))
         assert person.browser.get(f"/v1/workgroups/{scene.wg}/tasks").status_code == 200
+        with hub.pool.connection() as connection, connection.transaction():
+            # a change of the roster the organization is still to be told of
+            assert people.note(connection, [person.id], [], hub.clock())
         task, session = scene.start_session()
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()
@@ -354,6 +358,39 @@ class Estate:
                 " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s,"
                 " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
+            # two proofs of an agent's own key, one acted on and one voided, together every column filled (ADR-4880)
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, signed_at, signature, acted_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                    "A" * 86,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, voided_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                ),
             ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
             (
@@ -593,8 +630,9 @@ class Estate:
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
-                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
-                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+                "INSERT INTO hub.installation_reach (org_id, repos, writable, read_at, writes_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], ["dfxswiss/agent"], now, now),
             ),
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
@@ -603,9 +641,10 @@ class Estate:
             ),
             (
                 # a branch deleted in that repository (HOT-33)
-                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at)"
-                " VALUES (%s, 'gone', %s, false, %s, %s)",
-                (core_repo, org, now, now),
+                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at, pushed_from,"
+                " pushed_until, deleted_from, deleted_until, judged_at)"
+                " VALUES (%s, 'gone', %s, false, %s, %s, %s, %s, %s, %s, %s)",
+                (core_repo, org, *[now] * 7),
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
@@ -700,9 +739,9 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-                " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint',"
-                " 'completed', 'success', 11, %s, %s)",
-                (new_id(), org, core_repo, "b" * 40, now, now),
+                " github_id, updated_at, read_at, counted_at, known_at, paired_at) VALUES (%s, %s, %s, %s,"
+                " 'check_run', 'platform-static', 'lint', 'completed', 'success', 11, %s, %s, %s, %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now, now, now, now),
             ),
             (
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
@@ -820,6 +859,18 @@ class Estate:
                 # the check run that shows a dispatched run on that head (ADR-3794)
                 "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
                 " posted_at) VALUES (%s, 2, %s, %s, 1, 'Tests', 3, 'in_progress', %s)",
+                (core_repo, org, "b" * 40, now),
+            ),
+            (
+                # the newest move of a branch of that repository (ADR-3826)
+                "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
+                " VALUES (%s, 'develop', %s, 3, %s)",
+                (core_repo, org, now),
+            ),
+            (
+                # the check results the pull readers wait for on a pull request of it (ADR-4716)
+                "INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)"
+                """ VALUES (%s, 7, %s, %s, '[["CI", "Tests", 3, "failure", null, false]]', false, %s)""",
                 (core_repo, org, "b" * 40, now),
             ),
             (

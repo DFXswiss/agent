@@ -254,6 +254,18 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       'alongside rejoining revoked',
     );
     same(data.alongside_valid.rejoining.revoked_agents, [], 'alongside rejoining none revoked');
+    // ADR-4880: the kind of access of the agents, named by the certificate or stated by the user
+    const access = await ctx.log({ ...data.access_valid, founder: data.founder });
+    same(
+      access.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.access_valid.heads,
+      'access heads',
+    );
+    same(
+      access.states.map((s) => s.projection()),
+      data.access_valid.projections,
+      'access projections',
+    );
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(
@@ -275,6 +287,7 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(Object.hasOwn(data.support_valid.projections[7], 'support'), false, 'no release yet');
     same(data.support_valid.projections[8].support[0].access, 'read', 'first release');
     const all = [
+      ...data.logs.access,
       ...log.entries,
       ...admitted.entries,
       ...orgwide.entries,

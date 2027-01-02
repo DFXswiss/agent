@@ -24,8 +24,9 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    A device has the state of the platform overview (`fleet_state`), the volume the thresholds of its alert rules, the backup and the waiting subscriptions the states of their health routes.
 3. **The colour is stored with its end, and old data is never green.**
    The writers turn expired rows grey, the route serves an expired row grey, and a page that stays open turns it grey at its `stale_at`.
-   Clocks that are set back or more than a second apart are not provided for: every writer has the time of PostgreSQL, taken once it holds the lock.
-   A state that comes back after its row had ended begins anew (`changed_at`): nobody knows what was in between.
+   A measurement dated more than a second in the future counts as ended: the clock was set back after it, and nobody knows how old it is.
+   Clocks that run more than a second apart are not provided for: every writer has the time of PostgreSQL, taken once it holds the lock.
+   A row that ended is grey since that end, whenever a pass finds it, and a state that comes back after it begins anew (`changed_at`): nobody knows what was in between.
    E-101 forbids a request to work out a state.
    Comparing the stored end with the clock is none: the route of the platform overview does the same with the age of its stored answer (`outdated`).
 4. **The numbers per colour and the order are stored.**
@@ -38,7 +39,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each platform admin, the people who may read the page; it says when something of the operation changed, which is nothing for anybody else.
    A device that connects anew while it is still online is such a change too, for it may name another runner or host; the signal `device.renewed` says it.
    What the timed pass of a job finds changed and no event told is logged as a defect of the event path, as the relay of the webhooks does; stored silently, a lost event would only make the page slow and nobody would learn of it.
-   The line is a hint: it counts the wakes and remembers no reading, and [08-monitoring.md](../spec/08-monitoring.md) §8.5 names what it misses; the regular pass repairs the state in any case.
+   The line is a hint: it counts the wakes and not the changes, and remembers of a source alone what was last reported of each result; [08-monitoring.md](../spec/08-monitoring.md) §8.5 names what it misses; the regular pass repairs the state in any case.
    The number of waiting subscriptions is counted by a job of its own; what it depends on wakes that job, and a new number wakes the collection.
    Two passes of either job begin at least 0.4 seconds apart (`Job.spacing_seconds`), so a burst of heartbeats is one pass and a change that takes both jobs still arrives in under a second.
    A pass that would only move an end by less than ten seconds sends nothing; of a figure found before the turn it stores the later time, so a delayed older one still counts no more.

@@ -90,17 +90,18 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _tied(ops: Ops, task: str, at: datetime | None = None) -> str:
+def _tied(ops: Ops, task: str, at: datetime | None = None, *, listed: datetime | None = None) -> str:
     """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
-    reader has not read yet (ADR-1137); the link is of `at`, by default of the database's time. No test can move it
-    later: `hub.core_pull_task` is append-only."""
+    reader has not read yet (ADR-1137); the link is of `at` and the repository `listed` then, by default both of the
+    database's time. No test can move the link later: `hub.core_pull_task` is append-only."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
-        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        " VALUES (%s, %s, %s, coalesce(%s::timestamptz, now()), 'ok', 60, false)",
         repo,
         ops.desk.org,
         REPO,
+        listed,
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
@@ -2665,6 +2666,9 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of(found, False) == ((), 0)
     assert store.triage_of(None, True) == ((), 0)
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
+    unread = {**found, "triage": {"red": True, "rerun": [], "unread": True}}
+    assert (store.rerun_unread(unread, True), store.rerun_unread(unread, False)) == (True, False)
+    assert not any(store.rerun_unread(one, True) for one in (found, None, {"checks": "success"}))
 
 
 @pytest.mark.parametrize("triage", [False, True])

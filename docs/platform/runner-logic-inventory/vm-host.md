@@ -44,6 +44,7 @@
 `src/agent_runner/mac/screen.py` | VM-54
 `src/agent_runner/mac/cli.py` | VM-49, VM-55
 `src/agent_runner/vnc/__init__.py` | none - docstring only
+`src/agent_runner/vnc/messages.py` | none - message framing inside the tunnel
 `src/agent_runner/vnc/requests.py` | VM-54, VM-56
 `src/agent_runner/vnc/screens.py` | VM-54
 `src/agent_runner/vnc/screen.py` | none - helper calls, password
@@ -391,11 +392,11 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.vm_s`; `VM_IDLE_SECONDS` is not read.
 
 ### VM-25  Health probe consequences
-- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
-- names: `agent_runner.vm.lifecycle:VmManager.health_pass`, `agent_runner.vm.lifecycle:VmManager._unhealthy`, `agent_runner.vm.lifecycle:UNHEALTHY_LIMIT`, `agent_runner.vm.tasks:HEALTH_INTERVAL_S`
+- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2340), `_unhealthy` (2400), `handles_unhealthy` (2425), `_restart_unhealthy` (2431), `_left_stopped` (2452); `src/agent_runner/vm/tasks.py` (69)
+- names: `agent_runner.vm.lifecycle:VmManager.health_pass`, `agent_runner.vm.lifecycle:VmManager._unhealthy`, `agent_runner.vm.lifecycle:VmManager.handles_unhealthy`, `agent_runner.vm.lifecycle:VmManager._restart_unhealthy`, `agent_runner.vm.lifecycle:VmManager._left_stopped`, `agent_runner.vm.lifecycle:UNHEALTHY_LIMIT`, `agent_runner.vm.tasks:HEALTH_INTERVAL_S`
 - kind: measure-decide, retry-policy, local-state
-- decides: after three failed probes (5 s apart) the VM's sessions are failed `guest_unreachable` and the VM restarted once; a second time it is stopped.
-- inputs: guest health, in-memory counters `_failures`, `_recovered`.
+- decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped; the sessions of a VM that does not run afterwards are handed over once more.
+- inputs: guest health, in-memory counters `_failures`, `_recovered`, `_in_handling`.
 - hub knows today: the outcomes (session failures, VM states).
 - two devices differ: counters are lost at a restart; sessions are failed after 15 s here, later elsewhere.
 - verdict: moves
@@ -783,7 +784,7 @@
 - risk: high
 
 ### VM-54  Who may open a screen (`vnc.open`)
-- where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
+- where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49); `src/agent_runner/workvm/requests.py` `session_of` (the same right for the steps of `browser.operate`, ADR-5285)
 - names: `agent_runner.vnc.requests:vnc_open`, `agent_runner.vnc.requests:session_offer`, `agent_runner.mac.screen:mac_offer`, `agent_runner.vnc.screens:Screens.find`
 - kind: policy-check
 - decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.

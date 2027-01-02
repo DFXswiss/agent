@@ -2414,6 +2414,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Where the last report of a name waited for that answer and went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run, once.
    A report the hub answered with `status` stays a status until the next report.
    While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
+   The file holds at most 10,000 names: a new one takes the place of the oldest with nothing open, and never of one that waits for the hub, such as a refused one.
+   Where every name has something open, the new one gets no check run until there is room (`ci.check_runs_full`), and its report is made again.
+   The file also names each followed commit whose unfinished check runs the hub has not named completely yet (`unread`), and every poll asks for those again, also when no name of the commit is in the file any more.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -2759,6 +2762,7 @@ Accepted, because the same person can push to `develop` or open a pull request t
    Checks that come into the queue wake that read (job `pulls.ready`), and a kept merge base wakes `cicontrol.links`, so neither waits for an interval.
    It is read again when a check of the head is started again, because the base branch may have taken in commits the head holds.
    A check that waits with its links then gets a new run with an order of its own, so a device that read the former order cannot claim it any more; one a device claimed before goes on.
+   An order of a hub from before the merge base names none: its claim is refused, and the next pass of `cicontrol.plan` replaces it in the same way.
    A pull request that gets another base branch is checked again as a new head, since the former checks judged another change.
    Both downloads begin together, because GitHub ends a link after five minutes.
    It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.
@@ -3024,27 +3028,58 @@ An adoption is registered
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
 waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
-The involvement row of the adoption goes out at once and makes no link (`agent_hub.contexts.involvement.LINKING`), so
-it never takes that place either, whatever session, task or epoch the creator registers from.
+The involvement row of the adoption goes out at once, and the hub links the task with it, sealed as adopted
+(`agent_hub.contexts.involvement.LINKING`), so the clearing of its "No PR" mark, its attention record ("waiting for the
+merge") and its conflict watch wait for nothing.
+The place of that link stays the creator's: the creator's `created` row takes it over in the same transaction, from
+whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
+its own.
+The link of a session that only brought the base in (`github.merge_base`) is the creator's in the same way, where its
+row came before the creator's.
+A session's `created` row counts no more once it adopted a pull request of another ID of GitHub under the same tag (a
+repository made anew under the name): it neither keeps that session's link nor takes another's, also where it comes only
+after the adoption.
+The rows of a session count under every link the hub holds of the pull request, also those the request does not name.
+A link of the creator that comes before that row is answered `404 not_found` while such a link holds the place, which
+every runner asks again, and takes the link over itself where the row is there already.
+The runner also keeps a link due that a hub answered `id_conflict` before it took the row
+(`contexts.prlinks.register`), and the row makes the link due at once (`contexts.involvement._registered`).
+A session that adopted the pull request first and turns out to have opened it gets its own link sealed as created in the
+transaction of that row.
+A runner sends every link of a creation that was refused before this change once more (runner migration
+`20270102023000_creation_links_again`).
+Every order with every pair of versions: `contracts/changes/PR-LINK-CREATOR.md`.
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).
-The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
-attention record ("waiting for the merge") and its HOT-53 outcomes come up to 30 minutes after the operation instead of
-within seconds; a created pull request is registered at once as before.
+The consequence for an adopted pull request: the device's own registration and with it its HOT-53 outcomes come up to
+30 minutes after the operation instead of within seconds; a created pull request is registered at once as before.
 Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
-device read answers the body sealed as adopted, and a link sealed as adopted vetoes every link of the same session
-under any epoch (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either; the
-link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
+device read answers the body sealed as adopted, and a link sealed as adopted vetoes the links of the same session
+under the older epochs (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either.
+A link of that session under a newer epoch counts only where the hub has the session's row as the creator (`opened_as`
+of the device read, `contracts/changes/PR-LINK-OPENED-AS.md`): an undecided find registered as adopted that was decided
+to be the session's creation after a key rotation is registered again under the new key, and later work on the pull
+request (`github.merge_base`) makes a link under the new key as well.
+A link whose session only adopted the pull request or worked on it by the hub's rows names no creator; without that
+answer a link counts unless its session has one sealed as adopted, or another answer of the same lookup names its
+session where an older hub process gave this one.
+`created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`) counts only
+where no answer of one that does names the session.
+Where that alone decides, or a hub that does not answer `opened_as` stands against that one, the lookup ends as one the hub did not answer, so the head is neither attributed nor refused
+until the newer hub answers both links.
+The runner keeps the newer hub's answer that a session is not the creator for one hour, so a lookup in between that only
+older hubs answer decides nothing either.
+The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the
 pull request runs this version against an updated hub, its older link still counts.
 The owner is the workgroup's
 organization (verified logs), the workgroup, the task and the session.
-Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
+No link is kept between lookups: the registering session may seal a link's body again (an adopted pull
 request), so every lookup reads the links anew.
 A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.

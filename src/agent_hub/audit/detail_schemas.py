@@ -46,6 +46,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["agent", "gen"],
     },
     "agent.pairing": {"properties": {}, "required": []},
+    "agent.proof": {
+        "properties": {
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "act": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
+            "step": [{"type": "string", "enum": ["issued", "signed", "acted"]}],
+        },
+        "required": ["proof", "agent", "act", "step"],
+    },
     "agent.register": {
         "properties": {
             "agent": [
@@ -386,6 +397,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "reason", "repair_id", "attempt"],
     },
+    "browser_operate.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "client_left",
+                        "device_left",
+                        "record_invalid",
+                        "record_too_large",
+                        "expired",
+                        "key_ended",
+                    ],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "browser_operate.connect": {"properties": {}, "required": []},
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -842,6 +874,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -870,6 +903,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -898,6 +932,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -926,6 +961,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -954,6 +990,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -1323,6 +1360,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq"],
     },
     "log.admit": {
+        "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
+        "required": ["seq"],
+    },
+    "log.agent_access": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
@@ -2419,6 +2460,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "accepted_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "started_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -2489,6 +2550,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "triggered_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "accepted_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "started_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
                 {"type": "null"},
             ],
         },
@@ -2747,6 +2828,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "triggered_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "accepted_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "started_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
                 {"type": "null"},
             ],
         },
@@ -3734,31 +3835,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome",
         ],
     },
-    "pr.rules_release": {
-        "properties": {
-            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
-            "role": [{"type": "string", "enum": ["admin"]}],
-            "role_read_at": [
-                {
-                    "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
-                        ":[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
-                },
-            ],
-            "agent_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "session_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
-    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3823,6 +3899,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "findings": [{"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "null"}],
         },
         "required": ["event", "pull", "type", "reason", "findings"],
+    },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "basis": [{"type": "string", "enum": ["org_admin", "repo_admin"]}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
     },
     "pr.same": {
         "properties": {
@@ -3948,6 +4051,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.approval_passkeys": {"properties": {}, "required": []},
+    "read.me.attention.organizations": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
@@ -5695,7 +5799,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.mode_off": {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
-            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left"]}],
+            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left", "hub_leads_off"]}],
             "chosen_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],

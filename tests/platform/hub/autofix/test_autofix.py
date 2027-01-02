@@ -240,12 +240,29 @@ def test_a_pull_request_the_coordinator_leads_gets_no_order_here(
     auto-fix makes no second order and ends one no device got; a pull request the coordinator does not drive is ordered
     as before."""
     led: list[UUID] = []
-    monkeypatch.setattr(coordinator, "leading", lambda _connection, _task, pull_id: pull_id in led)
+    monkeypatch.setattr(coordinator, "leading", lambda _connection, pull_id: pull_id in led)
     pull, _task, _session = linked(checkpoints, pulls)
     assert decide(checkpoints, pull) == ["ordered"]
     led.append(pull.id)
     decide(checkpoints, pull)
     assert [row[0] for row in rows(checkpoints)] == ["outdated"]
+
+
+def test_a_pull_request_of_a_closed_task_the_coordinator_leads_for_another_is_not_reported(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task that opened it is closed, and the hub drives the pull request for another task in the mode: that task
+    gets the conflict job, so nobody is told `no_task`, and the order the closed task had ends, so the coordinator does
+    not wait for it."""
+    pull, task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    close(checkpoints, task)
+    later(checkpoints, 1)
+    monkeypatch.setattr(coordinator, "leading", lambda _connection, pull_id: pull_id == pull.id)
+    assert decide(checkpoints, pulls.put(pull)) == ["outdated"]
+    assert rows(checkpoints) == [("outdated", None, HEAD, BASE, task)]
 
 
 def test_unknown_never_orders_and_never_clears(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
