@@ -673,7 +673,9 @@ class Pusher:
         as the hub's position reaches; an item written later gets a number behind that (`outbox.UNPROVEN`). Logged
         before the commit, whose confirmation may get lost. The caller holds the outbox lock."""
         found = await outbox.kinds(conn, first, self._hub_at)
-        through = max((highest for _kind, _count, highest in found), default=first)
+        through = first
+        for _kind, _count, highest in found:
+            through = max(through, highest)
         items = ",".join(f"{kind}:{count}" for kind, count, _highest in found)
         self.line(f"conflict_range from={first} to={through} hub={self._hub_at} items={items}")
         await outbox.set_unproven(conn, self._hub_at)

@@ -1017,6 +1017,41 @@ def test_a_power_cut_after_a_cleared_stop_charges_nothing_twice(harness: Harness
     run(body)
 
 
+@pytest.mark.parametrize("pruned", [False, True], ids=["receipts-there", "receipts-deleted"])
+def test_a_way_back_of_the_release_after_a_stop_is_over_with_the_next_update(harness: Harness, pruned: bool) -> None:
+    """The release before pushes the items on both sides of the hole together. The hub stores them, but that release
+    cannot read the answer and stands still: this one goes on where it stopped and charges each once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            charged = book(env)
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            later = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            for item in later:
+                await env.enqueue("runtime", item)
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+                items = await outbox.load_batch(conn, env.sync.storage_key, 1, 99)
+            assert [item.origin_seq for item in items] == [2, 4, 5]
+            together = [{"origin_seq": one.origin_seq, "item_kind": "runtime", "body": one.body} for one in items]
+            status, found = env.hub.outbox({"items": together, "needs": ["ticks"]})
+            assert (status, [one["status"] for one in found["results"]]) == (200, ["replayed", "ok", "ok"])
+            if pruned:
+                env.hub.prune()
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(*later)
+            assert await state(env) == (5, None)
+            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            await env.sync.pusher.drain()
+            assert await state(env) == (env.hub.last, None) == (6, None)
+
+    run(body)
+
+
 async def numbers(env: Env, conn: Any) -> list[int]:
     return [item.origin_seq for item in await outbox.load_batch(conn, env.sync.storage_key, 0, 99)]
 

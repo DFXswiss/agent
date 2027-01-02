@@ -400,6 +400,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     Items of the same conflict in front of it count as acknowledged already; a line `runner.sync item_unproven origin_seq=… item_kind=…` after the last `conflict_probe` names each one without a proof.
     Compare the time spans of all of them with what the hub has before the marker is cleared: after that each one of the range whose receipt is gone counts as acknowledged as well and the hub charges nothing of it.
     The log then names each with the same line; items written after the stop are sent and charged as usual.
+    Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) until the outbox has passed such a stop: clear the marker with this release first and wait until `pushed_origin_seq` in `agent-runner status` is at or beyond the `hub=…` of that line.
+    That release cannot read the hub's answer to a push across the free numbers, so the outbox of the device stands still; no runtime is lost or charged twice by that, and it goes on by itself once the runner is updated again.
     With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
     When the hub deleted its receipt meanwhile, the marker comes back as `unproven`; go on as named there.
     The exception is an item of which only the first measurement met a conflict: it then counts as acknowledged (`runner.sync runtime_taken … as=unproven`).
