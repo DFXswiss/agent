@@ -3,13 +3,10 @@
 // fails here. Repair it - show the error where the action stands, or run a write that follows an action with `attempt`
 // (`core/store/slices/followups.ts`). Only where nobody waits for the write and no page says that it was done is an entry
 // of `ALLOWED` right, with the reason. An entry whose place is gone fails as well.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { WEB_DIR } from '../helpers';
 import { swallowed } from './swallowed/scan';
-
-const SRC = join(WEB_DIR, 'src');
 
 /** The places that may drop a refusal, `<path> <function>: <what is written>`, by the reason. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
@@ -52,19 +49,13 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-function files(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const full = join(dir, name);
-    return statSync(full).isDirectory() ? files(full) : [full];
-  });
-}
-
 describe('the web client', () => {
   it('turns no refused write into nothing, but at the places that name why', () => {
-    const sources = files(SRC)
-      .filter((path) => /\.tsx?$/.test(path))
-      .map((path) => ({ path: relative(SRC, path), text: readFileSync(path, 'utf8') }));
-    expect(swallowed(sources)).toEqual(Object.values(ALLOWED).flat().sort());
+    // a program of its own: `client.ts` says why
+    const found = execFileSync(process.execPath, [join(import.meta.dirname, 'swallowed/client.ts')], {
+      encoding: 'utf8',
+    });
+    expect(JSON.parse(found)).toEqual(Object.values(ALLOWED).flat().sort());
   });
 });
 

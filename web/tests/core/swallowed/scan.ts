@@ -22,7 +22,7 @@
 // - a handler that answers with a name for a fixed value (`catch { return DONE; }`).
 import { posix } from 'node:path';
 import ts from 'typescript';
-import { parse, type Source, walk } from '../explanations/scan';
+import { parse, type Source, walk } from '../explanations/scan.ts';
 
 const WRITE = /^(?:POST|PUT|PATCH|DELETE)$/;
 
@@ -102,10 +102,10 @@ class File {
   /** Whether the file has an `import()`: only then a parameter may stand for a file (`loaded`). */
   private later = false;
 
-  constructor(
-    source: Source,
-    private readonly paths: ReadonlySet<string>,
-  ) {
+  private readonly paths: ReadonlySet<string>;
+
+  constructor(source: Source, paths: ReadonlySet<string>) {
+    this.paths = paths;
     this.path = source.path;
     walk(parse(source), (node) => {
       if (!READ.has(node.kind)) return;
