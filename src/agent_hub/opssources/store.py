@@ -198,14 +198,16 @@ def environments(connection: Any) -> list[Source]:
 PUT = (
     "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
     " passed_tests = %(passed)s, measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
-    " changed_at = CASE WHEN r.state <> %(state)s OR r.colour <> %(colour)s"
-    " OR (r.stale_at <= %(now)s AND r.state <> 'outdated') THEN %(now)s ELSE r.changed_at END"
+    " changed_at = CASE WHEN %(stale)s <= %(now)s THEN %(stale)s"
+    " WHEN r.state <> %(state)s OR r.colour <> %(colour)s OR r.stale_at <= %(now)s THEN %(now)s"
+    " ELSE r.changed_at END"
     " FROM hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
     " AND s.id = r.source_id AND s.retired_at IS NULL"
     " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
 )
 """One row by its key, only of a live source and never by an older measurement. A result that had ended was shown grey,
-also while its row waited for `expire`, so the next one is a change whatever it says."""
+also while its row waited for `expire`, so the next one is a change whatever it says. One that arrives after its own end
+changed at that end, like one that ended here (`expire`)."""
 
 
 def put(connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None) -> bool:
@@ -231,13 +233,14 @@ def put(connection: Any, source: UUID, result: Result, now: datetime, *, interva
 
 
 EXPIRE = (
-    "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = %(now)s"
+    "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = stale_at"
     " WHERE stale_at <= %(now)s AND state <> %(outdated)s"
 )
 
 
 def expire(connection: Any, now: datetime) -> int:
-    """Turn every result whose `stale_at` has passed grey, also the last ones of a retired source; how many."""
+    """Turn every result whose `stale_at` has passed grey, also the last ones of a retired source; how many. The change
+    was at that end, not when this pass found it."""
     return int(connection.execute(EXPIRE, {"outdated": OUTDATED, "now": now}).rowcount)
 
 
@@ -263,7 +266,7 @@ def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, chan
         **ended,
         "measured_at": None if measured is None else format_time(measured),
         "stale_at": None if stale is None else format_time(stale),
-        "changed_at": format_time(changed),
+        "changed_at": format_time(stale if ended else changed),
     }
 
 
@@ -271,7 +274,7 @@ def listed(connection: Any, now: datetime) -> dict[str, Any]:
     """`{as_of, sources, truncated}`: `now`, so that a reader counts to a `stale_at` whatever its own clock says; the
     sources, live ones first, each with its stored results in the order of `EXPECTED`; never a token or its digest. A
     result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also while its row waits for `expire`;
-    its `changed_at` stays the stored one."""
+    its `changed_at` is that end, before and after the pass."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, log_store, interval, created, retired, results, *times_of in rows[:MAX_LISTED]:

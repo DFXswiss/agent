@@ -5,7 +5,7 @@
   which holds it to its bound.
 - The list beside `OLD` retired environments, far more than any hub will see: their rows stay (E-66), so the one
   statement of `GET /v1/platform/ops-sources` sorts all of them for the newest 100. The plans of it and of the expiry,
-  which reads every result, are printed.
+  which reads every result and ends those of the live ones, are printed, and nothing of that expiry stays.
 
 No test here judges a time (ADR-3753)."""
 
@@ -98,10 +98,17 @@ def test_the_list_beside_many_retired_sources(
     assert [source["name"] for source in found["sources"][store.MAX_LIVE :]] == newest
     (route,) = [kept for kept in figures.snapshot().routes if kept.route == PATH]
     print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.1f} ms beside {OLD} retired sources")
+    later = watch.now() + store.STALE_AFTER[store.HUB]
+    left = "SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'"
     with migrated_db.admin() as connection:
-        for name, query, params in (
-            ("list", store.LISTED, (store.MAX_LISTED + 1,)),
-            ("expiry", store.EXPIRE, {"outdated": store.OUTDATED, "now": watch.now()}),
-        ):
-            plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", params).fetchall()
-            print("\n".join([f"{name}:", *(str(row[0]) for row in plan)]))
+        before = connection.execute(left).fetchall()
+        with connection.transaction(force_rollback=True):  # `ANALYZE` carries the expiry out
+            connection.execute("UPDATE hub.ops_report SET stale_at = %s WHERE state <> 'outdated'", (later,))
+            for name, query, params in (
+                ("list", store.LISTED, (store.MAX_LISTED + 1,)),
+                ("expiry", store.EXPIRE, {"outdated": store.OUTDATED, "now": later}),
+            ):
+                plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", params).fetchall()
+                print("\n".join([f"{name}:", *(str(row[0]) for row in plan)]))
+            assert connection.execute(left).fetchall() == [(0,)]
+        assert connection.execute(left).fetchall() == before == [(store.MAX_LIVE * len(kinds),)]

@@ -517,6 +517,44 @@ def test_a_result_that_ended_and_came_back_has_changed(watch: Watch, *, passed: 
     assert items(operator)["host"]["changed_at"] == back["changed_at"]
 
 
+def test_a_result_that_ended_changed_at_its_end_before_and_after_a_late_pass(watch: Watch) -> None:
+    operator = admin(watch)
+    source = add(operator)
+    assert send(watch, source["token"], host(watch)).status_code == 200
+    end = format_time(watch.now() + timedelta(minutes=3))
+    assert items(operator)["host"]["stale_at"] == end != items(operator)["host"]["changed_at"]
+    watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s", watch.now())  # no probe renews its other rows
+    for wait in (3 * 60, 60):  # the moment of the end, then a job that is a minute late
+        watch.hub.clock.advance(wait)
+        assert (items(operator)["host"]["state"], items(operator)["host"]["changed_at"]) == ("outdated", end)
+    assert job(watch) is True
+    assert watch.desk.rows("SELECT state, changed_at = stale_at FROM hub.ops_report WHERE kind = 'host'") == [
+        ("outdated", True)
+    ]
+    watch.hub.clock.advance(60)
+    assert job(watch) is False
+    found = items(operator)["host"]
+    assert (found["state"], found["stale_at"], found["changed_at"]) == ("outdated", end, end)
+    assert items(operator)["hub"]["changed_at"] != end  # a result that never came has no end
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_a_result_that_arrives_after_its_end_changed_at_that_end(watch: Watch, *, passed: bool) -> None:
+    """Also in place of one that had ended, with and without a pass of the job in between."""
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    watch.hub.clock.advance(10 * 60)
+    if passed:
+        assert job(watch) is True
+    end = watch.now() - timedelta(minutes=1)
+    late = host(watch, at=format_time(end - timedelta(minutes=3)))
+    assert send(watch, token, late).json() == {"status": "stored"}
+    found = items(operator)["host"]
+    assert (found["state"], found["changed_at"]) == ("outdated", format_time(end))
+    assert watch.desk.rows("SELECT changed_at FROM hub.ops_report WHERE kind = 'host'") == [(end,)]
+
+
 def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
     watch: Watch,
     network: Network,
