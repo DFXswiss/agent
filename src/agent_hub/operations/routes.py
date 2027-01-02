@@ -136,7 +136,7 @@ def _list(context: HubContext, user: UUID, task: UUID, before: str | None, limit
     # one snapshot for the page and its total
     def work(connection: Any) -> dict[str, Any]:
         _task_wg(connection, user, "SELECT wg_id FROM hub.task WHERE id = %s", task)
-        return read.list_operations(connection, task, before=before, limit=limit)
+        return read.list_operations(connection, task, before=before, limit=limit, now=context.clock())
 
     return snapshot.read(context.pool, work)
 
@@ -153,7 +153,7 @@ async def list_operations(
 def _get(context: HubContext, user: UUID, operation: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         _task_wg(connection, user, "SELECT wg_id FROM hub.operation WHERE id = %s", operation)
-        return read.get_operation(connection, operation)
+        return read.get_operation(connection, operation, now=context.clock())
 
 
 @router.get("/v1/operations/{id}", auth="browser", right="task:read", read_resource="operation")

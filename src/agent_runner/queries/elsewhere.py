@@ -29,7 +29,9 @@ UNREPORTED = (
     " you ask for it again."
 )
 UNREADABLE = ReadRefused(
-    "unavailable", "The operation ended on another device, and its result cannot be read here. Try again later."
+    "unavailable",
+    "The operation ended on another device, and its result cannot be read here: either it has not arrived yet, or it is"
+    " a read older than 14 days, whose result the platform no longer keeps.",
 )
 DUPLICATE = ReadRefused(
     "not_found",

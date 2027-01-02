@@ -1245,7 +1245,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_expiry_cursor": (
             "cursor",
-            "one row, how far the retention of the operations' events looked (storage.expired,"
+            "one row, how far the retention of the events looked (storage.expired,"
             " 20270101210000_event_retention_rules), seeded by its migration and moved by its function; not exported,"
             " so a restored hub looks from the start again",
         ),

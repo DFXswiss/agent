@@ -6,8 +6,8 @@
   (`storage.context_retention objects=… bytes=…`).
 - `storage.context_archive` (every ten minutes): removes the chunks that lie in the archive of removed contexts longer
   than 72 hours (`agent_hub.storage.archive`, ADR-3022).
-- `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` and the contents of ended
-  operations stored more than 14 days ago (`agent_hub.storage.expired`, ADR-3022).
+- `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` and the contents
+  `expired.CONTENTS` names of ended operations, stored more than 14 days ago (`agent_hub.storage.expired`, ADR-3022).
 - `storage.audit_wait_retention` (every minute): removes the waiting read rows that have had their place in the audit
   chain for a day (`agent_hub.storage.auditwait`, ADR-3022). These three work in short transactions, a bounded number
   per pass, and log what they removed.
@@ -58,7 +58,7 @@ def event_retention(context: Any) -> Pruned:
     """One pass of `storage.event_retention` (module docstring)."""
     now = context.clock()
     total = expired.prune(context.pool, now)
-    total += expired.prune_operations(context.pool, now)
+    total += expired.prune_onward(context.pool, now)
     if total.events:
         LOG.info("storage.event_retention events=%d bytes=%d", total.events, total.bytes)
     return total

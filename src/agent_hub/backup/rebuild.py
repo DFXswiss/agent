@@ -168,8 +168,8 @@ Nor are those of the releases `release_total` and their marks `release_total_due
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.
-Nor is the place of the retention of the operations' events `event_expiry_cursor`, which only the owner's function
-`hub.prune_expired_operation_events` moves (the job `storage.event_retention`, migration
+Nor is the place of the retention of the events `event_expiry_cursor`, which only the owner's function
+`hub.prune_events_onward` moves (the job `storage.event_retention`, migration
 `20270101210000_event_retention_rules`): the writer may only read it, so it may not lock it.
 The same holds for the numbers of the operations `operation_count` and `operation_count_delta` (the triggers of
 `hub.operation` and the fold of the job `analysis.operation_counts`, migration

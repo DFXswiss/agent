@@ -16,16 +16,16 @@ waits here; a pass turns `first_wait` into `first_seq` when it appends the repea
 which has the smaller `id`.
 
 `chain` appends waiting rows to the chain under the audit lock, oldest `id` first, at most `BATCH` per pass, and sets
-each row's `chained_seq` once (the hub never deletes a row of the table, E-66). It takes the lock only with
-`pg_try_advisory_xact_lock`, which answers at once: no statement here waits for the lock, there is no timeout and no
-retry loop, and a pass holds the lock for one batch only, so it never holds up a writer of the chain beyond that
-batch. The read log's sweeper runs `chain_all` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass
-after pass while the lock is free; a pass that finds it held ends, and the rows wait, committed, for a later pass of
-any process. While writers keep the lock's queue from ever being empty (PostgreSQL hands a released advisory lock
-straight to a waiting transaction) no pass gets it: the rows then wait here, counted by `status`, until the queue
-empties once - they are never lost, and no request waits for them. Because the rows are read after the lock is held,
-two processes never append the same row. A row stored by a process that stopped is appended by any other or the next
-one.
+each row's `chained_seq` once. A chained row leaves the table once a row read a day later is chained too
+(`agent_hub.storage.auditwait`), a row that waits never. It takes the lock only with `pg_try_advisory_xact_lock`, which
+answers at once: no statement here waits for the lock, there is no timeout and no retry loop, and a pass holds the lock
+for one batch only, so it never holds up a writer of the chain beyond that batch. The read log's sweeper runs
+`chain_all` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass after pass while the lock is free; a
+pass that finds it held ends, and the rows wait, committed, for a later pass of any process. While writers keep the
+lock's queue from ever being empty (PostgreSQL hands a released advisory lock straight to a waiting transaction) no pass
+gets it: the rows then wait here, counted by `status`, until the queue empties once - they are never lost, and no
+request waits for them. Because the rows are read after the lock is held, two processes never append the same row. A row
+stored by a process that stopped is appended by any other or the next one.
 
 A pass reads only the rows whose action this release knows (`_ACTIONS`), and checks each again before it appends it
 (`validate_row`, the check of every append). A row of an action this release does not know - stored by a newer

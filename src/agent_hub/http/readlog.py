@@ -120,8 +120,8 @@ figure")."""
 class Stored:
     """What only one stored first row is (module docstring, "A read whose answer holds no figure"): appended to the
     chain, its `seq` and its `hash`, which names its content and the row before it; waiting for its place, its `id` in
-    `hub.audit_read_wait` with its time and its actor, which rows are never deleted from and which a pass only marks as
-    appended (`agent_hub.audit.readwait`)."""
+    `hub.audit_read_wait` with its time and its actor; a pass marks it as appended (`agent_hub.audit.readwait`), and it
+    leaves the table no earlier than a day after that time (`agent_hub.storage.auditwait`)."""
 
     seq: int | None = None
     hash: str | None = None

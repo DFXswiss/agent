@@ -83,13 +83,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
             " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
             " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
-            " session.hook, platform.read, session.tool and workvm.run: 14 days, the parameters and results of ended"
-            " operations too but for the types hub.operation_event_kept names (storage.event_retention, ADR-3022);"
+            " session.hook, platform.read, session.tool and workvm.run: 14 days, and so the parameters and"
+            " results of ended operations of the types hub.operation_event_deletable names (storage.event_retention,"
+            " ADR-3022);"
             " workvm.state: no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the"
             " task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
-        "event_expiry_cursor": ("latest", "one row: how far the retention of the operations' events looked"),
+        "event_expiry_cursor": ("latest", "one row: how far the retention of the events looked"),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
