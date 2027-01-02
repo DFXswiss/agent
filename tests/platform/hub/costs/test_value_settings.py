@@ -274,7 +274,7 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
         (
             admin,
             ai.org,
-            {"action": "read.org.costs.value.settings", "repeats": 2, "first_seq": logged[0][0], "window_s": 300},
+            {"action": "read.org.costs.value.settings", "repeats": 2, "first_seq": logged[0][0], "window_s": 3600},
         )
     ]
     # the refusals are rows of their own (another result, actor or organization: other keys)

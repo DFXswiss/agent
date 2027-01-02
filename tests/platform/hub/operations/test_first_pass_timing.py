@@ -13,9 +13,10 @@ Every process of the hub runs that job. The test measures one pass alone, and th
   of whose subagents are still the ones from before the release,
 - another writer of the hub that asks for the audit lock again and again.
 
-One pass corrects all it found. It only tries the audit lock, again and again, and leaves the rest to the next pass,
-`jobs.INTERVAL_SECONDS` later, only when the lock stays held for `jobs.RETRY_SECONDS`. The test waits `PAUSE_S` instead
-of that interval, so it prints how many passes a process needed, from which the real duration follows.
+One pass corrects all it found unless its time to try runs out. It only tries the audit lock, again and again, and
+leaves the rest to the next pass, `jobs.INTERVAL_SECONDS` later, when a try finds the lock held and
+`jobs.RETRY_SECONDS` since the search or the last part have run out (`jobs.settle_lagging`). The test waits `PAUSE_S`
+instead of that interval, so it prints how many passes a process needed, from which the real duration follows.
 
 The row `WORK taskstate.first_pass` takes the slowest of the pushes at the hub, of the statements of the pushes and of
 the passes, and of the waits of the pushes and of the other writer for the audit lock. The duration of a
@@ -325,6 +326,9 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
     ((alone, corrected),) = passes(contexts[0])
     assert corrected == FIRST
     print(f"\none pass alone: {alone * 1000:.0f} ms for {corrected} tasks")
+    # its statements count in the figure of the job: a page of its search was recorded before any other pass ran
+    search = timing.shape_of(jobs.ACTIVE_SQL).text
+    assert any((owner, text) == (f"job {JOB}", search) for _seconds, owner, text in statements)
     # the same work again, now of several processes, beside the pushes and another writer
     pushed = _second(ops, migrated_db)
     hub_time = HubTime(hub.app.middleware_stack)
