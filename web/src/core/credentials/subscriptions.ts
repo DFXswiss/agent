@@ -71,7 +71,7 @@
 //   check for humans the admin answers with its own identity like an own one (`login.ts`).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
-import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
+import { newHeader, openCredentialWith, sealCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
@@ -420,9 +420,9 @@ export async function openSubscription(
     (org === undefined
       ? authorKey(context.store, userId, identity, header.author)
       : orgAuthorKey(context.store, org, header.author)) ?? refuse('author_not_writer');
-  const checked = await verifyCredential(record, sigKey);
-  const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
-  const body = parseJson(await openCredential(secret, record, sigKey));
+  const keyOf = ({ epoch }: Fields) => keys.find((item) => item.epoch === epoch)?.key ?? refuse('epoch_stale');
+  const { header: checked, plaintext } = await openCredentialWith(keyOf, record, sigKey);
+  const body = parseJson(plaintext);
   if (!readableBody(kindOfProvider(provider), body)) refuse('params_invalid');
   return { header: checked, provider, primary: found.primary === true, body };
 }
@@ -477,12 +477,10 @@ export async function entryFrom(
   const { use: named } = namedPart(body);
   const use = isUse(named) ? named : { pool: false, orgs: [] };
   // a record that names no address (an earlier setup token) shows the one the hub holds sealed for its owner; without
-  // one there it is in no list (`holdsNone`). The held ones are read for such a record alone: they are those of the
-  // whole list, and reading them for each of its rows grows with the square of its length
+  // one there it is in no list (`holdsNone`)
   const { owner, version } = opened.header as { owner: string; version: number };
-  const email =
-    emailOf(opened.provider, body) ??
-    (await storedAddress(owner, keys, addressEntries(held).get(meta.id), version));
+  const stored = addressEntries(held).get(meta.id);
+  const email = emailOf(opened.provider, body) ?? (await storedAddress(owner, keys, stored, version));
   if (email === null && holdsNone(held, meta.id)) return null;
   // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
   // out: no device then gives it to them, and its use is the one it holds
