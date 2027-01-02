@@ -72,6 +72,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES
+from agent_hub.jobs import wake as wake_job
 from agent_hub.records import lists
 
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
@@ -221,8 +222,9 @@ read or a registration names the head (`ALONE`) the comparison of its reviews wa
 TOLD: LiteralString = _TAKE + f"p.head_sha IS DISTINCT FROM %(seen)s::text AND {_NEWEST} < %(began)s::timestamptz"
 """The head GitHub named at `began`, its own `updated_at` (`TOLD_AT`), for its row (primary key). It writes what `SEEN`
 writes, so the same follows from it: nothing is due for a read because of a verdict, and the hub's next read confirms or
-corrects the head. `GRACE` has no place here: it is for a read, which GitHub may still answer with the head from before a
-push, while this head is the one GitHub had at that time. It is newer than every registration and read the row knows."""
+corrects the head. `GRACE` has no place here: it is for a read, which GitHub may still answer with the head from before
+a push, while this head is the one GitHub had at that time. It is newer than every registration and read the row
+knows."""
 CONFIRM: LiteralString = (
     "UPDATE hub.pull_record_pull p SET head_confirmed_at = GREATEST(p.head_confirmed_at, %(began)s::timestamptz)"
     f" WHERE p.id = %(pull)s AND p.head_sha = %(seen)s::text AND {_NEWEST} < %(began)s::timestamptz"
@@ -324,6 +326,20 @@ SEVERAL_BY_HEAD: LiteralString = (
 )
 """`BY_HEAD` for a device of several organizations, as `SEVERAL_BY_NUMBER` (one range of `pull_record_pull_head` per
 organization)."""
+
+
+READ_JOB = "records.outside_read"
+"""The job that reads the rows on GitHub (`agent_hub.records.outside_reading`)."""
+DUE_SIGNAL = "records.outside_due"
+"""The signal of a transaction that made a row due for that job, which wakes it after the commit (`records.signals`)."""
+
+
+def wake_read() -> None:
+    """Let the job read what is due now (KONZEPT E-105), after the commit of a write that makes a row due
+    (`outside_read.DUE`): a new head, a review record, a Ready or a start of the light checks marked on it, an outcome
+    of the hub's writers or a check GitHub named. A row that is due only later ends the job's wait at that time
+    (`outside_read.NEXT`)."""
+    wake_job(READ_JOB)
 
 
 _BOUND = [False]

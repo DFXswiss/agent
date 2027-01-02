@@ -1027,7 +1027,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - Scope: the rows of `hub.pull_record_pull` of the organization the hub's existing installation belongs to, in a repository that installation reaches as GitHub last reported it (`github_access.Scope.reaches`) and that the organization does not list.
   A repository listed for the overview only keeps its comments and is never read or written here, as above.
   The repositories of the further installations the organization named count as reached as well ([ADR-2842](adr/2842-the-hub-acts-through-further-installations-of-its-app.md)).
-- The read: the job `records.outside_read` reads every 5 s at most five due rows, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
+- The read: the job `records.outside_read` reads at most five due rows a pass, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
+  Whoever makes a row due wakes the job after the commit (`outside.wake_read`), and each pass asks for the next one when the next row falls due (`outside_read.NEXT`).
+  Two passes begin at least a second apart, a skipped pass is looked at again after a second, and the interval of 30 s is only the safety net.
   Until #5878 it was a late step of the pass of the reader `pulls.read`, which a hold of the budget in any earlier step skipped, so a row could stay unread beyond the three minutes Ready asks for.
   A pass that reads nothing although the hub acts logs why: `client`, `hold`, `scope` or `budget`; a reason that lasts is logged once a minute with the number of skipped passes.
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.

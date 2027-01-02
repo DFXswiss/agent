@@ -164,6 +164,7 @@ On 2027-01-01 the hub refused six verdicts of one pull request outside the core 
    It leaves the head when GitHub still names the kept head, and both GitHub's `updated_at` and the move of the row are no earlier than the time the hub accepted that push (`outside._TOLD_LATER`).
    The task, the workgroup and the time of the newest registration move all the same.
    The time such a registration carries is the one its end reached the hub, which does not say when GitHub took the push.
+   What a head kept wrongly this way costs is named under "Limits".
 
 ### A verdict at a head the hub does not keep
 
@@ -208,7 +209,10 @@ What can still be refused, and the step that works:
 - A pull request nobody created, pushed to or rebased through the platform has no row, so it has no record (`not_core`); its review stays a comment.
 - A verdict of a task that is neither the pull request's nor an admin's stores no record (`other_task`); a session of one of the two gives it.
 - A push the hub accepted before the row moved to a head GitHub named, and that GitHub took after that, loses its head while GitHub's word of it has not reached the hub.
-  The next delivery with a verdict at its head, or the hub's next read, corrects it.
+  The hub's read corrects it, but only one that begins at least five minutes after the newest registration (`outside.MOVED`).
+  A verdict at its head corrects it sooner only when GitHub updates the pull request again after that registration, since the delivery of that push itself is dated before it and does not count (`outside.TOLD_AT`).
+- A registration of an older push that arrives after GitHub's time of the newer head and before its verdict makes that verdict wait, since GitHub's time is then older than the newest registration.
+  It errs on the safe side: the wait ends as for every other head the hub has not seen.
 - A device that lies about the head of a read, or about the pull request it read where no tag can be compared, can move the row to a false head, as it can with a registered push.
   The hub's next read corrects it where the hub reads the repository.
 - A verdict that names no read of its own, also every verdict of an older runner, confirms nothing: a proven read from before it can still move the row.

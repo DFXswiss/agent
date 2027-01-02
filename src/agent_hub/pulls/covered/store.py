@@ -322,8 +322,8 @@ MARK_INVALID: LiteralString = (
     " AND p.state = 'open' AND 'invalid' IN (p.review1_result, p.review2_result) ORDER BY p.id FOR NO KEY UPDATE OF p)"
     " UPDATE hub.covered_pull p SET due_at = " + _SOON + " FROM kept WHERE p.id = kept.id"
 )
-"""The open pull requests whose stored review is `invalid` (ranges of `covered_pull_open`), the rows taken in the order of
-their IDs as `refresh` names them."""
+"""The open pull requests whose stored review is `invalid` (ranges of `covered_pull_open`), the rows taken in the order
+of their IDs as `refresh` names them."""
 DUE: LiteralString = (
     "SELECT p.repo_id, p.number FROM hub.covered_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
     " AND p.due_at <= %(now)s AND p.repo_id = ANY(%(repos)s) ORDER BY p.due_at, p.id LIMIT %(limit)s"

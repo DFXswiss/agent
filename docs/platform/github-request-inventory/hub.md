@@ -157,7 +157,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A new start of a check has it read once more.
   `cicontrol.links` takes it from the database and asks for the download link of that commit as well (H-114); no new exit.
   While GitHub names no merge base, the head is asked again after `RETRY_SECONDS` (30 s), as long as a check of it waits.
-- Amended on 2027-01-02: #5878 moves H-97 out of the pass of `pulls.read` into the job `records.outside_read` (every 5 s, `agent_hub.records.outside_reading`), a client of its own under the reader's rate guard; no new exit, and the 360 requests an hour stay.
+- Amended on 2027-01-02: #5878 moves H-97 out of the pass of `pulls.read` into the job `records.outside_read` (at once by an event and when the next row falls due, else every 30 s, `agent_hub.records.outside_reading`), a client of its own under the reader's rate guard; no new exit, and the 360 requests an hour stay.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -481,7 +481,7 @@ Notes:
     Amended on 2026-12-30: #4534 adds the operation `pull.release` of the role `coordinator` (metadata and contents read, pull requests write) with its one caller, the job `cicontrol.releases`; it takes only the two release pairs with their fixed title (`dfx_app.release_pull`).
     Amended on 2026-12-30: ADR-4550 adds the operation `ci.checks` of the role `coordinator` (metadata read, checks write) with its one caller, the job `cicontrol.statuses`; it takes only the names the CI controller reports (`dfx_app.ci_checks`).
     Amended on 2026-12-31: #4680 adds the operation `pull.base` of the role `coordinator` (metadata read; contents, pull requests and workflows write) with its one caller, the job `merging.execute`; it sends only H-128 (`dfx_app.base_take`).
-15. The read budget of H-97 (#2549): the pass takes at most `PER_PASS` 5 rows, every 5 s since #5878 and every 1 s before, so without a further bound it could send 3,600 reads an hour.
+15. The read budget of H-97 (#2549): the pass takes at most `PER_PASS` 5 rows, and two passes begin at least 1 s apart, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
     A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.

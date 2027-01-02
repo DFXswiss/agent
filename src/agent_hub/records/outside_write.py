@@ -293,6 +293,8 @@ def _one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str
     except Exception:  # one Ready's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_write row=%s failed", pending[0])
         outcome = "error"
+    if outcome not in (None, DEFERRED):
+        outside.wake_read()  # the outcome made the row due, and one that is not confirmed waits for that read (E-105)
     return "locked" if outcome is None else outcome
 
 
@@ -352,6 +354,8 @@ def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters
     except Exception:  # one comparison's failure is logged and never stops the others
         LOG.exception("records.outside_write compare row=%s failed", pending[0])
         outcome = "error"
+    if outcome not in (None, DEFERRED):
+        outside.wake_read()
     return "locked" if outcome is None else outcome
 
 
@@ -389,6 +393,8 @@ def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
+    if settled:
+        outside.wake_read()
     waits = (DEFERRED, "locked")
     in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
     in_pages(pool, COMPARED, LIMIT, lambda row: _compare_one(pool, row, now, writer), waits=waits, counted=counted)

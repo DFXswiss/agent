@@ -1172,8 +1172,9 @@ OLDER = "7" * 40
 
 
 def github_names(ops: Ops, head: str, **change: Any) -> datetime:
-    """GitHub names `head` for the open pull request now, as a webhook delivery or the reader of the covered repositories
-    keeps it; `change` are other values of the repository (`repo_state`, `taken`) or the pull request. GitHub's time."""
+    """GitHub names `head` for the open pull request now, as a webhook delivery or the reader of the covered
+    repositories keeps it; `change` are other values of the repository (`repo_state`, `taken`) or the pull request.
+    GitHub's time."""
     now = ops.hub.clock()
     given = {"repo_state": "covered", "taken": None, "number": 544, "state": "open", "at": now} | change
     ops.desk.execute(

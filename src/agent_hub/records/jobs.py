@@ -6,7 +6,8 @@ switch `task_todos` is on; off, it reads and writes nothing.
 
 `records.outside_read` reads the pull requests outside the core repositories on GitHub, whatever holds up the other work
 of the reader (`agent_hub.records.outside_reading`), while the switch `pull_records_outside_hub` acts; off, it reads and
-writes nothing.
+writes nothing. Whoever makes a row due wakes it after the commit, and it waits no longer than until the next row is
+due; its interval is the safety net.
 
 `records.outside_write` marks the pull requests outside the core repositories ready whose Ready check H3e accepted
 (`agent_hub.records.outside_write`, docs/platform/pull-request-records.md, "The hub acts outside the core

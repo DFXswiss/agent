@@ -377,8 +377,8 @@ def test_the_job_counts_the_oldest_requests_and_nothing_while_off(
 
 
 def test_the_job_is_registered() -> None:
-    """Beside the five jobs of the pull requests outside the core list (`outside_read`, `outside_write`, `outside_light`,
-    and `outside_merge` with the one that lets its holds follow their links)."""
+    """Beside the five jobs of the pull requests outside the core list (`outside_read`, `outside_write`,
+    `outside_light`, and `outside_merge` with the one that lets its holds follow their links)."""
     assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
         ("records.contained", contained.PASS_SECONDS, contained.count),
         ("records.outside_read", outside_reading.INTERVAL_SECONDS, outside_reading.run),

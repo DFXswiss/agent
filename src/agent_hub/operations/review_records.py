@@ -1082,8 +1082,8 @@ def record(
             effects.org_frame(kept.org, frames.FRAME, {"org_id": str(kept.org)})
         return
     if decision.moved is not None:
-        # the row takes the head of the session's read, or the one GitHub named, before the record is stored there, so its
-        # counts are the row's
+        # the row takes the head of the session's read, or the one GitHub named, before the record is stored there, so
+        # its counts are the row's
         given, take = decision.record, outside.told if decision.told else outside.seen
         take(connection, given.repo, given.head, began=decision.moved[1])
     elif decision.confirmed is not None:
@@ -1105,7 +1105,8 @@ def record(
         outside_light.mark(connection, found, switches=switches, now=now)
         outside_hold.tell(connection, effects)
         # its task is now one that worked on the pull request, so an `off` of its link may hold it; and it may have
-        # finished a head without any check, whose hold the same job writes (`outside_merge.finished_later`)
+        # finished a head without any check, whose hold the same job writes (`outside_merge.finished_later`); the signal
+        # also wakes the hub's read, for which the record made the row due (`records.signals`)
         effects.signal(outside_hold.FOLLOW_SIGNAL)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with

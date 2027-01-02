@@ -2887,6 +2887,8 @@ def _register(
         switches=switches,
         origin=origin,
     )
+    if readied is not None and readied.reads():
+        outcome.effects.signal(outside.DUE_SIGNAL)  # the hub reads the pull request as soon as it is due (E-105)
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     if child is None:
         # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)

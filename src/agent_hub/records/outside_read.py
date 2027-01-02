@@ -3,9 +3,9 @@ hub acts outside the core repositories"; migration `20261224101011_pull_record_p
 `pull_records_outside_hub`, which acts only while `pull_records` and `pull_records_all_repositories` are on too
 (`acting`).
 
-The job `records.outside_read` (`agent_hub.records.outside_reading`) calls `read_due`, with a client of its own under the
-one rate guard of the reader `pulls.read`; no device and no request reads GitHub for it (KONZEPT E-88, E-93). Until #5878
-it was a late step of the reader's pass, which a hold of the budget in any step before it skipped.
+The job `records.outside_read` (`agent_hub.records.outside_reading`) calls `read_due`, with a client of its own under
+the one rate guard of the reader `pulls.read`; no device and no request reads GitHub for it (KONZEPT E-88, E-93). Until
+#5878 it was a late step of the reader's pass, which a hold of the budget in any step before it skipped.
 A pass reads at most `PER_PASS` due rows of `hub.pull_record_pull` of the organization whose installation the
 hub reads with (`github_access.Scope.org_id`), the oldest read first (`DUE`), and never more than `HOUR_MAX` rows in any
 hour (`Budget`, the bound of H-97 in docs/platform/github-request-inventory/hub.md).
@@ -21,6 +21,9 @@ minute, #2598), or its head, its records or the facts the hub read changed withi
 pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
+
+Whoever writes such a change wakes the job after the commit (`outside.wake_read`), and the job waits no longer than
+until the next row is due (`NEXT`), so no due row waits for a timer (KONZEPT E-105).
 
 A merged row is read again only after a change, or while a live merge request waits for the merge commit no read named
 yet (`facts_of`): every `READ_SECONDS`, for `RECENT_SECONDS` after the row's last change. GitHub may show the merge
@@ -68,10 +71,11 @@ The hub's own read of a head puts the time of the newest registration back into 
 The hub before ADR-4405 writes `facts` and `read_at` alone; both versions' reads that showed a head stand against every
 older read (`outside._OBSERVED`), and one that failed or showed none stands against nothing.
 
-Two statements per row besides `DUE`: `WRITE` (the row by its primary key) and the question whether it changed the hold
-the page shows (`agent_hub.records.outside_hold`, announced after the commit), in a transaction of its own after the
-call, so no call holds a row. After that commit the merge looks whether the read leaves a head that lacks nothing but a
-check (`agent_hub.records.outside_merge.unchecked`, in transactions of its own). A change of `read_at` or `read_due_at`
+Two statements per row besides `DUE` and `NEXT`, each once per pass: `WRITE` (the row by its primary key) and the
+question whether it changed the hold the page shows (`agent_hub.records.outside_hold`, announced after the commit), in a
+transaction of its own after the call, so no call holds a row. After that commit the merge looks whether the
+read leaves a head that lacks nothing but a check (`agent_hub.records.outside_merge.unchecked`, in transactions of its
+own). A change of `read_at` or `read_due_at`
 alone keeps no version of the row (its history trigger).
 """
 
@@ -116,8 +120,8 @@ NEW_SECONDS = 300.0
 PER_PASS = 5
 """The most pull requests outside the core repositories one pass reads (`DUE`)."""
 HOUR_MAX = 360
-"""The most reads of H-97 in any hour of this process (`Budget`), whatever the number of rows and passes; a row that does
-not fit waits for the next hour's room, the oldest read first."""
+"""The most reads of H-97 in any hour of this process (`Budget`), whatever the number of rows and passes; a row that
+does not fit waits for the next hour's room, the oldest read first."""
 EVENTS_MAX = 30
 """The most draft events the read takes; a timeline with more does not read (`facts_unavailable` for Ready)."""
 OUT_OF_SCOPE = "out_of_scope"
@@ -167,6 +171,20 @@ of `pull_record_pull_due` (not merged, its time come, migration `20261224133446_
 `pull_record_pull_changed` (changed since its last read, which is older than `READ_SECONDS`), and the merged ones whose
 merge commit no read named yet while a live merge request waits for it, for `RECENT_SECONDS` after their last change:
 the live requests of the organization by `merge_request_live`, each row by `pull_record_pull_key`."""
+NEXT: LiteralString = (
+    "SELECT LEAST(%(until)s::timestamptz,"
+    " (SELECT COALESCE(read_due_at, %(now)s::timestamptz) FROM hub.pull_record_pull WHERE org_id = %(org)s"
+    " AND state IS DISTINCT FROM 'merged' ORDER BY read_due_at NULLS FIRST, id LIMIT 1),"
+    " (SELECT read_at + %(fast)s::interval FROM hub.pull_record_pull WHERE org_id = %(org)s"
+    " AND (updated_at > read_at OR head_at > read_at) ORDER BY read_at, id LIMIT 1),"
+    " (SELECT p.read_at + %(fast)s::interval FROM hub.merge_request q"
+    " JOIN hub.pull_record_pull p ON p.org_id = q.org_id AND p.repo = q.repo AND p.number = q.number"
+    f" WHERE q.org_id = %(org)s AND q.state IN ('queued', 'running') AND q.origin = '{OUTSIDE}'"
+    " AND p.state = 'merged' AND p.facts ->> 'merge_commit' IS NULL AND p.updated_at > %(recent)s"
+    " ORDER BY p.read_at, p.id LIMIT 1))"
+)
+"""When the next row of the organization is due, at most `until`: the first row of each range of `DUE`, whose conditions
+these are, without the one on the time. `LEAST` passes over a range without a row."""
 _SETTLED: LiteralString = (
     "state IS NOT DISTINCT FROM COALESCE(%(state)s, state) AND facts IS NOT DISTINCT FROM %(facts)s"
     " AND updated_at < %(settled)s AND head_at < %(settled)s"
@@ -424,6 +442,21 @@ def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
     params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "recent": recent, "limit": limit}
     with transaction(context.pool) as connection:
         return list(connection.execute(DUE, params).fetchall())
+
+
+def next_due(context: Any, scope: Any, now: datetime, until: datetime) -> datetime:
+    """When the next row of the installation's organization is due for a read, at most `until` (`NEXT`)."""
+    params = {
+        "org": UUID(str(scope.org_id)),
+        "now": now,
+        "until": until,
+        "fast": timedelta(seconds=READ_SECONDS),
+        "recent": now - timedelta(seconds=RECENT_SECONDS),
+    }
+    with transaction(context.pool) as connection:
+        [(found,)] = connection.execute(NEXT, params).fetchall()
+    due: datetime = found
+    return due
 
 
 def readable(pull: outside.Held, now: datetime) -> bool:

@@ -264,8 +264,8 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
 
 def _told_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
     """The verdict at a head GitHub named to the hub already (`outside.TOLD_AT`, `outside.TOLD`, #5878), and the
-    registration of an older push that arrives after it and leaves the head (`outside.NOTE`), `ROUNDS` times each, beside
-    `PULLS` open covered pull requests of `COVERED` repositories."""
+    registration of an older push that arrives after it and leaves the head (`outside.NOTE`), `ROUNDS` times each,
+    beside `PULLS` open covered pull requests of `COVERED` repositories."""
     now = ops.hub.clock()
     for statement in COVERED_SEED.split(";"):
         owner.execute(statement, {"org": ops.desk.org, "now": now, "repo": REPO, "pulls": PULLS, "covered": COVERED})

@@ -229,6 +229,7 @@ def _one(pool: Any, pending: Any, clock: Callable[[], datetime], writer: Dispatc
             owner = () if row is None else outside_write.owner_of(connection, row[0])
         if outcome not in (None, WAIT):
             outside_hold.wake()
+            outside.wake_read()
         if row is not None:
             outcome = _carried_out(row, writer)
             key, now = (row[0], row[8]), clock()
@@ -236,6 +237,7 @@ def _one(pool: Any, pending: Any, clock: Callable[[], datetime], writer: Dispatc
                 kept = None if outcome == WAIT else outcome
                 outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now=now, owner=owner)
             outside_hold.wake()
+            outside.wake_read()
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"
@@ -250,6 +252,7 @@ def run_pass(pool: Any, clock: Callable[[], datetime], writer: Dispatches) -> di
         unsettled = len(settled.fetchall())
     if unsettled:
         outside_hold.wake()
+        outside.wake_read()
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
     waits = (WAIT, "locked")
     carry = partial(_one, pool, clock=clock, writer=writer)
