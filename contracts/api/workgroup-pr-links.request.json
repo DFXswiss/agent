@@ -15,7 +15,7 @@
       "$ref": "../common.json#/$defs/q_limit_list"
     },
     "state": {
-      "description": "contracts/changes/PULLS-LINK-STATES.md, the stored state: open: only the links whose pull request the hub holds as open; unknown: only the links whose pull request the hub never read or cannot read (both without task the counted link of each pull request only, contracts/changes/PR-LINK-SAME.md); obligation: only the links whose merge left an obligation open (ADR-1153: merged, review or fix pending); absent: every link",
+      "description": "contracts/changes/PULLS-LINK-STATES.md, the stored state: open: only the links whose pull request the hub holds as open; unknown: only the links whose pull request the hub never read or cannot read (both without task the counted link of each pull request only, contracts/changes/PR-LINK-SAME.md, and none of a release pull request, contracts/changes/PULLS-RELEASES-NOT-COUNTED.md); obligation: only the links whose merge left an obligation open (ADR-1153: merged, review or fix pending); absent: every link",
       "type": "string",
       "enum": [
         "open",

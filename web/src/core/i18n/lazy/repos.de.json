@@ -158,7 +158,7 @@
   "open.heading.unnamed": "Offene Pull Requests",
   "open.read-at": "Agent API",
   "open.fallback": "alle {seconds} s",
-  "open.intro": "Jeder Pull Request, den GitHub in den Repositories der Einstellung dieser Organisation, in ihren Kern-Repositories und in jedem weiteren Repository eines GitHub-Inhabers mit aktivem Webhook zum Hub als offen führt: Entwürfe, Release-Pull-Requests, jeder Autor und jede Basis. Ein Strich steht, wo der Hub keine aktuelle Zahl hat.",
+  "open.intro": "Jeder Pull Request, den GitHub in den Repositories der Einstellung dieser Organisation, in ihren Kern-Repositories und in jedem weiteren Repository eines GitHub-Inhabers mit aktivem Webhook zum Hub als offen führt: Entwürfe, jeder Autor und jede Basis. Release-Pull-Requests zählen nicht mit. Ein Strich steht, wo der Hub keine aktuelle Zahl hat.",
   "open.repos": "Repositorys",
   "open.clear": "Zurücksetzen",
   "open.none": "Kein Repository passt.",

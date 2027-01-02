@@ -1200,7 +1200,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
     `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links whose stored state is `open`: the hub holds their pull request as open (**Stored states** below; any other value than the ones named here: `400 request_invalid` at `/state`);
     `state=unknown` lists those the hub knows no state of, and `reason` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`) with it those of one reason;
-    without `task` that list holds only the counted link of each pull request (PR-LINK-SAME below);
+    without `task` that list holds only the counted link of each pull request (PR-LINK-SAME below), and none of a release pull request (contracts/changes/PULLS-RELEASES-NOT-COUNTED.md);
     `state=obligation` (ADR-1153) lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
     `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
@@ -1214,7 +1214,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `stale` says whether the stored state is `open` and an age class is stored, so whether it is open for longer than 24 hours (the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
     the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale,unknown,unknown_reasons,obligation}` of the whole workgroup, not only the page's: stored figures (**Stored states** below), of the open links alone but for the last three;
-    each figure takes only the counted link of a pull request, one per pull request linked under several key epochs (PR-LINK-SAME below);
+    each figure takes only the counted link of a pull request, one per pull request linked under several key epochs (PR-LINK-SAME below), and no figure of open ones a release pull request;
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
     and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, stored with `counts.stale`, so the numbers add up to it and every link has a person;
     a page is read in one snapshot, so its rows, `counts` and `stale_people` are of one pass of the job and always agree; a later page is read at its own, later moment;
@@ -6421,12 +6421,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{repo, open}], total, uncounted, people, figures, counted_at}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds.
+    It counts no release pull request (`develop` into `staging`, `main` or `master`, `staging` into `main` or `master`), and neither does any other count of open ones (ADR-1516 section 18, contracts/changes/PULLS-RELEASES-NOT-COUNTED.md).
   - It is null as well until a pass of the job worked out every open pull request of the repository with a current read, and once the last such pass is more than 10 minutes back (`hub.core_pull_counted`).
     So a repository gets its first count once each of them has a row, and the last facts of one the hub cannot work out again are no part of a count for longer than that.
   - So the first read, also after a read error before any reconciliation of it completed, counts only once every open pull request is written.
   - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
   - `figures` (null exactly while `total` is) is `{all, feature, release}`, each `{open, states, next, no_task}`: the counts per state and per next actor of `open-all`, and those without a responsible task.
     Each is the `total` of `open-all` with the same scope, age and kind and that one filter.
+    `all` and `feature` are equal and split `total`; `release` holds the release pull requests, which are not in `total`.
   - `counted_at` is when the hub last checked the figures against its rows after it worked out every pull request of the organization, null before the first time; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
   - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
     `person` needs `form`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
@@ -6493,7 +6495,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     - Of a pull request of a covered repository (ADR-4518) it is the step `not_core`: the platform shows it and starts nothing on it.
       One the platform created has the step `not_read_yet`, `read_throttled` or `read_failed` instead while its row is not GitHub's present answer (ADR-4675).
       The same job works such a row out when the pull request changed or its answer is older than a minute, at most 500 rows in a pass.
-  - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
+  - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts (`kind` `feature` or `all`) or of the release ones (`kind=release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
   - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
     It is null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, with a `repo` that has no current count, and while no repository of the setting has one.
@@ -6529,6 +6531,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A covered repository (ADR-4518) without a current read at the end of the slot does not make it `partial`: that slot counts the others, and `coverage` says how many.
     Only while no repository at all has a current read is the slot `partial` for it.
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
+    The snapshots from before ADR-1516 section 18 count the release pull requests as well, the later ones do not.
   - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
   - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.
   - Also in the answer since ADR-4518: `coverage`, `[{slot, repos}]`, how many repositories the points count.

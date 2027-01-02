@@ -214,8 +214,9 @@ describe('the list page', () => {
     expect(await screen.findByTestId('pulls.every.row')).toHaveTextContent('Staging to main');
     expect(kinds).toEqual(['release']);
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Release pull requests');
-    // the hub's definition (`RELEASE_HEADS`): the head branch alone
-    expect(explained('pulls.open.info')).toContain('one whose head branch is develop or staging, whatever its base');
+    // the hub's definition (`derive.flow_release`): a flow branch into the next one, and none counts as open
+    expect(explained('pulls.open.info')).toContain('takes develop into staging or main, or staging into main');
+    expect(explained('pulls.open.info')).toContain('None counts as an open pull request.');
     expect(screen.getByTestId('pulls.open.total')).toHaveTextContent(/^1 open$/);
     cleanup();
     some = false;

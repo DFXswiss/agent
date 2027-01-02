@@ -291,7 +291,10 @@ describe('the overview "Pull Requests" (switch on)', () => {
     expect(explained('open-pulls.info')).toContain('Open are the pull requests GitHub lists as open');
     expect(explained('open-pulls.person.info')).toContain('every figure of pull requests');
     expect(explained('open-pulls.person.info')).toContain('The lookup of who worked on a pull request is not filtered');
-    expect(explained('pulls.one.kinds.info')).toContain('one whose head branch is develop or staging');
+    expect(explained('pulls.one.kinds.info')).toContain('takes develop into staging or main, or staging into main');
+    // the hub counts no release pull request as an open one, and the page says so at both places
+    expect(explained('pulls.one.kinds.info')).toContain('It is not in the number of open pull requests above');
+    expect(explained('open-pulls.info')).toContain('Release pull requests are in no count of open ones.');
     // the parts from top to bottom
     const order = [
       'open-pulls.title',

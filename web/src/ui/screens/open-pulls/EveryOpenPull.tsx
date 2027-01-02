@@ -63,7 +63,8 @@ export const EVERY_KEYS = {
   sort: 'osort',
 } as const;
 export const EVERY_FILTER_KEYS = [EVERY_KEYS.repo, EVERY_KEYS.state, EVERY_KEYS.age, EVERY_KEYS.task];
-/** The key of the kind in the address of the list page (`feature`, `release`; absent: every pull request). */
+/** The key of the kind in the address of the list page (`feature`, `release`; absent: every one that is no
+ *  release pull request). */
 export const KIND_KEY = 'kind';
 /** The keys of the filters of the list page. */
 export const OPEN_FILTER_KEYS = [KIND_KEY, EVERY_KEYS.next, ...EVERY_FILTER_KEYS];

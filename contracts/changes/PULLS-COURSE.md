@@ -3,6 +3,7 @@
 The order of 2026-12-31: at every point the line over time counts the same repositories, person, age and kinds as the total of the page "Pull Requests", and it has no step where the hub began to count a repository.
 The decision is recorded in [ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 17.
 It extends [PULLS-PERSON-BARS](PULLS-PERSON-BARS.md); there is no feature switch.
+Since [PULLS-RELEASES-NOT-COUNTED](PULLS-RELEASES-NOT-COUNTED.md) neither the total nor any point of the line counts a release pull request.
 
 ## `GET /v1/orgs/{org}/pulls/open-history` with `form=3`
 
