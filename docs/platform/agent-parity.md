@@ -1969,6 +1969,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/attention/organizations`
+  - Actions: home-overview
 - Route: `GET /v1/me/open-steps`
   - Actions: open-steps
 - Route: `GET /v1/me/release-reviews`
