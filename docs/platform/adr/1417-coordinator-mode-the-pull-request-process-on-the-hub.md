@@ -812,6 +812,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
     Amended on 2026-12-31: where another open task in the mode drives the pull request, that task's workgroup and mode decide (addendum "The way back", "One leader").
     A conflict the coordinator ordered on this very head while the setting was on stays the coordinator's after the setting goes off (`State.conflict_given`, a conflict job with `leads`, `machine.conflict_ordered_led`), so it is never ordered a second time.
     Every new conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led, is auto-fix's, as before.
+    The one exception is a conflict job a session still works on after its task left the mode or was closed (addendum "The way back", "What happens to the jobs").
   - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; auto-fix runs `leading` also while the setting is off, the same one statement, which reads the setting as a column.
   - The second start after a time limit that was planned while the hub led is stale at its claim once the reread pull request is no longer led: the setting went off or the pull request lost its responsible task (`prflow.live._revalidated`).
 - **On and off.**
@@ -835,7 +836,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
 - **The setting goes off.**
   The job `coordinator.withdraw` switches the mode off for every task of the workgroup the hub switched it on for (way `hub`), with the reason `hub_leads_off` and the hub as actor.
   The `PUT` wakes it after its commit, so the request itself never waits for the tasks; the interval of 60 seconds is the safety net.
-  What a timed pass switches off without a signal is logged as a loss of the event path (`coordinator_withdraw_lost`).
+  What a timed pass switches off without a signal of the task's own workgroup is logged as a loss of the event path (`coordinator_withdraw_lost`).
   The first pass after a start of the hub is excepted, and so is a task a signalled pass had to leave.
   Each task has a transaction of its own and is read again under its lock, and one that fails holds up no other.
   The transaction waits at most 80 ms for the audit lock and then only tries the task's row and the mode's row; while another transaction holds one of the three, the task is tried again after 0.2 seconds.
@@ -853,6 +854,8 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   A job no session got is no longer listed.
   A delivery reported afterwards is answered `404`, which the device takes as settled.
   A delivered job runs to the end of its turn, and its result stays on the head; the machine decides nothing more, so neither a second review nor a merge is ordered.
+  While a session may still work on a delivered conflict job, auto-fix orders no second fix of that head (`coordinator.store.still_fixing`); this holds for a closed task as well.
+  It ends with the session, with the end of the job's turn, with a new head, or at the latest with the machine's own bound for such a job.
   The driver state stays on the row (rule [E-66](../KONZEPT.md#e-66)).
 - **The audit tells it for each pull request.**
   When the mode ends, whoever ends it, the hub writes one row `task.mode_driver {mode, step: observe, head, number?}` for each pull request it kept, without a job or a reason (`coordinator.store.end_rows`).

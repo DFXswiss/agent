@@ -8079,17 +8079,19 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Read audit `read.device.core_pull`
 - Endpoint: `GET /v1/device/core-writer/{owner}/{name}?session=<id>&act=<act>` **(HOT-33, addendum of 2026-12-31)**
   - Right: device:wg
-  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed}}` or `{writer:null,reason}`.
+  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed},home}` or `{writer:null,reason,home}`.
     The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `wrote` (the ID of that write's event, a UUIDv7), `missing=1` (the device could not read them), `chosen=1`, `named=1` (the operation itself named the chosen account), `login` (the acting account) and `opened` (the record the task opened the pull request with).
     The company account that writes the repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): the platform's own GitHub App, enabled for the session's workgroup, where its installation reaches the repository as the hub keeps it, or for `change` exactly the App of the workgroup that opened the pull request.
     `installed` is always true, and the device takes no account without it.
-    `reason` `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository, for which no fork is looked for, or a write of one while the hub does not know which App writes), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on as before.
-    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository), `unknown` (nor whether the head of a pull request is in the repository), `history` (only to `missing`, where an account writes the repository) or `session` (another device's or an unknown session): nothing is decided, and the device refuses the operation as `upstream_error`.
+    `home` is where the branch lives, `repository` or `fork`, and null for `change` and where nothing is decided; the device takes the place from it alone and refuses an answer without it (#5535).
+    `reason` `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository, for which no fork is looked for, or a write of one while the hub does not know which App writes), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on, in the place `home` names.
+    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository), `unknown` (nor whether the head of a pull request is in the repository), `history` (to `missing`, but for a write without an account that writes the repository) or `session` (another device's or an unknown session): nothing is decided, and the device refuses the operation as `upstream_error`.
     A branch of a listed core repository is there or gone after its last delivered push or deletion (`hub.core_branch_place`), and unknown after a later push the hub never stored (`hub.gh_delivery_gap`); `here` counts only when `wrote` is not older than the deletion, and always without `wrote`.
-    It is unknown as well while the deliveries do not prove whether a push or a deletion of the same second was later (`present` NULL).
+    It is unknown as well while the deliveries do not prove whether the last push or the last deletion was later (`present` NULL); a write since the latest time of a deletion counts all the same (`deleted_until`).
     A write of a task in the hub's record (`hub.core_head_write`) proves the branch from the time its operation began, while no deletion and no such lost push followed; one the hub heard of only after a deletion leaves the place unknown.
     After `fork=1` with `wrote` a later write of the task in the repository counts.
-    An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`).
+    A later push brings the branch back, not the task's claim to it: a write from before the last deletion or lost push takes no branch out of a fork.
+    An App is named only where GitHub's last answer said that its installation may write contents and pull requests of the repository (`hub.installation_reach.writable`); where it did not say so the reason is `unread`, where it may only read `no_writer`.
     One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
     A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
     Read audit `read.device.core_writer`
@@ -9886,7 +9888,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, no task captured and nothing assigned), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
-    a new task is in the workgroup of the asking task, owned by its owner, without an assignee; a repetition answers what the operation assigned, else the entry's target as it stands, also once the repository is no longer listed; the asking task never waits for it
+    a new task is in the workgroup of the asking task, owned by its owner, without an assignee, and the hub starts its session after the commit; it starts a named task that has none an hour later while the entry is ignored on `develop` ([ADR-5456](../adr/5456-the-hub-starts-the-task-that-repairs-an-ignored-row.md));
+    a repetition answers what the operation assigned, else the entry's target as it stands, also once the repository is no longer listed; the asking task never waits for it
 - Type: `pull.note` ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md))
   - Params: `{repo,number,class,text,head_sha?}`; `class` `merge_blocker`/`task_todo`/`hint`/`measurement`
   - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, text 1–4000 chars, `head_sha` a commit ID; class `ask`, also a subagent; the registration carries `pull_note` `{repo,number,class,head_sha?}` in the clear, never the text;
@@ -10173,6 +10176,7 @@ The result of a push to a fork also names the repository the fork is of (`fork_o
 The fork is the last way (HOT-33, addendum of 2026-12-31): the runner first asks the hub for the company account that writes the repository (`GET /v1/device/core-writer/{owner}/{name}`), these four types act with the one it names, and the branch and the pull request are in the repository (`github.branch_home`).
 An identity chosen explicitly or by a default is not replaced: the operation is `repo_read_only` and names the other one.
 Only a branch the task already has in its fork goes on there, which the hub decides as well.
+A pull request whose head the hub places in the fork is `not_found` when that account has no fork or the fork lacks the branch; it is never opened from the repository in its place.
 A pull request a GitHub App of the workgroup opened is also changed and closed with that App (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
 The results of `github.create_branch` and `github.create_pull_request` with `fork` also carry `fork_notice` (at most 1024 characters): that the hub starts no light checks for the branch, so its heavy runs stay refused and the hub does not merge it, and what helps.
 When no fork can be

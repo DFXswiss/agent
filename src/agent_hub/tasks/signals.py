@@ -9,6 +9,10 @@ looks`) and nobody waits for its hourly look.
   tasks that took part in it (`hub.pr_involvement`);
 - `task.mode` (`task_id`): a working mode of the task changed.
 
+Two more wake the job that starts the tasks which repair an entry of a repository's lists
+(`agent_hub.tasks.repair_starts`, ADR-5456) and read nothing: `task.repair_captured`, such a task was captured, and
+`pulls.lists`, a list of `develop` was stored anew or its repository listed (`agent_hub.pulls.redbranch.told`).
+
 One statement per event kind reads the tasks by an index of the event's own key, on the notification worker
 (`agent_hub.notifications.signals`), so no request waits for it. Only a key that is not pending queues a piece of work,
 so a pull request or a device that changes often costs one read, not one per signal. A change of the mode names its own
@@ -28,7 +32,7 @@ from uuid import UUID
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.notifications import signals as worker
-from agent_hub.tasks import looks
+from agent_hub.tasks import looks, repair_starts, repairs
 from agent_hub.tasks.pending import REST
 
 _RESTING = "t.state = 'idle' AND (t.open_todos > 0 OR t.state_at <= %(rested)s)"
@@ -107,9 +111,15 @@ def on_mode(_name: str, ids: Mapping[str, Any]) -> None:
     looks.TODOS.add([task])
 
 
+def on_repairs(_name: str, _ids: Mapping[str, Any]) -> None:
+    repair_starts.look()
+
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "device.presence": [on_presence],
     "pulls.changed": [on_pull],
     "pr_link.ended": [on_link],
     "task.mode": [on_mode],
+    repairs.CAPTURED_SIGNAL: [on_repairs],
+    "pulls.lists": [on_repairs],
 }

@@ -674,6 +674,32 @@ def test_a_wait_for_a_turn_whose_end_cannot_be_measured_is_dropped(
     assert (figures.failures, clock.owner.turn_wait_seconds) == (1, 0.25)
 
 
+def test_a_failing_end_and_a_failing_cleanup_of_a_wait_for_a_turn_stay_inside(
+    figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock fails at the end of the wait and dropping the wait fails too: neither reaches the work that ended the
+    wait, and each is counted as a failure of the measurement."""
+    owner = timing.Owner("POST", "/v1/test/timing/{item}")
+    turn = timing.TurnWait(owner, 0.0)
+    owner.turn_wait_begun(turn)
+    asked: list[str] = []
+
+    def broken_clock() -> float:
+        asked.append("clock")
+        raise RuntimeError("measurement bug")
+
+    def broken_drop(wait: timing.TurnWait) -> None:
+        asked.append("drop")
+        raise RuntimeError("cleanup bug")
+
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=broken_clock))
+    monkeypatch.setattr(owner, "turn_wait_dropped", broken_drop)
+    turn.ended()  # raises nothing
+    assert asked == ["clock", "drop"]
+    assert figures.failures == 2
+    assert owner.turn_wait_seconds == 0.0  # nothing was counted by a clock that failed
+
+
 def test_an_owner_keeps_no_list_of_waits_until_it_waits_for_a_turn(figures: timing.Timings) -> None:
     """Nearly no owner waits for a turn: the list is made with the first wait, and every reader does without it."""
     owner = timing.Owner("POST", "/v1/test/timing/{item}")

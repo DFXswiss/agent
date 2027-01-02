@@ -1264,12 +1264,19 @@ def test_a_refused_row_is_told_beyond_the_limit(ops: Ops) -> None:
 
 
 def _left_by_the_hub(
-    ops: Ops, scene: Scene, at: datetime, *, task: str | None = None, state: str = "off", others: bool = False
+    ops: Ops,
+    scene: Scene,
+    at: datetime,
+    repo: str = REPO,
+    *,
+    task: str | None = None,
+    state: str = "off",
+    others: bool = False,
 ) -> None:
     """The mode `coordinator` of the task (or of another one, `task`) went to `state` at `at`, after the hub had driven
-    the pull request for it, as its newest one or among its `others`."""
+    the pull request of `repo` for it, as its newest one or among its `others`."""
     writer = ops.scene.writer.id
-    driven = {"repo": REPO, "number": NUMBER}
+    driven = {"repo": repo, "number": NUMBER}
     ops.desk.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by, reason,"
         " driver_state) VALUES (%s, 'coordinator', 1, %s, %s, 'web', %s, %s, %s, %s)",
@@ -1279,7 +1286,7 @@ def _left_by_the_hub(
         at,
         writer,
         "person" if state == "off" else None,
-        json.dumps({coordinator.OTHERS: {coordinator.key_of(REPO, NUMBER): driven}} if others else driven),
+        json.dumps({coordinator.OTHERS: {coordinator.key_of(repo, NUMBER): driven}} if others else driven),
     )
 
 
