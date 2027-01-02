@@ -716,7 +716,8 @@ class Browser {
     if (held.length >= 4) this.learn(held);
     // a field of one line drops breaks, and one for an address the spaces around it: the value is whole without them
     if (held === value.replace(/[\r\n]+/g, '') || held === value.trim()) return;
-    if (held.length < 4 || (held.length < value.length && value.includes(held))) {
+    // fewer characters than the value has: a part of it, however the page writes it
+    if (held.length < 4 || held.length < value.length) {
       await field.fill('', { timeout: ACTION_MS });
       throw new Error(SHORTER);
     }

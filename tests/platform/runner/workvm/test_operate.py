@@ -723,11 +723,22 @@ def test_a_message_is_bounded_on_both_ends() -> None:
     asyncio.run(main())
 
 
-def test_the_browser_stays_open_while_the_files_of_a_step_arrive(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_browser_stays_open_until_the_files_of_a_step_came_and_it_ran(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     passes: list[list[str]] = []
+    run = requests.perform
 
     async def body(vms: WorkVms) -> tuple[Flow, Any]:
         browsers = make(vms)
+
+        async def late(*args: Any) -> dict[str, Any]:
+            """The idle pass comes after the last byte and before the step renews the idle time."""
+            if args[3].tool == UPLOAD["tool"]:
+                passes.append(await browsers.idle_pass())
+            return await run(*args)
+
+        monkeypatch.setattr(requests, "perform", late)
 
         async def talk(tool: Tool) -> Any:
             await tool.ask("open", {"idle_seconds": 60})
@@ -748,5 +759,5 @@ def test_the_browser_stays_open_while_the_files_of_a_step_arrive(world: World, m
 
     _flow, found = world.run(body)
     assert found["result"]["ok"] is True
-    assert passes[0] == []
-    assert len(passes[1]) == 1
+    assert passes[:2] == [[], []]
+    assert [len(ended) for ended in passes[2:]] == [1]

@@ -3,21 +3,32 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.http.context import HubContext
 from agent_hub.sessions import controls
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import service
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
 Json = dict[str, Any]
+WAITING = (
+    "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND NOT granted"
+    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+)
+"""A backend of this database that waits for an advisory lock of the class."""
 
 
 def test_close_stops_every_live_session(desk: Desk, published: MemoryPublisher) -> None:
@@ -83,6 +94,65 @@ def test_close_rights(desk: Desk) -> None:
     assert response.status_code == 400
 
 
+def without_prompt(desk: Desk) -> str:
+    """A task with a session and no prompt, as `browser open` makes one."""
+    task = new_id()
+    meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    created = desk.scene.writer.browser.post("/v1/tasks", json=body)
+    assert created.status_code == 200, created.text
+    return task
+
+
+@pytest.mark.parametrize("first", ["prompt", "close"])
+def test_a_prompt_and_an_unprompted_close_at_once_follow_one_another(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """ADR-5285: the one that has the task's prompt lock ends before the other one decides. A prompt that comes first
+    keeps the task open; one that comes second reopens it."""
+    task, writer = without_prompt(desk), desk.scene.writer
+    event = desk.prompt_event(writer, task)
+    context: HubContext = desk.hub.app.state.hub
+    answers: dict[str, Any] = {}
+
+    def send(name: str) -> None:
+        user, number = UUID(writer.id), UUID(task)
+        try:
+            if name == "prompt":
+                service.add_prompt(context, user, number, event)
+            else:
+                service.close(context, user, number, unprompted=True)
+            answers[name] = "done"
+        except HubError as refused:
+            answers[name] = (refused.detail or {}).get("reason")
+        except BaseException as error:  # shown by the assertion below
+            answers[name] = error
+
+    second = threading.Thread(target=send, args=("close" if first == "prompt" else "prompt",), daemon=True)
+    step = "_prompt_time" if first == "prompt" else "_own_unprompted"
+    held = getattr(service, step)
+
+    def holding(*args: Any) -> Any:
+        """The first one has the lock; it goes on once the second one waits for it."""
+        found = held(*args)
+        monkeypatch.setattr(service, step, held)
+        second.start()
+        deadline = time.monotonic() + 60
+        with psycopg.connect(**{**desk.hub.pool.kwargs, "autocommit": True}) as watcher:
+            while watcher.execute(WAITING, (service.PROMPT_LOCK,)).fetchone() is None:
+                assert time.monotonic() < deadline, "the second one waits for no lock"
+                time.sleep(0.02)
+        return found
+
+    monkeypatch.setattr(service, step, holding)
+    send(first)
+    second.join(60)
+    assert not second.is_alive()
+    assert answers == {"prompt": "done", "close": "started" if first == "prompt" else "done"}
+    assert desk.task(task)["state"] != "closed"
+    assert len(audit_rows(desk, "task.close")) == (0 if first == "prompt" else 1)
+
+
 def test_an_unprompted_task_is_closed_for_its_owner_alone(desk: Desk) -> None:
     """ADR-5285: `browser close` ends the sandbox its owner opened, and no task that got work."""
     close = {"unprompted": True}
@@ -90,11 +160,7 @@ def test_an_unprompted_task_is_closed_for_its_owner_alone(desk: Desk) -> None:
     answer = desk.scene.writer.browser.post(f"/v1/tasks/{prompted}/close", json=close)
     assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "started"}})
     assert (desk.task(prompted)["state"] != "closed", desk.session(session)["state"] != "stopping") == (True, True)
-    empty = new_id()
-    meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=empty, scope_id=desk.wg, wg=desk.wg)
-    body = {"task_id": empty, "wg_id": desk.wg, "events": [meta], "start": True}
-    created = desk.scene.writer.browser.post("/v1/tasks", json=body)
-    assert created.status_code == 200, created.text
+    empty = without_prompt(desk)
     other = desk.scene.admin.browser.post(f"/v1/tasks/{empty}/close", json=close)
     assert (other.status_code, other.json()) == (409, {"error": "conflict", "detail": {"reason": "owner"}})
     assert desk.scene.reader.browser.post(f"/v1/tasks/{empty}/close", json=close).status_code == 403

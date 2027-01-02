@@ -234,13 +234,13 @@ async def _step(flow: Flow, browsers: Browsers, session: LocalSession, channel: 
         return False
     async with bulkio.scratch_dir(browsers.workvms.deps.scratch, session.task_id) as scratch:
         exchange = Exchange(Path(scratch))
-        with browsers.receiving(session.id):  # the browser stays open while its files arrive
+        with browsers.receiving(session.id):  # the browser stays open until the step itself renewed its idle time
             exchange.sent = await _take_files(channel, step, exchange.scratch, idle)
-        current = await session_of(flow.context, session.id, flow.user)
-        if current is None:
-            await channel.send(_refusal("not_found", ENDED))
-            return False
-        answer = await perform(flow.context, browsers, current, step, exchange)
+            current = await session_of(flow.context, session.id, flow.user)
+            if current is None:
+                await channel.send(_refusal("not_found", ENDED))
+                return False
+            answer = await perform(flow.context, browsers, current, step, exchange)
         file = answer["result"].get("file") if answer["ok"] else None
         if exchange.brought is None or file is None:
             await channel.send(answer)

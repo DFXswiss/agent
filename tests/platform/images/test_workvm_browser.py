@@ -130,7 +130,8 @@ for (const name of Object.keys(shows)) {
 <label>Short<input id="short" maxlength="8"></label>
 <label>Code<input id="code"></label>
 <div id="edit" contenteditable="true" aria-label="Edit"></div>
-<button id="cut">cut</button><button id="turn">turn</button><button id="plain">plain</button>
+<button id="cut">cut</button><button id="squeeze">squeeze</button>
+<button id="turn">turn</button><button id="plain">plain</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
 <script>
@@ -138,6 +139,9 @@ const said = document.getElementById('said'), code = document.getElementById('co
 const edit = document.getElementById('edit');
 document.getElementById('cut').onclick = () => {
   for (const type of ['input', 'change']) code.addEventListener(type, () => { code.value = code.value.slice(0, 5); });
+};
+document.getElementById('squeeze').onclick = () => {
+  code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
 };
 document.getElementById('turn').onclick = () => {
   code.value = [...code.value].reverse().join('');
@@ -685,7 +689,7 @@ def test_a_covered_field_stands_as_a_mask_whatever_the_page_makes_of_it(fresh: H
         assert len(re.findall(r'- textbox "[^"]*" \[ref=e[0-9]+\] value="\u2022{4}"', told["snapshot"])) == 2
 
 
-@pytest.mark.parametrize(("target", "before"), [("#short", None), ("#code", "#cut")])
+@pytest.mark.parametrize(("target", "before"), [("#short", None), ("#code", "#cut"), ("#code", "#squeeze")])
 def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
     fresh: Helper, site: str, target: str, before: str | None
 ) -> None:
@@ -695,7 +699,7 @@ def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
     typed = fresh.call("browser_type", target=target, secret=sealed(fresh, site, "Canary-Value-42"))
     assert typed["ok"] is False
     assert "takes fewer characters" in typed["error"]
-    assert "Canar" not in json.dumps(typed)
+    assert not [part for part in ("Canar", "ranaC") if part in json.dumps(typed)]
     assert 'value="' not in typed["snapshot"]
 
 

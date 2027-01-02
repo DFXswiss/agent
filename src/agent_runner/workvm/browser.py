@@ -245,7 +245,7 @@ class Browsers:
     persons: dict[str, int] = field(default_factory=dict)
     """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
     arriving: Counter[str] = field(default_factory=Counter)
-    """Per session the steps of a person's tool whose files arrive now (`receiving`)."""
+    """Per session the steps of a person's tool that arrive or run now (`receiving`)."""
 
     @property
     def db(self) -> Any:
@@ -293,8 +293,8 @@ class Browsers:
 
     @contextlib.contextmanager
     def receiving(self, session_id: str) -> Iterator[None]:
-        """The files of a step arrive for the session's browser, which the idle pass leaves open meanwhile; the step
-        itself starts the idle time again."""
+        """A step of a person's tool arrives with its files and runs; the idle pass leaves the session's browser open
+        meanwhile, and the step itself starts the idle time again."""
         self.arriving[session_id] += 1
         try:
             yield

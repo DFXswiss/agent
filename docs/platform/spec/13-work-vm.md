@@ -2284,14 +2284,14 @@ search is not switched on: open a search page with url, like a person."
 - `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
   The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field); the record's text is `"••••"`.
   The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
-  A field that takes only a part of the value is emptied and the action fails.
+  A field that holds fewer characters than the value, other than without its line breaks or the spaces around it, is emptied and the action fails.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
   A helper that starts again in the same VM after a vault value was typed begins with an empty profile.
 - The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
   Nothing of them reaches the session's workspace.
   A download is `file` in the VM and on the command lines; its own name is only in the answer.
-  The idle time does not end the browser while the files of a step arrive.
+  The idle time does not end the browser while the files of a step arrive, nor before the step that follows them has run.
 - An action without an open browser is `not_found`; it opens none.
 - The conversation ends `closed` (the tool left), `idle` (120 s without a step or a byte of its files), `timeout`, `unpaired`, `broken` or `unreachable`.
   Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
