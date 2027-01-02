@@ -559,7 +559,7 @@ safe.
 ## Rejected alternatives
 
 - **Deleting the rows.**
-  Forbidden (E-66).
+  An operator retires the device and orders no deletion of its data, so deleting the rows would be a deletion of the software's own accord (E-66).
 - **A new state `retired`.**
   It would need a change in every reader that today requires `active` or excludes
   `removed` (more than thirty queries) and in the state contract, for the same meaning.

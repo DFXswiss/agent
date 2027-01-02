@@ -308,6 +308,8 @@ def _judged(context: Any, found: Sequence[_Found], now: datetime) -> list[Key]:
             LOG.exception("openpulls.step judging repo=%s number=%d failed", *each.key)
         else:
             orgs |= {decision.tell for decision in changed if decision.tell is not None}
+            for decision in changed:
+                decide.stored(decision, context.clock)  # the job does not know when this view reaches its age
     if orgs:
         frames.send(orgs)  # the job `evaluation.decide` finds no change any more, so the pages are told here
     return held

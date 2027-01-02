@@ -23,6 +23,8 @@ duration per statement there. So a statement queued in a pipeline counts its sen
 psycopg queues there counts as part of the wait that sends it, and every wait of the connection while a pipeline is
 on, outside a statement of a `TimedCursor`, counts under the fixed shape `PIPELINE_WAIT` - over the budget and with
 its line like any statement. `executemany` is one statement also where psycopg runs it in a pipeline of its own.
+The statements of a pipeline go out one after the other without asking the system in between, so a pipeline gives up
+the interpreter for its results only (`TimedConnection._sending`).
 
 Each statement adds to the figures of its shape and its owner (`CURRENT`): the request whose clock runs in the
 context, named `(open)` or `(late)` once its line is written, or the work named where it leaves the context
@@ -70,11 +72,12 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import psycopg
 from psycopg import Transaction, pq, sql
 from psycopg.abc import Params, PQGen
+from psycopg.waiting import Ready, Wait
 from starlette.types import Scope
 
 from agent_hub.audit.chain import detached
@@ -1132,9 +1135,24 @@ class TimedConnection(psycopg.Connection[Any]):
     def wait[RV](self, gen: PQGen[RV], *args: Any, **kwargs: Any) -> RV:
         """psycopg's own wait inside a statement or a timed wait, or while no pipeline is on; else `_timed_wait`. Every
         wait of a pipeline for the server passes here: its sync, the fetch of its results and its exit."""
+        sending = self._sending(gen)
         if self.inside_statement or not self.pipeline_on():
-            return super().wait(gen, *args, **kwargs)
-        return self._timed_wait(gen, *args, **kwargs)
+            return super().wait(sending, *args, **kwargs)
+        return self._timed_wait(sending, *args, **kwargs)
+
+    def _sending[RV](self, gen: PQGen[RV]) -> PQGen[RV]:
+        """`gen`, without asking the system whether the connection takes more while it does. psycopg asks twice for
+        every statement of a pipeline, and each time the thread gives up the interpreter and has to get it back from
+        the other threads of the process - outside a pipeline once per statement -, so a pipeline cost more the busier
+        the process was (ADR-1191, V1). Only when the connection takes no more is the system asked, for both
+        directions: the results the server sent so far are then read."""
+        try:
+            asked = next(gen)
+            while True:
+                free = asked == Wait.RW and self.pgconn.flush() == 0
+                asked = gen.send(Ready.W if free else (yield asked))
+        except StopIteration as end:
+            return cast(RV, end.value)
 
     def pipeline_on(self) -> bool:
         """Whether the connection is in pipeline mode (`pgconn.pipeline_status`, psycopg's public field: on or

@@ -437,6 +437,12 @@ def gone(order: str) -> str:
     return f"({order}.kind = 'notice' AND {order}.retired_at IS NOT NULL AND {order}.delivered_at IS NULL)"
 
 
+def ordered_session(order: str) -> str:
+    """The SQL of the session the order `order` (an alias of `hub.core_pull_order`) was made for, also once the guard
+    retired it (`store`, "Retired")."""
+    return f"coalesce({order}.session_id, {order}.retired_session)"
+
+
 _GIVEN = (
     f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s),"
     f" count(*) FILTER (WHERE {_WOKE}), (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
@@ -493,7 +499,7 @@ def silent(task: str, session: str, *, present: bool = True) -> str:
         f" AND up.number = u.number AND up.state = 'open' WHERE u.task_id = {task} AND u.kind = 'unheard'"
         f" AND u.session_id = {session}{head}"
         " AND (SELECT h.delivered_at IS NULL FROM hub.core_pull_order h WHERE h.repo_id = u.repo_id"
-        f" AND h.number = u.number{same} AND h.session_id = u.session_id"
+        f" AND h.number = u.number{same} AND {ordered_session('h')} = u.session_id"
         " AND h.kind IN ('notice', 'start') ORDER BY h.ordered_at DESC, h.id DESC LIMIT 1)"
         " AND NOT COALESCE((SELECT w.received_at FROM hub.session_transition w WHERE w.session_id = u.session_id"
         " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) > u.silent_since, false)"
@@ -504,7 +510,7 @@ def silent(task: str, session: str, *, present: bool = True) -> str:
 _SILENT = "SELECT " + silent("%(task)s", "%(session)s", present=False)
 _TAKEN = "FROM hub.core_pull_order {o} WHERE {o}.repo_id = %(repo)s AND {o}.number = %(number)s"
 _UNTAKEN = (
-    f"SELECT min(o.ordered_at) {_TAKEN.format(o='o')} AND o.session_id = %(session)s"
+    f"SELECT min(o.ordered_at) {_TAKEN.format(o='o')} AND {ordered_session('o')} = %(session)s"
     " AND o.kind IN ('notice', 'start') AND o.delivered_at IS NULL"
     f" AND (o.retired_at IS NULL OR o.retired_at >= o.ordered_at + interval '{int(GUARD_AFTER.total_seconds())} s')"
     " AND o.ordered_at > coalesce("

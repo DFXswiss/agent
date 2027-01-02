@@ -166,6 +166,21 @@ def test_canonical_sorts_and_compacts() -> None:
     assert encoding.canonical(-(2**53 - 1)) == b"-9007199254740991"
 
 
+def test_canonical_takes_every_printable_character_and_a_subclass() -> None:
+    printable = "".join(map(chr, range(0x20, 0x7F)))
+    assert json.loads(encoding.canonical([printable])) == [printable]
+    for code in [*range(0x20), *range(0x7F, 0x300)]:
+        with refused("non_ascii"):
+            encoding.canonical({"a": chr(code)})
+
+    class Text(str):
+        """Judged by the two checks behind the one pass, with the same answer."""
+
+    assert encoding.canonical([Text("a")]) == b'["a"]'
+    with refused("non_ascii"):
+        encoding.canonical(Text("é"))
+
+
 @pytest.mark.parametrize(
     "value",
     [{"a": "é"}, {"é": 1}, ["\x00"], "\x7f", {"a": {"b": ["\t"]}}, {"a": 1.5, "b": "é"}, [{"x": 2**60}, ("é",)]],
