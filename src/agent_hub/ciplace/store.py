@@ -36,7 +36,7 @@ sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "
 VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
 defect 1). The caller's own device is one candidate like every other: no device is preferred. On a device whose room the
 hub keeps for the guaranteed share of the measuring runs (`agent_hub.measuring.share`) the check also has to leave that
-memory free, until `share.WAITED` after its request; `room`, which knows no request, always asks for it.
+room free, until `share.WAITED` after its request; `room`, which knows no request, always asks for it.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
