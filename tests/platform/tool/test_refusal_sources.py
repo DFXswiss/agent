@@ -84,7 +84,6 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         "taskimport.Retrying.call": (1, "sent again after the wait the hub asked for, and raised when that is used up"),
         "telegramlogin.main": (1, "a program of its own: it prints the failure and ends with 1"),
         "vault.reseal_personal": (1, "raised once every other item was tried"),
-        "wgsettings._put_constraints": (1, "sent again after a wait with the same body; the last attempt is raised"),
         "window._create": (1, "the answer was lost: the task is looked up, and sent again or `settled`"),
         "windowfiles.Filter.feed": (1, "the text of a paste passes on unchanged; no effect at the hub"),
     },
