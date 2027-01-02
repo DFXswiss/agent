@@ -65,9 +65,7 @@ class CertifiedSession:
     sign_count: int
 
 
-def build_statement(
-    *, origin: str, session_public_key: bytes, hub_value: bytes, expires: int
-) -> bytes:
+def build_statement(*, origin: str, session_public_key: bytes, hub_value: bytes, expires: int) -> bytes:
     """The five lines of section 6.2, joined by `\\n`, without a trailing line feed.
 
     Raises `ValueError` for a session public key that is no valid P-256 point or a hub value that
@@ -130,6 +128,7 @@ def verify_certificate(
     relying_party: RelyingParty,
     now: int,
     max_lifetime: int,
+    gesture: bool = True,
 ) -> CertifiedSession:
     """Section 6.4: the steps V1 to V11 in this order; raises the `error` of the first that fails.
 
@@ -138,7 +137,9 @@ def verify_certificate(
     `signature_invalid`. `now` is the verifier's clock in whole seconds; `max_lifetime`
     is `SESSION_KEY_MAX_SECONDS` on the hub and the configured lifetime on a device. The expected
     challenge is SHA-256 over the statement bytes, computed here. The credential id is part of the
-    certificate but no step reads it: the caller found the public key by it.
+    certificate but no step reads it: the caller found the public key by it. Without `gesture` the
+    flags UP and UV are not asked for (`webauthn.check_sign_in_authenticator_data`): only the hub does
+    so, for the credential of an agent itself (ADR-5003).
     """
     statement = parse_statement(certificate.statement, relying_party.origin)
     check_client_data(
@@ -147,7 +148,7 @@ def verify_certificate(
         challenge=statement_challenge(certificate.statement),
         origin=relying_party.origin,
     )
-    head = check_sign_in_authenticator_data(certificate.authenticator_data, relying_party.rp_id)
+    head = check_sign_in_authenticator_data(certificate.authenticator_data, relying_party.rp_id, gesture=gesture)
     if not verify_passkey_signature(
         passkey_public_key,
         certificate.signature,

@@ -342,11 +342,13 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
             raise HubError("ceremony_invalid")
         if len(_approval_ids(connection, user_id)) >= PER_USER:
             raise HubError("quota_exceeded")
-        # a credential ID that is a sign-in passkey is never also an approval passkey (locked against a parallel
-        # sign-in registration of the same ID, agent_hub.auth.register._insert_passkey)
+        # a credential ID that is a sign-in passkey or an agent's own is never also an approval passkey (locked against
+        # a parallel sign-in registration of the same ID, agent_hub.auth.register._insert_passkey)
         lock_credential_id(connection, registration.credential_id)
         sign_in = connection.execute(
-            "SELECT 1 FROM hub.passkey WHERE credential_id = %s", (registration.credential_id,)
+            "SELECT 1 FROM hub.passkey WHERE credential_id = %(id)s"
+            " UNION ALL SELECT 1 FROM hub.agent_passkey WHERE credential_id = %(id)s LIMIT 1",
+            {"id": registration.credential_id},
         ).fetchone()
         values = (registration.credential_id, user_id, registration.public_key, registration.sign_count, now)
         stored = connection.execute(

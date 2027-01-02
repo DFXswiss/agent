@@ -68,14 +68,12 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("pair",): "pairs an agent: the session's agent is paired by the guest, never by its model",
     ("register",): "registers an account or agent: the session's agent never replaces itself",
     ("recover",): "recovers an account on another computer: the account's security stays with the person",
-    # the passkey and the account's security. Removing a passkey, confirming or revoking an agent, rotating the
-    # credential key and the person's approvals (vault confirm, decide, send and vm, mailbox write) are no entry since
-    # ADR-1750 gap G1: their hub route decides them for every agent of the user alike - with the person's single-use
-    # confirmation of the request while the switch `step_confirmation` is on, else as before (the hub refuses an
-    # agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
-    ("passkey", "add"): "adds a passkey: a WebAuthn ceremony of the person's authenticator",
-    ("recovery", "new"): "makes a new recovery code and shows it on this terminal: the person would never see it, and "
-    "a new code each run cannot be bound to the person's confirmation of one request",
+    # the passkey and the account's security. Removing a passkey, revoking an agent, rotating the credential key and the
+    # approvals of held messages, mails and sessions (vault confirm, decide, send and vm, mailbox write) are no entry:
+    # the hosted orchestrator takes them like the user's agent on a computer, and the hub refuses them to an agent that
+    # acts as a session (ADR-5003, `agent_hub.agents.scope.FULL_ACCESS_STEPS`). Nor are an agent's own passkey
+    # (`passkey add-own`) and its own recovery code (`recovery new`, `agent_platform.standby`), which need no browser.
+    ("passkey", "add"): "opens the settings page in the browser of this computer: `passkey add-own` adds your own here",
     # Merges (ADR-1660) are no entry since ADR-1750 (gap of the merge controls): the hub decides every merge write by
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an agent acting as a session is refused there
@@ -121,9 +119,8 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),
     ("subscriptions", "mailbox"): ("--from-kas",),
-    # `org catch-up --trust`, the person's confirmation of an organization (ADR-082 section 9.1), is no entry since
-    # ADR-1750 gap G1: the hub decides its `trust` entry for every agent of the user alike
-    # (`agent_hub.orgs.routes.post_log`)
+    # `org catch-up --trust`, the confirmation of an organization by name (ADR-082 section 9.1), is no entry: the hub
+    # takes its `trust` entry of every agent with full access alike (ADR-5003, `agent_hub.orgs.routes.person_steps`)
 }
 """Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs
@@ -280,18 +277,10 @@ def not_in_session_next() -> str:
         f"{', '.join(f'`{option}`' for option in (*STAGED_INPUTS, *STAGED_OUTPUTS))} instead: its `files` (name to "
         "base64) for an option that reads one, and the result's `outputs` for an option that writes one, each option "
         "written in full after the command and naming only the file's name; `--config` stays refused. "
-        + SELF_REVOCATION
-        + " "
         + ORG_KAS_IN_SESSION
     )
 
 
-SELF_REVOCATION = (
-    "`agents revoke --all` and the revocation of this agent itself run in a session only while the hub decides them "
-    "by your user's step confirmation (switch `step_confirmation`, an account with a passkey, ADR-1750 gap G1); "
-    "otherwise your user revokes the agent in the web (Settings, agents) (`agent_platform.revoke`)."
-)
-"""The refusal of `agent_platform.revoke` in a session, named in the `next` of `not_in_session`."""
 ORG_KAS_IN_SESSION = (
     "`credentials set-kas` stores your user's own KAS login in a session only while the hub's organization KAS login "
     "is off (switch `org_kas` or `org_subscriptions` off); the organization's KAS login stays with the person, so with "

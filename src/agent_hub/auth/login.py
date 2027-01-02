@@ -12,6 +12,12 @@ own clock plus 43080 s; the 120 s between 43080 s and the 12 h bound absorb a br
 The answer carries the identity bundle of the credential's slot when one was uploaded and `prf_expected` (the
 passkey delivered PRF before, so a missing PRF output now means an exported passkey or a non-PRF manager). Every
 refusal after the body was accepted is audited as `auth.refused`, a success as `auth.login`.
+
+`staged_ct` is the bundle an agent staged for that slot, which the browser opens, compares and writes itself
+(`agent_hub.me.bundle_stage`, ADR-5003).
+
+A credential that is no passkey of a person may be the one of an active agent (`agent_hub.agents.passkeys`, ADR-5003):
+it signs in that agent, without an identity bundle.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from agent_core.passkey.encoding import SESSION_KEY_ISSUE_SECONDS, SESSION_KEY_M
 from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import check_counter
 from agent_core.signing import b64url_encode
+from agent_hub.agents import passkeys
 from agent_hub.agents.store import check_open
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import (
@@ -44,6 +51,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.me import bundle_stage
 
 
 class SessionCertificate(Strict):
@@ -128,7 +136,7 @@ def _finish(context: HubContext, body: LoginFinish, ceremony: Ceremony, now: dat
             (certificate.credential_id,),
         ).fetchone()
         if passkey is None:
-            raise HubError("credential_invalid")
+            return passkeys.sign_in(connection, context, certificate, ceremony, now)
         user_id, public_key, stored_count, prf_seen = passkey
         try:
             certified = verify_certificate(
@@ -168,6 +176,7 @@ def _finish(context: HubContext, body: LoginFinish, ceremony: Ceremony, now: dat
             "SELECT ct FROM hub.identity_bundle WHERE user_id = %s AND slot = %s",
             (user_id, passkey_slot(certificate.credential_id)),
         ).fetchone()
+        staged = bundle_stage.offered(connection, user_id, passkey_slot(certificate.credential_id))
         append_audit(
             connection,
             AuditRow(
@@ -189,4 +198,6 @@ def _finish(context: HubContext, body: LoginFinish, ceremony: Ceremony, now: dat
     }
     if bundle is not None:
         answer["bundle_ct"] = b64url_encode(bytes(bundle[0]))
+    if staged is not None:
+        answer["staged_ct"] = staged
     return answer

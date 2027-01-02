@@ -15,7 +15,8 @@
     ["refused", "ARRAY"],
     ["next_step", "text"],
     ["silent_since", "timestamp with time zone"],
-    ["retired_at", "timestamp with time zone"]
+    ["retired_at", "timestamp with time zone"],
+    ["retired_session", "uuid"]
   ],
   "indexes": [
     "(repo_id, number, head_sha, kind) WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
@@ -38,7 +39,8 @@
       "one word for the step that was open, and since when a device takes no notice (ADR-1517 section 10, migration",
       "20261231071500_core_pull_order_limit)",
       "when the guard took an order back before a device took it (ADR-1517 section 10, migration",
-      "20270101090000_core_pull_order_retired)"
+      "20270101090000_core_pull_order_retired), and the session it was for, moved from session_id so that no listing",
+      "finds it (migration 20270101222500_core_pull_order_retired_session): a row ID"
     ],
     "plaintext_allowed": [
       "the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the",

@@ -4670,6 +4670,25 @@
     },
     {
       "method": "POST",
+      "path": "/v1/agent/step-confirmations/{confirmation_id}/proof",
+      "name": "agent-step-confirmation-proof-post",
+      "section": "11.4",
+      "auth": "agent",
+      "rights": [
+        "agent"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/agent-step-confirmation-proof-post.request.json",
+      "response": "api/agent-step-confirmation-proof-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-5003"
+    },
+    {
+      "method": "POST",
       "path": "/v1/me/step-confirmations/{confirmation_id}/decline",
       "name": "me-step-confirmation-decline-post",
       "section": "4.1",

@@ -187,7 +187,8 @@ hub test suite and while fixing the findings of the second security review.
 10. **Account notification `ref`** (review M3): `<action>:<acting agent ID>:<target>`; targets: the paired or revoked
     agent, the passkey reference (`credential_reference`), the org (`role_changed`, `invite_created` of an org admin
     invitation), `platform` (platform invitation), the credential kind (`credential_changed`, put and delete), the
-    passkey of an overwritten bundle slot (`bundle_replaced`, only when the slot existed), the device of a device
+    passkey of an overwritten bundle slot (`bundle_replaced`, only when the slot existed; since ADR-5003 an agent's
+    bundle is staged and told as `agent_act`, so only older rows name it), the device of a device
     request (`device_request`, not for a replay).
     One notification per revoked agent.
     `role_changed` and the

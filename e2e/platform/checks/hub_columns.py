@@ -199,6 +199,7 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
   vm_claim:code vm_claim_at:time vm_claim_outcome:code vm_claim_missing_since:time
+  confirmed_by:uuid
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
   removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time
@@ -231,7 +232,7 @@ central_transfer: operations | id:number operation_id:uuid session_id:uuid step:
   executor_id:uuid boot_key:bytes boot_sig:bytes at:time
 central_channel: operations | id:number executor_id:uuid url:code reported_at:time
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
-  created_at:time expires_at:time used_at:time pairing_id:uuid@agents
+  created_at:time expires_at:time used_at:time pairing_id:uuid@agents agent_id:uuid
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
 community_member: community | user_id:uuid joined_at:time last_read_seq:number muted_at:time muted_by:uuid
 community_message: community | seq:number id:uuid author_id:uuid epoch:number created_at:time ct_bytes:number
@@ -775,9 +776,9 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
-  refused:codes next_step:code silent_since:time retired_at:time
+  refused:codes next_step:code silent_since:time retired_at:time retired_session:uuid
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
-core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
+core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number unsettled:json
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
@@ -1222,9 +1223,15 @@ session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
   fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json
-  envelope:json
+  envelope:json proven_agent:uuid proof_id:uuid
 agent_proof: auth | id:uuid agent_id:uuid user_id:uuid act:code target:clear content_sha256:bytes challenge:bytes
   created_at:time expires_at:time signed_at:time signature:code acted_at:time voided_at:time
+agent_passkey: auth | credential_id:bytes agent_id:uuid user_id:uuid public_key:bytes sign_count:number
+  created_at:time last_used_at:time removed_at:time
+agent_passkey_session: auth | key_id:code agent_id:uuid user_id:uuid credential_id:bytes public_key:bytes
+  statement:lines created_at:time expires_at:time ended_at:time
+bundle_stage: auth | id:uuid user_id:uuid slot:code ct:bytes@ciphertext agent_id:uuid created_at:time closed_at:time
+  outcome:code
 subscription_address: credentials | id:number record_id:uuid org_id:uuid epoch:number sealed:code@ciphertext
   reason:code author_id:uuid written_at:time record_version:number
 subscription_address_head: credentials | record_id:uuid org_id:uuid history_id:number epoch:number

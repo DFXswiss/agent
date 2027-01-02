@@ -9,13 +9,16 @@
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
   without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`)
-  or one that makes an admin (`orgs.appoint`; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
+  or one that makes an admin (`orgs.appoint`) or states the kind of access of an agent (`agents.statement`, whose one
+  way is the log route; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
   appended), each through the ordinary append
   path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the user, storage, audit), each
   adding exactly this agent with exactly this generation and certificate (`agent_add` by the user with
   `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
   `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one and is in
-  an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs after the
+  an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The person's agent with full
+  access that confirms (ADR-5003) writes all of it itself: `agent_add` and wraps are `by` and `wrapped_by` the agent,
+  whose certificate the entry's chain leads to. The verified logs after the
   batches are handed to the wrap check, so nothing is cached before the commit (E-19).
 - `audience_of(connection, recipient)`: the live-channel audience of a wrap recipient (an agent receives on its
   user's channel).
@@ -31,7 +34,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import store
+from agent_hub.agents import statement, store
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
@@ -125,8 +128,10 @@ def apply_batches(
     cred_wraps: Sequence[object],
     now: datetime,
     root_key: bytes,
+    confirming: UUID | None = None,
 ) -> list[AppendResult]:
-    """Append every batch and store the credential-key wraps (module docstring); the caller commits and publishes."""
+    """Append every batch and store the credential-key wraps (module docstring), as the user or as their agent
+    `confirming`; the caller commits and publishes."""
     given = [batch.org for batch in batches]
     if len(set(given)) != len(given):
         raise HubError("request_invalid", detail={"pointers": ["/batches"]})
@@ -137,11 +142,13 @@ def apply_batches(
     for index, batch in enumerate(batches):
         for position, entry in enumerate(batch.entries):
             body = cast(dict[str, Any], entry).get("body")
-            if browser_refuses(body) or appoint.appoints(body):
+            if browser_refuses(body) or appoint.appoints(body) or statement.states(body):
                 raise HubError("request_invalid", detail={"pointers": [f"/batches/{index}/entries/{position}"]})
     for batch in batches:
         require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents
     appender = Appender(str(user), "user")
+    if confirming is not None:
+        appender = Appender(str(confirming), AGENT_APPENDER, str(user))
     public = {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
     results = []
     for batch in sorted(batches, key=lambda item: item.org):  # org rows are locked in a fixed order
@@ -162,7 +169,7 @@ def apply_batches(
     _cred_shape(user, agent_id, cred_wraps)
     if cred_wraps:
         known = {result.org_id: result.log for result in results}
-        store_wraps(connection, cred_wraps, wrapper=str(user), now=now, root_key=root_key, known=known)
+        store_wraps(connection, cred_wraps, wrapper=appender.id, now=now, root_key=root_key, known=known)
     if results:
         # the agent is a credential reader once it is in one of its user's logs (`cred_readers`)
         _require_current_cred(connection, user, agent_id)

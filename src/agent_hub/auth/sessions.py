@@ -10,6 +10,9 @@ the hub moves `expires_at` of that same session to `SESSION_RENEW_SECONDS` from 
 The key, its statement and `created_at` stay; the passkey certificate of the login keeps its 12 h bound. Audited as
 `auth.session_renew`. An agent has no browser session to renew and a key that does not expire: it gets its key ID
 with `expires_at` null, nothing changes (the same answer status as a browser, `agent_hub.agents.scope`).
+
+A browser session that an agent's own passkey signed in (`agent_hub.agents.passkeys`, ADR-5003) ends and renews as a
+browser session does, while the agent and its key stay as they are.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.agents import passkeys
 from agent_hub.agents.revocation import revoke_agents
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
@@ -37,6 +41,13 @@ def end_session(context: HubContext, principal: Principal) -> dict[str, Any]:
     """End the caller's session (`auth.session_end`) and its open streams. Signed by an agent (KOR-24), the agent ends
     its own access: it is revoked (`agent.revoke`, the user is notified)."""
     user = cast(UUID, principal.principal_id)
+    own = passkeys.session_of(principal)
+    if own is not None:
+        with transaction(context.pool) as connection:
+            passkeys.end_session(connection, principal, own, context.clock())
+        # the agent's streams carry its key ID, whichever key opened them: its client opens the others again
+        close_keys(user, [cast(str, principal.key_id)])
+        return {}
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
     if isinstance(agent, UUID):
         revoke_agents(context, user, agent)
@@ -70,6 +81,13 @@ def renew_session(context: HubContext, principal: Principal) -> dict[str, Any]:
     `agent_hub.agents.scope`) has no browser session and a key that does not expire: nothing changes, the answer is
     its key ID with `expires_at` null."""
     key_id = cast(str, principal.key_id)
+    own = passkeys.session_of(principal)
+    if own is not None:
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            until = now + timedelta(seconds=SESSION_RENEW_SECONDS)
+            renewed = passkeys.renew_session(connection, principal, own, until, now)
+        return {"key_id": own, "expires_at": format_time(renewed)}
     if principal.kind != "session":
         unchanged()
         return {"key_id": key_id, "expires_at": None}

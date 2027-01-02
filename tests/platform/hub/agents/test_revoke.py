@@ -60,6 +60,9 @@ def test_the_list_shows_every_agent_of_the_user_newest_first(hub: HubHarness) ->
         "gen": None,
         "revoked_reason": None,
         "pub": active.identity.public(),
+        "chain": None,
+        "confirmed_by": None,
+        "passkeys": [],
         "cert": None,
         "session_id": None,
         "full_access": True,
@@ -185,7 +188,8 @@ def test_an_agent_disconnecting_itself_notifies_the_user(hub: HubHarness, publis
     assert response.extensions["hub_signature"] is True
     assert client.get("/v1/agent/me").json() == {"error": "key_revoked"}
     assert rows(hub, "SELECT action, target_id, agent_id FROM hub.audit WHERE action NOT LIKE 'read.%%'") == [
-        ("request.write", str(earlier.agent_id), actor.agent_id),
+        ("agent.proof", str(earlier.agent_id), actor.agent_id),
+        ("agent.proof", str(user), actor.agent_id),
         ("agent.revoke", str(actor.agent_id), actor.agent_id),
     ]
     ref = f"agent_revoked:{actor.agent_id}:{actor.agent_id}"

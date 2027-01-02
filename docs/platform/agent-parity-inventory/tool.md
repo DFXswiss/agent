@@ -136,7 +136,7 @@ The hosted orchestrator has full access, and ADR-1750 section 4 calls each remai
 
 - `pair`, `register`, `recover`: `kept` (group A, D6); the guest pairs the session's agent, never its model.
 - `passkey add`: `kept` (group A, D16), as for a local agent.
-- `recovery new`, `vnc`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+- `recovery new` (since opened, D17), `vnc`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
 - `credentials show-kas|reveal-kas|move-kas|delete-kas`, `credentials set-kas`, `subscriptions org-rotate`: `kept` (group D, D11).
 - `host on|off|release|confirm|allow|revoke`: `kept` (group D, D15).
 - `mailbox signin`: `kept` (group D, D21); `claude login`, `program login` and `vault telegram`: `kept` (group D, D18 and D20).
@@ -159,7 +159,7 @@ No command answers `ok: true` when a part of its effect was refused (`refusals.p
 - Reads with a field of their own for it: `prwho.py` `person_error`, `lookup.py` `errors`, `todos.py` `unreadable`, `workvm.py` `partial`, `involvement.py` `unread`.
 - The outcome of a check: `credentials check` and `mailbox check` answer `valid: false`; `merge show` and `workflow-run show` answer the state of a request.
 - An act that waits by design: `pr merge` with `pending`, `pr ready` with `handed`, an accepted `merge request`, a stored `pr ci-start`.
-- An offered act of the person: `passkey add` answers `opened` with `added: false`, `recovery new` `opened` with `created: false`.
+- An offered act of the person: `passkey add` answers `opened` with `added: false`.
 - What another client finishes: `github remove` and `github disconnect` name the address where the token is revoked; `agents revoke` of itself names each organization in `left`.
 
 ### Checked and right
@@ -231,7 +231,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 - D8, a further agent of an account with a passkey (`pair`, `agents confirm`, `recover`).
   Blocks: only the person approves it, on the approval page; the tool answers `not_own_account`.
   Decision: ADR-056 section 4a, ADR-082, KONZEPT E-49; it protects the account from agents its person never saw.
-  Opened: `agents confirm --link --code` works on every account; it already reads the pairing and sends `POST /v1/me/agents`.
+  Opened by [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): `agents confirm --link --code` works on every account; it already reads the pairing and sends `POST /v1/me/agents`.
   The approving agent's signature takes the place of the user's identity, and `pair` names this command beside the page.
   Web client: `POST /v1/me/agents` with the certificate, the sealed keys and the wraps of the credential key.
   `recover` on an account with a passkey sends `POST /v1/recovery/begin` and `finish` as the web client does, with an agent's key as the new sign-in.
@@ -242,7 +242,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Opened: the agent reads the waiting organizations and trusts one by its ID; the answer names the checked name and founder.
   Web client: the same `trust` entry through `POST /v1/orgs/{org}/log`, after a click of the person.
   Outside: no.
-- D16, `passkey add` (`security.py:234`).
+- D16, `passkey add` (`security.py:234`); since opened as `passkey add-own`, a passkey of the agent itself ([ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) section 8).
   Blocks: the command only opens the settings page; both routes are entries of `agents.scope.EXCEPTIONS`.
   Decision: 11-agent-access.md section 6; it protects the account from a lasting further sign-in.
   Opened: the closest equivalent is a further sign-in of the agent's own, which is a further agent (D8).
@@ -250,7 +250,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Then it sends `POST /v1/passkeys/register/finish` and answers the stored passkey instead of `opened`.
   Web client: `register/begin` with `{add: true, assertion}`, the browser's ceremony, then `register/finish`.
   Outside: yes, hardware; the key of a passkey is made in an authenticator, and a person's device asks for their gesture.
-- D17, `recovery new` (`security.py:240`).
+- D17, `recovery new` (`security.py:240`); since opened: the agent draws a code of its own, which opens a standby agent, in the hosted orchestrator's session as well (ADR-5003 section 8).
   Blocks: an agent with its own identity gets the settings page and `opened`; the hosted orchestrator is refused (`relay.py:77`).
   Decision: ADR-082, ADR-1528 section 3; the code seals the user's private identity key, which such an agent does not hold.
   Opened: `recovery new` sends `PUT /v1/me/bundles/recovery` with `{bundle_ct, new_recovery_id}`, as it does today for an agent that holds the identity.

@@ -71,6 +71,8 @@ export interface Row {
   readonly session_id?: string | null;
   /** Whether the agent is active and has full access (ADR-4749); only offers the dialog, and only `true` counts. */
   readonly full_access?: unknown;
+  /** The agent's own passkeys (ADR-5003). */
+  readonly passkeys?: readonly unknown[];
 }
 
 const isPub = (value: unknown): boolean =>
@@ -98,6 +100,7 @@ function isRow(value: unknown): value is Row {
       (Number.isSafeInteger(value.gen) && (value.gen as number) >= 1)) &&
     (value.revoked_reason === undefined || value.revoked_reason === null || typeof value.revoked_reason === 'string') &&
     isPub(value.pub) &&
+    (value.passkeys === undefined || Array.isArray(value.passkeys)) &&
     (value.cert === undefined || value.cert === null || typeof value.cert === 'string') &&
     (value.session_id === undefined || value.session_id === null || isUuid7(value.session_id))
   );
@@ -132,6 +135,7 @@ async function openRows(context: Context, rows: () => Promise<readonly Row[]>): 
       heldIdentity: row.held_identity === true,
       gen: row.gen ?? null,
       revokedReason: row.revoked_reason ?? null,
+      passkeys: row.passkeys?.length ?? 0,
       sessionId: row.session_id ?? null,
       ...(row.full_access === true && { fullAccess: true }),
     });

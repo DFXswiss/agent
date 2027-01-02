@@ -486,6 +486,7 @@ describe('audit view', () => {
           remote: false,
           ownIdentity: false,
           heldIdentity: false,
+          passkeys: 0,
           gen: null,
           revokedReason: null,
           sessionId: null,

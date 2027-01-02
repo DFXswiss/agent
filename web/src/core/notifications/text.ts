@@ -125,6 +125,9 @@ export const AGENT_ACTIONS = [
   'agent_act',
 ];
 
+/** The acts of an `agent_act` with a sentence of their own (ADR-5003); the hub sends the target as `<act>:<target>`. */
+export const AGENT_ACTS = ['passkey_add', 'bundle_replace', 'recovery_new'];
+
 /** Action, acting agent and target of an `agent.account_change` row (its detail; '' for what the hub did not send). */
 export function agentChange(row: Pick<NotificationRow, 'detail'>): { action: string; agent: string; target: string } {
   return { action: detailText(row, 'action'), agent: detailText(row, 'agent'), target: detailText(row, 'target') };
@@ -247,10 +250,12 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
   const subject = names.subject ?? fallback.subject!;
   switch (row.kind) {
     case ACCOUNT_KIND: {
-      const { action } = agentChange(row);
+      const { action, target } = agentChange(row);
       const agent = names.agent ?? fallback.agent!;
       const known = AGENT_ACTIONS.includes(action) ? action : 'unknown';
-      return { key: `notifications.text.agent.${known}`, params: { agent } };
+      const act = known === 'agent_act' ? target.split(':', 1)[0]! : '';
+      const key = `notifications.text.agent.${known}`;
+      return { key: AGENT_ACTS.includes(act) ? `${key}.${act}` : key, params: { agent } };
     }
     case 'whiteboard.entry': {
       // the level is the hub's (its board target, rule E-58); the client derives none from the row's IDs

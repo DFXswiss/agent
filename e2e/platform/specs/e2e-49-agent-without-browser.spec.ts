@@ -6,8 +6,8 @@
 // still working, stops the session, closes the task and writes a workgroup whiteboard entry. Bob sees the org, the
 // task with its chat and the entry in the web. Then the agent removes Bob (`member remove`: `remove` plus the
 // rotations of every scope he could read) and writes a new entry: Bob's keys still open the old entry, as documented,
-// and none of them opens the new one. Finally the agent cannot confirm a pairing (`POST /v1/me/agents` is
-// `403 forbidden` for the agent of an account with a passkey) and revokes itself (`agents revoke`): its state is gone
+// and none of them opens the new one. Finally the agent cannot confirm a pairing in the old form, which
+// would hand on an identity it does not hold (`409 client_outdated`, ADR-5003), and revokes itself (`agents revoke`): its state is gone
 // (`not_paired`) and a copy of it that still holds the key is answered `agent_revoked`. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -227,8 +227,8 @@ test('@E2E-49 @needs-vm the agent sets up a team, runs a task and removes a memb
   expect(wraps.map((row) => row.recipient_id)).not.toContain(bob.user.userId);
   await bob.context.close();
 
-  // 11. The agent cannot confirm a pairing: Ada's account has a passkey, so `POST /v1/me/agents` needs her passkey
-  // session (KOR-62: only the agent of an account without a passkey confirms its successor itself).
+  // 11. The agent cannot confirm a pairing in the old form (`bundle_ct`): it holds no identity to hand on and confirms
+  // with a certificate it signs itself (ADR-5003).
   const confirm = await agentToolRun(orchestrator, HOME, [
     'api',
     'POST',
@@ -242,7 +242,7 @@ test('@E2E-49 @needs-vm the agent sets up a team, runs a task and removes a memb
     }),
   ]);
   expect(confirm.rc).toBe(1);
-  expect(confirm.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'forbidden', status: 403 });
+  expect(confirm.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'client_outdated', status: 409 });
 
   // 12. The agent revokes itself: its state is gone, a copy that still holds the key is refused (`agent_revoked`).
   const agents = await agentTool(orchestrator, HOME, ['agents', 'list']);

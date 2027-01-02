@@ -153,8 +153,9 @@ class _Own:
     device: Actor
 
 
-def _own(desk: Desk) -> _Own:
-    draft = desk.world.private_org(desk.scene.writer)
+def _own(desk: Desk, private: OrgDraft | None = None) -> _Own:
+    """`private`: the organization the writer already has; an account founds one."""
+    draft = private or desk.world.private_org(desk.scene.writer)
     return _Own(draft, draft.default_wg, desk.fleet.org_device(draft))
 
 
@@ -842,10 +843,10 @@ class _Ssh:
     session: str
 
 
-def _ssh(desk: Desk, own: _Own | None = None) -> _Ssh:
-    """`own`: the writer's private organization where the scene has it already."""
+def _ssh(desk: Desk, private: OrgDraft | None = None) -> _Ssh:
+    """`private`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
-    own = own or _own(desk)
+    own = _own(desk, private)
     key = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))
     token = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
     for item in (key, token):

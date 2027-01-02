@@ -220,6 +220,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("step_confirmation", USER_ROWS),
     # the own proofs of the org's users' agents (ADR-4880): an agent is restored revoked, so no restored row is acted on
     TableRule("agent_proof", USER_ROWS),
+    # the agents' own passkeys, the sessions they signed in and the key bundles they staged (ADR-5003): each is asked
+    # with its agent, which is restored revoked, so none opens an access and no staged bundle is offered as theirs
+    TableRule("agent_passkey", USER_ROWS),
+    TableRule("agent_passkey_session", USER_ROWS),
+    TableRule("bundle_stage", USER_ROWS),
     # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
     TableRule("orchestrator_claim", USER_ROWS),
     TableRule("orchestrator_lead", USER_ROWS),

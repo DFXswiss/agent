@@ -301,7 +301,7 @@ No other place in these packages refuses, limits, delays or ignores an agent wit
   - Decision: ADR-849 section 3, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: the approval of a production deploy is a person's.
   - Without it: an agent could store an approval that no person gave.
-- Making a session the main orchestrator, group A (A3): `agents/scope.py:111` and `:115`
+- Making a session the main orchestrator, group A (A3), opened since by ADR-5003: `agents/scope.py:111` and `:115`
   - Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` without the person's confirmation.
   - Decision: ADR-082 section 6.4, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: which session receives the user's identity.

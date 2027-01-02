@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["slot", "text"],
+    ["ct", "bytea"],
+    ["agent_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["outcome", "text"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": ["the key bundles an agent staged for a passkey of the person (ADR-5003, migration 20270101132200_agent_key_forms)"],
+    "writer": ["never deleted (E-66, migration 20270101132200_agent_key_forms)"]
+  }
+}

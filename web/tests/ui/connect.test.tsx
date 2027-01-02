@@ -268,6 +268,22 @@ describe('ConnectScreen', () => {
     const batches = (confirmations[0] as { batches: { entries: { body: Record<string, unknown> }[] }[] }).batches;
     for (const batch of batches) {
       expect(batch.entries.map((entry) => [entry.body.type, entry.body.alongside])).toEqual([['agent_add', true]]);
+      expect(batch.entries[0]!.body).not.toHaveProperty('access'); // the link names no form: an older agent tool
+    }
+  });
+
+  it('gives exactly the access it shows, as the signed bytes say it (ADR-5003)', async () => {
+    const { confirmations } = await connectPage({ extra: '&v=3' });
+    const shown = await screen.findByTestId('connect.access');
+    expect(shown).toHaveTextContent('full access');
+    expect(shown).not.toHaveAttribute('data-signed');
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(screen.getByTestId('connect.access')).toHaveAttribute('data-signed', 'full');
+    const batches = (confirmations[0] as { batches: { entries: { body: Record<string, unknown> }[] }[] }).batches;
+    expect(batches.length).toBeGreaterThan(0);
+    for (const batch of batches) {
+      expect(batch.entries.map((entry) => [entry.body.type, entry.body.access])).toEqual([['agent_add', 'full']]);
     }
   });
 

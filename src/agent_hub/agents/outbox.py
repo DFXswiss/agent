@@ -31,10 +31,9 @@ def orchestrator_claim(item: ItemContext, body: OrchestratorClaimBody) -> None:
         at=moment(body.at),
     )
     revoked = orchestrator.report_claim(item.connection, item.device, report, item.now)
-    if revoked is not None:
-        user, agent = revoked
+    for user, agent in revoked:
         item.effects.close_keys(user, [key_id_of(agent)])
-    elif not _restore_ordered(item, report.session_id):
+    if not revoked and not _restore_ordered(item, report.session_id):
         return
     item.effects.hint(item.device, orchestrator.HINT, {"session_id": str(report.session_id)})
 

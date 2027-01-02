@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../../src/core/account/genesis';
-import { signIn, unlockWithRecoveryCode } from '../../../src/core/account/login';
+import { passkeyBundle, signIn, slotOf, unlockWithRecoveryCode } from '../../../src/core/account/login';
 import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { register } from '../../../src/core/account/register';
 import { AppSession, exclusiveOf, meOrgs, RENEW_EVERY_MS, settingsLocale } from '../../../src/core/account/session';
@@ -653,6 +653,64 @@ describe('AppSession', () => {
     expect(context.store.getState().session.phase).toBe('locked');
     hub.override.set('GET /v1/me', () => ({ user_id: 'other' }));
     await expect(app.loadMe()).rejects.toMatchObject({ code: 'header_invalid' });
+  });
+
+  it('settles a key bundle an agent staged: only one the passkey opens to the own identity counts (ADR-5003)', async () => {
+    const context = await setup();
+    const { app, hub, auth } = context;
+    const { registration, login } = await onboarded(context);
+    const user = hub.users.get(registration.userId)!;
+    const slot = slotOf(login);
+    const stored = user.bundles.get(slot)!;
+    const writes = () => hub.log.filter((entry) => entry.target === `/v1/me/bundles/${slot}`).length;
+    const again = () => signIn({ anon: app.anon, credentials: auth, origin: ORIGIN, now: () => T0 });
+    const settled = async (staged: string, kept: string) => {
+      user.staged = new Map([[slot, staged]]);
+      const before = writes();
+      const next = await again();
+      expect(next.stagedCt).toBe(staged);
+      await app.begin(next);
+      await vi.waitFor(() => expect(writes()).toBe(before + 1));
+      await vi.waitFor(() => expect(user.staged!.size).toBe(0));
+      expect(user.bundles.get(slot)).toBe(kept);
+    };
+    // a broken one, and one that opens to another identity, which would lock the person out: the bundle in force stays
+    await settled('AAAA', stored);
+    await settled((await passkeyBundle(login, await Identity.generate()))!, stored);
+    // one that opens to the person's own identity counts
+    const good = (await passkeyBundle(login, registration.identity))!;
+    expect(good).not.toBe(stored);
+    await settled(good, good);
+    // without a bundle in force a broken one gives way to a fresh one
+    user.bundles.delete(slot);
+    user.staged = new Map([[slot, 'AAAA']]);
+    await app.begin(await again());
+    await vi.waitFor(() => expect(user.bundles.get(slot)).toBeDefined());
+    expect(user.bundles.get(slot)).not.toBe('AAAA');
+    // without PRF output nothing proves it: it stays staged, and nothing is written
+    user.staged = new Map([[slot, good]]);
+    auth.prf = false;
+    const before = writes();
+    const blind = await again();
+    await app.begin(blind);
+    await app.unlock(registration.identity);
+    expect(writes()).toBe(before);
+    expect(user.staged.size).toBe(1);
+    // a refusal leaves the sign-in as it is; the unlock of a locked browser settles too
+    auth.prf = true;
+    hub.override.set(`PUT /v1/me/bundles/${slot}`, () => {
+      throw new HubFailure(503, 'unavailable');
+    });
+    await app.begin(await again());
+    await vi.waitFor(() => expect(writes()).toBeGreaterThan(before));
+    expect(context.store.getState().session.phase).toBe('unlocked');
+    hub.override.delete(`PUT /v1/me/bundles/${slot}`);
+    await app.signOut();
+    await app.begin(await again());
+    expect(user.staged.size).toBe(1);
+    await app.unlock(registration.identity);
+    await vi.waitFor(() => expect(user.staged!.size).toBe(0));
+    expect(user.bundles.get(slot)).toBe(good);
   });
 
   it('unlocks with the recovery bundle and records the prf_missing event', async () => {

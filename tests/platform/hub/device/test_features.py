@@ -59,6 +59,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.CHILD_REFUSAL in FULL  # ADR-4487
     assert features.LOG_AGENT_ACCESS in runner_ws.FEATURES  # ADR-4880
+    assert features.LOG_AGENT_CHAIN in runner_ws.FEATURES  # ADR-5003
     assert features.IDLE_LIVE in runner_ws.FEATURES  # ADR-4588 as amended 2026-12-31
     assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
     assert features.HOLD_FILES in runner_ws.FEATURES  # ADR-4767
@@ -110,10 +111,10 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    # cut by a hub of 48, which is older than the token, since `log.agent_access` (ADR-4880) and
-    # `github.person_act_agent` (ADR-4749) sort before it
+    # `hold.files` (ADR-4767), `log.agent_access` (ADR-4880), `github.person_act_agent` (ADR-4749) and `log.agent_chain`
+    # (ADR-5003) sort before these two: a hub of 48 cuts the first, one of 52 or less the second; both hubs are older
+    # than the tokens they cut
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
-    # cut by a hub of 48, and since `hold.files` (ADR-4767) sorts before it also by one of 52
     assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 

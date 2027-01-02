@@ -14,7 +14,8 @@ It passes only an agent that
   and never passes,
 - holds no certificate that says otherwise: a certificate that names the limits of a session (`access: session`,
   `agent_hub.crypto.agent.cert_access`) never passes, whatever the row says. A certificate of an older form names no
-  kind; the hub's row decides for it.
+  kind; the hub's row decides for it. An agent another agent confirmed passes only with its whole chain up to the
+  person's signature, every agent of it active (`agents.lineage`, ADR-5003).
 
 A revoked agent and a disabled account are `401 key_revoked`, everything else is `403 forbidden`: the refusals these
 requests get today.
@@ -34,6 +35,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import lineage
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
@@ -52,7 +54,7 @@ _KIND = (
 as `agents.keys.resolve_agent` reads it), `session` for an agent of any other session."""
 _AGENT = (
     f"SELECT a.state, a.user_id, a.confirmed_at IS NOT NULL, {_KIND}, u.disabled_at IS NOT NULL, a.own_identity,"
-    " a.gen, a.cert, a.kem_pub, a.sig_pub, i.sig_pub"
+    " a.gen, a.cert, a.kem_pub, a.sig_pub, i.sig_pub, a.confirmed_by"
     " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id"
     " LEFT JOIN hub.user_identity i ON i.user_id = a.user_id WHERE a.id = %s FOR SHARE OF a"
 )
@@ -81,18 +83,21 @@ def kind_of(connection: Connection, agent_id: UUID) -> str:
     return str(row[0])
 
 
-def _certified(row: tuple[Any, ...], agent_id: UUID) -> str | None:
+def _certified(connection: Connection, row: tuple[Any, ...], agent_id: UUID) -> str | None:
     """The kind the agent's certificate names, None for one that names none; `403 forbidden` for a certificate that is
-    not its person's."""
-    gen, cert, kem_pub, sig_pub, user_sig = row[6:]
+    not its person's, or whose chain does not lead to the person's signature over active agents."""
+    gen, cert, kem_pub, sig_pub, user_sig, confirmed_by = row[6:]
     if user_sig is None or cert is None:
         raise HubError("forbidden")
+    if confirmed_by is not None and not lineage.active(connection, agent_id):
+        raise HubError("forbidden")
     try:
-        return agent_format.cert_access(
+        return agent_format.chained_access(
             bytes(user_sig),
             b64u_encode(bytes(cert)),
+            None if confirmed_by is None else lineage.chains(connection, [agent_id])[agent_id],
             agent_id=str(agent_id),
-            pub={"kem": b64u_encode(bytes(kem_pub)), "sig": b64u_encode(bytes(sig_pub))},
+            pub=lineage.public(kem_pub, sig_pub),
             user_id=str(row[1]),
             gen=gen,
         )
@@ -121,6 +126,6 @@ def still_full(connection: Connection, agent_id: UUID, person: UUID) -> FullAgen
         raise HubError("key_revoked")
     if state != "active" or not confirmed or user != person or kind != agent_format.ACCESS_FULL:
         raise HubError("forbidden")
-    if own_identity and _certified(tuple(row), agent_id) not in (None, agent_format.ACCESS_FULL):
+    if own_identity and _certified(connection, tuple(row), agent_id) not in (None, agent_format.ACCESS_FULL):
         raise HubError("forbidden")
     return FullAgent(agent_id=agent_id, user_id=user, sig_pub=bytes(row[9]))

@@ -46,6 +46,7 @@
   "dialog.cleaning": "Der Agent wird aus deinen Organisationen entfernt …",
   "runs.ownComputer": "Läuft auf seinem Computer mit eigenem Schlüssel",
   "held": "Erhielt beim Verbinden eine Kopie deines Kontoschlüssels",
+  "passkeys": "Eigene Passkeys, die mit ihm enden: {count}",
   "runs.session": "Auf DFX-Hardware, in einer Session einer deiner Aufgaben",
   "unconfirmed.title": "Organisationen bestätigen",
   "unconfirmed.confirm": "Bestätigen",

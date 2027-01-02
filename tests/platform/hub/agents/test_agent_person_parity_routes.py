@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import Any
@@ -49,14 +49,23 @@ UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
 LAST = ("DELETE /v1/me/agents", "DELETE /v1/me/registration", "POST /v1/session/end")
 """The routes that can end the caller's own access: compared after every other one, the one that always does at last."""
+ALONE = "DELETE /v1/me/agents"
+"""The route that ends every agent of the person, also the one that asks: compared on a stage of its own."""
 ANSWER_ONLY: Mapping[str, str] = {
     "POST /v1/me/orchestration/claim": "the claim is for one of the person's orchestrators, and a browser holds none."
     " The scene refuses it to every side, each with its own reason, which its audit row repeats",
     "POST /v1/session/renew": "it moves the end of a browser session; the key of an agent has no end to move",
+    **dict.fromkeys(
+        table.OWN_ANSWER,
+        "the plain request refuses each side with a reason of its own (`route_parity_table.OWN_ANSWER`), which its"
+        " audit row repeats; the case of the route compares the rows of the step that succeeds",
+    ),
 }
 """The routes of which the generic comparison compares the answers alone, and why: what they keep is about the caller's
 own key or name. They come after the last look at the rows (`_steps`), so they hide nothing of another route."""
-GATED = frozenset(f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS))
+GATED = frozenset(
+    f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS, *scope.FULL_ACCESS_STEPS)
+)
 """The routes at whose gate the agent of an ordinary session is refused before anything else is looked at."""
 FIXED = {
     "epoch": "1",
@@ -154,11 +163,15 @@ def _steps() -> dict[str, str]:
 
 
 def _sent(
-    stage: Stage, client: SignedClient, known: Json, after: Callable[[str], None] = lambda _route: None
+    stage: Stage,
+    client: SignedClient,
+    known: Json,
+    after: Callable[[str], None] = lambda _route: None,
+    routes: Sequence[str] | None = None,
 ) -> Answers:
-    """`{route: (status, plain answer)}` of one request per route by `client`, and of the claim once more with the name
-    of an orchestrator (`route_parity_table.NAMED_CLAIM`); `after(route)` follows the requests of each route. The clock
-    moves on between two requests, so the limit of requests per minute is met by no side."""
+    """`{route: (status, plain answer)}` of one request per route (`routes`: every one) by `client`, and of the claim
+    once more with the name of an orchestrator (`route_parity_table.NAMED_CLAIM`); `after(route)` follows the requests
+    of each route. The clock moves on between two requests, so the limit of requests per minute is met by no side."""
     requests = _requests()
     made: dict[str, str] = {}
     answers = {}
@@ -181,7 +194,7 @@ def _sent(
         stage.hub.clock.advance(1)
         return response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}})
 
-    for route in _routes():
+    for route in _routes() if routes is None else routes:
         answers[route] = send(route)
         if route == table.CLAIM:
             answers[table.NAMED_CLAIM] = send(route, headers={"Agent-Lead": "parity-lead"})
@@ -207,7 +220,10 @@ def _played_all(by: Role, side: Side) -> Generic:
             if route in steps:
                 states[steps[route]] = stage.state(COMMUNITY_KEYS)
 
-        answers = _sent(stage, stage.actor.browser, _known(stage), look)
+        rest = [route for route in _routes() if route != ALONE]
+        answers = _sent(stage, stage.actor.browser, _known(stage), look, rest)
+    with staged(by, side) as stage:
+        answers |= _sent(stage, stage.actor.browser, _known(stage), routes=[ALONE])
     return Generic(answers, states)
 
 
@@ -237,7 +253,7 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
     for route in _routes():
         person = _wanted(route, by, agent)
         same = _code(person) == _code(own[route]) if route in table.OWN_SIGN_IN else person == own[route]
-        if not same:
+        if not same and (_code(person), _code(own[route])) != table.OWN_ANSWER.get(route):
             different[route] = {"person": person, "agent": own[route]}
     kept = {route for route in _routes() if table.kept_route(route, by, agent)}
     unnamed = {route: answers for route, answers in different.items() if route not in kept}
@@ -267,7 +283,8 @@ def test_the_hub_keeps_nothing_uncompared_but_the_kept_steps() -> None:
     last = list(_steps())[-1]
     later = _routes()[_routes().index(last) + 1 :]
     own = ["DELETE /v1/me/registration", "POST /v1/session/end"]
-    assert sorted(set(later) - table.DEEP) == sorted([*own, *ANSWER_ONLY])
+    assert sorted(set(later) - table.DEEP) == sorted([*own, *(set(ANSWER_ONLY) - set(table.OWN_ANSWER))])
+    assert set(table.OWN_ANSWER) <= set(later) & table.DEEP
 
 
 def test_the_generic_comparison_reaches_the_handlers() -> None:
@@ -408,10 +425,9 @@ def test_nobody_else_takes_the_steps_of_the_person(name: str) -> None:
 # --- the recovery, which nobody is signed in for ----------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, raises=Unequal, reason=table.RECOVERY.reason)
 def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -> None:
-    """The recovery code of an account with a passkey opens the account to a new passkey of the person; it has to open
-    it to a new agent of the person as well. The proof of another person's identity opens it to nobody."""
+    """The recovery code of an account with a passkey opens the account to a new passkey of the person, and to a new
+    agent of the person as well (ADR-5003). The proof of another person's identity opens it to nobody."""
     with fresh_hub() as (_database, hub):
         browser = FakeBrowser(hub)
         person, stranger = browser.register(seed_invite(hub)), browser.register(seed_invite(hub))
@@ -431,10 +447,7 @@ def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -
         for as_agent in (False, True):
             assert finish(stranger.identity, as_agent=as_agent)[0] in (401, 403)
         assert finish(person.identity, as_agent=False)[0] == 200
-        own = finish(person.identity, as_agent=True)
-        if own[0] != 200:
-            assert own == table.RECOVERY.refused
-            raise Unequal(f"the person's recovery is answered with 200, the one to a new agent with {own}")
+        assert finish(person.identity, as_agent=True)[0] == 200
 
 
 # --- reads that depend on whose agent asks ----------------------------------------------------------------------------

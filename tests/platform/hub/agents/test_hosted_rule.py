@@ -29,7 +29,7 @@ import pytest
 
 import agent_hub
 from agent_hub.agents import store
-from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed, session_paired
+from agent_hub.agents.scope import FULL_ACCESS_STEPS, ORCHESTRATOR_EXCEPTIONS, agent_allowed, session_paired
 from agent_hub.auth.keys import Principal
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import rows
@@ -196,28 +196,19 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
     `EXCEPTIONS` - the passkey, the account's security and the person's approvals; the laptop bridge's handler refuses
     a session's agent itself (`hostbridge.service.require_personal`), so its routes are no entry."""
     assert frozenset(ORCHESTRATOR_EXCEPTIONS) == {
-        ("POST", "/v1/me/agents"),
-        ("DELETE", "/v1/me/agents"),
-        ("DELETE", "/v1/me/agents/{agent_id}"),
-        ("DELETE", "/v1/passkeys/{credential_id}"),
         ("POST", "/v1/me/approval-passkeys/register/begin"),
         ("POST", "/v1/me/approval-passkeys/register/finish"),
         ("DELETE", "/v1/me/approval-passkeys/{credential_id}"),
         ("POST", "/v1/workgroups/{wg}/deploy-targets"),
         ("POST", "/v1/deploy-targets/{id}/signatures"),
-        ("PUT", "/v1/me/bundles/{slot}"),
-        ("POST", "/v1/me/credentials/rotate"),
-        ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"),
-        ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"),
-        ("PUT", "/v1/vault/items/{id}/vm"),
-        ("PUT", "/v1/vault/items/{id}/send"),
-        ("PUT", "/v1/mailboxes/{id}/write"),
-        ("POST", "/v1/sessions/{session}/orchestrator"),
         ("POST", "/v1/orgs/{org}/person-acts"),
-        ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"),
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())
     for method, path in ORCHESTRATOR_EXCEPTIONS:
+        assert not agent_allowed(method, path, "browser", "active", in_session=True, full=True)
+    # ADR-5003: open to the agent with full access, closed to every other agent of a session
+    for method, path in FULL_ACCESS_STEPS:
+        assert agent_allowed(method, path, "browser", "active", in_session=True, full=True)
         assert not agent_allowed(method, path, "browser", "active", in_session=True)
     # the device's routes stay closed to every agent; its user's routes are open to it
     assert not agent_allowed("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}", "device", "active", in_session=True)
@@ -243,7 +234,7 @@ def test_the_orchestrator_passes_every_route_of_its_user_but_the_exceptions(hub:
     writes = 0
     for method, path, spec in found:
         plain = agent_allowed(method, path, spec.auth, "active")
-        hosted = agent_allowed(method, path, spec.auth, "active", in_session=True)
+        hosted = agent_allowed(method, path, spec.auth, "active", in_session=True, full=True)
         assert hosted == (plain and (method, path) not in ORCHESTRATOR_EXCEPTIONS), (method, path)
         writes += hosted and method != "GET"
     assert writes > 100

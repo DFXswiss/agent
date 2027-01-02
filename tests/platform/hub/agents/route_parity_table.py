@@ -82,6 +82,16 @@ Refusal = tuple[int, str]
 FORBIDDEN: Refusal = (403, "forbidden")
 UNCONFIRMED: Refusal = (403, "confirmation_required")
 CONFLICT: Refusal = (409, "conflict")
+NOT_FOUND: Refusal = (404, "not_found")
+
+OWN_ANSWER: Mapping[str, tuple[Refusal, Refusal]] = {
+    # the plain request holds neither the person's gesture nor a certificate of the agent's own key
+    "POST /v1/me/agents": ((403, "pairing_gesture_required"), (409, "client_outdated")),
+    # it holds an assertion, which no agent hands in; the confirmation it names does not exist
+    "POST /v1/me/step-confirmations/{confirmation_id}/confirm": (NOT_FOUND, FORBIDDEN),
+}
+"""The answers `(person, agent)` of the routes whose plain request refuses each side for a reason of its own: the two
+prove themselves differently there (ADR-5003). Nobody succeeds with it; what each side does is played by its case."""
 
 
 @dataclass(frozen=True)
@@ -123,68 +133,6 @@ GATE = "every agent is refused at the gate"
 CONFIRM = "refused until the person confirms exactly this request"
 
 KEPT: tuple[Kept, ...] = (
-    # A: agents, sign-in and keys
-    Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM, UNCONFIRMED),
-    Kept("A2", "agent_revoke", ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"), CONFIRM, UNCONFIRMED),
-    Kept(
-        "A3",
-        "orchestrator_make",
-        (
-            "POST /v1/sessions/{session}/orchestrator",
-            "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
-        ),
-        CONFIRM,
-        UNCONFIRMED,
-        at=("POST /v1/sessions/{session}/orchestrator",),  # no device registers the agent nobody asked for
-    ),
-    Kept(
-        "A4",
-        "passkey_add",
-        ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"),
-        GATE,
-        FORBIDDEN,
-        at=("POST /v1/passkeys/register/begin",),  # without the options there is nothing to finish
-    ),
-    Kept("A5", "passkey_remove", ("DELETE /v1/passkeys/{credential_id}",), CONFIRM, UNCONFIRMED),
-    Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE, FORBIDDEN),
-    Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM, UNCONFIRMED),
-    Kept("A7", "credentials_rotate", ("POST /v1/me/credentials/rotate",), CONFIRM, UNCONFIRMED),
-    Kept(
-        "A8",
-        "admin_appoint",
-        ("POST /v1/orgs/{org}/log",),
-        "an entry that makes an admin",
-        UNCONFIRMED,
-        ("hosted",),
-        (),
-    ),
-    Kept(
-        "A8",
-        "admin_invite",
-        ("POST /v1/orgs/{org}/invites",),
-        "an invitation of an admin",
-        UNCONFIRMED,
-        ("hosted",),
-        (),
-    ),
-    Kept(
-        "A9",
-        "organization_trust",
-        ("POST /v1/orgs/{org}/log",),
-        f"a `trust` entry is {CONFIRM}",
-        UNCONFIRMED,
-        whole=(),
-    ),
-    Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE, FORBIDDEN),
-    Kept("A11", "message_confirm", ("PUT /v1/vault/items/{id}/confirmations/{operation}",), CONFIRM, UNCONFIRMED),
-    Kept("A11", "session_confirm", ("PUT /v1/vault/items/{id}/vm/sessions/{session}",), CONFIRM, UNCONFIRMED),
-    Kept(
-        "A12",
-        "confirmation_settings",
-        ("PUT /v1/vault/items/{id}/vm", "PUT /v1/vault/items/{id}/send", "PUT /v1/mailboxes/{id}/write"),
-        CONFIRM,
-        UNCONFIRMED,
-    ),
     # B: the approval of production
     Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
     Kept(
@@ -260,16 +208,6 @@ KEPT: tuple[Kept, ...] = (
     ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
-
-RECOVERY = Kept(
-    "A6",
-    "test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person",
-    ("POST /v1/recovery/finish",),
-    "a new agent is refused on an account with a passkey",
-    FORBIDDEN,
-)
-"""The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it
-as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
     "B6": "repaired with this guard: the case `release_review`",
@@ -382,6 +320,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
     "message_confirm": ("PUT /v1/vault/items/{id}/confirmations/{operation}",),
     "orchestrator_make": (
         "POST /v1/sessions/{session}/orchestrator",
+        "POST /v1/me/agents",
         "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
     ),
     "organization_key_with_login": ("POST /v1/orgs/{org}/credentials/rotate",),

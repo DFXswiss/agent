@@ -31,6 +31,7 @@ ANNOUNCED = (
     "log.trust",
     "log.agents_alongside",
     "log.agent_access",
+    "log.agent_chain",
     "vm.choice",
     "github.ways",
     "github.identities",
@@ -97,8 +98,8 @@ list names them; `subscriptions.addresses`: ADR-1892 section 6e; `model.program_
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
 order of 2026-12-15, SUBAGENT-RETRY; `program.sessions`: ADR-544; `start.confirmed`, `subagent.beside`: ADR-2928;
 `log.capacity`: VM-SLOTS; `work.placed`: ML-18; `child.refusal`: ADR-4487; `idle.live`: ADR-4588;
-`rerun.heavy`: RERUN-HEAVY; `hold.files`: ADR-4767; `log.agent_access`: ADR-4880; `run.relay`: ADR-4674;
-`DEVICE_WORK`: ADR-1316)."""
+`rerun.heavy`: RERUN-HEAVY; `hold.files`: ADR-4767; `log.agent_access`: ADR-4880; `log.agent_chain`: ADR-5003;
+`run.relay`: ADR-4674; `DEVICE_WORK`: ADR-1316)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:

@@ -177,6 +177,53 @@ def test_an_agent_keeps_its_identity_while_a_device_does_not_read_the_certificat
     assert made.run()[0] == "own"
 
 
+@pytest.mark.parametrize("hub_error", [None, "signature_invalid", "forbidden"])
+def test_a_conversion_names_full_access_or_no_kind_where_the_hub_takes_none(
+    monkeypatch: pytest.MonkeyPatch, hub_error: str | None
+) -> None:
+    """ADR-5003 section 6: the agent signs with the identity it holds that it has full access, so it connects others
+    from then on without its user; where the hub gives it no full access, it is sent once more in the form without a
+    kind."""
+    agent, alice, sent = v.identity("bot"), v.identity("alice"), []
+    saved: list[Json] = []
+
+    def call(method: str, path: str, body: Json) -> Json:
+        assert (method, path) == ("POST", "/v1/agent/identity")
+        sent.append(body)
+        if hub_error is not None and len(sent) == 1:
+            raise PlatformError("hub_refused", hub_error=hub_error)
+        return {}
+
+    account = SimpleNamespace(
+        state={"secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"},
+        home=SimpleNamespace(save=lambda state: saved.append(dict(state))),
+        agent=agent,
+        agent_id=v.pid("bot"),
+        identity=alice,
+        signer=alice,
+        user_id=ALICE,
+        user_pub=v.pub("alice"),
+        me=lambda: {"orgs": []},
+        cred_keys=dict,
+        call=call,
+    )
+    monkeypatch.setattr(convert, "_adopt", lambda _account, user_ct, gen: (user_ct, gen))
+    proven: Json = {"agent_id": v.pid("bot"), "pub": agent.public(), "user_id": ALICE, "gen": 3}
+
+    def kind(body: Json) -> str | None:
+        return agent_crypto.cert_access(alice.sig_public(), body["cert"], **proven)
+
+    if hub_error == "forbidden":
+        with pytest.raises(PlatformError):
+            convert._convert(account, 3)  # type: ignore[arg-type]
+        assert len(sent) == 1
+        return
+    assert convert._convert(account, 3) == (sent[-1]["user_ct"], 3)  # type: ignore[arg-type,comparison-overlap]
+    assert [kind(body) for body in sent] == (["full"] if hub_error is None else ["full", None])
+    # what a repeat after a crash has to send again was stored before each request
+    assert [item["converting"]["user_ct"] for item in saved] == [body["user_ct"] for body in sent]
+
+
 # --- clean-up of revoked agents ---
 
 
@@ -272,8 +319,7 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
     # the journal is checked before the hub, and its state goes, journaled first (ADR-082 section 9.14)
     assert deleted == [("checked",), ({}, SELF_REVOKED_REASON)]
-    # the switch of the person's step confirmation is read first (#1840, `revoke._person_confirms`): off here
-    assert stub.calls == [("GET", revoke.CONFIG), ("DELETE", "/v1/me/agents")]
+    assert stub.calls == [("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 
 
@@ -347,6 +393,8 @@ def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.M
     log.genesis()
     account = SimpleNamespace(
         identity=v.identity("alice"),
+        signer=v.identity("alice"),
+        actor=ALICE,
         user_id=ALICE,
         org_log=lambda org: verified(log),
         keys=lambda org: {},

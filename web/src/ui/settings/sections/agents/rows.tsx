@@ -124,6 +124,11 @@ export function AgentTitle({ entry }: { readonly entry: AgentEntry }) {
           {t('agents.held')}
         </span>
       )}
+      {entry.passkeys > 0 && (
+        <span className="text-xs font-normal text-gray-500" data-testid="agents.item.passkeys">
+          {t('agents.passkeys', { count: String(entry.passkeys) })}
+        </span>
+      )}
     </span>
   );
 }

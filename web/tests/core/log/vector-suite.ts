@@ -13,7 +13,7 @@ import * as catchup from '../../../src/core/log/catchup';
 import * as events from '../../../src/core/log/events';
 import * as platform from '../../../src/core/log/platform';
 import * as rotation from '../../../src/core/log/rotation';
-import { NO_ROSTER, type Roster } from '../../../src/core/log/state';
+import { NO_ROSTER, type OrgState, type Roster } from '../../../src/core/log/state';
 import * as verify from '../../../src/core/log/verify';
 import * as wraps from '../../../src/core/log/wraps';
 import { Mismatch, type Outcome, runChecks, same, VECTOR_FILES } from '../crypto/vector-suite';
@@ -266,6 +266,23 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.access_valid.projections,
       'access projections',
     );
+    // ADR-5003: agents that other agents confirmed; they end with any agent between them and the user, in every log
+    const chain = await ctx.log({ ...data.chain_valid, founder: data.founder });
+    same(
+      chain.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.chain_valid.heads,
+      'chain heads',
+    );
+    same(
+      chain.states.map((s) => s.projection()),
+      data.chain_valid.projections,
+      'chain projections',
+    );
+    const elsewhere = await ctx.log({ ...data.chain_valid.other, founder: data.founder });
+    const revoked = (...states: OrgState[]) => [...wraps.revokedAgents(states)].sort();
+    same(revoked(chain.states[5]!, elsewhere.state), data.chain_valid.other.before, 'chain before the removal');
+    same(revoked(chain.state, elsewhere.state), data.chain_valid.other.after, 'chain after the removal');
+    same(revoked(elsewhere.state), data.chain_valid.other.alone, 'chain of the other org alone');
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(

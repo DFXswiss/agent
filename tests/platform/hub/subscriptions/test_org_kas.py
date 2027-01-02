@@ -205,15 +205,20 @@ def test_an_organization_without_a_key_takes_no_record_before_an_admin_creates_o
     assert _put(admin, studio, _org_record(studio, uuid7(), 1, admin), 0).status_code == 200
 
 
-def _member_agent(desk: Any, member: Actor) -> Actor:
+def _member_agent(desk: Any, member: Actor, access: str | None = None) -> Actor:
     """An own-identity agent of `member` (no admin), with the member's `CK` of epoch 1 wrapped to it, as
-    `test_own_identity_areas.admin_agent` makes one for the admin."""
+    `test_own_identity_areas.admin_agent` makes one for the admin; its certificate names `access`, if given."""
     hub, draft = desk.hub, desk.scene.draft
     agent = paired(hub)
     recipient = Actor(str(agent.agent_id), "agent", agent.identity)
-    batch = add_batch(draft, member, agent)
+    batch = add_batch(draft, member, agent, access=access)
     confirm = handover(
-        agent, member.id, member.identity, batches=[batch], cred_wraps=[desk.wrap(member, member, 1, recipient)]
+        agent,
+        member.id,
+        member.identity,
+        access=access,
+        batches=[batch],
+        cred_wraps=[desk.wrap(member, member, 1, recipient)],
     )
     response = gesture_client(hub, user_uuid(member), agent.agent_id).post("/v1/me/agents", json=confirm.body)
     assert response.status_code == 200, response.text

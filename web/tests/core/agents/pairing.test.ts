@@ -118,7 +118,7 @@ describe('preparePairing', () => {
     const { agent, link, body } = await setup();
     const user = await Identity.generate();
     const pairing = await lookupPairing(async () => body, link, ORIGIN);
-    const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2);
+    const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2, null);
     expect(prepared.returnCode).toBeNull();
     expect(prepared.body).not.toHaveProperty('handover_ct');
     expect(prepared.body).not.toHaveProperty('bundle_ct');
@@ -126,7 +126,13 @@ describe('preparePairing', () => {
     expect(pairing.agentCode).toBeNull();
     expect(prepared.body.pairing_id).toBe(AGENT);
     expect(prepared.body.gen).toBe(2);
-    expect(prepared.agent).toEqual({ id: AGENT, pub: agent.public(), gen: 2, cert: prepared.body.cert, access: null });
+    expect(prepared.agent).toEqual({
+      id: AGENT,
+      pub: agent.public(),
+      gen: 2,
+      cert: prepared.body.cert,
+      access: null,
+    });
     await verifyCert(user.sigPublic(), prepared.body.cert, { agent: AGENT, pub: agent.public(), user: USER, gen: 2 });
     const anchor = await openUser(agent.kem, prepared.secret, AGENT, USER, prepared.body.user_ct);
     expect(anchor).toEqual({ ...user.public(), cert: prepared.body.cert });
@@ -152,17 +158,31 @@ describe('preparePairing', () => {
     const pairing = await lookupPairing(async () => ({ ...(body as object), access: 'full' }), link, ORIGIN);
     const fields = { agent: AGENT, pub: agent.public(), user: USER, gen: 2 };
     for (const access of ['full', 'session'] as const) {
-      const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2, access);
+      const prepared = await preparePairing(pairing, { ...link, form: 3 }, USER, user, ROOT, 2, access);
       expect(prepared.agent.access).toBe(access);
       expect(await certAccess(user.sigPublic(), prepared.body.cert, fields)).toBe(access);
       expect(await codeOf(() => verifyCert(user.sigPublic(), prepared.body.cert, fields))).toBe('signature_invalid');
     }
   });
+
+  it('gives an older agent tool the form it reads, without a kind (ADR-5003)', async () => {
+    const { agent, link, body } = await setup();
+    const user = await Identity.generate();
+    const pairing = await lookupPairing(async () => body, link, ORIGIN);
+    const fields = { agent: AGENT, pub: agent.public(), user: USER, gen: 2 };
+    const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2, 'full');
+    expect(prepared.agent.access).toBeNull();
+    await verifyCert(user.sigPublic(), prepared.body.cert, fields);
+    // without a kind, for an organization with a device that reads none: one pairing, however often it is asked for
+    const plain = await prepared.withoutKind();
+    expect(plain.agent.access).toBeNull();
+    expect(await prepared.withoutKind()).toBe(plain);
+  });
 });
 
 describe('confirmPairing', () => {
   async function prepare(t: Awaited<ReturnType<typeof confirmWorld>>, agent: Actor, gen: number) {
-    return preparePairing(pairingOf(agent), linkOf(agent), t.me.id, t.me.identity, ROOT, gen);
+    return preparePairing(pairingOf(agent), linkOf(agent), t.me.id, t.me.identity, ROOT, gen, null);
   }
 
   it('adds the agent to every org with every held epoch and wraps the credential key for it', async () => {
@@ -195,6 +215,48 @@ describe('confirmPairing', () => {
     ).toEqual([[bot.id, 1]]);
     // nothing was lost: no credential-key rotation
     expect(t.hub.rotations).toEqual([]);
+  });
+
+  it('proves the kind of access in the log of every org with the certificate (ADR-5003)', async () => {
+    for (const [form, proven] of [
+      [3, true],
+      [undefined, false],
+    ] as const) {
+      for (const access of ['full', 'session'] as const) {
+        const t = await confirmWorld();
+        const bot = await actor('first bot');
+        t.world.add(bot);
+        const link = { ...linkOf(bot), ...(form === undefined ? {} : { form }) };
+        const prepared = await preparePairing(pairingOf(bot), link, t.me.id, t.me.identity, ROOT, 1, access);
+        expect(await confirmPairing(t.context, prepared)).toBe(prepared);
+        const batches = t.confirm.bodies[0]!.batches as { entries: { body: Record<string, unknown> }[] }[];
+        expect(batches[0]!.entries.map((entry) => entry.body.type)).toEqual(['agent_add']);
+        const member = orgEntry(t.store.getState().orgs, t.org).log!.state.member(bot.id)!;
+        expect(member.access ?? null).toBe(proven ? access : null);
+      }
+    }
+  });
+
+  it('connects the agent without a kind when a device reads none, and only then (ADR-5003)', async () => {
+    const t = await confirmWorld();
+    const bot = await actor('first bot');
+    t.world.add(bot);
+    const link = { ...linkOf(bot), form: 3 };
+    const prepared = await preparePairing(pairingOf(bot), link, t.me.id, t.me.identity, ROOT, 1, 'full');
+    t.confirm.before.push(new HubError('peer_outdated', 409));
+    const accepted = await confirmPairing(t.context, prepared);
+    expect(accepted).toBe(await prepared.withoutKind());
+    expect(t.confirm.bodies.map((body) => body.claim_hash)).toEqual([
+      prepared.body.claim_hash,
+      accepted.body.claim_hash,
+    ]);
+    const state = orgEntry(t.store.getState().orgs, t.org).log!.state;
+    expect(state.member(bot.id)!.access ?? null).toBeNull();
+    // one that names no kind has nothing left to leave out: the refusal is passed on
+    const other = await confirmWorld();
+    other.world.add(bot);
+    other.confirm.before.push(new HubError('peer_outdated', 409));
+    expect(await errorOf(() => confirmPairing(other.context, accepted))).toBe('peer_outdated');
   });
 
   it('adds a second orchestrator next to the first: nobody is replaced, nothing rotated (ADR-432)', async () => {
@@ -303,7 +365,7 @@ describe('confirmPairing', () => {
       t.store.reset();
       return { agent_id: prepared.pairingId };
     });
-    await expect(confirmPairing(t.context, prepared)).resolves.toBeUndefined();
+    expect(await confirmPairing(t.context, prepared)).toBe(prepared);
     expect(t.confirm.bodies).toHaveLength(1);
     // the log job of the org ran only before the request
     expect(t.context.refreshLog).toHaveBeenCalledTimes(1);
@@ -413,7 +475,7 @@ describe('a pairing from another computer (ADR-067)', () => {
     const { agent, link, body } = await remote();
     const user = await Identity.generate();
     const pairing = await lookupPairing(async () => body, link, ORIGIN);
-    const prepared = await preparePairing(pairing, link, USER, user, ROOT, 1);
+    const prepared = await preparePairing(pairing, link, USER, user, ROOT, 1, null);
     const handover = await openHandover(agent.kem, AGENT, USER, prepared.body.handover_ct!);
     expect(handover.rootKey).toBe(ROOT);
     expect(b64uEncode(handover.secret)).toBe(prepared.secret.reveal((raw) => b64uEncode(raw)));
@@ -438,6 +500,7 @@ describe('pairingOutcome', () => {
     remote: true,
     ownIdentity: true,
     heldIdentity: false,
+    passkeys: 0,
     gen: 1,
     revokedReason: null,
     sessionId: null,

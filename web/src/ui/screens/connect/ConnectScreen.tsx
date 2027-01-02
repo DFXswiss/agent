@@ -45,7 +45,7 @@ import {
   type PreparedPairing,
   preparePairing,
 } from '../../../core/agents/pairing';
-import { formatCode } from '../../../core/crypto/agent';
+import { type AgentAccess, formatCode } from '../../../core/crypto/agent';
 import type { Identity } from '../../../core/crypto/keys';
 import { isRecord } from '../../../core/registry';
 import { useNow } from '../../countdown/useNow';
@@ -79,6 +79,10 @@ function resumedPairing(state: unknown): PairingLink | null {
   return parsePairingLink(pairingFragment(state.resume as unknown as PairingLink));
 }
 
+/** What the page gives the agent and says above the button: full access (ADR-5003). `preparePairing` signs exactly this
+ *  kind, and `data-signed` names the kind the signed bytes carry. */
+const ACCESS: AgentAccess = 'full';
+
 const READY: Status = { step: 'ready', notice: null };
 type Returned = Extract<Status, { step: 'returned' }>;
 
@@ -105,6 +109,7 @@ export function ConnectScreen() {
   const prepared = useRef<PreparedPairing | null>(null);
   // the code of a statement of full access an organization refused (module comment)
   const [later, setLater] = useState<string | null>(null);
+  const [signed, setSigned] = useState<AgentAccess | null>(null);
   // after an invitation the code was typed there, before the passkey was created
   const agentCode = useAgentCode(resume === null ? (pairing?.agentCode ?? null) : null);
   const waiting = status.step === 'returned' && status.outcome === 'waiting';
@@ -156,9 +161,11 @@ export function ConnectScreen() {
     try {
       if (prepared.current === null) {
         const gen = await pairingGen(app.client, link!.pairingId);
-        prepared.current = await preparePairing(pairing!, link!, userId, identity, app.rootKey, gen);
+        prepared.current = await preparePairing(pairing!, link!, userId, identity, app.rootKey, gen, ACCESS);
+        setSigned(prepared.current.agent.access);
       }
-      await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
+      prepared.current = await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
+      setSigned(prepared.current.agent.access);
     } catch (caught) {
       fail(caught);
       return;
@@ -245,7 +252,7 @@ export function ConnectScreen() {
           <p className="text-sm text-gray-700">{t('connect.stated')}</p>
           <RequesterMessage message={link.message} caption={t('connect.message')} testId="connect.message" />
           <Age requestedAt={pairing.requestedAt} />
-          <p className="font-semibold" data-testid="connect.access">
+          <p className="font-semibold" data-testid="connect.access" data-signed={signed ?? undefined}>
             {t('connect.access')}
           </p>
           <p data-testid="connect.github">{t('connect.github')}</p>

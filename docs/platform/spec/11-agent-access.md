@@ -162,7 +162,7 @@ implementations check them.
   - Request → Response: `{pairing_id?}`: optional; a pairing that is not open before its deadline → `404 pairing_unknown`.
     The ceremony and the session it creates carry the pairing ID
 - Endpoint: `POST /v1/me/agents`
-  - Auth / right: browser session; the active agent of an account without a passkey (KOR-62; an agent of an account with a passkey gets `403 forbidden`, §6)
+  - Auth / right: browser session; the user's agent with full access (ADR-5003): with its own identity, or on an account without a passkey with the identity it holds (KOR-62); every other agent `403 forbidden`
   - Request → Response: `{pairing_id,bundle_ct,label_ct,claim_hash,handover_ct?}` → `{agent_id}`; `handover_ct` (§3) is required for a remote pairing (`400 handover_required`) and refused for a loopback pairing (`400 handover_unexpected`); a remote confirmation sets the claim deadline to confirmation + 600 s and notifies the user (`agent_paired_remote`, §8.4);
     the session must have been created by a ceremony tagged with this pairing at most 300 s ago (`403 pairing_gesture_required`); the pairing must be `open` before its deadline (`404 pairing_unknown`).
     The confirmation revokes no other agent of the user (ADR-432): the user's other orchestrators stay `confirmed` or `active`, `replaces` is no longer written and no live stream is closed.
@@ -170,12 +170,14 @@ implementations check them.
     New form (ADR-082 §2, §9): `{pairing_id,label_ct,claim_hash,handover_ct?,gen,cert,user_ct,batches:[{org,expected_seq,entries,wraps}],cred_wraps}` instead of `bundle_ct`; `gen` must be the user's next generation (`409 agent_gen_mismatch`, `detail.expected`), `cert` verify under the user's registered identity (`401 signature_invalid`);
     one batch for every org in which the user is an active member, each adding exactly this agent (`agent_add` by the user with `gen`, `cert` and `alongside: true`, ADR-432) through the ordinary append rules (`409 agent_batches_incomplete`, `detail.orgs`), without an entry that `POST /v1/orgs/{org}/log` refuses (`invite`, `invite_revoke`, a device `accept`:
     `400 request_invalid` at `/batches/{i}/entries/{j}`), and a wrap of the user's current `CK` epoch to the agent (`detail.expected`); confirmation, batches and wraps in one transaction, log frames after the commit.
-    The old form (`bundle_ct`) from a browser → `409 client_outdated`; the agent of an account alone keeps both forms; an own-identity agent → `403 forbidden`
+    The old form (`bundle_ct`) from a browser or an own-identity agent, or for a session's pairing → `409 client_outdated`; the agent of an account alone keeps both forms for an agent.
+    `claim` (optional, ADR-5003 §8): an own-identity agent claims for the new agent in the same transaction (a standby agent behind a recovery code); from anybody else or beside `handover_ct` → `400 request_invalid` at `/claim`, a claim that does not match `claim_hash` → `claim_invalid`, and nothing is stored
 - Endpoint: `GET /v1/me/agents`
   - Auth / right: user
   - Request → Response: `?state=&before=&limit=&sort=` (all optional) →
     `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
-    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
+    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432).
+    Every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
     `full_access` is true for an active local agent and the active hosted orchestrator, never for an orchestrator made from a session; the web client offers only for them to confirm the full access in the logs (`06-web.md` §8.3), and the hub decides nothing by it.
     With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
     it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`).
@@ -201,7 +203,7 @@ implementations check them.
   - Request → Response: `{gen,cert,user_ct,batches,cred_wraps}` → `{agent_id,gen}`: an agent that holds its user's identity converts itself (ADR-082 §5): entries by the user (signed with the identity it holds), checked as for `POST /v1/me/agents`; sets `own_identity`, deletes `bundle_ct`, audit `agent.identity`; only for an account with a passkey (`403 forbidden`);
     an identical repeat → the same answer, other values → `409 id_conflict`
 - Endpoint: `POST /v1/sessions/{id}/orchestrator`
-  - Auth / right: browser session of the task owner (`owner`); an agent, a device or another reader `403 forbidden`, a session the user cannot read `404 not_found`
+  - Auth / right: browser session of the task owner or the owner's agent with full access (`owner`, ADR-5003), with or without a passkey of the account; the agent of a session, a device or another reader `403 forbidden`, a session the user cannot read `404 not_found`
   - Request → Response: `{}` → the answer of the `GET` below; the session must be a main session (`not_main`) of a task in the owner's private organization – private, created by the owner, no other active user member (`not_private`) – on an active platform device (`not_platform`), `working` or `idle` (`not_running`), else `409 orchestrator_unavailable` with `detail.reason`;
     sets `session.orchestrator_at`, audit `session.orchestrator`, hint `session.orchestrator {session_id}` to the device.
     While the session has a live pairing (open, confirmed or active) the answer is unchanged and nobody is hinted
@@ -222,8 +224,9 @@ implementations check them.
     of the newest 200 of them those whose session runs or has ended, first in the list, and the newest pairing of a running session also behind 200 newer ones; a repeat changes nothing;
     `restore`: the device measured the active orchestrator's claim `missing` in the session's VM and keeps its state, which it puts into the VM, ADR-320 §4; every revocation of a session orchestrator also hints its device)
 - Endpoint: `POST /v1/agent-pairings/{id}/orchestrator-handover`
-  - Auth / right: browser session of the task owner (`owner`); an agent `403 forbidden`
-  - Request → Response: `{ct,sig}` → `{pairing_id,session_id}`: `ct` the handover of §3 sealed to the session's key, `sig` the owner's signature over it (§11) checked under the registered identity (`401 signature_invalid`); only for a `confirmed` session pairing of the user before its claim deadline (`404 pairing_unknown`) while the session is allowed (`409 orchestrator_unavailable`);
+  - Auth / right: browser session of the task owner or the owner's agent with full access (`owner`, ADR-5003); the agent of a session `403 forbidden`
+  - Request → Response: `{ct,sig}` → `{pairing_id,session_id}`: `ct` the handover of §3 sealed to the session's key, `sig` the signature over it (§11) of the one that confirmed the pairing, the owner's checked under the registered identity (`401 signature_invalid`);
+    only for a `confirmed` session pairing of the user before its claim deadline (`404 pairing_unknown`) while the session is allowed (`409 orchestrator_unavailable`);
     identical repeat → same answer, other values `409 id_conflict`; audit `agent.handover`, hint `session.orchestrator`
 - Endpoint: `POST /v1/agent-accounts`
   - Auth / right: anon (KOR-62)
@@ -232,7 +235,7 @@ implementations check them.
     Stores the account without a passkey and the agent `active` (§5.5)
 - Endpoint: `POST /v1/recovery/finish` with `agent`
   - Auth / right: anon (KOR-62)
-  - Request → Response: `{user_id,challenge,proof,agent:{agent_id,pub,bundle_ct,label_ct,claim_hash,method,agent_sig}}` → `{user_id,agent_id}`; `proof` over the recover text (§3); only for an account without a passkey (else `403 forbidden`, nothing consumed); a wrong signature `401 signature_invalid` (the challenge is used up as for a person)
+  - Request → Response: `{user_id,challenge,proof,agent:{agent_id,pub,bundle_ct,label_ct,claim_hash,method,agent_sig}}` → `{user_id,agent_id}`; `proof` over the recover text (§3); on an account with a passkey the other agents, the passkeys and the code stay (ADR-5003 section 6); a wrong signature `401 signature_invalid` (the challenge is used up as for a person)
 - Endpoint: `GET /agents.md`
   - Auth / right: anon (not under `/v1/`)
   - Request → Response: the guide for AI agents of the web build (emitted from its one source `src/agent_platform/guide.md`, ADR-492), `text/markdown`
@@ -347,20 +350,21 @@ The invitation and the limits of a registration apply as for a person.
 4. Move to another computer (`recover --hub`, the recovery code on stdin): `POST /v1/recovery/begin`, the recovery slot
    opened with `KEK_rec`, fresh agent keys and own `r`, `POST /v1/recovery/finish` with `agent` and the recover text
    signed by the identity and the new agent key.
-   The hub refuses an account with a passkey (`403 forbidden`, before the
-   challenge is used), else makes the new agent the active main orchestrator in one transaction (the previous one
-   revoked, `replaces` set, its streams closed), marks the proof ceremony used, audits `auth.recovery {step: finish}`
+   The hub makes the new agent an active main orchestrator in one transaction and, on an account without a passkey, revokes the previous one (`replaces` set, its streams closed).
+   It marks the proof ceremony used, audits `auth.recovery {step: finish}`
    and `agent.register {agent, method}` and notifies the user (`recovery_finished`, target the new agent).
    The tool
-   stores the state and replaces the recovery code at once (`PUT /v1/me/bundles/recovery`, `recovery new`).
+   stores the state and replaces the recovery code at once (`PUT /v1/me/bundles/recovery`, `recovery new`); on an account with a passkey the code stays the person's (`recovery_code_kept`).
+   When the hub knows no person's code under it, the tool derives the standby agent of the code (ADR-5003 §8, label `agent-standby\0`) and becomes that agent: nobody is revoked and the code stays as it is (`recovery_code_kept`).
 5. A further orchestrator without the code: the new agent starts a remote pairing (`pair --remote`, §5.4);
    the current agent runs `agents confirm --link --code`, which does what the page does (link and hub agree, the typed
    agent code matches, identity, label and handover sealed with a fresh `r`) and `POST /v1/me/agents` signed with its
    agent key – admitted without a gesture because the account has no passkey; then it gives the new agent the return
    code.
    Both stay active (ADR-432); the current one ends only when it is revoked (`agents revoke`).
-   For an account
-   with a passkey the hub answers `403 forbidden`: the person's approval stays (concept idea 34, E-49).
+   On an account with a passkey an agent of its own identity with full access confirms with its own key instead (ADR-5003):
+   the certificate has the form `v: 4` and names the confirming agent (`via`, `04-crypto.md` §4.7), and the new agent ends when the confirming one is revoked.
+   An agent that still holds a copy of the person's identity is refused there (`403 forbidden`).
 
 An account of an agent alone is a valid state everywhere: lists, members, settings, recovery, audit, usage and
 billing, leaving and removal work on users without regard to passkeys; the web client shows it as a member with its
@@ -385,7 +389,7 @@ A new pairing revokes nobody (ADR-432);
 the only flow that revokes without being asked to revoke is the recovery of an account without a passkey (§5.5).
 
 ### 5.6 Own identity, replacement and revocation (ADR-082)
-The confirming browser (or the agent of an account alone, `agents confirm`) sends instead of the sealed identity the
+The confirming browser (or an agent, `agents confirm`) sends instead of the sealed identity the
 certificate, `user_ct` and one append batch per organization of the user: `agent_add{by: user, alongside: true}` with
 the hub's generation (ADR-432: the user's other agents in that log stay; an entry without `alongside` is
 `409 client_outdated`) and wraps of every epoch it holds to the new agent, plus the `CK` wraps; the hub stores everything in one transaction
@@ -471,10 +475,7 @@ The agent has exactly its user's rights and never more; a revoked or replaced ag
 Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature instead, made with its key under full access; nobody copies a passkey, imitates a gesture or records an agent's act as the user's own gesture.
 **What this specification still keeps for the person describes the built state, not a permission**: here, in the sections 4, 5, 8, 11 and 11a and in every other specification such a step is a defect, listed with the group that opens it in ADR-4749 section 4.
 
-The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 A4, A6, A10, B1 and D1): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
-passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
-`POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
-`PUT /v1/me/bundles/recovery` and its signed request as the proof).
+The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 B1 and D1): `POST /v1/workgroups/{wg}/release-approvals`, and `POST /v1/vnc/{request}/passes` (below).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
@@ -492,10 +493,7 @@ The three that change something refuse an agent paired to a session (`mode_needs
 The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
 The hub checks itself that the person whose agent it is is an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
-its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
-passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
-page in the user's browser), the agent of an account without a passkey confirms a further agent itself (§5.5 step 5) –
-the only step that still needs a person concerns accounts of persons only.
+its handler (KOR-62, ADR-5003): an agent with full access confirms a further agent itself (§5.5 step 5), with or without a passkey of the account, and every other agent gets `403 forbidden`.
 A `confirmed` agent may only claim.
 Included,
 among everything else: tasks and prompts, closing tasks, session control, the live stream, whiteboards and
@@ -546,14 +544,26 @@ A used-up model quota, credit or cost bound stops the passes: `mission passes sh
 An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
-It is the built state and superseded by E-107: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
-While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
-These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
-The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
+It is superseded by E-107: the groups of ADR-4749 open each of these steps to the agent's own signature, and [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the first ones.
+**A step an agent with full access takes itself** (ADR-5003): confirming an agent, making a session a main orchestrator with its handover, revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
+The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
+The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
+An agent that acts as a session is refused them (`403 forbidden`).
+**Four steps have a form of their own for the agent** (ADR-5003 section 8):
+- adding a passkey (`passkey add-own`): a passkey of the agent itself, which signs in that agent and ends with it (`agents.passkeys`); the person's own passkey is still added in their browser (`passkey add` opens the page);
+- a new recovery code (`recovery new`): the agent draws it at once as the code of a standby agent it confirms and claims, which ends with the agent; the person's own code stays valid, and a new one is ordered from them beside it;
+- the key bundle of a passkey: the agent's step is complete at once and staged beside the one in force, until the person's browser opened and compared it at the next sign-in with that passkey (`me.bundle_stage`);
+- the step confirmation: for a step of `agents.scope.AGENT_PROVEN_STEPS` the agent signs its own single-use proof over exactly its request (`stepconfirm.agent`).
+
+While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
+These steps are an approval key, a deploy target, the approval of a deploy, and an act of the person on GitHub (ADR-3819).
+The removal of an approval key it confirms itself with its own proof (above), and the tool does so within the same command.
+Each other one is opened by the pull request of its group of ADR-4749 section 4: the act of the person on GitHub by #4990 (group C); the approval key, the deploy target and the approval of a deploy by the pull request of group B, which does not exist yet.
+The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.
-The hosted orchestrator also needs it for an entry that makes an admin of an organization (ADR-1528 section 3), and the person then sees `makes_admin` and, except for an invitation, the `account`; any other agent paired to a session is refused such an entry (`403 forbidden`, `human_only`).
-A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps, and an account without a passkey keeps the behaviour without the switch.
+A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps.
+In an account without a passkey nobody could confirm, so nothing is asked there and both a local agent and the hosted orchestrator take the step (ADR-5003).
 `GET /v1/me/step-confirmations` lists the open ones for the web client and every agent of the user, and `agent-platform confirmations list|decline` reads and declines them.
 
 ## 7. Audit
@@ -695,7 +705,8 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `register --own-account --display-name <name> [--name] [--host] [--platform-root-key] [--replace --reason <text>]` (invitation link on stdin or `AGENT_PLATFORM_INVITE`)
   - Effect: §5.5: an account of this agent alone, no person, no browser; returns at once like `register` plus the organization and `recovery_code` (`secret_fields`); refuses on a paired computer like `pair` (`already_paired`) unless it resumes its own unfinished registration
 - Command: `recover --hub <url> [--name] [--host] [--platform-root-key] [--replace --reason <text>]` (recovery code on stdin or `AGENT_PLATFORM_RECOVERY_CODE`)
-  - Effect: §5.5 step 4: this computer's agent becomes the main orchestrator of an account without a passkey (the previous one is revoked); prints the new recovery code once (`secret_fields`); unknown code: `invalid_argument` with `reason: recovery_code_unknown`; an account with a passkey: `not_own_account`; refuses on a paired computer like `pair` (`already_paired`)
+  - Effect: §5.5 step 4: this computer's agent becomes the main orchestrator of an account without a passkey (the previous one is revoked); prints the new recovery code once (`secret_fields`);
+    an account with a passkey: a further agent, the code stays; the code of a standby agent: this computer becomes that agent (ADR-5003); unknown code, or one whose standby agent ended: `invalid_argument` with `reason: recovery_code_unknown`; refuses on a paired computer like `pair` (`already_paired`)
 - Command: `register --remote --display-name <name> [--name] [--host] [--replace-pending] [--message <text>|-] [--replace --reason <text>]`
   - Effect: §5.4 step 6 with the invitation: returns `invite_link` (`<origin>/invite#<code>&p=…&f=…&m=remote&a=…&h=…[&t=…]&u=…`, listed in `secret_fields`), the code and the deadline; refuses on a paired computer like `pair` (`already_paired`; the reason is kept in `pending.json` for the journal)
 - Command: `pair --wait [--return-code <code>] [--timeout <s>]`
@@ -1376,7 +1387,13 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: the user's notifications, subscription quotas (with `unreadable_since` when the subscription refuses the read; `quotas --org`: the model access of an organization – the own subscription with its next release, whether the organization may use the operator's pool, DFX access, ADR-081 §6), monitoring of devices, VMs, sessions and work VMs, account and org audit (with the chain check;
     `--on-behalf-of USER` and an `actor_text` "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" for the actors `main_agent`/`subagent`, KOR-52, ADR-095 §4)
 - Command: `agents confirm --link <connect link> --code <agent code>`
-  - Effect: §5.5 step 5: an orchestrator of an account without a passkey confirms a remote pairing of a further one; returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`), `not_own_account`
+  - Effect: §5.5 step 5: an orchestrator confirms a remote pairing of a further one, on an account with a passkey with its own signature (ADR-5003);
+    returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`, `agent_outdated`), `not_own_account` (also `access_unproven`: its certificate names no full access)
+- Command: `agents access --id <agent_id>` (repeatable)
+  - Effect: the agent that holds the identity of an account without a passkey states the full access of the account's other agents (ADR-5003 section 9): `agent_access {subject, access: full}`, signed by the identity, in every organization whose log names the agent without full access;
+    the hub takes it only for an active local agent or hosted orchestrator of the same user, audits it as the agent's act and tells the user;
+    returns per agent `stated`, `already` and `missing`, and `unread`, the organizations whose log was not read (an agent is `missing` only when every log was read; a hub that does not answer is named `hub_unreachable` or `hub_timeout`, never `not_found`);
+    `not_own_account` (`identity_not_held`) for an agent with a key of its own, `partly_refused` where an agent stands in no log or an organization refused
 - Command: `passkey list|remove|add`, `recovery new`, `agents list|revoke`, `platform invite|list|revoke`, `security`
   - Effect: the account's security: passkeys (`add` opens the settings page), a new recovery code, the agents, platform invitations (inviters), the web build check
 - Command: `agents people|list --org|show|rename`, `task list --by-person`
@@ -1637,9 +1654,10 @@ in with another one; `claude service install` syncs once first and installs noth
   - Protection: fragment fingerprint against key swaps; `r` never reaches the hub, so it cannot open `bundle_ct` even with its own key in a phishing link and cannot give the agent a forged identity; the tool verifies logs, wraps and the platform log itself (§8.3)
   - Residual risk: hub serves malicious JavaScript (as `04-crypto.md` §9); withholding data; forged agent rows in the list (labels are not signed)
 - Attacker: Agent (stolen, prompt-injected or careless) pairs an agent of its own
-  - Protection, the built state and to be opened (ADR-4749 A1; its section 8 names what the opening has to solve): an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
-    Several orchestrators at once are allowed (ADR-432); each needs its own approval, has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry
-  - Residual risk: under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can add agents.
+  - Protection, since ADR-5003: an agent with full access confirms a pairing with its own key, the certificate names it (`via`), the person is told at once, and the new agent - a standby agent behind a recovery code too - ends with it.
+    Several orchestrators at once are allowed (ADR-432); each has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry
+  - Residual risk: on an account without a passkey an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion) and run the anonymous recovery with a software authenticator, which adds a passkey that outlives the agent.
+    On an account with a passkey it makes no code, and every passkey and agent it adds ends with it (ADR-5003 sections 4 and 8).
     Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the agent list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`.
     Since ADR-432 such an agent can no longer *replace* (revoke) the person's other orchestrators by pairing; a user who confirms a foreign pairing adds it next to their own (the warning of §5.1 step 2)
 - Attacker: Replayed confirmation or claim
@@ -1714,7 +1732,7 @@ in with another one; `claude service install` syncs once first and installs noth
     In such an account several agents may hold the account's identity (the registering agent holds it by design, ADR-082 §7); revoking one of them ends its access at the hub but does not take back its copy of the identity: the remedy is the recovery with the code, which moves the account to the recovering agent and revokes the others, and a rotation of the identity once it exists (roadmap).
     Same class as the row "stolen agent key" for persons, without a person to notice
 - Attacker: Agent of a person's account tries the passkey-free paths
-  - Protection, the built state and to be opened (ADR-4749 A1 and A6): `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
+  - Protection, since ADR-5003: `POST /v1/me/agents` takes only an agent with full access that signs with its own key, and what it confirmed ends with it; `recovery/finish` with `agent` takes only the identity's proof, which the recovery code opens; the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
   - Residual risk: –
 
 ## 10. Tests
@@ -1759,7 +1777,7 @@ handover; E2E-50 against the real hub and web client.
 
 Account of an agent alone (KOR-62, ADR-071): vectors of §3 (account and recover texts, their signatures, unknown
 methods) in all three implementations; hub: `POST /v1/agent-accounts` with a platform and an org invitation, every
-refusal, the identical repeat, the orphan job, `recovery/finish` with `agent` (replacement, passkey account refused
+refusal, the identical repeat, the orphan job, `recovery/finish` with `agent` (replacement, beside the passkeys of a person
 with the ceremony kept, wrong signatures, rollback on a taken key), `POST /v1/me/agents` by the agent of an account
 without and with a passkey; tool: `register --own-account`, `recover`, `agents confirm` against the real hub (the whole
 journey: register, private org, team org, a second agent through an org invitation, a person joining, the move, the
@@ -1944,7 +1962,7 @@ The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{t
 forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
 decides, not the user's row of `hub.hosted_orchestrator`.
 The orchestrator acts for its user with its user's rights through its agent tool ([ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): the hub admits its agent on every route its user's locally connected agents are admitted to.
-The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security and the person's approvals that are gap G1 of ADR-1750 until one requirement holds for both sides.
+The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security that wait for the person's confirmation until their group of ADR-4749 opens them.
 Its agent tool runs every command of its user but the commands of that gap and those that act on the computer the tool runs on (`agent_platform.relay.SESSION_REFUSED`, `LOCAL_OPTIONS`), which ADR-1750 section 2 leaves out of scope.
 An option that reads or writes a file takes only a file the MCP call carries (`files`) or returns (`outputs`), never a path, because the tool reads the agent's keys (ADR-1750 gap G2).
 The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).

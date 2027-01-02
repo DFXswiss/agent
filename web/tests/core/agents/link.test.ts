@@ -33,6 +33,21 @@ describe('parsePairingLink', () => {
     }
   });
 
+  it('reads the newest certificate form of the agent tool v in either mode (ADR-5003)', () => {
+    expect(parsePairingLink(valid)).not.toHaveProperty('form');
+    for (const [text, form] of [
+      [`${valid}&v=3`, 3],
+      [`v=4&${remote}&t=Hi`, 4],
+    ] as const) {
+      const link = parsePairingLink(text)!;
+      expect(link.form).toBe(form);
+      expect(parsePairingLink(pairingFragment(link))).toEqual(link);
+    }
+    for (const bad of ['&v=2', '&v=', '&v=03', '&v=10', '&v=x', '&v=3&v=3', '&v=3&v=4']) {
+      expect(parsePairingLink(`${valid}${bad}`), bad).toBeNull();
+    }
+  });
+
   it('refuses anything else', () => {
     for (const text of [
       '',

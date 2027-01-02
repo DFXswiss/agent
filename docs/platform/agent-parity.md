@@ -94,7 +94,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (the agent's own key signs every request and its state holds the unlocked identity, also for an account of an agent alone: there is no sign-in step)
   - State: n/a
 - Action: recover
-  - Screen: screens/recover (an account without a passkey takes its account to this computer with the recovery code, KOR-62; a person's recovery registers a new passkey)
+  - Screen: screens/recover (an account without a passkey takes its account to this computer with the recovery code, KOR-62; a person's recovery registers a new passkey; the tool lets a new agent in beside the passkeys, ADR-5003 section 6)
   - Command: `recover --hub`
   - State: done
 - Action: sign-out
@@ -516,7 +516,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: passkey-add
   - Screen: settings/passkeys
-  - Command: `passkey add` (opens the settings page in the user's browser: a passkey needs the user's authenticator)
+  - Command: `passkey add` (opens the settings page in the user's browser: a passkey of the person is made in the person's authenticator), `passkey add-own` (a passkey of the agent itself, which signs in that agent and ends with it, ADR-5003 section 8)
   - State: done
 - Action: passkey-remove
   - Screen: settings/passkeys
@@ -584,7 +584,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: recovery-new
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
-  - Command: `recovery new` (an agent with its own identity, ADR-082, holds no identity to seal: it opens the settings page in the user's browser, as passkey add does)
+  - Command: `recovery new` (draws a code of the agent's own at once, which opens a standby agent, ADR-5003 section 8; the person's own code stays and a new one is ordered from them; the agent of an account without a passkey replaces the account's code itself)
   - State: done
 - Action: agents-list
   - Screen: settings/agents
@@ -595,8 +595,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pair` (the user's passkey approval adds a further orchestrator next to the others, ADR-432; `pair` opens the page)
   - State: done
 - Action: agents-confirm
-  - Screen: screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432)
+  - Screen: screens/connect (an orchestrator confirms a remote pairing of a further one itself: on an account without a passkey with the account's identity, KOR-62, ADR-432, on an account with one with its own signature, ADR-5003)
   - Command: `agents confirm --link --code`
+  - State: done
+- Action: agents-access-state
+  - Screen: settings/agents (the kind of access of an agent in the logs, `agent_access`, ADR-4880: on an account without a passkey the agent that holds the account's identity states the full access of the account's other agents, each named by its ID, ADR-5003 section 9)
+  - Command: `agents access --id`
   - State: done
 - Action: step-confirmations-list
   - Screen: settings/confirmations (the person's open confirmations of steps of the person, ADR-1750 gap G1, feature `step_confirmation`)
@@ -604,7 +608,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: step-confirmations-confirm
   - Screen: settings/confirmations
-  - Command: (defect to be opened, group A, ADR-4749 A10: the hub takes only a fresh passkey assertion of the person, `agents.scope.EXCEPTIONS`; the agent's own signature takes that place)
+  - Command: (the tool itself: for a step of `agents.scope.AGENT_PROVEN_STEPS` the signed client of the agent, `agent_platform/hub.py`, proves its own request with its own key and repeats it, ADR-5003 section 8; every other one waits for the person's passkey in the web)
   - State: n/a
 - Action: step-confirmations-decline
   - Screen: settings/confirmations
@@ -613,11 +617,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: agents-revoke
   - Screen: settings/agents
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
-    While the person's step confirmation decides (ADR-1750 gap G1), revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients.
+    In a session the hub decides first: revoking all agents and revoking itself write nothing before its answer and leave the clean-up to the user's other clients (ADR-5003).
   - State: done
 - Action: agents-full-access
   - Screen: screens/connect, settings/agents (the person states the full access of an agent in the logs, `agent_access`, with the confirmation of its pairing or later, ADR-4749 group C)
-  - Command: (none: only the person's own key states the kind of access of an agent, never an agent for itself or another one, ADR-4880 section 1)
+  - Command: (none: the person's own key states it; on an account without a passkey the agent that holds the account's identity states it, action `agents-access-state`)
   - State: n/a
 - Action: agents-activity
   - Screen: settings/activity (the card "Security activity" at the end of the page "Account")
@@ -1270,8 +1274,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: session-orchestrator
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
-  - Command: (defect to be opened, group A, ADR-4749 A3: the hub refuses every agent the request and the handover; an agent with full access reads the state with `api GET /v1/sessions/{session}/orchestrator`)
-  - State: n/a
+  - Command: `session orchestrator --session` (the agent confirms and signs with its own key, ADR-5003 section 5; the state is `api GET /v1/sessions/{session}/orchestrator`)
+  - State: done
 - Action: orchestrators-claim
   - Screen: – (agent only: which orchestrator of the user runs the passes, ADR-2807)
   - Command: `mission claim take|renew|handover|release|show`
@@ -1294,8 +1298,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: hosted-orchestrator-start
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
-  - Command: (defect to be opened, group A, ADR-4749 A3: the hub takes the approval of a main orchestrator only from the person's browser session)
-  - State: n/a
+  - Command: `api POST /v1/tasks` with the field orchestrator, then `session orchestrator --session` for its session (ADR-5003 section 5)
+  - State: done
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
   - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`, of every organization `api GET /v1/me/release-reviews`)
@@ -2520,19 +2524,19 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
   - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
   - Reason: ADR-2807: one mission, never the same work twice or against each other
-- Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
+- Actions: passkey-remove, agents-revoke, credentials-rotate, the confirmation of a held message, mail or session, the settings of those confirmations, org-trust (`org catch-up --trust`), and members-invite, members-admit and members-role with the role `admin`
+  - Hosted orchestrator: allowed, like a local agent: the hub takes the step at once with the agent's own proof, audits it with agent and person and tells the person; an agent that acts as a session is refused (`403 forbidden`)
+  - Reason: ADR-5003, E-107
+- Actions: the approval keys of a release to production
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
-  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by groups A and B (ADR-4749 section 4)
-- Actions: org-trust (`org catch-up --trust`)
-  - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
-  - Reason: ADR-1750 gap G1, ADR-082 §9.1; superseded by E-107, to be opened by group A (ADR-4749 A9)
-- Actions: members-invite, members-admit and members-role with the role `admin`
-  - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
-  - Reason: ADR-1528 §3; superseded by E-107, to be opened by group A (ADR-4749 A8)
-- Actions: passkey-add, recovery-new, the laptop bridge
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by group B (ADR-4749 section 4)
+- Actions: recovery-new
+  - Hosted orchestrator: allowed, like a local agent: it draws the code of a standby agent of its own
+  - Reason: ADR-5003 section 8, E-107
+- Actions: passkey-add, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`); it adds a passkey of its own with `passkey add-own`, like a local agent
+  - Reason: a passkey of the person needs the person's authenticator (ADR-5003 section 8); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by group D (ADR-4749 D4)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
@@ -2575,10 +2579,10 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `browser list`, `browser show`, `browser frames` (the platform browser of a session, KOR-44: the agent reads the record and the live picture with its own key; no person and no web browser of its own are needed)
   - Kind: built
 - Step: action:agents-pair
-  - Way without a person: `agents confirm` (an account without a passkey: an orchestrator confirms a further agent)
+  - Way without a person: `agents confirm` (an orchestrator with full access confirms a further agent, ADR-5003)
   - Kind: built
 - Step: action:recovery-new
-  - Way without a person: `recovery new` (an account of an agent alone: its agent holds the account's identity and makes the code itself; only the agent of an account with a passkey opens the browser)
+  - Way without a person: `recovery new` (every agent with full access draws a code at once, with or without a passkey of the account, ADR-5003 section 8)
   - Kind: built
 - Step: action:passkey-add
   - Way without a person: `status` (an account of an agent alone needs no passkey: the agent signs with its key)
@@ -2597,7 +2601,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: action:telegram-link
   - Way without a person: `telegram link` gives the code and the link to the bot; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706): Telegram names the bot only the account that sent it;
-    it needs the hosted orchestrator, whose session the passkey of the person's browser approves (hosted-orchestrator-start: the handover is signed with the user's identity key, which no agent holds), so an account of an agent alone gets the error no_device with the reason no_orchestrator – defect to be opened, group A, ADR-4749 A3
+    it needs the hosted orchestrator, whose session the person's browser or their agent with an identity of its own approves (hosted-orchestrator-start, ADR-5003); the agent that registered an account of an agent alone holds the account's identity and approves none, so it gets the error no_device with the reason no_orchestrator
   - Kind: outside
 - Step: next:wait_needs_request
   - Way without a person: `telegram link` answers the code at once, without a wait, and the agent follows the request with `telegram link --request <request_id> --wait 60`; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706)
@@ -2712,10 +2716,16 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)
   - Kind: built
 - Step: next:not_own_account
-  - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
+  - Way without a person: `agents confirm` by an agent of its own identity with full access (ADR-5003); only the first agent of an account with a passkey needs the person's passkey approval, which gives it the full access (`pair --remote`; concept idea 34, E-49, ADR-432)
   - Kind: person
+- Step: next:access_unproven
+  - Way without a person: another agent of the account with full access connects this one again with `agents confirm` (ADR-5003 section 4)
+  - Kind: built
+- Step: next:agent_outdated
+  - Way without a person: the new agent's tool is updated and starts `pair --remote` again, then `agents confirm` (ADR-5003 section 4)
+  - Kind: built
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A1, A6, A11 and D4
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session `host on` is still refused (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D4
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)
@@ -2736,7 +2746,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `vault held` (the sends that wait and until when), `vault decide` (the agent tool of the account that sends, outside a session, decides the held send, as the step next:not_in_session says); without a decision the send is not made after 15 minutes and the task goes on by itself (ADR-4759)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
-  - Way without a person: `agents confirm` (an account of an agent alone)
+  - Way without a person: `agents confirm`
   - Kind: built
 - Step: next:remote.NEXT_CONFIRMED
   - Way without a person: `agents confirm`

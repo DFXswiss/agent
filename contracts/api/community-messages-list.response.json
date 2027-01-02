@@ -44,6 +44,10 @@
               },
               "cert": {
                 "$ref": "../common.json#/$defs/b64u_64"
+              },
+              "chain": {
+                "$ref": "../common.json#/$defs/agent_chain",
+                "description": "present exactly when another agent of the user confirmed this one (ADR-5003): the chain that leads from its certificate to the user's signature"
               }
             },
             "required": [

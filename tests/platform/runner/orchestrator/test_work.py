@@ -4,7 +4,8 @@ checked under the task owner's key from the verified log before it reaches the V
 
 Attack cases (KOR-57): a handover signed by another member, by a key that is no member's (the hub's), with an altered
 ciphertext, for another session, pairing or user, or of an owner the verified log does not know, never reaches the
-guest.
+guest. Nor does one an agent signed, unless the verified log names that agent, active and with full access, as the one
+that confirmed the session's agent (ADR-5003).
 """
 
 from __future__ import annotations
@@ -355,6 +356,62 @@ def test_a_handover_not_signed_by_the_task_owner_is_refused(store_dsn: str, atta
         assert k.guest.of("handover") == []
         assert any(line.startswith("runner.orchestrator handover_refused") for line in k.lines)
         assert await k.rows("SELECT state FROM runner.orchestrator") == [("registered",)]
+
+    run(store_dsn, body)
+
+
+def confirmed_by_agent(k: Kit, pairing: str) -> None:
+    """The verified log with the session's agent, which alice's agent `bot` confirmed."""
+    bot = replace(principal("bot", "agent"), parent=OWNER, gen=1, access="full")
+    joined = replace(principal("bot2", "agent"), id=pairing, parent=OWNER, gen=2, access="session", via=(bot.id,))
+    k.book.state.members |= {bot.id: bot, pairing: joined}
+
+
+def test_a_handover_signed_by_the_agent_that_confirmed_goes_into_the_vm(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        sid, pairing = await registered(k)
+        k.hub.views[view_target(sid)] = k.signed_view(sid, pairing, signer="bot")
+        # the log here does not hold the entry yet: refused, and taken once it does
+        assert await work.handover(k.env, sid, pairing) == "refused_signature_invalid"
+        confirmed_by_agent(k, pairing)
+        assert await work.handover(k.env, sid, pairing) == "handed_over"
+        [(_asked, request)] = k.guest.of("handover")
+        owner = principal("alice")
+        assert (request["user_id"], request["user_pub"]) == (OWNER, {"kem": owner.kem, "sig": owner.sig})
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("signer", "changes"),
+    [
+        ("bob", {}),
+        ("bot2", {}),
+        ("alice", {}),
+        ("bot", {"removed_seq": 9}),
+        ("bot", {"access": "session"}),
+        ("bot", {"access": None}),
+        ("bot", {"parent": OTHER}),
+    ],
+    ids=[
+        "another-member",
+        "itself",
+        "not-who-confirmed",
+        "revoked",
+        "of-a-session",
+        "kind-unproven",
+        "of-another-user",
+    ],
+)
+def test_no_other_agent_signs_a_handover(store_dsn: str, signer: str, changes: Json) -> None:
+    async def body(k: Kit) -> None:
+        sid, pairing = await registered(k)
+        bot = {"access": "full", "parent": OWNER, **changes}
+        confirmed_by_agent(k, pairing)
+        k.book.state.members[principal("bot").id] = replace(principal("bot", "agent"), gen=1, **bot)
+        k.hub.views[view_target(sid)] = k.signed_view(sid, pairing, signer=signer)
+        assert await work.handover(k.env, sid, pairing) == "refused_signature_invalid"
+        assert k.guest.of("handover") == []
 
     run(store_dsn, body)
 

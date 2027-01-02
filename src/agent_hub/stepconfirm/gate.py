@@ -2,11 +2,12 @@
 
 One requirement for both kinds of agent of a user: while the feature `step_confirmation` is on, an active agent of an
 account with at least one active passkey - a local agent of any program and the hosted orchestrator's agent alike
-(`agents.scope.steps_confirmable`) - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` (and the trust entry of an
-organization, `agent_hub.orgs.routes.post_log`; an agent paired to a session also an entry that makes an admin,
-`agent_hub.orgs.routes.admin_gate`) only with a confirmation the person gave with a fresh passkey
-assertion for exactly that request. The request pipeline calls `admit` once the body is read and the agent is known,
-before the route runs (`agent_hub.http.pipeline`):
+(`agents.scope.steps_confirmable`) - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with a confirmation the
+person gave with a fresh passkey assertion for exactly that request. The list only gets shorter: what a pull request
+opens to the agent with full access leaves it (ADR-5003, `agents.scope.FULL_ACCESS_STEPS`). For the steps of
+`agents.scope.AGENT_PROVEN_STEPS` that agent confirms its request with its own single-use proof instead, which the gate
+uses together with the confirmation (`agent_hub.stepconfirm.agent`); every other step needs the person. The request
+pipeline calls `admit` once the body is read and the agent is known, before the route runs (`agent_hub.http.pipeline`):
 
 - a `confirmed`, unused, unexpired row of the same user and agent with the same method, concrete target (the path with
   its query) and SHA-256 of the exact body is consumed (`used_at`, one guarded `UPDATE ... WHERE used_at IS NULL`, so
@@ -24,10 +25,10 @@ A request the hub cannot decide yet, as a membership log of the user is still to
 (`agent_hub.orgs.logs.LaterLogs`), is refused `503 unavailable` with `Retry-After: 1` before a confirmation is stored
 or consumed, so none is spent on a request the route would then refuse.
 
-An account without an active passkey has no person's authenticator: the gate keeps the behaviour without the feature
-(`Outcome.NO_PASSKEY`; the pipeline then admits a local agent and refuses an agent paired to a session, as before).
-The hosted orchestrator exists only for an account with a passkey (its pairing is confirmed by the person's browser
-session, `agents.hosted` "No extra gesture", and the last passkey of an account cannot be removed, `last_passkey`).
+An account without an active passkey has no person's authenticator: nobody could confirm, so the gate asks nothing and
+admits the agent with full access, a local one and the hosted orchestrator alike (`Outcome.NO_PASSKEY`, ADR-5003). Such
+an account has a hosted orchestrator too: its agent confirms the pairing (`agent_hub.agents.routes`). Any other agent
+paired to a session never comes here, its refusal stands before (`agents.scope.steps_confirmable`).
 
 One step carries more than the consent: an act of the person on GitHub (`ACT`, ADR-3819), whose request only the
 person's own identity may sign. Its confirmation holds the act in plain words (`act`, `personacts.models.asked`), which
@@ -58,6 +59,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents.scope import AGENT_PROVEN_STEPS
 from agent_hub.agents.store import has_passkey
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
@@ -65,7 +67,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs.logs import LATER
+from agent_hub.stepconfirm.agent import spend
 
 Connection = psycopg.Connection[Any]
 TTL = timedelta(minutes=5)
@@ -77,32 +81,21 @@ PRINTABLE = frozenset(range(0x21, 0x7F))
 """The bytes of a target: printable ASCII without the space, as the contract's `target` pattern names them."""
 DECLINED = {"reason": "confirmation_declined"}
 """The detail of the refusal of a request the person declined, until its row expires."""
-BODY_KEY = "agent_hub.request_body"
-"""The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the steps
-whose handler decides them by the body's content (the trust entry of `POST /v1/orgs/{org}/log`, an entry that makes an
-admin there and at `POST /v1/orgs/{org}/invites`)."""
 USED_KEY = "agent_hub.step_confirmation"
 """The scope key under which the pipeline keeps the confirmation this very request used (`admit`), for `ACT`."""
 FIELDS_MAX = 16
-"""The decisive fields of one body the person is shown at most (`decisive`); the gated bodies carry three at most."""
+"""The decisive fields of one body the person is shown at most (`decisive`); more than a gated body carries."""
 SAFE_INTEGER = 2**53 - 1
 """The largest integer a decisive field keeps: the web client shows it exactly (a JavaScript number)."""
 FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ACT = ("POST", "/v1/orgs/{org}/person-acts")
 """The step whose confirmation names an act and takes its sealed request (module docstring)."""
-DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {
-    # `agent_hub.vault.routes.VmBody`: the release lasts the longest time and the owner's confirmation of each
-    # session is off when the body leaves them out (`store.MAX_VM_MINUTES`)
-    ("PUT", "/v1/vault/items/{id}/vm"): {"minutes": 480, "confirm": False},
-    # `agent_hub.agents.routes.AgentConfirm`: no generation, so the agent is confirmed without an identity of its own
-    ("POST", "/v1/me/agents"): {"gen": None},
-    # `agent_hub.orgs.routes`: no size of the session VM of a workgroup the batch creates
-    ("POST", "/v1/orgs/{org}/log"): {"session_vm_cpus": None},
-}
+DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {}
 """The decisive fields a gated route's handler fills in when the body leaves them out: the person sees what the
-request decides, also what the agent did not send. `tests/platform/hub/stepconfirm` holds it equal to every optional
-boolean or integer field of the request contract of each step."""
+request decides, also what the agent did not send. No step has one since the confirmation of an agent is none any more
+(ADR-5003); `tests/platform/hub/stepconfirm` holds it equal to every optional boolean or integer field of the request
+contract of each step."""
 
 
 def _decisive_value(value: object) -> bool:
@@ -114,10 +107,10 @@ def _decisive_value(value: object) -> bool:
 
 
 def decisive(body: bytes, defaults: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The decisive fields of a request's body, which the person sees before confirming it (the steps whose body is the
-    decision: `allow` of a held message, `confirm` and `business` of a release, `task_id` and `minutes` of a VM
-    release): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then
-    each of the route's `defaults` the body leaves out, as the handler fills it in, at most `FIELDS_MAX`. Text and
+    """The decisive fields of a request's body, which the person sees before confirming it (what a step
+    decides may stand in its body, not in its target): every top-level field of a JSON object body whose value is a
+    boolean, an integer, null or a UUID, then each of the route's `defaults` the body leaves out, as the handler fills
+    it in, at most `FIELDS_MAX`. Text and
     nested values are left out, so no secret reaches the list; the confirmation stays bound to the SHA-256 of the
     exact body. A body that is no JSON object has none."""
     try:
@@ -144,7 +137,7 @@ _CONSUME = (
     f" WHERE {_REQUEST} AND outcome = 'confirmed' AND expires_at > %s ORDER BY created_at, id LIMIT 1 FOR UPDATE)"
     " AND used_at IS NULL AND EXISTS"
     " (SELECT 1 FROM hub.agent a WHERE a.id = step_confirmation.agent_id AND a.state = 'active')"
-    " RETURNING id"
+    " RETURNING id, proven_agent, proof_id"
 )
 """Also bound to the agent being active now: a revocation ends the confirmations its agent has not used (ADR-4880)."""
 _PENDING = (
@@ -168,7 +161,7 @@ class Outcome(enum.Enum):
     ADMITTED = "admitted"
     """A confirmation of the person was consumed: the route runs."""
     NO_PASSKEY = "no_passkey"
-    """The account has no active passkey: the gate keeps the behaviour without the feature."""
+    """The account has no active passkey, so nobody to ask: the route runs for its agent with full access."""
 
 
 @dataclass(frozen=True)
@@ -263,7 +256,24 @@ def admit(
     `403 confirmation_required` (a stored or named open confirmation) or `403 forbidden` (a declined one). `keep`
     takes the confirmation this request used."""
     now = context.clock()
-    refusal: HubError
+    notices: list[Notification] = []
+    refusal = _admit(context, user, agent, step, now, keep, notices)
+    if isinstance(refusal, Outcome):
+        publish_rows(notices, context.pool)
+        return refusal
+    raise refusal
+
+
+def _admit(  # noqa: PLR0917 - one request, its time and what its use leaves for after the commit
+    context: HubContext,
+    user: UUID,
+    agent: UUID,
+    step: Step,
+    now: datetime,
+    keep: Callable[[UUID], None] | None,
+    notices: list[Notification],
+) -> Outcome | HubError:
+    """`admit` in its transaction: the outcome, or the refusal to raise once the stored confirmation is committed."""
     with transaction(context.pool) as connection:
         if not has_passkey(connection, user):
             return Outcome.NO_PASSKEY
@@ -282,43 +292,45 @@ def admit(
                 now=now,
                 acting=True,
             )
+            if used[1] is not None:
+                own = (step.method, step.target, step.request_sha256)
+                notices += spend(connection, user, used[0], (used[1], used[2]), own, now)
             if keep is not None:
                 keep(used[0])
             return Outcome.ADMITTED
         found = connection.execute(_PENDING, (*request, now)).fetchone()
         if found is not None and found[2] == "declined":
-            refusal = HubError("forbidden", detail=dict(DECLINED))
-        else:
-            if found is None:
-                ident, expires = UUID(uuid7(int(now.timestamp() * 1000))), now + TTL
-                connection.execute(
-                    _INSERT,
-                    (
-                        ident,
-                        *request[:3],
-                        step.route,
-                        step.target,
-                        step.request_sha256,
-                        Jsonb(step.fields),
-                        now,
-                        expires,
-                        None if step.act is None else Jsonb(step.act),
-                    ),
-                )
-                audit(
-                    connection,
-                    user=user,
-                    confirmation=ident,
-                    step="requested",
-                    method=step.method,
-                    route=step.route,
-                    agent=agent,
-                    now=now,
-                    acting=True,
-                )
-            else:
-                ident, expires = found[0], found[1]
-            refusal = HubError(
-                "confirmation_required", detail={"confirmation_id": str(ident), "expires_at": format_time(expires)}
+            return HubError("forbidden", detail=dict(DECLINED))
+        if found is None:
+            ident, expires = UUID(uuid7(int(now.timestamp() * 1000))), now + TTL
+            connection.execute(
+                _INSERT,
+                (
+                    ident,
+                    *request[:3],
+                    step.route,
+                    step.target,
+                    step.request_sha256,
+                    Jsonb(step.fields),
+                    now,
+                    expires,
+                    None if step.act is None else Jsonb(step.act),
+                ),
             )
-    raise refusal
+            audit(
+                connection,
+                user=user,
+                confirmation=ident,
+                step="requested",
+                method=step.method,
+                route=step.route,
+                agent=agent,
+                now=now,
+                acting=True,
+            )
+        else:
+            ident, expires = found[0], found[1]
+        detail: dict[str, Any] = {"confirmation_id": str(ident), "expires_at": format_time(expires)}
+        if (step.method, step.route) in AGENT_PROVEN_STEPS:
+            detail["agent_proof"] = True
+        return HubError("confirmation_required", detail=detail)
