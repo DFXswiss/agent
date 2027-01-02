@@ -82,6 +82,9 @@ class Index:
     """A hub before PR-LIST-OPEN: the list answers no `titles`."""
     older_responsible: bool = False
     """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
+    older_person: bool = False
+    """A hub before PR-STALE-BY-PERSON, or one with its feature off: the answer of a link's person set by hand carries no
+    `person_id`."""
     older_list: bool = False
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     older_states: bool = False
@@ -709,7 +712,15 @@ def install_assignee(
     find: Callable[[str, str, str], Json | None],
 ) -> None:
     """`PUT .../pr-links/{epoch}/{tag}/assignee` of PR-AGE-RESPONSIBLE (`task:write`; `{assignee_id}`: a member of the
-    organization or null, `400 request_invalid` otherwise; answer `{assignee_id}`, the value the link holds now)."""
+    organization or null, `400 request_invalid` otherwise; answer `{assignee_id}`, the value the link holds now, with
+    `person_id` of PR-STALE-BY-PERSON, the link's responsible person by the hub's rule: the person set by hand, else the
+    task's, else its owner, an agent read as its user; absent with `Index.older_person`)."""
+    found = index(hub)
+
+    def responsible(link: Json) -> str:
+        task = hub.tasks[link["task_id"]]["task"]
+        owner = str(task["owner_id"])
+        return cast(str, link["assignee_id"] or task.get("assignee_id") or found.agent_owners.get(owner, owner))
 
     def assignee(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
         refused = place(request, wg, True)
@@ -723,7 +734,8 @@ def install_assignee(
         if person is not None and (not isinstance(person, str) or hub.orgs[org].log.state.member(person) is None):
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/assignee_id"]}}
         known["assignee_id"] = person
-        return 200, {"assignee_id": person}
+        named = {} if found.older_person else {"person_id": responsible(known)}
+        return 200, {"assignee_id": person, **named}
 
     hub.add_route(
         "PUT",
