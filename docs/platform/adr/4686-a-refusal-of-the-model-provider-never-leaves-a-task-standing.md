@@ -2,6 +2,8 @@
 
 Status: Proposed (2026-12-31).
 Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: the category of the two records of a refused turn; section 3: the hub continues a refused turn that no runner continues) and [ADR-076](076-situation-view-and-attention-categories.md) (the same two records).
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): section 3 and the bounds: a subagent that waits for its next try no longer rests after 7 of the 8 hours of its unit.
+Its wait becomes an end with an archive, and the hub orders the continuation, which starts a successor (step 9 of ADR-5806); the schedule of section 1 stays.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76) (a device decides nothing), [E-66](../KONZEPT.md#e-66) (the hub deletes nothing), [E-89](../KONZEPT.md#e-89) (the runner version), [E-106](../KONZEPT.md#e-106) (a wait is never presented as work)
 - Deviates from DESIGN.md: no
@@ -134,6 +136,8 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   The hub still sends `child_login` for the runners that do not know the schedule.
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
+  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) this sentence is replaced for the target design.
+  The waiting subagent is ended with its archive at the hub, neither its turn nor the instructions behind it are lost, and the hub orders the continuation once the try is due.
   It is not resumed while its access order waits or names no access, because the resume would fail it.
 - A running subagent that nothing serves gets an order that waits, looked at again every 15 minutes, instead of an order without an access, on which its runner would end it (`agent_hub.models.access._awaits_login`).
   That is so when a released subscription or the owner's own one needs a login or was refused, and when the credential it ran on last was deleted.
@@ -211,6 +215,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A runner before ADR-4581 reports no reason for the stop, so the hub cannot recognise it and shows a plain `idle`.
 - A subagent is continued by its runner alone; when the runner gives up, its turn ends and its parent is told.
 - A subagent that works when its unit reaches 8 hours is still ended in the middle of its turn; only a waiting one is suspended before.
+  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md):) once step 9 of ADR-5806 is merged, a waiting one is ended with its archive instead of being suspended.
 - A suspended subagent goes on after a renewed login when its next try is due, up to 30 minutes later, because it holds no gateway that shows the renewal.
 - A subagent that works at the moment its credential is deleted still ends at once, and its parent is told.
   A subagent that has not started and a main session get no order that waits; a main session is continued by the hub once a credential is stored.
